@@ -229,10 +229,11 @@ git-crypt は台帳の path を守るだけで、 台帳の文を別の path に
   - **japanese run** (2026-11-09〜) = 空白を除き NFKC で揃えた 24 字のうちかな漢字が 4 字以上の窓が源と一致するもの (引用符の有無に依らず、
     続いた追加行はつないで見る)。 英語の 2 つは日本語を語の切れ目として捨てるので、 第三者の日本語の文の写しはそれまでどの段も通った
     (実測)。 24 字より短い断片は通る。
-- **正規化**: LaTeX の comment・数式・preamble・引用 key・制御綴り・謝辞の節と、 LaTeX の源の code (`\texttt`・`\verb`・`\ttfamily` を
-  含む `{…}` の group・verbatim 系の環境) を除き、 日本語は英語の 2 つの run を切る (日本語は japanese run が見る)。 code を除くのは、 源の報告に引いた
+- **正規化**: LaTeX の comment・数式・preamble (`\begin{document}` より前)・引用 key・制御綴り・謝辞の節と、 LaTeX の源の code (`\texttt`・`\verb`・`\ttfamily` を
+  含む `{…}` の group・verbatim 系の環境 = `verbatim`・`lstlisting`・`minted`・`alltt`) を除き、 日本語は英語の 2 つの run を切る (日本語は japanese run が見る)。 code を除くのは、 源の報告に引いた
   環境構築の command が公開 repo の CI の file と同じ語の並びになった誤検出のため (実測)。
   3 つ以上の top-level dir に現れる shingle は定型として捨てる。 索引は hash だけを cache に置く。
+- <a id="own-tool-code-from-private-tex"></a>**非公開の `.tex` に先に書いた自作の道具の code は、 公開 repo に上げると止まる**: preamble を消すのは `\begin{document}` を持つ file だけで、 `\input` で読む単独の preamble の file は全体が索引に入る。 `luacode`・`luacode*` の環境の中も上の code の扱いに入らない (実測: 非公開の文書の preamble に書いた LuaTeX の仕掛けを公開の package に上げた commit が、 ほぼ全行の一致で止まった)。 道具の code は先に公開 repo に書き、 非公開の文書にはその写しを置く (写しが後なら、 公開側の新しい行は写しにまだ無い)。 写しが先にできてしまったら、 一致が自作の code だけなのを確かめて本人に聞き、 本人の言葉で 1 回だけ `CLAUDE_UNPUBLISHED_GUARD=0` を使う (下の段)。 言い換えは code では使えない。
 - **較正** (公開 2 repo の全履歴 1,667 commit に replay):
 
 | 設定 | 検出 | 内訳 |
