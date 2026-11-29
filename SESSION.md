@@ -67,6 +67,8 @@
 
 ## Open items（forward-looking）
 
+- [ ] **取り込み検査の記録の行を公開 repo に写すと逐語の門が止める** — [`downloaded-file-scan.md#scan-record`](conventions/downloaded-file-scan.md#scan-record) は道具の記録の行をそのまま写すと決めているが、 同じ定型の行が未公開の文書にもあると、 公開 repo の pre-commit の逐語の検査 (`check-unpublished-quote.py`) がその行を止める (実測、 門は外さず段ごとの表に書き直して通した = [`data/joyo-kanji/README.md`](data/joyo-kanji/README.md))。 直す案 = 門が道具の定型の行を除く / 規約に公開 repo での形を足す。 本人の判断待ち。
+
 - [ ] **pdf-publish の pre-push が branch を選ばない** — 既定の branch 以外の push でも、 変わった文書の PDF を共有フォルダへ写す (実測、 今の回避 = [`shared-repo.md#pdf-publish-on-branch-push`](conventions/shared-repo.md#pdf-publish-on-branch-push))。 直す案 = 既定の branch への push だけ写す。 各 repo の写しの配り直しを伴う運用の変更なので、 本人の判断待ち。
 
 - [ ] **manuscript-claim-guard の commit の deny 文が、 同じ repo・file・領域の承認を持つ別の session を名指さない** — 受けた session が依頼元の `--session` で `apply` した後、 自分の commit が止まっても deny 文は「裁定が無い」 とだけ言う (実測、 [`tool-call-robustness.md#worker-apply-requester-commits`](conventions/tool-call-robustness.md#worker-apply-requester-commits))。 案 = deny 文に「この承認は session X の記録にある = X で commit する」 を足す (guard の code の変更 = 本人の裁定が要る、 作らずに queue)。
