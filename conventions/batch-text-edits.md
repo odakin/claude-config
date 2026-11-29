@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: 同一 file に 3 箇所以上の text 置換をまとめて当てるとき (= Edit tool を N 回叩く代わりに script で一括適用するとき) + 編集 tool で source に `\uXXXX` の escape を書くとき (#tool-arg-unicode-escape) + TeX の数式に macro を正規表現で一括挿入するとき (#regex-into-label-keys) + 新しい file を Write で作るとき (#write-overwrites-unread-file)
+when: 同一 file に 3 箇所以上の text 置換をまとめて当てるとき (= Edit tool を N 回叩く代わりに script で一括適用するとき) + 編集 tool で source に `\uXXXX` の escape を書くとき (#tool-arg-unicode-escape) + TeX の数式に macro を正規表現で一括挿入するとき (#regex-into-label-keys) + 新しい file を Write で作るとき (#write-overwrites-unread-file) + 役・用語の名を何本もの repo で一括で言い直すとき (#display-rename-keeps-match-keys)
 category: infra
 summary: plain-text source への一括置換 script の契約 (= (old, new) pair 列 + 各 old は正確に 1 回 match の assert + read→全 assert→全 replace→単一 write) と 9 つの実測失敗モード (assert の verdict は下流の compile/commit に伝わらない / count==1 は match の一意性を保証するが span の十分性は保証しない = 複数行段落の先頭行だけ置換して新旧両方が印字 / 目視で同じでも trailing space で不一致 / count==0 は typo でなく並行編集による適用済みでもありうる / 1 回一致は prefix 形の key (path・識別子) を守らない = 長い別物の先頭に 1 回だけ一致して誤置換、 終端の区切りまで含めるか構文解析した単位で置換 / 挿入型の pair (new が old を含む) は再実行しても count==1 のまま通って二重に入る = 適用済み検査を足す / TARGET が symlink だと test 用の写しは link 越しに実体へ書き、 一時 file + os.replace は link を普通の file に置き換える = 先に実体の path へ解決する / macOS 付属の python 3.9 は 1023 byte を超える多バイト行を source として読めず Non-UTF-8 の SyntaxError で落ちる = 長い文面は別 file に置いて読む / 計算で作った old 〔slice〕 は終点の anchor が前にも在ると空になり `replace('', new)` が全文字の間に挿入して file が数百倍に膨れる = 終点は始点より後ろで探し、 計算した old にも assert old and count==1、 書いた後に行数の桁を見る、 commit gate = scripts/check-degenerate-text.py。 機械化 = scripts/apply-text-pairs.py)
 -->
@@ -30,7 +30,7 @@ open(path, "w", encoding="utf-8").write(txt)
 | 1-2 箇所 | Edit tool | 差分がそのまま可視になり人間 review が効く |
 | 3 箇所以上 / 長い string / 系統的 sweep | 本 pattern | 手数と転記ミスが線形に増えるのを止める |
 
-## <a id="batch-text-failure-modes"></a>14 の失敗モード
+## <a id="batch-text-failure-modes"></a>15 の失敗モード
 
 ### <a id="assert-does-not-gate-downstream"></a>1. assert の verdict は下流に伝わらない
 
@@ -168,6 +168,14 @@ open(path, "w", encoding="utf-8").write(txt)
 
 **対処**: (1) 期待の数は script 自身に数えさせる = 当てる順に、 その時点の text の `str.count` を dry-run で出し、 当たる行を一覧して読んでから期待の数に書く (変えてはいけない語 〔データの file の名など〕 が混じっていないかもここで見る)。 (2) 長い名から先に当てる (短い名から当てると、 長い名の中も書き換わる = [#placeholder-substring-names](#placeholder-substring-names) と同じ形)。 (3) 何回かに分けて直すときは、 回ごとの script を当て済みの組を飛ばす形にし (置換型の pair は old が無く new があれば当て済み = [#zero-count-is-ambiguous](#zero-count-is-ambiguous))、 最初の版から全部を順に当て直した結果が今の版と 1 字も違わない (`diff -r` が空) ことを確かめる = 回ごとの手直しが script の外に漏れていないことの確かめになる。
 
+### <a id="display-rename-keeps-match-keys"></a>15. 表示の名を一括で言い直すと、 道具が書いて後で照らす文も書き換わる
+
+**症状** (実測): 役の名を何本もの repo で言い直す pass で、 旧名が道具の書く文にも入っていた = 道具が commit の件名の頭や記録の欄に書き、 後で同じ文字列で照らす文 (未 push の commit を件名の頭で数える、 記録の欄の値で自分の記録を見分ける)。 全部の出現に当てると、 言い直した後に書く commit と記録だけが新しい名になり、 前の commit と記録が照合から黙って落ちる。 同じ pass で道具の断りの文を言い直したら、 その文の一部を照らす試験が落ちた (候補を置いた写しで試験の全体を回して見つかった)。
+
+**なぜ契約が守ってくれないか**: 契約が数えるのは old の出現で、 その出現が人に見せる文か照合の鍵かは見ない。 鍵の文は表示の文と同じ語で書かれるので、 見た目では分からない。
+
+**対処**: (1) 当てる前に出現を 3 つに分ける = 人に見せる文 (comment・docstring・画面に出る行・規則の文書) / 道具が file・commit に書いて後で照らす文 (commit の件名・記録の欄の値・台帳に書く文) / 引用と日付つきの記録。 書く側の文字列ごとに、 同じ文字列を読む側 (`startswith`・`in`・`==`) が在るかを grep する。 (2) 当てるのは 1 つめだけにする。 2 つめは鍵として残し、 鍵の隣の comment に「名は変えたが、 前の記録と照らす鍵なので残す」 と書く = 次の言い直しの pass が鍵を直さない。 鍵まで変えるなら、 読む側が古い文字列と新しい文字列の両方を受ける形に先に直す。 (3) 人に見せる文を変えた file は、 その文の一部を照らす試験を探して一緒に直し、 変える前の版と変えた後の版で試験の全体を回して失敗の一覧が同じかを比べる (変える前から落ちている試験と分ける)。 (4) 言い直した後に旧名の残りを全部拾い、 file ごとに 3 つのどれかを書いた表を残す (残りが鍵・引用・記録だけになったことの証拠)。
+
 ## <a id="batch-text-verification"></a>適用後の検証
 
 1. **再 build が通る** (LaTeX なら error 0 と未定義参照 0。 頁数の一致を見るのは、 本文が同じはずの組み直しのときだけ = 文を直せば頁数は動く、 [`edit-intent-record.md#page-count-not-a-gate`](../../ai-collaboration/conventions/edit-intent-record.md#page-count-not-a-gate))
@@ -183,4 +191,4 @@ open(path, "w", encoding="utf-8").write(txt)
 - **byte 単位の文字列切り詰め** = [shell-multibyte-truncation.md](shell-multibyte-truncation.md)。 同じ「byte で見ろ」でも kernel は truncation であって matching ではない。
 - **docx / xlsx の中身を XML 文字列で置換する場合** = [office-automation.md#docx-fill-xml-edit](office-automation.md#docx-fill-xml-edit)。 binary container 固有の罠 (run 分割・宣言・rels 整合) が別途あるので、 本 doc の契約だけでは足りない。
 
-origin: 2026-07 の LaTeX 原稿改訂 session で本 pattern を約 10 回実戦投入 (最大 66 箇所を 1 pass) し、 上記 4 モードすべてを同日中に実測した。 モード 5・6 は 2026-09-13 (fleet の link 修正と script の hoist) で実測して追加。 モード 7 は 2026-09-14 (相対 path の不具合を直す途中で symlink の TARGET を試して) 実測して追加。 モード 9 は 2026-09-22 (設計 doc の節の差し替えで終点の見出しが前の節にも在り、 file が全文字の間に膨れた) に実測して追加、 同時に commit gate と fleet scan を機械化。 モード 10・11 は実測して追加。
+origin: 2026-07 の LaTeX 原稿改訂 session で本 pattern を約 10 回実戦投入 (最大 66 箇所を 1 pass) し、 上記 4 モードすべてを同日中に実測した。 モード 5・6 は 2026-09-13 (fleet の link 修正と script の hoist) で実測して追加。 モード 7 は 2026-09-14 (相対 path の不具合を直す途中で symlink の TARGET を試して) 実測して追加。 モード 9 は 2026-09-22 (設計 doc の節の差し替えで終点の見出しが前の節にも在り、 file が全文字の間に膨れた) に実測して追加、 同時に commit gate と fleet scan を機械化。 モード 10・11 は実測して追加。 モード 15 も実測して追加。
