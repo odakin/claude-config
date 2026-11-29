@@ -39,6 +39,8 @@
 
 - **締めの数値照合の共通化** — 実装と参照統一を提出済みで、受領側の検収待ち。次は受領側が比較対象の記録を使って検収する。入口 = [Codex 統合の説明](codex/PARITY.md#wrap-workflow-integration)、照合規則の正本 = [output_numbers.py](scripts/lib/output_numbers.py)。
 
+- **常用漢字表のデータと表外字を拾う道具** — データ [`data/joyo-kanji/`](data/joyo-kanji/README.md) (2,136 字の TSV・出典と照合の記録・作り直しの script)・道具 [`scripts/check-joyo-kanji.py`](scripts/check-joyo-kanji.py)・規約 [`writing-discipline.md#joyo-kanji-check`](conventions/writing-discipline.md#joyo-kanji-check) を入れ、 通常利用へ移る段階。 次は実際の原稿に当てて、 誤検出 (TeX の命令・固有名詞・引用の旧字体) と `--allow` の使われ方を見る。
+
 - **音源からの採譜** — 参照譜の照合・コード表記・編集音源の時刻対応を含む共通手順を通常利用へ移す段階。次の採譜では参照小節と演奏順、未編集録音と編集後の時計、音響・聴覚の検証範囲を同じ入口から確認する。手順 = [music-transcription.md](conventions/music-transcription.md)。
 
 - **YouTube の音声取得** — 再利用する手順と音声転写側からの参照を整え、通常利用へ移る段階。次に取得が失敗したら、実行環境・配信形式・取得後の codec と尺を同じ入口で確かめる。手順・実測範囲 = [web-tools.md#youtube-audio-extraction](conventions/web-tools.md#youtube-audio-extraction)。

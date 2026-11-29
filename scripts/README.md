@@ -81,6 +81,7 @@
 - **[check-history-growth.py](check-history-growth.py)** — 差分が効かない file (暗号化・PDF・画像) を頻繁に commit して、 版ごとに全体が git の履歴に積まれるのを早めに見つける。
 - **[check-hook-wiring.py](check-hook-wiring.py)** — hook の dir の hook のうち、 配線の台帳にも Claude Code の設定にも載っていないもの (= 一度も走らない hook) を数えて出す
 - **[check-inbound-refs.py](check-inbound-refs.py)** — safety net for restructuring claude-config (layer 1).
+- **[check-joyo-kanji.py](check-joyo-kanji.py)** — 日本語の原稿・教材 (tex・md・txt) から、 常用漢字表 (2010 年告示、 2,136 字) に無い漢字を「file:行: 字 (前後の文)」 で拾う。
 - **[check-latex-crossrefs.py](check-latex-crossrefs.py)** — Find bare parenthetical cross-references and misplaced \labelcref / \eqref numbers.
 - **[check-latexdiff-math-markup.py](check-latexdiff-math-markup.py)** — Gate against latexdiff silently dropping equation changes (2026-09-08).
 - **[check-ledger-merge-loss.py](check-ledger-merge-loss.py)** — merge / rebase で台帳の entry が黙って消えていないかを id で照合する。

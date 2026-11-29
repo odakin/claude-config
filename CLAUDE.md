@@ -193,7 +193,7 @@ claude-config/
 │   ├── webgl-f32-numerics.md               # WebGL / GLSL shader で物理量を f32 で計算するとき + 事前計算 table (texture) の定義域の外まで写像を延ばすとき + shader の出力を f64 の参照実装と画素単位で照合するとき + 実時間 simulation の 1 frame の時間予算を決めるとき + table と metadata を静的 hosting で配るとき (#payload-cache-pairing) + 写真の背景を mip つきで引くとき (#derivatives-in-divergent-flow) + 2 つの lookup engine を切り替えるとき (#engine-handoff) + 操作 (推進のキーなど) を始めた瞬間に画面が跳ぶとき・跳ばないことを確かめるとき (#input-starts-from-shown-state) + 観測者を止めた状態 (一時停止) を作る・確かめるとき・動かし直すとき (#paused-state-one-event) + 観測者の計器に残り時間などの量を出すとき (#readout-observer-own) + 押したまま・離した後の操作を headless で確かめるとき (#held-input-checks) + 推力を camera の軸で与えるとき・減衰の無い推力に上限を置くとき (#thrust-in-pilot-frame) + 温度や比のような導いた量を texture に持って mip で引くとき (#mip-weighted-mean) + texture から引いた量に式を掛ける shader を f64 と照合するとき (#probe-sampler-inputs) + 新しい描き方を knob の後ろに入れて既定の絵が変わらないことを確かめるとき (#knob-default-identity) + knob の後ろの描き方を既定にして公開するとき (#knob-becomes-default) + 描き方の案を shader を変えずに絵で比べるとき (#repaint-from-probes) + 全天の正距円筒の画像の画素の値を光の量として読む・較正するとき (#equirect-pixel-solid-angle) + 量を対数の表で持つとき・その量に大きな倍率を掛けて表示の曲線に通すとき (#log-table-zero / #tone-curve-from-log)
 │   ├── windows-msys.md                     # Windows (Git Bash / MSYS) 上で本リポの script・hook を動かす / 移植性のある shell・Python を書くとき
 │   ├── wolfram-scripting.md                # wolframscript を書く・debug するとき + 対数プロット (LogPlot / LogLogPlot) の目盛・凡例を触るとき + Mathematica / wolframscript を Apple Silicon の Mac に入れ直すとき (#apple-silicon-install) + notebook (.nb) の入力セルを front end 無しで読む・評価するとき (#read-notebook-input-cells)
-│   ├── writing-discipline.md               # AI が文章を書く・直すとき常時 (論文・研究ノート・報告書・メール・README・chat・code の docstring と図のラベルまで) + 「kernel」 と書きそうになった瞬間 + 文面を「柔らかく」 と頼まれたとき (#softening-without-self-description) + 初学者向けの入門 (教科書の最初の章・講義の初回・入門の解説) を書く・組み直すとき、 手本の本より分かりにくいと言われたとき (#novice-introduction-concrete-first) + 論文・研究ノートの本文を書く・組み直す・圧縮する・共著の原稿に注記を入れるとき (#paper-structure 〜 #japanese-academic-prose) + 日本語の下書きから英語の文を起こすとき (#ga-is-not-but)
+│   ├── writing-discipline.md               # AI が文章を書く・直すとき常時 (論文・研究ノート・報告書・メール・README・chat・code の docstring と図のラベルまで) + 「kernel」 と書きそうになった瞬間 + 文面を「柔らかく」 と頼まれたとき (#softening-without-self-description) + 初学者向けの入門 (教科書の最初の章・講義の初回・入門の解説) を書く・組み直すとき、 手本の本より分かりにくいと言われたとき (#novice-introduction-concrete-first) + 論文・研究ノートの本文を書く・組み直す・圧縮する・共著の原稿に注記を入れるとき (#paper-structure 〜 #japanese-academic-prose) + 日本語の下書きから英語の文を起こすとき (#ga-is-not-but) + 日本語の原稿・教材で常用漢字表に無い字を拾うとき (#joyo-kanji-check)
 │   ├── yaml-hazards.md                     # YAML を読む・書く・新規 data file の形式 (yaml/toml/json) を選ぶ・yamllint を設定するとき
 │   ├── zenn.md                             # Zenn.dev 記事を執筆・入稿するとき
 │   └── zoom-meetings.md                    # Zoom のミーティングを script から作る・設定を読む経路を用意するとき + 定例用に「いつでも入れる常設の部屋」 を個人ミーティングルーム (PMI) と別に用意するとき + 作った部屋が待機室つきになった / 参加 URL が個人部屋のものになったとき + 会議の議事録は欲しいが録画は要らないとき + 終わった会議の AI 要約・文字起こしを取り出すとき・「無い」 と言う前 (#read-summary-and-transcript) + 相手と口頭で決めた段取りを探すとき (#summary-mail-holds-agreements) + 開催通知のメールから本人を会議に入れるとき (#join-from-notice) + 「今からの会議を開いて」 と頼まれ、 自分の部屋を開くとき (#join-own-room) + 会議・研修に出ていたかを機械で残すとき (#presence-from-process)
@@ -212,7 +212,7 @@ claude-config/
 ├── notify-app/                  # macOS 通知の投稿元 applet (= 通知の click に行き先を与える)。 install.sh が build + deploy、 click 先は --click-script で呼ぶ側の層が渡す（正本 = conventions/macos-clickable-notifications.md）
 <!-- agent-free:begin id=auto-tree-scripts -->
 <!-- AUTO-TREE:scripts BEGIN (generate-tree.py --write が生成 — 手編集禁止、 同期検査 = --check。 全列挙 + 説明は scripts/README.md 〔生成物〕 へ移設 = 2026-09-01) -->
-├── scripts/              # 運用 script 群 (463 file + formcase/ 26 module + lib/ 93 helper。 全列挙 + 説明 = scripts/README.md 〔生成物〕、 説明の源 = 各 file header 1 行目)
+├── scripts/              # 運用 script 群 (464 file + formcase/ 26 module + lib/ 93 helper。 全列挙 + 説明 = scripts/README.md 〔生成物〕、 説明の源 = 各 file header 1 行目)
 <!-- AUTO-TREE:scripts END -->
 <!-- agent-free:end id=auto-tree-scripts -->
 ├── templates/                          # 個人層 / 共有プロジェクトの bootstrap skeleton 一式
@@ -237,6 +237,8 @@ claude-config/
 │       ├── README.md.template
 │       ├── SETUP.md.template           # 共同編集者 onboarding walkthrough
 │       └── AUDIT.md.template
+├── data/
+│   └── joyo-kanji/                   # 常用漢字表 (2010 年告示) の本表 2,136 字の TSV + 出典・検査の README + 作り直しの script（照合の道具 = scripts/check-joyo-kanji.py、 規約 = conventions/writing-discipline.md#joyo-kanji-check）
 ├── docs/
 │   ├── usage-tips.md                 # 運用Tips（English）
 │   ├── usage-tips.ja.md              # 運用Tips（日本語）
