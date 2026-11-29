@@ -380,6 +380,26 @@ S &= \int d^4x\,\sqrt{-g}\,\biggl[ aR + bR^2
 - **直し方 (LuaTeX)**: `\extra@` を包み、 amsmath が `\,` を足すと決めたときだけ、 今の数式の最後の要素を Lua で見る (`tex.nest[tex.nest.ptr].tail` が空 = 数式の頭、 開きの noad、 または `\left` の fence)。 点の左がそれで、 右が閉じ括弧か `$` なら `\,` を足さない。 それ以外 (`(1,\dots)`・`(1+\cdots)`) は amsmath のまま。 pdfTeX / XeTeX では今の数式の最後の要素を見られないので、 原稿の側で `\pn{\cdots}` のような書き方を 1 つの macro にして、 そこで点の右の空きを打ち消す。
 - **確かめ方**: `\pn{\cdots}` / `(\cdots)` / `(\dots)` / `(1,\dots)` / `(1+\cdots)` を 1 行ずつ組み、 高解像度の画像で隣り合うインクの塊の間を測る。 本全体は前と後で組み比べる (変わるのは点だけの括弧と、 点だけの行内数式の右の空き)。
 
+## <a id="nested-same-fences"></a>入れ子の同じ自動括弧は外を 1 つ大きく — LuaTeX の `mlist_to_hlist` で組の大きさを内側から決める (`scripts/nested-same-fences.sty`)
+
+**何が起きるか**: `\left…\right` は中身の高さだけで大きさを選ぶ。中に同じ種類の括弧が同じ大きさで入っていると、外と中が同じ大きさになり、どの括弧がどれと組か読みにくい。例: `\left(a\left(b\right)\right)` は (a(b)) と同じ高さで並ぶ。行列の成分に行列を入れた `\begin{bmatrix}a\begin{bmatrix}b&c\end{bmatrix}\end{bmatrix}` の外と中の [ ] も同じ大きさになる。手で `\bigl`・`\Bigl` を書けば直るが、中身が変わるたびに選び直すことになる。log にも警告にも出ない。
+
+- **道具**: [`scripts/nested-same-fences.sty`](../scripts/nested-same-fences.sty) (LuaLaTeX だけ)。文書の dir に写して `\usepackage{nested-same-fences}` とする。規則は次のとおり。
+  - `\left…\right` の組の中に、左と右の字がどちらも同じ組の自動の括弧があり、その大きさが外以上なら、外を 1 つ上の大きさにする。amsmath の `bmatrix`・`pmatrix`、physics の `\ket`・`\abs` なども `\left…\right` なので対象になる。
+  - 片側が「.」の組 (`\bigl`・`\Bigl` などの手で選んだ大きさ) は、外にも中にも数えない。
+  - 行列の成分のように、先に組まれた箱の中の括弧も数える。
+  - 何重でも内側から順に決まる (`\left(\left(\left(x\right)\right)\right)` は 10・12・18pt、10pt の CM)。
+  - option: `log` = 上げた所を「file:行, style, 中, 外 → 新しい外」として log に出す / `off` = 読むが働かせない (組み比べの「前」の版) / `displayonly` = display style の組だけ上げる。
+- **写しは文書ごとの固定版**: 正本を直しても写しは追わない。追うと、組み比べて確かめた文書の組版が黙って変わるため。写しを新しくするときは、その文書で前と後を組み比べる。
+- **しくみ**:
+  1. callback で数式の noad 木を内側から辿る。各 `\left…\right` の組は、inner noad の核の sub_mlist で、頭が left fence・尻が right fence のもの。これをその場の style で `node.mlist_to_hlist` に渡して組み、核を sub_box に替える。TeX がその組を組むのと同じ手順なので、上げない組の出力は変わらない (実測: 組み比べた全頁が画素で同じ)。
+  2. style は TeX の規則で辿る: 上付き = script (cramped を継ぐ)、下付き = cramped script、分子・分母、根号・アクセント・`\overline` の核は cramped、`\mathchoice` はその style の枝。
+  3. 組んだ list の最初と最後の箱 (= 括弧の箱) に、attribute で種類を付ける。行列の成分は先に別の数式として組まれて箱になっているので、外の数式からは noad として見えず、この印で見つける。
+  4. 外がふつうに選ぶ大きさ (組んだ list の最初の箱の高さ + 深さ) が、中の同じ種類の最大以下なら、中身に幅 0 の rule を足して組み直し、組んだ後に rule を外す。rule の高さは、TeX の括弧の規則 (要る大きさ = max(⌊δ/500⌋·`\delimiterfactor`, 2δ − `\delimitershortfall`)、δ = 中身が軸から上下に伸びる長さ) から逆算する。中の最大 + 1sp 以上になる一番小さい δ を選ぶ。置き方は `\bigl` などと同じ通常の手順になる。
+- **罠 1: fence の大きさを `exact` で決め打ちしない**: fence の options に exact (`\Uleft exact` と同じ 24) を立てて height・depth を与えると、「与えた高さ + 深さ以上で一番小さい字」が選ばれる。その字は基線を中心に置かれ、高さと深さの割り方は効かない。2 を足した 26 で軸の中心になる。それでも、部品を積んで作る縦棒 (`|`・`‖`) は軸から上にずれた。丸括弧・角括弧は合う (LuaTeX 1.21 で実測)。
+- **罠 2: `mlist_to_hlist` は 1 つの仕掛けしか登録できない**: LaTeX (luatexbase) ではこの callback は exclusive で、後から別の package が登録しようとすると組むときに止まる。LuaTeX-ja は前段の `pre_mlist_to_hlist_filter` を使うので重ならない。
+- **確かめ方**: `log` で上げた所を出し、`off` の版と組み比べる (`ai-collaboration/scripts/compare-tex-builds.py --pixels`)。変わった頁が log の所 (と、その後ろで改頁が動いた頁) だけかを見る。本文の行の中の `f\left(g\left(x\right)\right)` も外が `\big` の大きさになり、上付きの付いた外の括弧は行を少し高くするので、後ろの改頁が動くことがある (実測)。行の中を今のままにしたい文書は `displayonly` にする。
+
 ## <a id="named-refs-without-cleveref"></a>参照に種類の名前 (定理・図・付録) を自動で付ける — cleveref を使わない形と、 `\autoref` が和文で詰まる罠
 
 **何がしたいか**: 「性質~\ref{…}」 の「性質」 を手で打たず、 ラベルの種類から名前を出す。 cleveref を使わない原稿でも組める形。

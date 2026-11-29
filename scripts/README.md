@@ -308,6 +308,7 @@
 - **[migrate-session-shape.py](migrate-session-shape.py)** — SESSION.md の日付つき節を SESSION-archive へ verbatim MOVE し、 「案件ごとの現在地 + 正本への link」 の形へ一括で寄せる (既定 dry-run)
 - **[migrate-tex-to-lualatex.py](migrate-tex-to-lualatex.py)** — Move one pTeX .tex to LuaLaTeX and compare the two builds (pages, paper size, rendered ink, text per page); --apply writes the moved text back, --selftest.
 - **[mofa-anzen-opendata.py](mofa-anzen-opendata.py)** — 外務省の海外安全情報を、 公開データ (国ごとの XML) から読む = 危険レベル・最終変更・領事メールと広域情報の一覧と本文。--selftest 内蔵。
+- **[nested-same-fences.sty](nested-same-fences.sty)** — LuaLaTeX: 入れ子の同じ自動括弧 (\left…\right) が外と同じ大きさ以下なら、外を 1 つ上の大きさにする package。 使い方と仕組み = conventions/latex.md#nested-same-fences
 - **[new-personal-layer.sh](new-personal-layer.sh)** — Create a sibling personal layer from templates; --github publishes only a private repo.
 - **[new-personal-layer.test.sh](new-personal-layer.test.sh)** — Isolated creation, identity, refusal, and private GitHub arguments.
 - **[newer_in_thread.mutants.json](newer_in_thread.mutants.json)** — lib/newer_in_thread.py (返信先より新しい相手の message の判定) の selftest の foil に歯があることを、 判定の部品を 1 つずつ外した mutant で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。

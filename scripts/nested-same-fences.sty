@@ -1,0 +1,183 @@
+% LuaLaTeX: 入れ子の同じ自動括弧 (\left…\right) が外と同じ大きさ以下なら、外を 1 つ上の大きさにする package。 使い方と仕組み = conventions/latex.md#nested-same-fences
+%
+% 文書の dir に写して \usepackage{nested-same-fences} (LuaLaTeX だけ)。 写しは文書ごとの固定版で、
+% この正本を直しても写しは追わない (組版が黙って変わらないように)。 写しを新しくするときは、 その文書を前と後で組み比べる。
+%
+% 規則: \left…\right の組 (amsmath の bmatrix・pmatrix、 physics の \ket・\abs などの自動の大きさを含む) の中に、
+% 左と右の字がどちらも同じ組の自動の括弧があり、 その大きさが外以上なら、 外を 1 つ上の大きさにする。
+% 片側が「.」 の組 (\bigl・\Bigl などの手で選んだ大きさ) は外にも中にも数えない。 行列の成分のように先に組まれた
+% 箱の中の括弧も数える。 何重でも内側から順に決まる (\left(\left(\left(x\right)\right)\right) は 10・12・18pt、 10pt の CM)。
+%
+% option: log = 上げた所を log に「nested-same-fences: file:行, style, inner …pt, outer …pt -> …pt」 と出す
+%         off = 読むが働かせない (組み比べの「前」 の版に使う)
+%         displayonly = display style の組だけ上げる (本文の行の中の f(g(x)) などは今のまま)
+% Lua から: \directlua{nestedfences.on = false} / \directlua{nestedfences.log = true} / \directlua{nestedfences.displayonly = true}
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{nested-same-fences}[2026/11/29 v1.0 enlarge outer same-kind auto delimiters]
+\ifdefined\directlua\else
+  \PackageError{nested-same-fences}{LuaLaTeX is required}{This package uses the LuaTeX mlist_to_hlist callback.}
+  \expandafter\endinput
+\fi
+\RequirePackage{luacode}
+\newif\ifnestedfences@log
+\newif\ifnestedfences@off
+\newif\ifnestedfences@displayonly
+\DeclareOption{log}{\nestedfences@logtrue}
+\DeclareOption{off}{\nestedfences@offtrue}
+\DeclareOption{displayonly}{\nestedfences@displayonlytrue}
+\ProcessOptions\relax
+\begin{luacode*}
+nestedfences = { on = true, log = false, displayonly = false, bumped = 0 }
+local A = luatexbase.new_attribute("nestedfences@kind")
+local kinds, nk = {}, 0
+local ID = node.id
+local FENCE, NOAD, SUBMLIST, SUBBOX = ID("fence"), ID("noad"), ID("sub_mlist"), ID("sub_box")
+local HLIST, VLIST = ID("hlist"), ID("vlist")
+local STYLE, CHOICE, FRACTION, RADICAL, ACCENT = ID("style"), ID("choice"), ID("fraction"), ID("radical"), ID("accent")
+local function subtype_number(kind, name)
+  for k, v in pairs(node.subtypes(kind)) do
+    if v == name then return k end
+  end
+end
+local OVER = subtype_number("noad", "over")            -- \overline の核は詰めた style で組む
+local LEFT, RIGHT = subtype_number("fence", "left"), subtype_number("fence", "right")
+-- style の番号は TeX と同じ (0 = display、 奇数 = 詰めた style)。 上付き・下付き・分子・分母・根号の中の style も TeX の規則
+local names = {[0]="display","crampeddisplay","text","crampedtext","script","crampedscript","scriptscript","crampedscriptscript"}
+local snum = {} for i = 0, 7 do snum[names[i]] = i end
+local function sup_s(c) return 2*(c//4)+4+(c%2) end
+local function sub_s(c) return 2*(c//4)+5 end
+local function num_s(c) return c+2-2*(c//6) end
+local function den_s(c) return 2*(c//2)+3-2*(c//6) end
+local function cramp(c) return 2*(c//2)+1 end
+local function dkey(d)
+  if not d then return nil end
+  local a, b, c, e = d.small_fam, d.small_char, d.large_fam, d.large_char
+  if a == 0 and b == 0 and c == 0 and e == 0 then return nil end   -- 「.」
+  return a..":"..b..":"..c..":"..e
+end
+local function kindof(L, R)
+  local a, b = dkey(L.delim), dkey(R.delim)
+  if not a or not b then return nil end
+  local k = a.."|"..b
+  local v = kinds[k]
+  if not v then nk = nk + 1; v = nk; kinds[k] = v end
+  return v
+end
+local fields = {
+  [NOAD] = {"nucleus","sub","sup"}, [RADICAL] = {"nucleus","sub","sup","degree"},
+  [ACCENT] = {"nucleus","sub","sup"}, [FRACTION] = {"num","denom"},
+  [CHOICE] = {"display","text","script","scriptscript"},
+}
+-- 中にある同じ種類の括弧のうち一番大きいもの (高さ + 深さ)。 組んだ括弧の箱には attribute で種類を付けてある
+local function maxtag(n, kid, m)
+  while n do
+    local id = n.id
+    if id == HLIST or id == VLIST then
+      if node.has_attribute(n, A) == kid then local s = n.height + n.depth; if s > m then m = s end end
+      if n.head then m = maxtag(n.head, kid, m) end
+    elseif id == SUBMLIST or id == SUBBOX then
+      if n.head then m = maxtag(n.head, kid, m) end
+    else
+      local fs = fields[id]
+      if fs then for _, f in ipairs(fs) do local v = n[f]; if v then m = maxtag(v, kid, m) end end end
+    end
+    n = n.next
+  end
+  return m
+end
+-- \left…\right の組 1 つを、 その場の style で組んで箱にする (TeX がその組を組むのと同じ手順)
+local function group(n, s)
+  local sm = n.nucleus
+  local head = sm.head
+  local L, R = head, node.tail(head)
+  if not (L.id == FENCE and L.subtype == LEFT and R.id == FENCE and R.subtype == RIGHT) then return end
+  local kid = kindof(L, R)
+  local st = names[s]
+  local M = 0
+  if kid and (s < 2 or not nestedfences.displayonly) then M = maxtag(head, kid, 0) end
+  local hl
+  if M > 0 then
+    hl = node.mlist_to_hlist(node.copy_list(head), st, false)
+    local N = hl.height + hl.depth
+    if N <= M then
+      node.flush_list(hl)
+      -- 中身に幅 0 の支柱を足して、 TeX がふつうに選ぶ大きさを M より上にする (置き方は \bigl などと同じ)。
+      -- TeX の規則: 要る大きさ = max(floor(δ/500)·\delimiterfactor, 2δ − \delimitershortfall)、
+      -- δ = 中身が軸から上下に伸びる長さ。 M+1sp 以上になる一番小さい δ を選ぶ。 組んだあと支柱は外す。
+      -- (\Uleft の exact で大きさを決め打ちすると、 部品を積む縦棒 | ‖ が軸からずれる = 実測)
+      local T, fac, sf = M + 1, tex.delimiterfactor, tex.delimitershortfall
+      local d1 = math.min(((T + fac - 1)//fac)*500, (T + sf + 1)//2)
+      local ax = tex.getmath("axis", st)
+      local r = node.new("rule")
+      r.width, r.height, r.depth = 0, ax + d1, math.max(0, d1 - ax)
+      node.insert_after(head, L, r)
+      hl = node.mlist_to_hlist(head, st, false)
+      local rd, found = node.direct.todirect(r), false
+      for x in node.traverse(hl) do
+        if node.direct.todirect(x) == rd then found = true; break end
+      end
+      if found then hl = node.remove(hl, r); node.free(r) else r.height, r.depth = 0, 0 end
+      nestedfences.bumped = nestedfences.bumped + 1
+      if nestedfences.log then
+        texio.write_nl("log", string.format("nested-same-fences: %s:%d, %s, inner %.2fpt, outer %.2fpt -> %.2fpt",
+          status.filename or "?", tex.inputlineno, st, M/65536, N/65536, (hl.height + hl.depth)/65536))
+      end
+    else
+      node.flush_list(head)
+    end
+  else
+    hl = node.mlist_to_hlist(head, st, false)
+  end
+  sm.head = nil
+  if kid then
+    if hl.id == HLIST then node.set_attribute(hl, A, kid) end
+    local t = node.tail(hl)
+    if t.id == HLIST then node.set_attribute(t, A, kid) end
+  end
+  local sb = node.new(SUBBOX)
+  sb.head = node.hpack(hl)
+  n.nucleus = sb
+  node.free(sm)
+end
+-- 内側から外へ: 組の中身を先に処理してから組そのものを組む
+local process
+process = function(n, s)
+  while n do
+    local id = n.id
+    if id == STYLE then
+      s = snum[n.style] or s
+    elseif id == CHOICE then
+      local b
+      if s < 2 then b = n.display elseif s < 4 then b = n.text elseif s < 6 then b = n.script else b = n.scriptscript end
+      if b then process(b, s) end
+    elseif id == NOAD or id == RADICAL or id == ACCENT then
+      local nuc = n.nucleus
+      local ns = s
+      if id ~= NOAD or n.subtype == OVER then ns = cramp(s) end
+      if nuc and nuc.id == SUBMLIST and nuc.head then
+        process(nuc.head, ns)
+        if nuc.head and nuc.head.id == FENCE then group(n, ns) end
+      end
+      local v = n.sup; if v and v.id == SUBMLIST and v.head then process(v.head, sup_s(s)) end
+      v = n.sub; if v and v.id == SUBMLIST and v.head then process(v.head, sub_s(s)) end
+      if id == RADICAL then v = n.degree; if v and v.id == SUBMLIST and v.head then process(v.head, 6) end end
+    elseif id == FRACTION then
+      local v = n.num; if v and v.id == SUBMLIST and v.head then process(v.head, num_s(s)) end
+      v = n.denom; if v and v.id == SUBMLIST and v.head then process(v.head, den_s(s)) end
+    end
+    n = n.next
+  end
+end
+-- LaTeX の mlist_to_hlist は 1 つの仕掛けしか登録できない (後から別の package が登録すると組むときに止まる)
+luatexbase.add_to_callback("mlist_to_hlist", function(head, style, pen)
+  if head and nestedfences.on then
+    local ok, err = pcall(process, head, snum[style] or 2)
+    if not ok then texio.write_nl("term and log", "nested-same-fences: Lua error: "..tostring(err)) end
+  end
+  return node.mlist_to_hlist(head, style, pen)
+end, "nested-same-fences")
+\end{luacode*}
+\ifnestedfences@log\directlua{nestedfences.log = true}\fi
+\ifnestedfences@off\directlua{nestedfences.on = false}\fi
+\ifnestedfences@displayonly\directlua{nestedfences.displayonly = true}\fi
+\endinput
