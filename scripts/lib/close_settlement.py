@@ -1,0 +1,361 @@
+"""Evidence for releasing one finished responsibility of a Codex worker.
+
+The caller supplies the current board reducer. Without a validated receipt the
+existing closing checks continue to hold the worker.
+"""
+import ast
+import hashlib
+import json
+from datetime import datetime
+from pathlib import Path
+import re
+import shlex
+import subprocess
+
+NATIVE = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
+OID = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
+ENTRY = re.compile(r'^- \*\*([^*\r\n]+)\*\*(?:\s|$)')
+
+
+def actor(event):
+    who = (event or {}).get('actor') or {}
+    return who.get('session_id') if who.get('agent') == 'codex' else None
+
+
+def receipt_for_worker(events, tid, reduce, now):
+    """An independent receipt for a submission formally assigned and claimed by this native worker."""
+    if not reduce or not NATIVE.fullmatch(tid):
+        return None
+    state = reduce(events, now)
+    req, claim, sub, review = (state.get(k) or {} for k in ('request', 'claim', 'submission', 'review'))
+    if (state['errors'] or state['status'] != 'accepted' or req.get('source_policy') != 'ordinary'
+            or req.get('assignee') != {'agent': 'codex', 'session_id': tid}
+            or actor(claim) != tid or actor(sub) != tid or actor(review) in (None, tid)
+            or not NATIVE.fullmatch(actor(review)) or actor(req) == tid
+            or review.get('reply_to') != sub.get('event_id') or sub.get('reply_to') != claim.get('event_id')):
+        return None
+    return req, sub, review
+
+
+def historical_review(events, tid, receipts, handover_records, reduce, now):
+    """A submitted item with a later reviewer handoff individually acknowledged by the new reviewer."""
+    if not receipts or not reduce:
+        return None
+    state = reduce(events, now)
+    req = state.get('request') or {}
+    submission = state.get('submission') or {}
+    reviewer = state.get('reviewer') or {}
+    owner = reviewer.get('session_id') or ''
+    if (state['errors'] or state['status'] != 'submitted' or state['waiting_on'] != reviewer
+            or req.get('source_policy') != 'ordinary' or reviewer.get('agent') != 'codex'
+            or not NATIVE.fullmatch(owner) or owner == tid):
+        return None
+    moves = [e for e in events if e.get('kind') == 'handover' and e.get('handover_role') == 'reviewer'
+             and e.get('reply_to') == req.get('event_id')]
+    if not moves:
+        return None
+    handoff = moves[-1]
+    if handoff['target'] != reviewer or events.index(handoff) < events.index(submission):
+        return None
+    for settlement, _, receipt in receipts:
+        if (handoff['event_id'] in settlement.get('references', []) and actor(receipt) == owner
+                and handoff['created_at'] < settlement['created_at'] <= receipt['created_at']):
+            for confirmation in receipt.get('references', []):
+                triplet = handover_records.get(confirmation)
+                if not triplet:
+                    continue
+                assignment, submitted, accepted = triplet
+                if (actor(submitted) == owner and req['event_id'] in assignment.get('references', [])
+                        and assignment['event_id'] in handoff.get('references', [])
+                        and handoff['event_id'] in submitted.get('references', [])
+                        and handoff['event_id'] in accepted.get('references', [])
+                        and handoff['created_at'] <= submitted['created_at'] <= accepted['created_at']
+                        and accepted['created_at'] <= receipt['created_at']):
+                    return {'handover': handoff['event_id'], 'receipt': receipt['event_id'],
+                            'confirmed': confirmation, 'reviewer': owner}
+    return None
+
+
+def reassigned_work(events, tid, cases, reduce, now):
+    """An actual assignee handoff, individually acknowledged by the receiving native coordinator."""
+    if not cases or not reduce:
+        return None
+    state = reduce(events, now)
+    req = state.get('request') or {}
+    target = state.get('assigned_to') or {}
+    new = target.get('session_id') or ''
+    if (state['errors'] or state['status'] != 'requested' or state['claim'] or state['waiting_on'] != target
+            or req.get('source_policy') != 'ordinary' or target.get('agent') != 'codex'
+            or not NATIVE.fullmatch(new) or new == tid or (state.get('reviewer') or {}).get('session_id') == tid):
+        return None
+    handoffs = [e for e in events if e.get('kind') == 'handover' and e.get('handover_role') == 'assignee']
+    if not handoffs or handoffs[-1].get('target') != target:
+        return None
+    handoff = handoffs[-1]
+    for assignment, sub, accepted in cases:
+        if (actor(accepted) != new or req['event_id'] not in assignment.get('references', [])
+                or handoff['event_id'] not in sub.get('references', [])
+                or handoff['event_id'] not in accepted.get('references', [])
+                or not handoff['created_at'] < accepted['created_at']):
+            continue
+        # A third party may have delivered the old worker's row. Bind the receipt to its actual submission.
+        previous = reduce(events[:events.index(handoff)], now)
+        claim = previous.get('claim') or {}
+        offer = next((event for event in events[:events.index(handoff)] if event.get('kind') == 'submit'
+                      and event.get('reply_to') == claim.get('event_id')
+                      and event.get('event_id') in sub.get('references', [])), {})
+        native = re.findall(NATIVE.pattern, (claim.get('actor') or {}).get('task') or '')
+        if previous['errors'] or not offer or not (actor(claim) == tid or
+                ((claim.get('actor') or {}).get('agent') == 'codex' and native == [tid])):
+            continue
+        proof = {'handover': handoff['event_id'], 'reviewer': new, 'receipt': accepted['event_id']}
+        paths = offer.get('deliverables') or []
+        project = (req.get('project') or {}).get('key')
+        delivered = any(x == f'{project}/SESSION.md' for x in paths)
+        return proof, ((assignment, sub, accepted) if delivered else None)
+    return None
+
+
+def git(repo, *args):
+    p = subprocess.run(['git', '--no-optional-locks', '-C', str(repo), *args],
+                       capture_output=True, timeout=12, check=True)
+    return p.stdout.decode('utf-8')
+
+
+def one_key(diff, allow_entry_separator=False):
+    """Return the key when every changed line belongs to the same uniquely named SESSION bullet."""
+    keys = set()
+    lines = diff.splitlines()
+    for i, line in enumerate(lines):
+        if line.startswith(('+++ ', '--- ')):
+            continue
+        if line.startswith(('+', '-')):
+            if allow_entry_separator and line == '+' and any(
+                    other.startswith('+- **') for other in lines[max(0, i-1):i] + lines[i+1:i+2]):
+                continue
+            match = ENTRY.match(line[1:])
+            if not match:
+                return None
+            keys.add(match[1])
+    return keys.pop() if len(keys) == 1 else None
+
+
+def proven_read_only(item):
+    # Only literal operations whose effect is known are sufficient here. Do not infer
+    # absence of a write from the lack of a filename in arbitrary shell code.
+    return (item.get('command') or '').strip() in ('pwd', 'hostname', 'git status', 'git rev-parse HEAD')
+
+
+def foreign_session_residual(repo, thread, tid, custody):
+    """Account for the complete remaining bytes and any opaque shell activity by the old worker."""
+    receipt = covered_time_hits(repo, ['SESSION.md'], custody, foreign_to=tid).get('SESSION.md')
+    if not receipt:
+        return None
+    # A successful, native readback can retire uncertainty from earlier completed turns:
+    # the index and the entire working file both held the published baseline at that point.
+    # Compare complete tool output; a human note or the absence of a fileChange is not that observation.
+    check = shlex.join(['git', '-C', str(repo), 'rev-parse', '--verify', ':SESSION.md']) + ' && ' + shlex.join(
+        ['git', '-C', str(repo), 'hash-object', '--no-filters', '--', 'SESSION.md'])
+    try:
+        blob = git(repo, 'rev-parse', '--verify', 'HEAD:SESSION.md').strip()
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        return None
+    if not OID.fullmatch(blob):
+        return None
+    unknown = None
+    clean = None
+    for turn in thread.get('turns', ()):
+        for item in turn.get('items', ()):
+            if item.get('type') != 'commandExecution' or proven_read_only(item):
+                continue
+            start, end = turn.get('startedAt'), turn.get('completedAt')
+            if not isinstance(start, (int, float)) or not isinstance(end, (int, float)) or not 0 < start <= end:
+                return None
+            if (item.get('command') == check and item.get('status') == 'completed'
+                    and type(item.get('exitCode')) is int and item['exitCode'] == 0
+                    and not item.get('truncated') and item.get('aggregatedOutput') == blob + '\n' + blob + '\n'):
+                clean = start if clean is None else max(clean, start)
+            else:
+                unknown = end if unknown is None else max(unknown, end)
+    return receipt if unknown is None or (clean is not None and clean > unknown) else None
+
+
+def own_rows(thread, path, end):
+    """Every observed file edit must have scoped hunks; older path-only events cannot release the file."""
+    latest = {}
+    for turn in thread.get('turns', []):
+        for item in turn.get('items', []):
+            kind = item.get('type')
+            if kind != 'fileChange':
+                continue
+            changes = item.get('changes')
+            if isinstance(changes, str):
+                try:
+                    changes = ast.literal_eval(changes)
+                except (SyntaxError, ValueError, RecursionError):
+                    return {}
+            if not isinstance(changes, list):
+                return {}
+            for change in changes:
+                if not isinstance(change, dict) or not change.get('path'):
+                    return {}
+                target = Path(change['path'])
+                if not target.is_absolute():
+                    target = Path(thread.get('cwd') or '.') / target
+                if target.resolve() != path:
+                    continue
+                key = one_key(change.get('diff') or '', allow_entry_separator=True)
+                if not key or not turn.get('completedAt') or float(turn['completedAt']) > end:
+                    return {}
+                added = [line[1:] for line in (change.get('diff') or '').splitlines()
+                         if line.startswith('+- **') and (m := ENTRY.match(line[1:])) and m[1] == key]
+                if len(added) != 1:
+                    return {}
+                latest[key] = added[0]
+    return latest
+
+
+def shared_row_delivered(repo, thread, tid, receipts, delegated=()):
+    """Return the receipt only for a delivered row with the same bytes in HEAD, index and worktree."""
+    path = repo / 'SESSION.md'
+    if path.is_symlink() or not path.is_file() or not thread.get('cwd'):
+        return None
+    for item in [*receipts, *delegated]:
+        _, sub, review = item
+        if (sub.get('project') or {}).get('key') != repo.name:
+            continue
+        fields = sub.get('references' if item in delegated else 'deliverables') or []
+        refs = set(fields) & set(review.get('references') or [])
+        for ref in refs:
+            name, _, commit = ref.partition('@')
+            if name != repo.name or not OID.fullmatch(commit):
+                continue
+            try:
+                if len(git(repo, 'rev-list', '--parents', '-1', commit).split()) != 2:
+                    continue
+                if git(repo, 'diff-tree', '--no-commit-id', '--name-only', '-r', commit).splitlines() != ['SESSION.md']:
+                    continue
+                trailers = git(repo, 'show', '-s', '--format=%(trailers:key=Agent-Session,valueonly)', commit)
+                authors = trailers.strip().splitlines()
+                if item in delegated:
+                    if len(authors) != 1 or not re.fullmatch('codex:' + NATIVE.pattern, authors[0]):
+                        continue
+                elif authors != ['codex:' + tid]:
+                    continue
+                git(repo, 'merge-base', '--is-ancestor', commit, 'HEAD')
+                git(repo, 'merge-base', '--is-ancestor', commit, '@{u}')
+                delta = git(repo, 'diff', '--no-ext-diff', '--unified=0', commit+'^', commit, '--', 'SESSION.md')
+                key = one_key(delta)
+                end = datetime.fromisoformat(review['created_at'].replace('Z', '+00:00')).timestamp()
+                owned = own_rows(thread, path.resolve(), end)
+                if not key or set(owned) != {key}:
+                    continue
+                # Unmerged stages, mode transitions and a degraded/unreadable index retain the block.
+                if git(repo, 'diff', '--summary', 'HEAD', '--', 'SESSION.md').strip() or git(
+                        repo, 'diff', '--cached', '--summary', 'HEAD', '--', 'SESSION.md').strip():
+                    continue
+                versions = [git(repo, 'show', spec + ':SESSION.md') for spec in (commit, 'HEAD', '')]
+                versions.append(path.read_bytes().decode('utf-8'))
+                rows = [[line for line in text.splitlines(keepends=True)
+                         if (m := ENTRY.match(line)) and m[1] == key] for text in versions]
+                if (any(len(row) != 1 for row in rows) or rows[0][0].rstrip('\r\n') != owned[key]
+                        or any(row != rows[1] for row in rows[2:])):
+                    continue
+                # A later committed change by another worker may legitimately advance the row.
+                # Its current HEAD must itself be published, with matching index and working row.
+                git(repo, 'merge-base', '--is-ancestor', 'HEAD', '@{u}')
+                def surrounding(text, row):
+                    lines = text.splitlines()
+                    idx = lines.index(row.rstrip('\r\n'))
+                    return (idx > 0 and lines[idx-1] == '', idx+1 < len(lines) and lines[idx+1] == '')
+                if any(surrounding(text, row[0]) != surrounding(versions[1], rows[1][0])
+                       for text, row in zip(versions[2:], rows[2:])):
+                    continue
+                if live_upstream(repo):
+                    return review['event_id']
+            except (OSError, UnicodeError, ValueError, subprocess.SubprocessError):
+                continue
+    return None
+
+def live_upstream(repo):
+    branch = git(repo, 'symbolic-ref', 'HEAD').strip()
+    upstream = git(repo, 'for-each-ref', '--format=%(upstream:remotename)%09%(upstream:remoteref)', branch)
+    remote, ref = upstream.strip().split('\t')
+    if not ref.startswith('refs/heads/'):
+        return False
+    advertised = git(repo, 'ls-remote', '--exit-code', '--refs', remote, ref).strip().split('\t')
+    return advertised == [git(repo, 'rev-parse', '@{u}').strip(), ref]
+
+
+def custody_manifests(cases, tid):
+    """An independently accepted custody audit names both the prior receipt and its committed manifest."""
+    accepted = {receipt['event_id']: (req, sub, receipt) for req, sub, receipt in cases}
+    result = []
+    for req, sub, receipt in cases:
+        refs = set(req.get('references', [])) & set(receipt.get('references', []))
+        for earlier_id in refs & accepted.keys():
+            prior, offered, recorded = accepted[earlier_id]
+            if (actor(req) != actor(prior) or actor(req) == tid or actor(sub) in (tid, actor(offered))
+                    or prior['event_id'] not in req.get('references', [])
+                    or not recorded['created_at'] < req['created_at']):
+                continue
+            commits = set(offered.get('deliverables') or []) & set(recorded.get('references') or [])
+            for link in receipt.get('references') or []:
+                prefix, sep, path = link.partition(':')
+                if sep and prefix in commits and Path(path).name == 'manifest.json':
+                    result.append((req, receipt, prefix, path, actor(offered)))
+    return result
+
+
+def covered_time_hits(repo, paths, audits, *, foreign_to=None):
+    """Resolve time-only suspicions with the exact base, index, bytes and mode already in another custody case."""
+    others = {}
+    for req, receipt, prefix, manifest_path, source_worker in audits:
+        if foreign_to is not None and (
+                not source_worker or foreign_to in (source_worker, actor(req), actor(receipt))):
+            continue
+        name, _, commit = prefix.partition('@')
+        if name != repo.name or not OID.fullmatch(commit) or (req.get('project') or {}).get('key') != name:
+            continue
+        try:
+            git(repo, 'merge-base', '--is-ancestor', commit, 'HEAD')
+            if foreign_to is not None:
+                # A matching file deposited by the worker under examination is not independent
+                # authorship evidence for an outstanding edit to this shared file.
+                author = git(repo, 'show', '-s', '--format=%(trailers:key=Agent-Session,valueonly)', commit)
+                if author.strip().splitlines() != ['codex:' + source_worker]:
+                    continue
+            changed = git(repo, 'diff-tree', '--no-commit-id', '--name-only', '-r', commit).splitlines()
+            if manifest_path not in changed:
+                continue
+            data = json.loads(git(repo, 'show', commit+':'+manifest_path))[name]
+            base = data['head_at_candidate']
+            if not OID.fullmatch(base):
+                continue
+            matches = []
+            for rel in paths:
+                target = repo / rel
+                spec = data['changes_against_worktree'].get(rel)
+                path_pattern = r'(?<![A-Za-z0-9_./-])' + re.escape(rel) + r'(?![A-Za-z0-9_./-])'
+                if (not spec or not re.search(path_pattern, req.get('summary', ''))
+                        or target.resolve() != target or not target.is_file()):
+                    continue
+                # A reviewed source snapshot cannot settle an unmerged index or a mode-only change.
+                index = git(repo, 'ls-files', '--stage', '--', rel).splitlines()
+                tree = git(repo, 'ls-tree', 'HEAD', '--', rel).splitlines()
+                baseline = git(repo, 'ls-tree', base, '--', rel).splitlines()
+                if len(index) != 1 or len(tree) != 1 or len(baseline) != 1:
+                    continue
+                mode, _, blob = tree[0].split('\t')[0].split()
+                if (mode not in ('100644', '100755') or index[0].split('\t')[0].split() != [mode, blob, '0']
+                        or baseline[0].split()[0] != mode or ('100755' if target.stat().st_mode & 0o111 else '100644') != mode):
+                    continue
+                head = git(repo, 'show', 'HEAD:'+rel).encode('utf-8')
+                if (hashlib.sha256(head).hexdigest() == spec['base_sha256']
+                        and hashlib.sha256(target.read_bytes()).hexdigest() == spec['candidate_sha256']):
+                    matches.append(rel)
+            if matches and live_upstream(repo):
+                others.update(dict.fromkeys(matches, receipt['event_id']))
+        except (OSError, UnicodeError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            continue
+    return others

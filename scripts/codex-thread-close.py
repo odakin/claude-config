@@ -85,6 +85,8 @@ try:
 except Exception:  # pragma: no cover - partial checkout
     ct = None
 
+import close_settlement
+
 RULE = "conventions/multi-session-coordination.md#codex-thread-close"
 INTERACTIVE = {"vscode", "cli", "appServer"}
 DEFAULT_GRACE_MIN = 10.0  # the same owner ruling as child-wrap-check.py DEFAULT_ANSWERED_GRACE_MIN (2026-11-04)
@@ -93,7 +95,7 @@ WRAP_TEXT = ("$wrap — wrap skill で仕上げてください (この thread �
              " 起動時のモデル指定は依頼作業に適用します。このターンは締めの依頼です。"
              " 掲示板で引き受けた作業は受領と残る担当を照合してください。"
              " 締めに適用されるモデルと effort を、このターンの実行記録で確かめてから進めてください。")
-WRAP_RX = re.compile(r"(?:^|\s)[$/]wrap\b|wrap\s*skill|skill\s*=\s*wrap", re.I)
+WRAP_RX = re.compile(r"[$/]wrap(?:\s+(?:please|してください|お願いします)[。.!！]?)?", re.I)
 GIT_WRITE_RX = re.compile(r"\bgit\b[^\n|;&]*\b(?:commit|push|merge|rebase|cherry-pick|reset|revert)\b")
 QUESTION_TAIL = re.compile(r"[?？]\s*$|(?:ますか|でしょうか|ませんか|どうしますか|いかがですか|よいですか|いいですか)[。．]?\s*$"
                            r"|(?:ください|下さい|お願いします)[。．]?\s*$")
@@ -168,7 +170,8 @@ def is_wrap_input(item: dict) -> bool:
     if isinstance(content, list) and any(isinstance(x, dict) and x.get("type") == "skill" and x.get("name") == "wrap"
                                          for x in content):
         return True
-    return bool(WRAP_RX.search(text_of(content)))
+    text = text_of(content).strip()
+    return text == WRAP_TEXT or bool(WRAP_RX.fullmatch(text))
 
 
 def wrap_delegation(item: dict) -> tuple[str, str] | None:
@@ -374,16 +377,21 @@ def board_threads(roots, *, strict=False) -> list[dict]:
             if not d.is_dir():
                 continue
             evs = []
+            complete = True
             for f in sorted(d.glob("*.json")):
                 try:
-                    evs.append(json.loads(f.read_text(encoding="utf-8")))
+                    event = json.loads(f.read_text(encoding="utf-8"))
+                    if not isinstance(event, dict):
+                        raise ValueError("unreadable event")
+                    evs.append(event)
                 except (OSError, ValueError):
+                    complete = False
                     if strict:
                         raise ValueError(f"cannot read board event: {f.name}") from None
                     continue
-            if evs:
+            if evs or not complete:
                 evs.sort(key=lambda e: (e.get("created_at") or "", e.get("event_id") or ""))
-                out.append({"root": root, "dir": d, "events": evs})
+                out.append({"root": root, "dir": d, "events": evs, "complete": complete})
     return out
 
 
@@ -473,6 +481,43 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
     # Only an id that a request event carries is a request. Measured: path-touch notes carry their own event id as
     # request_id with no request anywhere, and counting them read "unknown" = an open request that kept the thread.
     home = {e["event_id"]: bt for bt in threads for e in bt["events"] if e.get("kind") == "request" and e.get("event_id")}
+    # A later, independently accepted residual submission can settle an old reference.
+    # Keep proof within the same owner board and project; absence of proof preserves the original hold.
+    receipts = {}
+    owners = {}
+    unreadable = {bt["root"] for bt in threads if not bt.get("complete", True)}
+    now = _dt.datetime.fromtimestamp(now_ts(), _dt.timezone.utc)
+    reducer = board_reducer()
+    for bt in threads:
+        events = bt["events"]
+        if not events or not any(e.get("kind") == "request" and
+                e.get("assignee") == {"agent": "codex", "session_id": tid} for e in events):
+            continue
+        root = bt["root"]
+        if root not in owners:
+            try:
+                owners[root] = json.loads((Path(root) / "board.json").read_text())["audience"] == "owner"
+            except (OSError, ValueError, KeyError, TypeError):
+                owners[root] = False
+        project = bt["dir"].parent.name
+        if root not in unreadable and owners[root] and all((e.get("project") or {}).get("key") == project for e in events):
+            closed = close_settlement.receipt_for_worker(events, tid, reducer, now)
+            if closed:
+                receipts.setdefault((root, project), []).append(closed)
+    confirmations = {}
+    wanted = {(scope, ref) for scope, group in receipts.items() for _, _, review in group
+              for ref in review.get("references", [])}
+    for bt in threads if wanted else ():
+        scope = (bt["root"], bt["dir"].parent.name)
+        events = bt["events"]
+        matches = [e for e in events if (scope, e.get("event_id")) in wanted and e.get("kind") == "accept"]
+        if len(matches) != 1 or not all((e.get("project") or {}).get("key") == scope[1] for e in events):
+            continue
+        req = next((e for e in events if e.get("kind") == "request"), {})
+        recipient = (req.get("assignee") or {}).get("session_id") or ""
+        confirmed = close_settlement.receipt_for_worker(events, recipient, reducer, now)
+        if confirmed:
+            confirmations.setdefault(scope, {})[matches[0]["event_id"]] = confirmed
     for bt in threads:
         for e in bt["events"]:
             a = e.get("actor") or {}
@@ -492,7 +537,8 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
                 how = "actor"
                 if str(a.get("session_id") or "").startswith(ROLE_PREFIXES):
                     roles.add(a["session_id"])
-            elif ((e.get("target") or {}).get("session_id") == tid) or ((e.get("assignee") or {}).get("session_id") == tid):
+            elif any((e.get(field) or {}).get("session_id") == tid
+                     for field in ("target", "assignee", "initial_reviewer")):
                 how = "target"
             else:
                 body = f"{e.get('summary') or ''}\n{e.get('details') or ''}"
@@ -502,11 +548,75 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
                 hb = home[rid]  # the request's own thread holds its workflow events
                 key = (str(hb["dir"]), rid)
                 linked.setdefault(key, {"thread": hb["dir"].name, "project": hb["dir"].parent.name, "request": rid,
-                                        "how": set(), "events": hb["events"]})["how"].add(how)
+                                        "how": set(), "events": hb["events"], "root": hb["root"]})["how"].add(how)
+    transfer_ids = {e["event_id"] for v in linked.values() for e in v["events"]
+                    if e.get("kind") == "handover" and e.get("handover_role") == "assignee"}
+    transfer_cases = {}
+    delegated = []
+    for bt in threads if transfer_ids else ():
+        events = bt["events"]
+        if not any(e.get("kind") == "accept" and transfer_ids.intersection(e.get("references") or []) for e in events):
+            continue
+        scope = (bt["root"], bt["dir"].parent.name)
+        try:
+            is_owner = json.loads((Path(bt["root"]) / "board.json").read_text()).get("audience") == "owner"
+        except (ValueError, OSError, AttributeError):
+            is_owner = False
+        if scope[0] in unreadable or not is_owner or not all((e.get("project") or {}).get("key") == scope[1] for e in events):
+            continue
+        req = next((e for e in events if e.get("kind") == "request"), {})
+        recipient = (req.get("assignee") or {}).get("session_id") or ""
+        case = close_settlement.receipt_for_worker(events, recipient, reducer, now)
+        if case:
+            transfer_cases.setdefault(scope, []).append(case)
+    custody = []
+    eligible_scopes = set(receipts) | set(transfer_cases)
+    for scope in eligible_scopes:
+        candidates = []
+        for bt in threads:
+            if (bt["root"], bt["dir"].parent.name) != scope:
+                continue
+            events = bt["events"]
+            if not any(e.get("kind") == "accept" and e.get("references") for e in events):
+                continue
+            req = next((e for e in events if e.get("kind") == "request"), {})
+            recipient = (req.get("assignee") or {}).get("session_id") or ""
+            verified = close_settlement.receipt_for_worker(events, recipient, reducer, now)
+            if verified:
+                candidates.append(verified)
+        custody.extend(close_settlement.custody_manifests(candidates, tid))
     out = []
     for (_, rid), v in linked.items():
-        out.append({"thread": v["thread"], "project": v["project"], "request": rid, "how": sorted(v["how"]),
-                    "status": request_status(v["events"], rid)})
+        row = {"thread": v["thread"], "project": v["project"], "request": rid, "how": sorted(v["how"]),
+               "status": request_status(v["events"], rid)}
+        matching = receipts.get((v["root"], v["project"]), [])
+        if matching and row["status"] == "submitted" and all(
+                (e.get("project") or {}).get("key") == v["project"] for e in v["events"]):
+            proof = close_settlement.historical_review(v["events"], tid, matching,
+                                                       confirmations.get((v["root"], v["project"]), {}), reducer, now)
+            if proof:
+                row["settled_review"] = proof
+        if row["status"] == "requested":
+            result = close_settlement.reassigned_work(v["events"], tid,
+                transfer_cases.get((v["root"], v["project"]), []), reducer, now)
+            if result:
+                row["settled_review"], delivery = result
+                if delivery:
+                    delegated.append(delivery)
+        if row["how"] == ["named"] and reducer and v["root"] not in unreadable:
+            actual = reducer(v["events"], now)
+            # Text mentioned in somebody else's case is informational. An unresolved role, a
+            # current native assignment or a parent awaiting action still keeps the worker.
+            current = [actual.get(k) or {} for k in ("waiting_on", "assigned_to", "reviewer")]
+            active = actual.get("claim") or {}
+            claimant = (active.get("actor") or {})
+            native = native_from_label(claimant.get("task") or "")
+            if (not actual["errors"] and actual.get("request") and current[0].get("session_id")
+                    and not any(a.get("session_id") in {tid, *roles} for a in current)
+                    and active and (native or re.fullmatch(NATIVE_ID, claimant.get("session_id") or ""))
+                    and native != tid and claimant.get("session_id") != tid):
+                row["mention_only"] = True
+        out.append(row)
     # Next request = an open, unclaimed request whose current assignee is a role this thread claimed under. The assignee
     # is the request's `assignee` as moved by later handovers (handover_role=assignee); `target` on a request is not
     # the v2 schema, and a reviewer handover's target is not the worker (measured: reading the request's `target`
@@ -522,7 +632,8 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
             if who in roles and st.get("claim") is None and st.get("status") not in CLOSED_BOARD:
                 nxt.append({"thread": bt["dir"].name, "project": bt["dir"].parent.name, "request": e["event_id"],
                             "role": who, "status": st.get("status")})
-    return {"requests": out, "roles": sorted(roles), "next": nxt}
+    return {"requests": out, "roles": sorted(roles), "next": nxt, "unreadable": bool(unreadable), "custody": custody, "delegated": delegated, "settlements": [
+        receipt for group in receipts.values() for receipt in group]}
 
 
 def native_from_label(label: str) -> str:
@@ -621,7 +732,7 @@ def active_windows(thread: dict) -> list[tuple[float, float]]:
     return out
 
 
-def git_findings(cwd: str | None, changed: list[str], windows=()) -> list[str]:
+def git_findings(cwd: str | None, changed: list[str], windows=(), *, thread=None, tid="", receipts=(), delegated=(), custody=(), notes=None) -> list[str]:
     """Uncommitted files this thread changed and commits not pushed, in the repos it touched. A file made by a shell
     command is not in the record's file changes (measured), so a dirty path in those repos whose mtime falls inside one of
     the thread's turns also counts (another session writing in the same minutes keeps the thread too = the safe side)."""
@@ -638,23 +749,58 @@ def git_findings(cwd: str | None, changed: list[str], windows=()) -> list[str]:
                 repos[top].append(path)
     out = []
     for top, paths in sorted(repos.items()):
-        if paths:
-            rc, dirty = _git(top, "status", "--porcelain", "--", *paths)
-            if rc == 0 and dirty:
+        shared = str(Path(top) / "SESSION.md")
+        paths_to_check = paths
+        if (receipts or delegated) and thread and shared in paths and _git(top, "status", "--porcelain", "--", shared)[1]:
+            delivered = close_settlement.shared_row_delivered(Path(top), thread, tid, receipts, delegated)
+            if delivered:
+                if notes is not None:
+                    notes.append(f"{shared}: 自窓の一項目は配送済み、受領 {delivered}")
+                residual = close_settlement.foreign_session_residual(Path(top), thread, tid, custody)
+                if residual:
+                    if notes is not None:
+                        notes.append(f"{shared}: 他の全差分の版・mode・担当を独立照合、受領 {residual}")
+                else:
+                    out.append(f"{shared}: 配送済みの一項目以外に未コミット差分がある。"
+                               "受領前を含む自窓の書込み、または残差全体の別担当を確定できず保留")
+                # Only the per-file status below is replaced. Both branches accounted for
+                # the still-dirty file above; all other paths and the Git publication gate remain.
+                paths_to_check = [path for path in paths if path != shared]
+        if paths_to_check:
+            rc, dirty = _git(top, "status", "--porcelain", "--", *paths_to_check)
+            if rc:
+                out.append(f"{top}: 作業したパスの Git 状態を読み取れない")
+            elif dirty:
                 out.append(f"{top}: この thread が変えた file に commit されていない変更がある ({len(dirty.splitlines())} 件)")
         if windows:
-            rc, dirty = _git(top, "status", "--porcelain", "-uall")
-            hits = []
-            for line in (dirty.splitlines() if rc == 0 else [])[:2000]:
-                rel = line[3:].split(" -> ")[-1].strip('"')
-                try:
-                    m = (Path(top) / rel).stat().st_mtime
-                except OSError:
-                    continue
-                if any(s <= m <= e for s, e in windows) and str(Path(top) / rel) not in paths:
-                    hits.append(rel)
-            if hits:
-                out.append(f"{top}: この thread の turn の間に変わった、 commit されていない file がある ({len(hits)} 件、 例 {hits[0]})")
+            try:
+                raw = close_settlement.git(Path(top), "status", "--porcelain=v1", "-z", "--no-renames", "-uall")
+                hits = []
+                for record in raw.split("\0"):
+                    if not record:
+                        continue
+                    rel = record[3:]
+                    p = Path(top) / rel
+                    if str(p) in paths:
+                        continue
+                    try:
+                        mtime = p.lstat().st_mtime
+                    except FileNotFoundError:
+                        hits.append(rel)
+                        continue
+                    if any(start <= mtime <= end for start, end in windows):
+                        hits.append(rel)
+                if hits and custody and (receipts or delegated):
+                    cleared = close_settlement.covered_time_hits(Path(top), hits, custody)
+                    if notes is not None:
+                        for path, receipt_id in sorted(cleared.items()):
+                            notes.append(f"{path}: 時刻だけの結び付き。基点・現物・modeが別担当の受領 {receipt_id} と一致")
+                    hits = [path for path in hits if path not in cleared]
+                if hits:
+                    out.append(f"{top}: この thread の turn の間の変更を含む Git 差分の所有が未確定 "
+                               f"({len(hits)} 件: " + ", ".join(hits[:5]) + ")")
+            except (OSError, ValueError, subprocess.SubprocessError):
+                out.append(f"{top}: 作業時間帯の Git 差分を照合できない")
         rc, ahead = _git(top, "rev-list", "--count", "@{u}..HEAD")
         if rc == 0 and ahead.isdigit() and int(ahead) > 0:
             out.append(f"{top}: upstream に push されていない commit が {ahead} 件ある")
@@ -692,9 +838,18 @@ def judge(tid: str, thread: dict, row: dict | None, links: dict, evidence: str |
         reasons.append(f"本人と話している途中かもしれない (会話の窓で、 最後の turn の終わり {iso(ended)} から {grace_min():g} 分たっていない)")
     # board
     accepted_link = False
+    if links.get("unreadable"):
+        reasons.append("掲示板の証拠の一部を読み取れない")
     for r in links.get("requests", []):
         if r["status"] in CLOSED_BOARD:
             accepted_link = accepted_link or r["status"] == "accepted"
+            continue
+        if r.get("mention_only"):
+            notes.append(f"{r['request']}: 本文中の言及、正式な手番は他の窓")
+            continue
+        if r.get("settled_review"):
+            proof = r["settled_review"]
+            notes.append(f"{r['request']}: 担当は {proof['reviewer']} に移管済み、旧窓分の受領 {proof['receipt']}")
             continue
         reasons.append(f"掲示板の依頼が開いている: {r['project']}/{r['thread']} ({r['status']}、 結び付き = {'・'.join(r['how'])})")
     for r in links.get("next", []):
@@ -780,10 +935,14 @@ def evaluate(tid: str, roots, evidence=None, row=None, threads_cache=None, ids_c
     cwd = thread.get("cwd") or (row or {}).get("cwd")
     kind = dir_kind(cwd)
     sandbox = sandbox_state(cwd) if kind == "sealed" else None
-    git = git_findings(cwd, changed_paths(thread), active_windows(thread)) if kind == "work" else []
+    git_notes = []
+    git = git_findings(cwd, changed_paths(thread), active_windows(thread), thread=thread, tid=tid,
+                       receipts=links.get("settlements", []), delegated=links.get("delegated", []),
+                       custody=links.get("custody", []), notes=git_notes) if kind == "work" else []
     ev = evidence or next((r.get("evidence") for r in reversed(ledger_records(tid)) if r.get("evidence")), None)
     res = judge(tid, thread, row, links, ev, queued_count(tid), sandbox, git,
                 verified_wrap_turns(tid, thread, read_thread) if kind == "work" else frozenset())
+    res["notes"].extend(git_notes)
     held = held_ids()
     res["held"] = None if held is None else tid in held
     res["archived"] = bool((row or {}).get("archived"))
