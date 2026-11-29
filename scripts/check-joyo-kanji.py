@@ -33,7 +33,8 @@ from pathlib import Path
 DEFAULT_TABLE = Path(__file__).resolve().parent.parent / 'data' / 'joyo-kanji' / 'joyo-kanji-2010.tsv'
 TEX_SUFFIXES = {'.tex', '.sty', '.cls', '.ltx'}
 CONTEXT = 8
-# 表の「付」 (情報機器の字体の関係で、 通用字体と異なる字体を使っても差し支えない) と、 (付) 第 1 の 4 の 𠮟・叱
+# 表の「付」 (情報機器の字体の関係で、 通用字体と異なる字体を使っても差し支えない。 名指すのは 頬・剥 で、
+# 填 は「など」 に入ると読んで加えた) と、 (付) 第 1 の 4 の 𠮟・叱
 DEVICE_FORMS = {'叱': '𠮟', '填': '塡', '剥': '剝', '頬': '頰'}
 
 
