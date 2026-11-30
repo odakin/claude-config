@@ -475,6 +475,88 @@ def request_status(evs: list[dict], request_id: str) -> str:
     return reduce_request(evs, request_id)["status"] or "unknown"
 
 
+def ordinary_worker_note(event, tid, host):
+    actor = event.get("actor") or {}
+    refs = event.get("references")
+    # Pickup and launch are operational notes; binding, edit approval and touch notes
+    # can also have workflow effects. Only a plain note from this exact window qualifies.
+    return (event.get("kind") == "note" and event.get("schema_version") == 2
+            and event.get("source_policy") == "ordinary"
+            and (actor.get("agent"), actor.get("session_id"), actor.get("instance")) == ("codex", tid, "codex@" + host)
+            and not event.get("touches") and not event.get("details")
+            and not (event.get("summary") or "").startswith(("引き受けた:", "起動した:"))
+            and isinstance(refs, list)
+            and all(isinstance(ref, str) and not ref.startswith("standing-window-binding/") for ref in refs))
+
+
+def other_native_holders(state, tid):
+    """A role label or expired claim is insufficient to discharge a window."""
+    request, claim = state.get("request") or {}, state.get("claim") or {}
+    assignee, claimant = state.get("assigned_to") or {}, claim.get("actor") or {}
+    label = native_from_label(claimant.get("task") or "")
+    participants = [request.get("actor"), assignee, claimant, state.get("reviewer")]
+    if state.get("waiting_on"):
+        participants.append(state["waiting_on"])
+    return (not state.get("errors") and not state.get("claim_expired") and request.get("source_policy") == "ordinary"
+            and state["status"] in {"working", "submitted", "revision", "blocked", "accepted"}
+            and (not label or label == claimant.get("session_id"))
+            and (claimant.get("instance") or "").startswith(str(claimant.get("agent")) + "@")
+            and (assignee.get("agent"), assignee.get("session_id")) == (claimant.get("agent"), claimant.get("session_id"))
+            and all(person and person.get("agent") and re.fullmatch(NATIVE_ID, person.get("session_id") or "")
+                    and person["session_id"] != tid for person in participants))
+
+
+def claimed_note_handoffs(threads, linked, tid, host, reducer, now, unreadable, owners):
+    """Return the actual downstream claims for note-only participation, within one owner board/project."""
+    if not reducer:
+        return {}
+    candidates = {}
+    for item in linked.values():
+        key = (item["root"], item["project"], item["request"])
+        notes = item["by_worker"]
+        if (not notes or item["how"] - {"actor", "named"} or item["root"] in unreadable
+                or not owners.get(item["root"]) or not all(ordinary_worker_note(e, tid, host) for e in notes)):
+            continue
+        if (not all(e.get("request_id") == item["request"] and e.get("thread_id") == item["thread"]
+                    and (e.get("project") or {}).get("key") == item["project"] for e in item["events"])
+                or not all(any(e is note for e in item["events"]) for note in notes)):
+            continue
+        state = reducer(item["events"], now)
+        if not other_native_holders(state, tid) or state["status"] == "accepted":
+            continue
+        holder = state["claim"]["actor"]
+        for note in notes:
+            candidates[item["root"], item["project"], note["event_id"]] = (key, holder, note)
+    if not candidates:
+        return {}
+    proofs = {}
+    for entry in threads:
+        events = entry["events"]
+        req = next((e for e in events if e.get("kind") == "request"), {})
+        scope = (entry["root"], entry["dir"].parent.name)
+        keys = [(*scope, ref) for ref in req.get("references", ()) if isinstance(ref, str) and (*scope, ref) in candidates]
+        if not keys:
+            continue
+        valid_scope = all((e.get("project") or {}).get("key") == scope[1] and e.get("thread_id") == entry["dir"].name
+                          and e.get("request_id") == req["event_id"] for e in events)
+        state = reducer(events, now)
+        for ref in keys:
+            key, holder, note = candidates[ref]
+            # A second purported destination, a release or a damaged history keeps custody uncertain.
+            author = req.get("actor") or {}
+            proof = None
+            if (valid_scope and other_native_holders(state, tid) and req["event_id"] != note["request_id"]
+                    and all(author.get(k) == holder.get(k) for k in ("agent", "session_id", "instance"))):
+                times = [_dt.datetime.fromisoformat(e["created_at"].replace("Z", "+00:00")) for e in (note, req, state["claim"])]
+                if times[0] <= times[1] <= times[2]:
+                    proof = {"note": note["event_id"], "request": req["event_id"], "claim": state["claim"]["event_id"]}
+            proofs[ref] = None if ref in proofs else proof
+    result = {}
+    for ref, (key, _, _) in candidates.items():
+        result.setdefault(key, []).append(proofs.get(ref))
+    return {key: items for key, items in result.items() if all(items)}
+
+
 def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
     """Requests this thread posted, claimed, was addressed by or is named in; roles it claimed; requests waiting on them."""
     t8 = tid[:8]
@@ -491,15 +573,15 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
     reducer = board_reducer()
     for bt in threads:
         events = bt["events"]
-        if not events or not any(e.get("kind") == "request" and
-                e.get("assignee") == {"agent": "codex", "session_id": tid} for e in events):
-            continue
         root = bt["root"]
         if root not in owners:
             try:
                 owners[root] = json.loads((Path(root) / "board.json").read_text())["audience"] == "owner"
             except (OSError, ValueError, KeyError, TypeError):
                 owners[root] = False
+        if not any(e.get("kind") == "request" and
+                   e.get("assignee") == {"agent": "codex", "session_id": tid} for e in events):
+            continue
         project = bt["dir"].parent.name
         if root not in unreadable and owners[root] and all((e.get("project") or {}).get("key") == project for e in events):
             closed = close_settlement.receipt_for_worker(events, tid, reducer, now)
@@ -548,8 +630,11 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
             if how:
                 hb = home[rid]  # the request's own thread holds its workflow events
                 key = (str(hb["dir"]), rid)
-                linked.setdefault(key, {"thread": hb["dir"].name, "project": hb["dir"].parent.name, "request": rid,
-                                        "how": set(), "events": hb["events"], "root": hb["root"]})["how"].add(how)
+                item = linked.setdefault(key, {"thread": hb["dir"].name, "project": hb["dir"].parent.name, "request": rid,
+                                               "how": set(), "events": hb["events"], "root": hb["root"], "by_worker": []})
+                item["how"].add(how)
+                if how == "actor":
+                    item["by_worker"].append(e)
     transfer_ids = {e["event_id"] for v in linked.values() for e in v["events"]
                     if e.get("kind") == "handover" and e.get("handover_role") == "assignee"}
     transfer_cases = {}
@@ -586,6 +671,7 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
             if verified:
                 candidates.append(verified)
         custody.extend(close_settlement.custody_manifests(candidates, tid))
+    handoffs = claimed_note_handoffs(threads, linked, tid, socket.gethostname().split(".")[0], reducer, now, unreadable, owners)
     out = []
     for (_, rid), v in linked.items():
         row = {"thread": v["thread"], "project": v["project"], "request": rid, "how": sorted(v["how"]),
@@ -617,6 +703,9 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
                     and active and (native or re.fullmatch(NATIVE_ID, claimant.get("session_id") or ""))
                     and native != tid and claimant.get("session_id") != tid):
                 row["mention_only"] = True
+        proof = handoffs.get((v["root"], v["project"], rid))
+        if proof:
+            row["note_handoffs"] = proof
         out.append(row)
     # Next request = an open, unclaimed request whose current assignee is a role this thread claimed under. The assignee
     # is the request's `assignee` as moved by later handovers (handover_role=assignee); `target` on a request is not
@@ -899,6 +988,10 @@ def judge(tid: str, thread: dict, row: dict | None, links: dict, evidence: str |
     for r in links.get("requests", []):
         if r["status"] in CLOSED_BOARD:
             accepted_link = accepted_link or r["status"] == "accepted"
+            continue
+        if r.get("note_handoffs"):
+            notes.extend(f"{r['request']}: 引継ぎの記録 {proof['note']} は依頼 {proof['request']} で正式引受 {proof['claim']}"
+                         for proof in r["note_handoffs"])
             continue
         if r.get("mention_only"):
             notes.append(f"{r['request']}: 本文中の言及、正式な手番は他の窓")

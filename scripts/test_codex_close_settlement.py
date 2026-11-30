@@ -165,6 +165,66 @@ class Closing(unittest.TestCase):
         with patch.dict(G['board_links'].__globals__,{'board_reducer':lambda:None}):
             self.assertFalse(self.check(self.probe,self.transfer,self.residual)['wrap_only'])
 
+    def test_note_custody_and_formal_obligations(self):
+        case = [assignment('ops', PARENT, DESK, 10), claim('ops-claim', 'ops', DESK, 11),
+                event('note', 'memo', 'ops', OLD, 12, references=['FA'], summary='Hand over the records'),
+                event('note', 'mention', 'ops', DESK, 13, summary='Records from '+OLD)]
+        delivery = [assignment('delivery', DESK, NEXT, 14, ['memo','FA']),
+                    claim('delivery-claim', 'delivery', NEXT, 15)]
+        def row(history=None, followers=None, *, incomplete=False, separate=False):
+            histories = self.entries(case if history is None else history,
+                                     *(followers if followers is not None else [delivery]))
+            histories[-1]['complete'] = not incomplete
+            if separate:
+                histories[-1]['root'] = self.root/'other-board'
+            with patch('socket.gethostname', return_value='fixture'):
+                links = G['board_links'](OLD, histories, True)
+            return next(r for r in links['requests'] if r['request']=='ops')
+        self.assertEqual(row()['how'], ['actor','named'])
+        self.assertEqual(row()['note_handoffs'], [dict(note='memo',request='delivery',claim='delivery-claim')])
+        self.assertEqual(row()['status'], 'working')
+        for history in (case+[event('note','pickup','ops',OLD,16,summary='引き受けた: review')],
+                        case+[event('note','touch','ops',OLD,16,touches=['work/file'])],
+                        case+[event('note','binding','ops',OLD,16,references=['standing-window-binding/v1/offer'])],
+                        case+[event('note','approval','ops',OLD,16,details='edit-approval')],
+                        case+[event('note','other-note','ops',OLD,16,summary='Second unacknowledged note')],
+                        case+[event('submit','invalid','ops',OLD,16,reply_to='ops-claim')],
+                        case+[handoff('review','ops',PARENT,OLD,'reviewer',16)],
+                        case+[handoff('assign','ops',PARENT,OLD,'assignee',16)],
+                        [dict(case[0],actor=dict(case[0]['actor'],session_id=OLD)),*case[1:]],
+                        [case[0],dict(case[1],actor=dict(case[1]['actor'],session_id=OLD)),*case[2:]],
+                        [*case[:2],dict(case[2],actor=dict(case[2]['actor'],instance='codex@elsewhere')),case[3]]):
+            with self.subTest(history=history):
+                self.assertNotIn('note_handoffs',row(history))
+        for followers in ([delivery[:1]],
+                          [[dict(delivery[0],references=['FA']),delivery[1]]],
+                          [[dict(delivery[0],actor=dict(delivery[0]['actor'],session_id=PARENT)),delivery[1]]],
+                          [[delivery[0],dict(delivery[1],actor=dict(delivery[1]['actor'],agent='other'))]],
+                          [[delivery[0],dict(delivery[1],lease_until='2020-01-02T00:00:00Z')]],
+                          [delivery+[event('release','rel','delivery',NEXT,16,reply_to='delivery-claim')]],
+                          [delivery+[handoff('to-old','delivery',DESK,OLD,'reviewer',16)]],
+                          [delivery, [assignment('duplicate',DESK,NEXT,14,['memo']),claim('c2','duplicate',NEXT,15)]]):
+            with self.subTest(followers=followers):
+                self.assertNotIn('note_handoffs',row(followers=followers))
+        self.assertNotIn('note_handoffs',row(incomplete=True))
+        self.assertNotIn('note_handoffs',row(separate=True))
+        self.assertNotIn('note_handoffs',row([*case[:2],dict(case[2],source_policy='encrypted-metadata-only'),case[3]]))
+        accepted = delivery+[submitted('artifacts','delivery',NEXT,16,'delivery-claim',['record']),
+                             event('accept','receipt','delivery',DESK,17,reply_to='artifacts')]
+        self.assertTrue(row(followers=[accepted])['note_handoffs'])
+        with patch('socket.gethostname', return_value='fixture'):
+            self.assertTrue(self.check(self.probe,self.transfer,self.residual,case,delivery)['wrap_only'])
+            self.assertFalse(self.check(self.probe,self.transfer,self.residual,case,delivery)['closable'])
+            self.thread['turns'].append(dict(status='completed',startedAt=103,completedAt=104,items=[
+                dict(type='userMessage',content='/wrap'),dict(type='agentMessage',text='Finished.')]))
+            self.assertTrue(self.check(self.probe,self.transfer,self.residual,case,delivery)['closable'])
+            extra = [assignment('new-work', PARENT, OLD, 18)]
+            self.assertFalse(self.check(self.probe,self.transfer,self.residual,case,delivery,extra)['closable'])
+            extra = [assignment('new-review', OLD, NEXT, 18),claim('new-claim','new-review',NEXT,19),
+                     submitted('new-submit','new-review',NEXT,20,'new-claim',['document'])]
+            self.assertFalse(self.check(self.probe,self.transfer,self.residual,case,delivery,extra)['closable'])
+            self.assertFalse(self.check(self.probe,self.transfer,self.residual,case,delivery[:1])['closable'])
+
     def test_other_case_mention_is_informational(self):
         other=[assignment('A',PARENT,DESK,0),claim('AC','A',DESK,1)]
         other[0]['summary']='historical note about '+OLD
