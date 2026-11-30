@@ -158,6 +158,7 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
@@ -1808,6 +1809,37 @@ def finished(parent: str, roots: list[str], as_of: str = "", instance: str | Non
     return [finished_state(c, prec["local_id"], ppath, events, instance or instance_name(), as_of, asks) for c in kids]
 
 
+def _codex_close():
+    spec = _ilu.spec_from_file_location("codex_thread_close", os.path.join(HERE, "codex-thread-close.py"))
+    close = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(close)
+    return close
+
+
+def codex_children(parent: dict, roots: list[str], request_id: str = "") -> list[dict]:
+    """Join the existing Codex check to the Claude parent's roll call, without taking action."""
+    if not roots or not parent.get("cli_id"):
+        return []
+    try:
+        close = _codex_close()
+        children = close.parent_checks(parent["cli_id"], [Path(r) for r in roots],
+                                       parent_agent="claude", request_id=request_id)
+    except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
+        return [{"product": "codex", "state": "unverified", "steps": [f"Codex 子の照合不能: {exc}"]}]
+    rows = []
+    for child in children:
+        if child.get("archived"):
+            continue
+        check = child.get("check") or {}
+        state = "held"
+        if not child.get("error") and check.get("wrap_only"):
+            state = "due"
+        elif not child.get("error") and check.get("closable") and check.get("held") is False:
+            state = "wrapped"
+        rows.append(dict(child, product="codex", state=state, steps=close.parent_child_plan(child, roots)))
+    return rows
+
+
 DONE_STATES = ("due", "wrapped", "archived", "no-board", "judge", "relay", "asked")
 # judge / relay = 親が子に答えを送る番 (--wait-due はすぐ返す)。 asked = 本人の答えは親の窓に来る = 見張っても早くならない
 
@@ -1894,6 +1926,9 @@ def _settled_words(r: dict) -> str:
 def render_finished(rows: list[dict]) -> str:
     lines = []
     for r in rows:
+        if r.get("product") == "codex":
+            lines.extend(r["steps"])
+            continue
         mark = "🧺" if r["state"] in ("due", "wrapped", "relay") else "  "
         h = f"  {_settled_words(r)} から {r['hours']} 時間" if r.get("hours") is not None else ""
         lines.append(f"{mark} [{r['state']}] {r['title'] or r['local']} ({r['local']})  親={r['parent']}{h}  — {STATE_WORDS.get(r['state'], '')}")
@@ -2012,6 +2047,7 @@ def close_plan(target: str = "", roots: list[str] | None = None) -> dict:
     ppath = sm.transcript_path(prec["cli_id"]) or ""
     asks = lazy_asks(roots) if roots else None
     instance = instance_name()
+    codex = codex_children(prec, roots)
     rows = []
     for c in kids:
         b = finished_state(c, prec["local_id"], ppath, events, instance, "", asks) if roots else None
@@ -2033,6 +2069,8 @@ def close_plan(target: str = "", roots: list[str] | None = None) -> dict:
     blockers = []
     if rows:
         blockers.append(f"畳んでいない子 {len(rows)} 件 (この窓の archive は動いていない子も一緒に畳む = 先に wrap と照合を済ませる)")
+    if codex:
+        blockers.append("Codex 子の締め・archive の読戻し、または子の照合が残っている")
     if reqs:
         blockers.append(f"受け取っていない依頼 {len(reqs)} 件 (閉じると検収する窓が無くなる)")
     if bg is None:
@@ -2044,7 +2082,7 @@ def close_plan(target: str = "", roots: list[str] | None = None) -> dict:
     if held:
         blockers.append(f"掲示板で宣言した file (touch) を手放していない: {', '.join(held[:4])}{' ほか' if len(held) > 4 else ''}")
     return {"found": True, "local": prec["local_id"], "cli": prec["cli_id"], "title": prec.get("title") or "",
-            "children": rows, "requests": reqs, "background": bg, "unpushed": commits, "touches": held,
+            "children": rows, "codex_children": codex, "requests": reqs, "background": bg, "unpushed": commits, "touches": held,
             "blockers": blockers, "closable": not blockers, "board_read": bool(roots)}
 
 
@@ -2071,6 +2109,9 @@ def render_close_plan(p: dict) -> str:
                 lines.append("      → " + why)
             if r["open"]:
                 lines.append("      → 開いている依頼: " + ", ".join(r["open"]))
+    if p["codex_children"]:
+        lines.append("■ 同じ親が起こした Codex 子")
+        lines.extend("    " + step for child in p["codex_children"] for step in child["steps"])
     lines.append(f"■ この窓が出して、 受け取っていない依頼 {len(p['requests'])} 件")
     for q in p["requests"]:
         lines.append(f"    - [{CLOSE_REQ_WORDS.get(q['state'], q['state'])}] {q['project']}/{q['thread']} ({q['request']})"
@@ -2179,6 +2220,9 @@ def hook_accept(inp: dict, roots: list[str], rule: str, extra: str = "") -> str:
                 line = _accept_line(finished_state(c, me["local_id"], ppath, events, instance, asks=asks), rule, extra)
                 if line:
                     lines.append(line)
+    if me:
+        lines.extend(step for child in codex_children(me, roots, rid) if child.get("acceptance")
+                     for step in child["steps"])
     # A delegated closing (the spec, the submission or a file read this turn carries wrap-delegate-spec.py's mark) = the
     # requester runs its own --check this turn, and sees the submission's "not seen" lines next to the person's words
     try:
@@ -2282,9 +2326,10 @@ def hook_stop(inp: dict, roots: list[str], rule: str, mode: str, extra: str = ""
     if not me:
         return ""
     rows = finished(me["local_id"], roots)
+    codex = [r for r in codex_children(me, roots) if r["state"] in ("due", "wrapped")]
     # asked = the requester's open question to the person keeps the child (silent here); relay = the person answered it
     due = [r for r in rows if r["state"] in ("due", "wrapped", "answered", "owner", "judge", "relay") and not _watch_running(r["local"])]
-    if not due:
+    if not (due or codex):
         return ""
     path = _state_file(me["local_id"])
     try:
@@ -2299,7 +2344,14 @@ def hook_stop(inp: dict, roots: list[str], rule: str, mode: str, extra: str = ""
                 f"|{r.get('answered_at') or r.get('wait_since') or ''}")
 
     new = [r for r in due if seen.get(r["local"]) != key(r)]
-    if not new:
+    codex_new = []
+    for child in codex:
+        child_key = f"codex:{child['thread']}:{child['request']}"
+        version = f"{child['acceptance']}|{child['state']}"
+        if seen.get(child_key) != version:
+            codex_new.append(child)
+            seen[child_key] = version
+    if not (new or codex_new):
         return ""
     for r in new:
         seen[r["local"]] = key(r)
@@ -2316,6 +2368,9 @@ def hook_stop(inp: dict, roots: list[str], rule: str, mode: str, extra: str = ""
                 for r in new:
                     fh.write(json.dumps({"at": _iso(time.time()), "parent": me["local_id"], "child": r["local"],
                                          "state": r["state"], "accepted_at": r["accepted_at"]}, ensure_ascii=False) + "\n")
+                for child in codex_new:
+                    fh.write(json.dumps({"at": _iso(time.time()), "parent": me["local_id"], "child": child["thread"],
+                                         "state": child["state"], "acceptance": child["acceptance"]}, ensure_ascii=False) + "\n")
         except OSError:
             pass
         return ""
@@ -2369,6 +2424,9 @@ def hook_stop(inp: dict, roots: list[str], rule: str, mode: str, extra: str = ""
         lines.append("答えの逐語と自分の session の id を依頼に note で書き、 子に SendMessage で送って同じ窓で当てさせる"
                      " (受け取った依頼の後の当ては、 子の役宛ての次の依頼にする = 受け取った依頼には submit できない)。"
                      " 答えの後の仕事を別の窓に回すなら、 その子は規則の順で畳む (wrap を頼めばこの知らせは出ない)。")
+    if codex_new:
+        lines.append("🧺 親が起こした Codex 子の次の段を個別に照合する。")
+        lines.extend(step for child in codex_new for step in child["steps"])
     lines.append("この知らせは子ごとに 1 回だけ。")
     if rule:
         lines.append(f"規則 = {rule}")
@@ -2449,8 +2507,17 @@ def main(argv: list[str]) -> int:
         roots = roots_all
         if not roots:
             ap.error("--finished には --board-root (か env CHILD_WRAP_BOARD_ROOTS か個人層の child-wrap-check.json) が要る")
-        parents = [self_id(a.parent)] if a.parent else all_parents()
+        if a.parent:
+            parents = [self_id(a.parent)]
+        else:
+            current = ds.find(self_id()) if self_id() and not a.as_of else None
+            parents = sorted(set(all_parents()) | ({current["local_id"]} if current else set()))
         rows = [r for p in parents for r in finished(p, roots, a.as_of)]
+        if not a.as_of:
+            for p in parents:
+                parent = ds.find(p) if p else None
+                if parent:
+                    rows.extend(codex_children(parent, roots))
         print(json.dumps(rows, ensure_ascii=False, indent=1) if a.json else (render_finished(rows) or "(該当する子なし)"))
         return 1 if any(r["state"] in ("due", "wrapped", "relay") for r in rows) else 0
     if not a.targets:

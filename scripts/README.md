@@ -430,6 +430,7 @@
 - **[test_codex_close_settlement.py](test_codex_close_settlement.py)** — Regression cases for a review handoff, worker reassignment and a delivered shared-file row.
 - **[test_codex_mail_install.py](test_codex_mail_install.py)** — Installer tests run only below temporary directories, never real Codex home.
 - **[test_codex_worker_contract.py](test_codex_worker_contract.py)** — record-context boundaries and scoped observations (--selftest, --against OLD_HOOK).
+- **[test_cross_product_child_close.py](test_cross_product_child_close.py)** — Isolated Claude parent roll call with Codex children. Native reads and writes are fakes.
 - **[test_reviewed_mail.py](test_reviewed_mail.py)** — Network-free adversarial checks of the reviewed-reply transaction.
 - **[test_reviewed_mail_cli.py](test_reviewed_mail_cli.py)** — Offline checks: CLI authorization shape, pagination, full source extraction.
 - **[tex-display-punctuation.py](tex-display-punctuation.py)** — LaTeX 原稿の display 数式の末尾の句読点と、 直後の散文の頭が合わない所を挙げる (式は書き換えず、 散文の側を直すための候補)。

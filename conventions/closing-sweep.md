@@ -278,7 +278,7 @@ desktop app の窓 (子 session を起こし、 archive できる窓) の手順�
      (頼み方・待ち方・断られたときの動き方の正本 = [`multi-session-coordination.md#tidy-after-child-turn-ends`](multi-session-coordination.md#tidy-after-child-turn-ends))。
    - **開いている依頼** の子: 提出なら検収する (受け取ると「wrap を頼む」 に移る)。 常駐の依頼 (窓を閉じるまで務める係) は、 子に務めの submit を頼んで受け取る。 作業中なら待つ。
    - **閉じない・親の番・待つ・残す** の子は閉じない。 何を待っているかを道具の語のまま 1 行ずつ本人に伝える (「終えた」 の線は子の締めの規則のまま = 本人を待つ子・本人と話している途中の子は残す)。 親の番の子には答えを送ってから照らし直す。
-   - この窓が起こした Codex の thread は、 同じ線を Codex の道具で引く ([`multi-session-coordination.md#codex-thread-close`](multi-session-coordination.md#codex-thread-close))。
+   - この窓が起こした Codex の子も `--close-plan` に出る。 掲示板を同期し、一覧に出た完全 ID ごとに [Codex の道具](multi-session-coordination.md#codex-thread-close) の `check`、モデルを指定した `wrap`、`wait`、再 `check` の順に進む。 締めの記録と書き手の解放が確認できた子だけを `archive` し、`archived=true` を読み戻す。 archive 済みでも個別照合に保留理由があれば、親の一覧に残る。
    - <a id="wrap-close-unreachable-child"></a>子が別の機械に居る・`SendMessage` が届かない: 閉じずに、 何をしている子かを 1 行で本人に伝える (一覧の「受け取っていない依頼」 に担当と機械が出る)。
 2. <a id="wrap-close-self"></a>**自分を締める** — 子の締めが済んでから、 この doc の 0〜5 をそのまま回す (`/wrap` と同じ手順)。 段 1 で残した子があっても締めは回す (締めの記録が残り、 閉じるかは段 3 が決める)。
 3. <a id="wrap-close-close"></a>**自分を閉じる**

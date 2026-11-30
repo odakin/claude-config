@@ -71,6 +71,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import socket
 import sqlite3
 import subprocess
@@ -641,7 +642,8 @@ def native_from_label(label: str) -> str:
     return next(iter(ids)) if len(ids) == 1 else ""
 
 
-def accepted_children(parent: str, threads: list[dict], host: str) -> list[dict]:
+def accepted_children(parent: str, threads: list[dict], host: str, *, parent_agent: str = "codex",
+                      request_id: str = "") -> list[dict]:
     """Use only the parent's own requests and the current, same-host Codex claimant."""
     reduce = board_reducer()
     if reduce is None:
@@ -651,27 +653,81 @@ def accepted_children(parent: str, threads: list[dict], host: str) -> list[dict]
     for entry in threads:
         request = next((event for event in entry["events"] if event.get("kind") == "request"), {})
         actor = request.get("actor") or {}
-        if request.get("source_policy") != "ordinary" or (actor.get("agent"), actor.get("session_id")) != (
-            "codex", parent
-        ):
+        if (request.get("source_policy") != "ordinary"
+                or (actor.get("agent"), actor.get("session_id")) != (parent_agent, parent)
+                or (request_id and request.get("event_id") != request_id)):
             continue
-        state = reduce(entry["events"], now)
+        if parent_agent == "claude" and (actor.get("instance") != f"claude@{host}"
+                or not re.fullmatch(NATIVE_ID, parent)
+                or (request.get("assignee") or {}).get("agent") != "codex"):
+            continue
         rid = request["event_id"]
+        if parent_agent == "claude":
+            launch = claude_child_launches(entry["events"], request, host)
+            if not launch:
+                continue
+        state = reduce(entry["events"], now)
+        if parent_agent == "claude" and state.get("status") == "abandoned" and not state["errors"]:
+            continue
         if state["errors"]:
             children.append({"request": rid, "error": "invalid board history"})
             continue
-        if state["status"] != "accepted":
+        if state["status"] != "accepted" and parent_agent == "codex":
             continue
-        claim = (state.get("claim") or {}).get("actor") or {}
+        claim_event = state.get("claim") or {}
+        claim = claim_event.get("actor") or {}
         worker = claim.get("session_id") or ""
         if worker.startswith(ROLE_PREFIXES):
             worker = native_from_label(claim.get("task") or "")
+        if parent_agent == "claude":
+            row = {"request": rid}
+            children.append(row)
+            if len(launch) != 1:
+                row["error"] = "同じ依頼に複数の Codex 起動記録がある"
+                continue
+            tid, started = next(iter(launch.items()))
+            row["thread"] = tid
+            if (worker != tid or claim.get("agent") != "codex" or claim.get("instance") != f"codex@{host}"
+                    or claim_event["created_at"] < started):
+                row["error"] = "起動した Codex 子と現在の実引受を照合できない"
+                continue
+            if state["status"] != "accepted":
+                row["error"] = f"現在の提出・受領を待つ ({state['status']})"
+                continue
+            submission, review = state["submission"], state["review"]
+            submitter = submission.get("actor") or {}
+            submitted_as = set(NATIVE_IN_LABEL.findall(submitter.get("task") or ""))
+            if (submission.get("reply_to") != claim_event["event_id"]
+                    or review.get("reply_to") != submission["event_id"]
+                    or submitter.get("agent") != "codex" or submitter.get("instance") != f"codex@{host}"
+                    or (submitted_as and submitted_as != {tid})):
+                row["error"] = "現在の引受・提出・受領の組を照合できない"
+                continue
+            row["acceptance"] = review["event_id"]
+            continue
         receipt = state["review"]["event_id"]
         if (claim.get("agent") != "codex" or claim.get("instance") != f"codex@{host}"
                 or worker == parent or not re.fullmatch(NATIVE_ID, worker)):
             children.append({"request": rid, "acceptance": receipt, "error": "unverified local Codex worker"})
             continue
         children.append({"request": rid, "acceptance": receipt, "thread": worker})
+    return children
+
+
+def claude_child_launches(notes: list[dict], request: dict, host: str) -> dict[str, str]:
+    """The board launcher's note, posted on this request by its exact local Claude requester."""
+    parent = request["actor"]
+    launch = re.compile(rf"^起動した: Codex thread ({NATIVE_ID}) \({re.escape(host)}, ")
+    children = {}
+    for note in notes:
+        actor = note.get("actor") or {}
+        match = launch.match(note.get("summary") or "")
+        if (note.get("kind") == "note" and match and note.get("request_id") == request["event_id"]
+                and all(note.get(k) == request.get(k) for k in ("project", "thread_id", "source_policy"))
+                and all(actor.get(k) == parent.get(k) for k in ("agent", "session_id", "instance"))
+                and note["created_at"] >= request["created_at"]):
+            tid = match[1]
+            children[tid] = min(children.get(tid, note["created_at"]), note["created_at"])
     return children
 
 
@@ -1230,24 +1286,22 @@ def cmd_list(a) -> int:
     return 0
 
 
-def cmd_parent(a) -> int:
-    if not re.fullmatch(NATIVE_ID, a.thread):
-        print("⛔ 親の完全な Codex ID が必要", file=sys.stderr)
-        return 2
-    roots = board_roots(a.board_root)
+def parent_checks(parent: str, roots, *, parent_agent: str = "codex", request_id: str = "") -> list[dict]:
+    if not re.fullmatch(NATIVE_ID, parent):
+        raise ValueError(f"親の完全な {parent_agent} ID が必要")
     if not roots:
-        print("⛔ 同期済み掲示板の root が必要", file=sys.stderr)
-        return 2
-    rows = state_rows(unarchived_interactive=True)
+        raise ValueError("同期済み掲示板の root が必要")
+    threads = board_threads(roots, strict=True)
+    host = socket.gethostname()
+    if parent_agent == "claude":
+        host = host.split(".")[0]  # board instance names use the short hostname
+    children = accepted_children(parent, threads, host, parent_agent=parent_agent, request_id=request_id)
+    if parent_agent == "claude" and not children:
+        return []
+    rows = (state_rows({r["thread"] for r in children if r.get("thread")}) if parent_agent == "claude"
+            else state_rows(unarchived_interactive=True))
     if rows is None:
-        print("⛔ Codex の状態 DB が読めない", file=sys.stderr)
-        return 2
-    try:
-        threads = board_threads(roots, strict=True)
-        children = accepted_children(a.thread, threads, socket.gethostname())
-    except (OSError, ValueError) as exc:
-        print(f"⛔ 掲示板の照合不能: {exc}", file=sys.stderr)
-        return 2
+        raise ValueError("Codex の状態 DB が読めない")
     ids = all_ids()
     by_id = {row["id"]: row for row in rows}
     results = {}
@@ -1256,7 +1310,13 @@ def cmd_parent(a) -> int:
         if tid is None:
             continue
         if tid not in by_id:
-            child["error"] = "not an open local interactive thread" if tid in ids else "thread unavailable"
+            child.setdefault("error", "not an open local interactive thread" if tid in ids else "thread unavailable")
+            continue
+        row = by_id[tid]
+        if parent_agent == "claude" and str(row.get("source")) not in INTERACTIVE:
+            child["error"] = "このホストで対話窓と照合できない"
+            continue
+        if child.get("error"):
             continue
         if tid not in results:
             try:
@@ -1264,8 +1324,64 @@ def cmd_parent(a) -> int:
             except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
                 results[tid] = {"error": str(exc)}
         child["check"] = results[tid]
+        if parent_agent == "claude":
+            check = results[tid]
+            wrapped = (check.get("wrap") or "").startswith("turn ")
+            if row.get("archived") and not check.get("error"):
+                if not wrapped:
+                    child["error"] = "archive 済みだが、完了した実 wrap を照合できない"
+                elif not check["closable"]:
+                    child["error"] = "archive 済みだが、個別照合に保留理由がある"
+                else:
+                    child["archived"] = True
+            elif check.get("wrap") == "n/a":
+                child["error"] = "この点呼では、作業窓の実 wrap を照合できる場合にだけ archive へ進む"
+    return children
+
+
+def parent_child_plan(child: dict, roots) -> list[str]:
+    """Print one safe stage based on the same check used by the action commands."""
+    tid = child.get("thread")
+    check = child.get("check") or {}
+    error = child.get("error") or check.get("error")
+    lines = [f"Codex {tid or '子を特定できない'} — 元依頼 {child['request']}"]
+    if child.get("archived"):
+        return lines + ["  archive 済み"]
+    if error:
+        return lines + [f"  ⏸ {error}", *("  ⏸ " + reason for reason in check.get("reasons", []))]
+    lines[0] += f"、受領 {child['acceptance']}"
+    board_args = [arg for root in roots for arg in ("--board-root", str(root))]
+
+    def command(action: str, *args: str) -> str:
+        return shlex.join(["python3", str(HERE / "codex-thread-close.py"), action, tid, *board_args, *args])
+
+    lines.append(f"  掲示板を同期し、個別に照合: `{command('check', '--json')}`")
+    if check["wrap_only"]:
+        lines.append("  wrap_only=true の間に限り、" + f"`{command('wrap', '--writer', 'daemon', '--model', 'sol', '--effort', 'xhigh')}`")
+        lines.append("  アプリが書き手でモデル・effortを渡せない場合は送信を保留。モデル指定付きで正式に送れる経路を使うか、書き手の解放を待つ。文字だけの予約では指定できない。")
+        lines.append("  送信成功後に待機: " + f"`{command('wait')}` → 掲示板を再同期し、上の check を再実行")
+    elif check["closable"] and check.get("held") is False:
+        lines.append(f"  再照合で closable=true と書き手の解放を確認した場合のみ `{command('archive')}`")
+        lines.append(f"  同じ窓の archived=true を読戻し: `{command('check', '--json')}`")
+    elif check["closable"]:
+        lines.append("  ⏸ 書き手の解放を確認できるまで外から archive しない")
+    else:
+        lines += ["  ⏸ " + reason for reason in check["reasons"]]
+    return lines
+
+
+def cmd_parent(a) -> int:
+    roots = board_roots(a.board_root)
+    try:
+        children = parent_checks(a.thread, roots, parent_agent=a.parent_agent)
+    except (OSError, ValueError) as exc:
+        print(f"⛔ 掲示板の照合不能: {exc}", file=sys.stderr)
+        return 2
     if a.json:
         print(json.dumps(children, ensure_ascii=False, indent=1, default=str))
+    elif a.parent_agent == "claude":
+        for child in children:
+            print("\n".join(parent_child_plan(child, roots)))
     else:
         for child in children:
             check = child.get("check") or {}
@@ -1685,6 +1801,8 @@ def main(argv=None) -> int:
             p.add_argument("--evidence", help="指揮役の完了の判定の根拠 (file の path と節、 掲示板の id、 最後の報告の要点)")
         if name in ("list", "parent", "check"):
             p.add_argument("--json", action="store_true")
+        if name == "parent":
+            p.add_argument("--parent-agent", choices=("codex", "claude"), default="codex")
         if name == "list":
             p.add_argument("--all", action="store_true", help="畳める thread の根拠も出す")
         if name == "wrap":
