@@ -29,8 +29,11 @@ Three detectors, calibrated by replaying the public repos' history (--replay):
 Text is normalised first: LaTeX comments, math, preamble, citation/label keys and control sequences are removed,
 and so is code in a LaTeX source (\texttt / \lstinline / \mintinline, \verb, a brace group that holds \ttfamily, an
 environment that starts with \ttfamily, verbatim / lstlisting / minted / alltt environments: a shell command quoted
-in a manuscript matched the same command in a public CI file as a prose run, measured). Shingles present in REPO_DF_MAX or more top-level dirs are boilerplate
-and ignored (each detector separately).
+in a manuscript matched the same command in a public CI file as a prose run, measured; and Lua: luacode / luacode*
+environments, the argument of \directlua / \luadirect / \luaexec / \latelua). Only a file with \begin{document} loses
+its preamble: a file read with \input from a preamble keeps its definitions indexed, because a preamble data file can
+hold quoted third-party text in \newcommand bodies (measured). Shingles present in REPO_DF_MAX or more top-level dirs
+are boilerplate and ignored (each detector separately).
 
 Where it runs: public-precommit-runner.sh (staged) and commit-msg-leak-guard-runner.sh (message), and only in
 repos with .claude/public-repo.marker. Private repos are never checked (they quote their own manuscripts).
@@ -109,8 +112,8 @@ QUOTE_MIN_CONTENT = 3
 REPO_DF_MAX = 3
 JA_K = 24                    # characters per Japanese window (whitespace removed, NFKC); = check-confidential-leak.py
 JA_MIN = 4                   # kana + kanji in a window, fewer = an ASCII window (the word detectors' business)
-INDEX_VERSION = 6            # 5: cache files are atomic + self-describing (length + digest), see Index / 6: the ja family
-                             #    and code removed from LaTeX sources
+INDEX_VERSION = 7            # 5: cache files are atomic + self-describing (length + digest), see Index / 6: the ja family
+                             #    and code removed from LaTeX sources / 7: Lua code (luacode, \directlua) removed too
 UNION_MAGIC = b"UQIDX5\n"
 MARKER = Path(".claude") / "public-repo.marker"
 CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "claude-unpublished-index"
@@ -137,10 +140,14 @@ CS_RE = re.compile(r"\\[A-Za-z@]+\*?")
 # a brace group that holds \ttfamily ({\small\ttfamily ..}), an environment that starts with \ttfamily
 # (\begin{quote}\small\ttfamily .. \end{quote}: the switch ends with its environment, the form of the measured false
 # positive) and verbatim-like environments. A \ttfamily anywhere else is left as text = stays indexed.
-CODE_ENV_RE = re.compile(r"\\begin\{(verbatim|Verbatim|lstlisting|minted|alltt)\*?\}.*?\\end\{\1\*?\}", re.S)
+# Lua is code too (2026-11-30): the luacode / luacode* environments and the argument of \directlua / \luadirect /
+# \luaexec / \latelua (one level of inner braces, a Lua table; deeper nesting is left as text = stays indexed).
+# Measured: a LuaTeX tool written in a private preamble and moved to a public package matched almost every line.
+CODE_ENV_RE = re.compile(r"\\begin\{(verbatim|Verbatim|lstlisting|minted|alltt|luacode)\*?\}.*?\\end\{\1\*?\}", re.S)
 CODE_CMD_RE = re.compile(r"\\verb\*?([^A-Za-z\s]).*?\1"
                          r"|\\(?:texttt|lstinline)\*?(?:\[[^\]]*\])?\{[^{}]*\}"
                          r"|\\mintinline\*?(?:\[[^\]]*\])?\{[^{}]*\}\{[^{}]*\}"
+                         r"|\\(?:directlua|luadirect|luaexec|latelua)\s*\{(?:[^{}]|\{[^{}]*\})*\}"
                          r"|\{[^{}]*?\\ttfamily\b[^{}]*\}")
 CODE_TT_ENV_RE = re.compile(r"\\begin\{([A-Za-z]+\*?)\}(?:\[[^\]]*\])?(?:\s*\\(?:tiny|scriptsize|footnotesize|small|"
                             r"normalsize|large|Large)\b)*\s*\\ttfamily\b.*?\\end\{\1\}", re.S)
@@ -1149,6 +1156,20 @@ Then those numbers come from one careful toy run.
         expect("... but a \\ttfamily that neither opens an environment nor sits in a brace group, and a group after"
                " \\texttt's one argument, stay indexed",
                {"velvet", "lanterns", "trailing", "prose"} <= nt and "frobnicate" not in nt)
+        lua_tex = ("\\begin{document}Opening words.\n\\begin{luacode*}\nlocal function walrus(head) -- polish every "
+                   "copper kettle\n  return head\nend\n\\end{luacode*}\n\\begin{luacode}\nzeppelin = true\n\\end{luacode}\n"
+                   "\\directlua{gizmo.register({kind = 'sprocket'})} Middle words. \\directlua{a={b={c={'quokka'}}}}"
+                   " Closing words.\n\\end{document}")
+        lt = set(tokens(lua_tex, latex=True))
+        expect("Lua in a LaTeX source (luacode, luacode*, \\directlua with a table inside) is not indexed",
+               not {"walrus", "kettle", "zeppelin", "gizmo", "sprocket"} & lt and {"opening", "middle", "closing"} <= lt)
+        expect("... foil: \\directlua nested deeper than one inner level stays text (fails towards indexing)",
+               "quokka" in lt)
+        expect("... foil: the same text read as a target (not LaTeX) keeps those words",
+               {"walrus", "kettle", "zeppelin", "gizmo", "sprocket"} <= set(tokens(lua_tex)))
+        data_tex = "\\newcommand{\\quoteA}{Lavender tractors whisper sideways across midnight orchards}\n\\def\\quoteB{x}\n"
+        expect("a file without \\begin{document} (a data file read from a preamble) keeps its \\newcommand bodies indexed",
+               {"lavender", "tractors", "whisper", "orchards"} <= set(tokens(data_tex, latex=True)))
         ack_tex = "\\begin{document}Body text here.\n\\subsection*{Acknowledgement}We thank the generous funding agency.\n\\section{Next}Tail words.\n\\end{document}"
         expect("acknowledgments are not indexed, and indexing resumes at the next section",
                "funding" not in tokens(ack_tex, latex=True) and {"body", "tail"} <= set(tokens(ack_tex, latex=True)))

@@ -230,10 +230,17 @@ git-crypt は台帳の path を守るだけで、 台帳の文を別の path に
     続いた追加行はつないで見る)。 英語の 2 つは日本語を語の切れ目として捨てるので、 第三者の日本語の文の写しはそれまでどの段も通った
     (実測)。 24 字より短い断片は通る。
 - **正規化**: LaTeX の comment・数式・preamble (`\begin{document}` より前)・引用 key・制御綴り・謝辞の節と、 LaTeX の源の code (`\texttt`・`\verb`・`\ttfamily` を
-  含む `{…}` の group・verbatim 系の環境 = `verbatim`・`lstlisting`・`minted`・`alltt`) を除き、 日本語は英語の 2 つの run を切る (日本語は japanese run が見る)。 code を除くのは、 源の報告に引いた
+  含む `{…}` の group・verbatim 系の環境 = `verbatim`・`lstlisting`・`minted`・`alltt`・Lua の `luacode`・`luacode*` の環境と `\directlua`・`\luadirect`・`\luaexec`・`\latelua` の引数 (中の波括弧は 1 段まで、 それより深いものは文として残る)) を除き、 日本語は英語の 2 つの run を切る (日本語は japanese run が見る)。 code を除くのは、 源の報告に引いた
   環境構築の command が公開 repo の CI の file と同じ語の並びになった誤検出のため (実測)。
   3 つ以上の top-level dir に現れる shingle は定型として捨てる。 索引は hash だけを cache に置く。
-- <a id="own-tool-code-from-private-tex"></a>**非公開の `.tex` に先に書いた自作の道具の code は、 公開 repo に上げると止まる**: preamble を消すのは `\begin{document}` を持つ file だけで、 `\input` で読む単独の preamble の file は全体が索引に入る。 `luacode`・`luacode*` の環境の中も上の code の扱いに入らない (実測: 非公開の文書の preamble に書いた LuaTeX の仕掛けを公開の package に上げた commit が、 ほぼ全行の一致で止まった)。 道具の code は先に公開 repo に書き、 非公開の文書にはその写しを置く (写しが後なら、 公開側の新しい行は写しにまだ無い)。 写しが先にできてしまったら、 一致が自作の code だけなのを確かめて本人に聞き、 本人の言葉で 1 回だけ `CLAUDE_UNPUBLISHED_GUARD=0` を使う (下の段)。 言い換えは code では使えない。
+- <a id="own-tool-code-from-private-tex"></a>**自作の道具の正本は `.tex` に書かず `.sty`・`.lua` の file に置く**:
+  - **置き場所**: 源は `discover:` の行の接尾辞で拾い、 既定は `.tex` だけなので、 宣言に `.sty`・`.lua` を足していなければ、 非公開の repo の `.sty`・`.lua` は索引に入らず、 いつ公開 repo へ移しても止まらない。
+    文書ごとの固定版の写し ([latex.md#nested-same-fences](latex.md#nested-same-fences)) は、 `.sty` の file なら索引に入らず、 preamble の `luacode` に写した Lua も索引に入らない (上の正規化。 `\directlua` などの引数は波括弧 1 段まで)。
+    実測: 非公開の文書の preamble に書いた LuaTeX の仕掛けを公開の package に上げた commit が、 ほぼ全行の一致で止まった (その commit の前の preamble を源にすると 24 件、 Lua を除いた後は 0 件)。
+  - **道具の code** = 文書の中身 (文・数・引用) を持たない macro と Lua。 文書の文を Lua の文字列に持たせない (`luacode` の中は丸ごと索引から外れる)。
+    文・数・引用を持つ `\newcommand` の data の file は `.tex` に残す (preamble から読む data の file が `\newcommand` の本体に第三者の文の引用を持っていた、 実測)。 `.sty` を作るときは、 移した本体に文・数が無いのを読んで確かめる。
+  - **今も止まるもの** = `.tex` の中の TeX の macro の道具 (正本でも写しでも): preamble を消すのは `\begin{document}` を持つ file だけで、 `\input` で読む単独の preamble の file は全体が索引に入る (それを変えない理由 = 下の較正の段)。
+    止まったら、 一致が自作の code だけなのを確かめて本人に聞き、 本人の言葉で 1 回だけ `CLAUDE_UNPUBLISHED_GUARD=0` を使う (下の段)。 言い換えは code では使えない。
 - **較正** (公開 2 repo の全履歴 1,667 commit に replay):
 
 | 設定 | 検出 | 内訳 |
@@ -258,6 +265,12 @@ git-crypt は台帳の path を守るだけで、 台帳の文を別の path に
   両方にある → 記録の側を規約の節への参照に置き換えた (同じ文を 2 か所に持たない)。 窓を 16 字にすると当たりは約 6 倍になり、
   増えた分は定型句 (挨拶・一般的な言い回し) だった = 24 字を採った。 日本語の窓は markdown の code fence の中も見る (24 字のかな漢字は
   code でなく、 記録の書式の例として fence に貼った 1 件が漏洩の形そのもの)。
+- <a id="lua-code-calibration"></a>**Lua を code として除く較正** (2026-11-30): 公開 2 repo の全履歴 (4,853 commit の追加行と message) に replay すると、
+  当たりは 44 件 (17 commit) → 24 件 (16 commit)。 減った 20 件は全部、 上の段の package の commit (自作の Lua の code) で、 ほかの当たりは変わらない。
+  `\begin{document}` の無い `.tex` の扱いは 3 案を比べ、 どれも入れていない = (1) その file を丸ごと落とす (2) preamble から `\input` で読む file だけを落とす
+  (3) その file の定義の本体 (`\newcommand`・`\def` の本体と `\makeatletter`・`\ExplSyntaxOn` の区間) だけを落とす。 replay の当たりは 3 案とも Lua を除く案と同じで、
+  (1) は `\input` で読む章の本文も含めて 614 file の中身を索引から外し (英語の窓の 13%)、 (2)(3) は preamble から読む data の file の `\newcommand` が持つ
+  第三者の文の引用を外す (実測) = 得るものが無く網だけが緩む。
 - <a id="leak-tiers-before-approval"></a>**公開 repo の保護された file (検査の engine・runner・hook) の候補は、 本人に承認を頼む前に漏洩の段を通す** —
   commit の門は最初に承認の guard を回し、 承認の無い候補はそこで止まるので、 漏洩の段 (Tier A〜G) の当たりは承認の後の commit で
   初めて出る。 そこで候補を直すと、 承認は候補の中身に結びついているので頼み直しになる (実測: 候補に活動の語・非公開 repo 名と同じ綴りの
