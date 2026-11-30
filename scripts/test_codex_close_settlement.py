@@ -297,6 +297,14 @@ class Closing(unittest.TestCase):
         self.foreign = self.foreign_session_receipts()
         actual=self.check(work,audit,done)
         self.assertTrue(actual['wrap_only'],actual['reasons'])
+        work[-1]['created_at'] = '2020-01-01T10:00:06Z'
+        work[-1:-1] = [submitted('WS2', 'W', ROLE, 4, 'WC', ['work/SESSION.md']),
+                       event('revise', 'WR2', 'W', DESK, 5, reply_to='WS2')]
+        self.assertFalse(self.check(work, audit, done)['wrap_only'])
+        audit[-2]['references'].append('WS2')
+        self.assertTrue(self.check(work, audit, done)['wrap_only'])
+        work.append(claim('WC2', 'W', PARENT, 12))
+        self.assertTrue(self.check(work, audit, done)['wrap_only'])
         audit[-1]['references']=[self.ref]
         self.assertFalse(self.check(work,audit,done)['wrap_only'])
 

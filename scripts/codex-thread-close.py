@@ -596,7 +596,7 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
                                                        confirmations.get((v["root"], v["project"]), {}), reducer, now)
             if proof:
                 row["settled_review"] = proof
-        if row["status"] == "requested":
+        if transfer_cases.get((v["root"], v["project"])):
             result = close_settlement.reassigned_work(v["events"], tid,
                 transfer_cases.get((v["root"], v["project"]), []), reducer, now)
             if result:

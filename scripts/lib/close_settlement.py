@@ -15,6 +15,7 @@ import subprocess
 NATIVE = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 OID = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 ENTRY = re.compile(r'^- \*\*([^*\r\n]+)\*\*(?:\s|$)')
+HANDOFF_RECEIPT_VERSION = 2
 
 
 def actor(event):
@@ -84,29 +85,34 @@ def reassigned_work(events, tid, cases, reduce, now):
     req = state.get('request') or {}
     target = state.get('assigned_to') or {}
     new = target.get('session_id') or ''
-    if (state['errors'] or state['status'] != 'requested' or state['claim'] or state['waiting_on'] != target
+    if (state['errors'] or state['status'] not in {'requested', 'working', 'stale', 'submitted', 'revision', 'blocked',
+                                                   'accepted', 'abandoned'}
             or req.get('source_policy') != 'ordinary' or target.get('agent') != 'codex'
             or not NATIVE.fullmatch(new) or new == tid or (state.get('reviewer') or {}).get('session_id') == tid):
+        return None
+    # A successor starting or finishing its own turn must not recreate the former claimant's duty.
+    # Keep an unknown current claimant, or a formal turn newly addressed to the old native, pending.
+    if (state.get('claim') and actor(state['claim']) != new) or (state.get('waiting_on') or {}).get('session_id') == tid:
         return None
     handoffs = [e for e in events if e.get('kind') == 'handover' and e.get('handover_role') == 'assignee']
     if not handoffs or handoffs[-1].get('target') != target:
         return None
     handoff = handoffs[-1]
+    previous = reduce(events[:events.index(handoff)], now)
+    claim = previous.get('claim') or {}
+    offer = previous.get('submission') or {}
+    if (previous['errors'] or not claim or not offer
+            or offer.get('reply_to') != claim['event_id'] or actor(offer) != actor(claim)):
+        return None
+    native = re.findall(NATIVE.pattern, (claim.get('actor') or {}).get('task') or '')
+    if actor(claim) != tid and not (actor(claim) and native == [tid]):
+        return None
     for assignment, sub, accepted in cases:
         if (actor(accepted) != new or req['event_id'] not in assignment.get('references', [])
+                or offer['event_id'] not in sub.get('references', [])
                 or handoff['event_id'] not in sub.get('references', [])
                 or handoff['event_id'] not in accepted.get('references', [])
                 or not handoff['created_at'] < accepted['created_at']):
-            continue
-        # A third party may have delivered the old worker's row. Bind the receipt to its actual submission.
-        previous = reduce(events[:events.index(handoff)], now)
-        claim = previous.get('claim') or {}
-        offer = next((event for event in events[:events.index(handoff)] if event.get('kind') == 'submit'
-                      and event.get('reply_to') == claim.get('event_id')
-                      and event.get('event_id') in sub.get('references', [])), {})
-        native = re.findall(NATIVE.pattern, (claim.get('actor') or {}).get('task') or '')
-        if previous['errors'] or not offer or not (actor(claim) == tid or
-                ((claim.get('actor') or {}).get('agent') == 'codex' and native == [tid])):
             continue
         proof = {'handover': handoff['event_id'], 'reviewer': new, 'receipt': accepted['event_id']}
         paths = offer.get('deliverables') or []
