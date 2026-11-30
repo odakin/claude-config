@@ -391,6 +391,7 @@ S &= \int d^4x\,\sqrt{-g}\,\biggl[ aR + bR^2
   - 何重でも内側から順に決まる (`\left(\left(\left(x\right)\right)\right)` は 10・12・18pt、10pt の CM)。
   - option: `log` = 上げた所を「file:行, style, 中, 外 → 新しい外」として log に出す / `off` = 読むが働かせない (組み比べの「前」の版) / `displayonly` = display style の組だけ上げる。
 - **写しは文書ごとの固定版**: 正本を直しても写しは追わない。追うと、組み比べて確かめた文書の組版が黙って変わるため。写しを新しくするときは、その文書で前と後を組み比べる。
+- **別の dir の文書からも `\input` する preamble に写すとき**: 文書の dir に置いた `.sty` はそこからは見つからないので、`.sty` の Lua の部分を preamble の `luacode*` に写す。公開 repo の検査 (Tier D) は `luacode` の中を見ないので、この写しは公開側の package を直す commit を止めない ([confidential-repo-boundary.md#own-tool-code-from-private-tex](confidential-repo-boundary.md#own-tool-code-from-private-tex))。
 - **しくみ**:
   1. callback で数式の noad 木を内側から辿る。各 `\left…\right` の組は、inner noad の核の sub_mlist で、頭が left fence・尻が right fence のもの。これをその場の style で `node.mlist_to_hlist` に渡して組み、核を sub_box に替える。TeX がその組を組むのと同じ手順なので、上げない組の出力は変わらない (実測: 組み比べた全頁が画素で同じ)。
   2. style は TeX の規則で辿る: 上付き = script (cramped を継ぐ)、下付き = cramped script、分子・分母、根号・アクセント・`\overline` の核は cramped、`\mathchoice` はその style の枝。
