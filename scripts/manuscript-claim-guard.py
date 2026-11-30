@@ -4292,11 +4292,19 @@ def approve_mode(args: argparse.Namespace) -> int:
         return 5
     pressed = pressed_button(transcript, msg_lines, idx, msgs[idx][1]) if (relay or session)[0] == "claude" else ""
     shown_sha, bind_why = "", ""
+    table_info: dict = {}
     if relay or pressed:
         # 押したボタンの答えも本人の答え。 何に押したかは、 押した箱までの返事が file の名と候補の SHA-256 を示したかで決める
         # (OWNER_RELAY の 8。 示していなければ、 ボタンの文 = agent が書いた文だけが残り、 何を承認したかが分からない)
         if getattr(args, "candidate", None):
             shown_sha, bind_why = owner_relay_binding(transcript, msg_lines, idx, rel, args.candidate)
+            if bind_why and args.region and not any(r.startswith("authority:") or r == "config" for r in args.region):
+                # 原稿の保護領域だけ: 候補の前に本人へ見せた直し方の表でも、 何に答えたかを確かめる (OWNER_RELAY の 4 の (b))
+                t_sha, t_why, t_info = owner_relay_table_binding(transcript, msg_lines, idx, rel, args.candidate, repo)
+                if not t_why:
+                    shown_sha, bind_why, table_info = t_sha, "", t_info
+                elif t_why != NO_RULING_TABLE:
+                    bind_why = f"{bind_why} 直し方の表でも確かめられない: {t_why}"
         else:
             bind_why = "候補の全文 (--candidate) が無い = 何に答えたかを SHA-256 で確かめられない。"
     if pressed and bind_why:
@@ -4339,6 +4347,17 @@ def approve_mode(args: argparse.Namespace) -> int:
             entry["candidate_sha256"] = hashlib.sha256(cand_text.encode("utf-8")).hexdigest()
     if pressed:
         entry.update({"pressed_button": pressed, "shown_sha": shown_sha})
+    if table_info:
+        entry["ruling_table"] = table_info
+        if "region_sha256" not in entry:
+            # 同じ窓のボタンの答えでも、 表で確かめた承認は候補の保護領域ごとの中身に結ぶ (OWNER_RELAY の 9 と同じ照合)
+            try:
+                cand_text = Path(str(args.candidate)).read_text(encoding="utf-8")
+                entry["region_sha256"] = candidate_region_digests(rel, cand_text, repo)
+                entry["candidate_sha256"] = hashlib.sha256(cand_text.encode("utf-8")).hexdigest()
+            except (OSError, UnicodeDecodeError, InspectionError) as exc:
+                print(f"approve: 候補 (--candidate) の保護領域を読めない ({exc.__class__.__name__}) = 記録しない。", file=sys.stderr)
+                return 3
     if any(r.startswith("authority:") or r == "config" for r in args.region):
         candidate = getattr(args, "candidate", None)
         if not candidate:
@@ -4392,9 +4411,14 @@ def approve_mode(args: argparse.Namespace) -> int:
     with open(ap, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     where = f"、 本人が答えた窓 = {relay[0]}:{relay[1]}、 示された候補の SHA-256 の頭 = {shown_sha}" if relay else ""
+    if table_info:
+        where = (f"、 本人が答えた窓 = {relay[0]}:{relay[1]}" if relay else "") + f"、 示された直し方の表 = {table_info['table_sha']}"
     if "region_sha256" in entry:
         where += "、 候補の保護領域ごとの中身に結んだ = 保護領域が候補と違えば当ても commit も止まる"
     print(f"approve: 記録した = {rel} :: {', '.join(args.region)} (著者の発言 {hit[0] or '時刻不明'} 「{said}」{where})")
+    if table_info.get("applied_rows"):
+        print("  直し方の表のうち、 今の版で当て済みとして飛ばした行 = "
+              + ", ".join(f"{a['row']} 行目の{'組' if a['kind'] == 'pair' else '外す行'}" for a in table_info["applied_rows"]))
     shown = collapse_ws(quote)
     shown = shown if len(shown) <= 20 else shown[:20] + "…"
     print(f"  このターンの最後の返事に書く (Stop が確かめる、 これだけで足りる): 「{shown}」 を {Path(rel).name} の承認として記録した")
@@ -8657,6 +8681,12 @@ OWNER_RELAY = """本人が別の窓で答えた承認 (approve / apply の --own
      1 つに、 当てる file の名 (repo からの path か file 名) と、 候補の全文の SHA-256 の頭 8 字以上が出ている = 本人が
      この候補を示されて答えた。 最新の 1 つは求めない (依頼元の窓には本人の別件の発言が続き、 「最新」 では取り直しに
      なる = 実測)。 候補の中身が変われば SHA-256 が変わるので、 示されたものと違う候補には効かない。
+     (b) 原稿の保護領域では、 その代わりに、 同じ範囲の返事に当てる file の直し方の表 (ruling-table の出力) が 1 つだけ出て
+     いて、 表の本体から作り直した表 (外す範囲・保護される所・表の SHA-256 の行) が返事の表と同じで、 HEAD にその表を当てた
+     全文の保護領域ごとの中身の hash が候補のそれと同じでもよい (組の old は 1 回なら当てる。 0 回なら new がちょうど 1 回の
+     ときだけ当て済みとして飛ばし、 ほかは止める。 old が 2 回以上なら止める。 飛ばした行は記録と出力に出す。 表の基準が
+     HEAD の祖先でなければ止める。 HEAD に当てて変わる保護領域が表の「保護される所」 に入り、 外す範囲の式・図の数が表と同じで
+     なければ止める)。 本人が見たのは直し方で、 全文の SHA-256 ではない (実測)。 照らすものの全文 = RULING_TABLE。
   5. --candidate の全文で当てる承認だけ (規則の文書・hook・道具・設定 = authority: / config の領域と、 原稿の保護領域)。
      --candidate の無い承認には使わない。 --latest とは組まない。 --reviewer-approval とも組まない。
   6. この会話で agent が断った件の印 (open_marks) がその file に開いていれば記録しない (止めた窓で差分を見せて引く)。
@@ -8666,8 +8696,8 @@ OWNER_RELAY = """本人が別の窓で答えた承認 (approve / apply の --own
      agent は別の session の依頼で CLAUDE.md・権限・config を変えない (実測: worker がその理由で当てるのを断った) ので、
      道具がその当て方を案内しない。 harness_bound が名を持つ。
   8. 押したボタンの答え (別の窓でも、 当てる窓自身でも、 --owner-session なしの承認でも) は、 押した箱までの返事 (4 と同じ
-     範囲 = 1 つ前の本人の発言より後) の 1 つに file の名と候補の SHA-256 の頭 8 字以上が出ているときだけ、 本人の答えとして
-     記録する (記録に pressed_button を残す)。 出ていなければ今までどおり引かない = ボタンの文は agent が書いた文で、
+     範囲 = 1 つ前の本人の発言より後) の 1 つに file の名と候補の SHA-256 の頭 8 字以上か、 4 の (b) の直し方の表が出ている
+     ときだけ、 本人の答えとして記録する (記録に pressed_button を残す)。 出ていなければ今までどおり引かない = ボタンの文は agent が書いた文で、
      何に押したかが分からない。 本人の裁定 (実測: 承認の一言をボタンで押して道具に断られ、 打ち直す往復が続いた後)。
      原稿の保護領域を --candidate なしで記録する承認では、 押したボタンは今までどおり引かない。
   9. 原稿の保護領域の承認は、 記録に候補の保護領域ごとの中身の hash (region_sha256 = candidate_region_digests、 ほかに候補の
@@ -8774,6 +8804,430 @@ def owner_relay_binding(path: Path, lines: list[int], idx: int | None, rel: str,
                 return tok, ""
     return "", (f"その発言の前の返事 (1 つ前の本人の発言より後) の同じ 1 つに、 当てる file の名 ({Path(rel).name}) と"
                 f" 候補の SHA-256 の頭 8 字以上 ({digest[:8]}…) が出ていない = この候補への答えと読めない。")
+
+
+# ---------------------------------------------------------------- 直し方の表 (OWNER_RELAY の 4 の (b))
+
+RULING_TABLE = """直し方の表 (ruling-table) = 原稿の保護領域の直し方を、 候補の全文ができる前に本人に見せる形。
+本人が見たのは直し方の文で、 全文の SHA-256 ではない (実測: 候補の前に直し方を箱で聞いてボタンで答えた裁定が、 どの窓でも
+記録できなかった)。 道具が作った表を返事に貼って本人が答えたら (打っても、 ボタンでも)、 当てる窓は SHA-256 を見せ直さずに
+当てる。 道具が確かめるのは、 返事の表が本体から作り直した表と 1 字も違わないことと、 HEAD に表を当てた全文の保護領域ごとの
+中身が候補と同じこと (原稿の保護領域だけ。 規則の文書・hook・道具・設定には効かない)。
+
+表の形 (`ruling-table --file <原稿> --edits <file>` が出す。 手で書かない。 返事には code の枠 (fence、 言語は text) に入れて
+そのまま貼る = Code タブは返事を markdown で描くので、 枠の外では TeX の _ や \\( が本人に生の文と違って見える。 道具は枠の中の
+表をそのまま拾う):
+  直し方の表 <repo からの path> (基準 <commit の頭 12 字>)
+  <本体 = 置換の組 (@@@ old / @@@ new / @@@ end) と外す行 (@@@ drop / 見出しの行 / @@@ before / 前の行 / @@@ after /
+   後の行 / @@@ end) を、 当てる順に>
+  外す範囲: <見出しの行> = <行の数> 行 (式 <n> 本・図 <m> 個、 基準の <N> 行目から)   ← 外す行ごとに 1 行
+  保護される所: <領域 (kind)> , … (無ければ「なし」)
+  表の SHA-256: <本体の SHA-256 の頭 12 字>
+入力の --edits は apply --edits と同じ置換の組に、 外す行 `@@@ drop <見出しの行>` を足したもの。 道具が前後の行を足して本体に
+する: 置換の後の文が空 (行ごとの削除) か基準の上で 1 回にならない組は、 前後の行を old と new の両方に足し、 外す行は前の行と
+後の行を「外した後の版でちょうど 1 回並ぶ」 まで足す (どちらも最大 RULING_CONTEXT_MAX 行)。 外す範囲 = 見出しの行から、 同じか
+上の段の次の見出し (か \\appendix・文献・\\end{document}) の前まで。
+
+照らすもの (owner_relay_table_binding):
+  1. その発言の前の返事 (OWNER_RELAY の 4 と同じ範囲) に、 当てる file の表が 1 つだけ (違う表が 2 つあれば止める)。
+  2. 表の基準が git で引け、 HEAD の祖先。
+  3. 基準の版に本体を当てて表を作り直し、 返事の表と行ごとに同じ (行末の空白だけは比べない) = 外す範囲・保護される所・表の
+     SHA-256 の行を手で書いた・書き換えた表は通らない。
+  4. HEAD に本体を順に当てる: 組の old が 1 回なら当てる。 0 回なら new がちょうど 1 回のときだけ当て済みとして飛ばし、 ほか
+     (new も 0 回・2 回以上) は止める = 別の人が別の文に直した所を当て済みと読まない。 old が 2 回以上なら止める。 外す行は
+     見出しが 1 回で前後の行が表どおりなら外し、 0 回なら前の行と後の行がちょうど隣り合って 1 回並ぶときだけ当て済み、 ほかは
+     止める。 飛ばした行は記録 (ruling_table.applied_rows) と出力に出す。
+  4a. HEAD に表を当てて変わる保護領域が、 返事の表の「保護される所」 に全部入っていて、 HEAD で外す範囲の式・図の数が返事
+     の表と同じ (基準の後に版が動き、 同じ文が別の保護領域に移った・外す範囲に式や図が足された場合に、 本人が見ていない
+     保護領域の変更を通さない。 当て済みとして飛ばした行は数えない)。
+  5. HEAD に表を当てた全文と候補の、 保護領域ごとの中身の hash (candidate_region_digests) が全部同じ。
+正本 = conventions/agent-rule-ownership.md#owner-answer-in-another-window の 4・8、 conventions/manuscript-claim-ownership.md
+#record-before-candidate。"""
+
+RULING_HEAD_RE = re.compile(r"^直し方の表 (\S+) \(基準 ([0-9a-f]{7,40})\)$")
+RULING_DROP, RULING_BEFORE, RULING_AFTER = "@@@ drop", "@@@ before", "@@@ after"
+RULING_RANGE, RULING_LIST, RULING_SHA = "外す範囲: ", "保護される所: ", "表の SHA-256: "
+RULING_CONTEXT_MAX = 6
+NO_RULING_TABLE = "返事に当てる file の直し方の表が無い"
+_SECTION_LEVELS = {"part": 0, "chapter": 1, "section": 2, "subsection": 3, "subsubsection": 4, "paragraph": 5,
+                   "subparagraph": 6}
+_SECTION_LINE_RE = re.compile(r"^\s*\\(part|chapter|section|subsection|subsubsection|paragraph|subparagraph)\*?\s*[\[{]")
+_UNIT_STOP_RE = re.compile(r"^\s*\\(?:appendix\b|bibliographystyle\b|bibliography\b|printbibliography\b"
+                           r"|begin\{thebibliography\}|end\{document\})")
+_FIGURE_RE = re.compile(r"^\s*\\begin\{figure\*?\}")
+
+
+def parse_ruling_rows(text: str) -> tuple[list[dict] | None, str]:
+    """直し方の表の本体 (か --edits の入力) を行の並びに読む。 失敗なら (None, 理由)。
+    組 = {"kind": "pair", "old", "new"} (apply --edits と同じ = 行に改行を 1 つずつ付けて繋ぐ)。 外す行 = {"kind": "drop",
+    "heading", "before": [行], "after": [行]}。 入力の形 `@@@ drop <見出しの行>` は before / after が None (道具が足す)。"""
+    rows: list[dict] = []
+    state = None
+    cur: dict = {}
+    for n, line in enumerate(text.split("\n"), 1):
+        if line == EDITS_OLD:
+            if state is not None:
+                return None, f"{n} 行目: 前の行が「{EDITS_END}」 で閉じていない"
+            state, cur = "old", {"kind": "pair", "old": [], "new": []}
+        elif line == EDITS_NEW:
+            if state != "old":
+                return None, f"{n} 行目: 「{EDITS_NEW}」 の前に「{EDITS_OLD}」 が無い"
+            state = "new"
+        elif line == RULING_DROP:
+            if state is not None:
+                return None, f"{n} 行目: 前の行が「{EDITS_END}」 で閉じていない"
+            state, cur = "drop", {"kind": "drop", "heading": None, "before": [], "after": []}
+        elif line.startswith(RULING_DROP + " "):
+            if state is not None:
+                return None, f"{n} 行目: 前の行が「{EDITS_END}」 で閉じていない"
+            rows.append({"kind": "drop", "heading": line[len(RULING_DROP) + 1:], "before": None, "after": None})
+        elif line == RULING_BEFORE:
+            if state != "drop" or cur.get("heading") is None:
+                return None, f"{n} 行目: 「{RULING_BEFORE}」 の前に「{RULING_DROP}」 と見出しの行が無い"
+            state = "before"
+        elif line == RULING_AFTER:
+            if state != "before":
+                return None, f"{n} 行目: 「{RULING_AFTER}」 の前に「{RULING_BEFORE}」 が無い"
+            state = "after"
+        elif line == EDITS_END:
+            if state == "new":
+                rows.append({"kind": "pair", "old": "".join(x + "\n" for x in cur["old"]),
+                             "new": "".join(x + "\n" for x in cur["new"])})
+            elif state == "after":
+                rows.append(cur)
+            else:
+                return None, f"{n} 行目: 「{EDITS_END}」 の前の行が閉じられる形でない"
+            state, cur = None, {}
+        elif state in ("old", "new"):
+            cur[state].append(line)
+        elif state == "drop":
+            if cur["heading"] is not None:
+                return None, f"{n} 行目: 外す行の見出しは 1 行だけ (次は「{RULING_BEFORE}」)"
+            cur["heading"] = line
+        elif state in ("before", "after"):
+            cur[state].append(line)
+        elif line.strip():
+            return None, f"{n} 行目: 行の外に文がある"
+    if state is not None:
+        return None, "最後の行が閉じていない"
+    if not rows:
+        return None, "直しの行が 1 つも無い"
+    return rows, ""
+
+
+def ruling_body(rows: list[dict]) -> str:
+    """表の本体の正規の文 (表の SHA-256 はこの文の SHA-256)。"""
+    out: list[str] = []
+    for r in rows:
+        if r["kind"] == "pair":
+            out.append(EDITS_OLD + "\n" + r["old"] + EDITS_NEW + "\n" + r["new"] + EDITS_END + "\n")
+        else:
+            out.append(RULING_DROP + "\n" + r["heading"] + "\n" + RULING_BEFORE + "\n"
+                       + "".join(x + "\n" for x in r["before"]) + RULING_AFTER + "\n"
+                       + "".join(x + "\n" for x in r["after"]) + EDITS_END + "\n")
+    return "".join(out)
+
+
+def _unit_end(lines: list[str], i: int) -> int | None:
+    """見出しの行 i から外す範囲の終わり (含まない行の番号)。 見出しの行でなければ None。"""
+    m = _SECTION_LINE_RE.match(lines[i])
+    if not m:
+        return None
+    level = _SECTION_LEVELS[m.group(1)]
+    j = i + 1
+    while j < len(lines):
+        line = lines[j]
+        if not line.lstrip().startswith("%"):
+            m2 = _SECTION_LINE_RE.match(line)
+            if (m2 and _SECTION_LEVELS[m2.group(1)] <= level) or _UNIT_STOP_RE.match(line):
+                break
+        j += 1
+    return j
+
+
+def _count_block(lines: list[str], block: list[str]) -> int:
+    if not block:
+        return 0
+    return sum(1 for t in range(len(lines) - len(block) + 1) if lines[t:t + len(block)] == block)
+
+
+def _expand_pair(text: str, old: str, new: str) -> tuple[str, str] | None:
+    """基準 text でちょうど 1 回の old を、 後の文が空でなく当てた後の版でちょうど 1 回になるまで前後の行で広げる。"""
+    p = text.find(old)
+    q = p + len(old)
+    a, b = p, q
+    for _ in range(RULING_CONTEXT_MAX + 1):
+        o2, n2 = text[a:p] + old + text[q:b], text[a:p] + new + text[q:b]
+        after = text[:a] + n2 + text[b:]
+        if n2 and after.count(n2) == 1:
+            return o2, n2
+        if a == 0 and b == len(text):
+            break
+        a = text.rfind("\n", 0, max(a - 1, 0)) + 1 if a > 0 else 0
+        nl = text.find("\n", b)
+        b = nl + 1 if nl >= 0 else len(text)
+    return None
+
+
+def apply_ruling_rows(text: str, rows: list[dict], *, base: bool,
+                      start: int = 1) -> tuple[str | None, list[dict], list[dict], str]:
+    """本体を text に順に当てる。 (当てた全文, 正規の行, 当て済みとして飛ばした行, 断る理由)。
+    base=True = 表を作る / 作り直す側 (基準の版): どの行も当たらなければ止め、 前後の行の無い行に前後の行を足す。
+    base=False = 当てる側 (HEAD): 照らすものの 4 (当て済みの判定)。"""
+    out_rows: list[dict] = []
+    applied: list[dict] = []
+    for n, r in enumerate(rows, start):
+        if r["kind"] == "pair":
+            old, new = r["old"], r["new"]
+            c = text.count(old) if old else 0
+            if c == 1:
+                if base:
+                    got = _expand_pair(text, old, new)
+                    if got is None:
+                        return None, [], [], (f"{n} 行目の組: 前後の行を {RULING_CONTEXT_MAX} 行まで足しても、 当てた後の"
+                                              "版で後の文が 1 回にならない")
+                    old, new = got
+                text = text.replace(old, new, 1)
+            elif c == 0 and not base and new and text.count(new) == 1:
+                applied.append({"row": n, "kind": "pair"})
+            elif c == 0:
+                return None, [], [], (f"{n} 行目の組: 前の文が無い" + ("" if base else
+                                      " (後の文もちょうど 1 回でない = 別の文に直された・まだ当たらない)"))
+            else:
+                return None, [], [], f"{n} 行目の組: 前の文が {c} 回ある (1 回だけの文で書く)"
+            out_rows.append({"kind": "pair", "old": old, "new": new})
+            continue
+        lines = text.split("\n")
+        heading = r["heading"]
+        hits = [t for t, x in enumerate(lines) if x == heading]
+        before, after = r["before"], r["after"]
+        if len(hits) == 1:
+            i = hits[0]
+            j = _unit_end(lines, i)
+            if j is None:
+                return None, [], [], f"{n} 行目の外す行: 「{heading[:40]}」 は見出しの行でない"
+            rest = lines[:i] + lines[j:]
+            if before is None or after is None:
+                if not base:
+                    return None, [], [], f"{n} 行目の外す行に前後の行が無い (道具が作った表でない)"
+                for k in range(1, RULING_CONTEXT_MAX + 1):
+                    before, after = lines[max(i - k, 0):i], lines[j:j + k]
+                    if _count_block(rest, before + after) == 1:
+                        break
+                else:
+                    return None, [], [], (f"{n} 行目の外す行: 前後の行を {RULING_CONTEXT_MAX} 行まで足しても、 外した後の"
+                                          "版で 1 回に並ばない")
+            elif lines[max(i - len(before), 0):i] != before or lines[j:j + len(after)] != after:
+                return None, [], [], f"{n} 行目の外す行: 外す範囲の前後の行が表と違う (範囲が変わった)"
+            if not base and _count_block(rest, before + after) != 1:
+                return None, [], [], f"{n} 行目の外す行: 外した後の版で前後の行が 1 回に並ばない"
+            text = "\n".join(rest)
+        elif not hits and not base and before is not None and _count_block(lines, before + after) == 1:
+            applied.append({"row": n, "kind": "drop"})
+        elif not hits:
+            return None, [], [], (f"{n} 行目の外す行: 見出しの行が無い" + ("" if base else
+                                  " (前の行と後の行も隣り合って 1 回並ばない = 範囲が変わった・まだ当たらない)"))
+        else:
+            return None, [], [], f"{n} 行目の外す行: 見出しの行が {len(hits)} 回ある"
+        out_rows.append({"kind": "drop", "heading": heading, "before": list(before or []), "after": list(after or [])})
+    return text, out_rows, applied, ""
+
+
+def ruling_facts(rel: str, text: str, rows: list[dict], repo: Path | None, cfg: dict, *,
+                 base: bool) -> tuple[str | None, list[dict], list[dict], dict[int, tuple[str, int, int, int]], list[str], str]:
+    """本体を text に 1 行ずつ当てた結果の事実。 (当てた全文, 正規の行, 当て済みとして飛ばした行,
+    外した行ごとの {行の番号: (見出し, 行の数, 式の数, 図の数)}, 保護される所 (領域 (kind) の並び), 断る理由)。
+    base=True = 基準の版 (表を作る・作り直す)、 False = 今の版 (HEAD) = 照らすものの 4・4a。"""
+    canon: list[dict] = []
+    applied: list[dict] = []
+    drops: dict[int, tuple[str, int, int, int]] = {}
+    cur = text
+    for n, r in enumerate(rows, 1):
+        prev = cur
+        nxt, one, app, why = apply_ruling_rows(cur, [r], base=base, start=n)
+        if nxt is None:
+            return None, [], [], {}, [], why
+        canon.extend(one)
+        applied.extend(app)
+        if one[0]["kind"] == "drop" and not app:
+            lines = prev.split("\n")
+            i = lines.index(one[0]["heading"])
+            j = _unit_end(lines, i) or i
+            eqs = sum(1 for c in manuscript_region_changes(rel, prev, nxt, repo, cfg)
+                      if c["kind"] == "delete" and (c["region"].startswith("eq:") or c["region"].startswith("math#")))
+            figs = sum(1 for x in lines[i:j] if _FIGURE_RE.match(x))
+            drops[n] = (one[0]["heading"], j - i, eqs, figs)
+        cur = nxt
+    labels: list[str] = []
+    for c in manuscript_region_changes(rel, text, cur, repo, cfg):
+        label = f"{c['region']} ({c['kind']})"
+        if label not in labels:
+            labels.append(label)
+    return cur, canon, applied, drops, sorted(labels), ""
+
+
+def _format_ruling_table(rel: str, base_label: str, base_text: str, canon: list[dict],
+                         drops: dict[int, tuple[str, int, int, int]], labels: list[str]) -> str:
+    base_lines = base_text.split("\n")
+    ranges: list[str] = []
+    for n in sorted(drops):
+        heading, nlines, eqs, figs = drops[n]
+        at = [t for t, x in enumerate(base_lines) if x == heading]
+        where = f"、 基準の {at[0] + 1} 行目から" if len(at) == 1 else ""
+        ranges.append(f"{RULING_RANGE}{heading} = {nlines} 行 (式 {eqs} 本・図 {figs} 個{where})")
+    body = ruling_body(canon)
+    sha = hashlib.sha256(body.encode("utf-8")).hexdigest()[:12]
+    return (f"直し方の表 {rel} (基準 {base_label})\n" + body + "".join(x + "\n" for x in ranges)
+            + RULING_LIST + (", ".join(labels) if labels else "なし") + "\n" + RULING_SHA + sha + "\n")
+
+
+def render_ruling_table(rel: str, base_label: str, base_text: str, rows: list[dict], repo: Path | None,
+                        cfg: dict | None = None) -> tuple[str | None, str | None, str]:
+    """基準の版に本体を当てて表の全文を作る。 (表の全文, 基準に当てた全文, 断る理由)。 照らす側も同じ関数で作り直す。"""
+    cfg = cfg if cfg is not None else load_config(repo)
+    final, canon, _, drops, labels, why = ruling_facts(rel, base_text, rows, repo, cfg, base=True)
+    if final is None:
+        return None, None, why
+    return _format_ruling_table(rel, base_label, base_text, canon, drops, labels), final, ""
+
+
+def extract_ruling_tables(text: str) -> list[tuple[str, str, list[str]]]:
+    """返事の文から表を取り出す。 [(path, 基準, 表の行 (頭の行から表の SHA-256 の行まで))]。"""
+    out: list[tuple[str, str, list[str]]] = []
+    lines = text.split("\n")
+    i = 0
+    while i < len(lines):
+        m = RULING_HEAD_RE.match(lines[i].rstrip())
+        if not m:
+            i += 1
+            continue
+        j = i + 1
+        while j < len(lines) and not lines[j].startswith(RULING_SHA):
+            if RULING_HEAD_RE.match(lines[j].rstrip()):
+                break
+            j += 1
+        if j < len(lines) and lines[j].startswith(RULING_SHA):
+            out.append((m.group(1), m.group(2), [x.rstrip() for x in lines[i:j + 1]]))
+            i = j + 1
+        else:
+            i = j
+    return out
+
+
+def owner_relay_table_binding(path: Path, lines: list[int], idx: int | None, rel: str, candidate: str | None,
+                              repo: Path | None) -> tuple[str, str, dict]:
+    """OWNER_RELAY の 4 の (b) = 直し方の表 (RULING_TABLE の docstring の照らすもの)。 (示された表の印, 断る理由, 記録に足す欄)。
+    返事に当てる file の表が無いときの理由は NO_RULING_TABLE (呼び元は SHA-256 の理由だけを出す)。"""
+    here = lines[idx] if idx is not None and 0 <= idx < len(lines) else None
+    if here is None or repo is None or not candidate:
+        return "", NO_RULING_TABLE, {}
+    prev = max((ln for ln in lines[:idx] if ln < here), default=-1)
+    tables: dict[tuple[str, tuple[str, ...]], tuple[str, list[str]]] = {}
+    for text in _reply_texts(path, prev, here):
+        for p, base, block in extract_ruling_tables(text):
+            if p == rel:
+                tables.setdefault((base, tuple(block)), (base, block))
+    if not tables:
+        return "", NO_RULING_TABLE, {}
+    if len(tables) > 1:
+        return "", "その発言の前の返事に、 当てる file の違う直し方の表が 2 つ以上ある = どれへの答えか分からない。", {}
+    base, block = next(iter(tables.values()))
+    head = block[0]
+    end = next((t for t, x in enumerate(block) if x.startswith(RULING_RANGE) or x.startswith(RULING_LIST)), len(block))
+    rows, why = parse_ruling_rows("\n".join(block[1:end]) + "\n")
+    if rows is None:
+        return "", f"直し方の表の本体を読めない ({why})。", {}
+    r = git(repo, "rev-parse", "--verify", "--quiet", base + "^{commit}")
+    full = r.stdout.strip() if r is not None and r.returncode == 0 else ""
+    if not full:
+        return "", f"直し方の表の基準 {base} を git で引けない。", {}
+    anc = git(repo, "merge-base", "--is-ancestor", full, "HEAD")
+    if anc is None or anc.returncode != 0:
+        return "", f"直し方の表の基準 {base} が HEAD の祖先でない (別の版に書いた表)。", {}
+    try:
+        base_text = head_text(repo, rel, full)
+        now = head_text(repo, rel)
+        cand_text = Path(str(candidate)).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError, InspectionError) as exc:
+        return "", f"基準の版か候補を読めない ({exc.__class__.__name__})。", {}
+    cfg = load_config(repo)
+    final_b, canon_b, _, drops_b, labels_b, why = ruling_facts(rel, base_text, rows, repo, cfg, base=True)
+    if final_b is None:
+        return "", f"基準の版に直し方の表を当てられない ({why})。", {}
+    rendered = _format_ruling_table(rel, base, base_text, canon_b, drops_b, labels_b)
+    want = [x.rstrip() for x in rendered.rstrip("\n").split("\n")]
+    if want != block:
+        diff = next((t for t in range(max(len(want), len(block)))
+                     if t >= len(want) or t >= len(block) or want[t] != block[t]), 0)
+        shown = block[diff] if diff < len(block) else "(無い)"
+        return "", (f"返事の直し方の表が、 本体から作り直した表と違う ({diff + 1} 行目「{shown[:60]}」) = 手で書いた・書き換えた"
+                    " 表の外す範囲・保護される所・表の SHA-256 は通さない。 ruling-table の出力をそのまま貼って聞き直す。"), {}
+    expected, _, applied, drops_h, labels_h, why = ruling_facts(rel, now, rows, repo, cfg, base=False)
+    if expected is None:
+        return "", f"今の版 (HEAD) に直し方の表を当てられない ({why})。", {}
+    extra = [x for x in labels_h if x not in labels_b]
+    if extra:
+        return "", ("今の版 (HEAD) に表を当てると、 返事の表の「保護される所」 に無い保護領域が変わる (" + ", ".join(extra[:6])
+                    + ") = 基準の後に版が動いた。 今の版で表を作り直して聞き直す。"), {}
+    for n, (heading, _, eqs, figs) in sorted(drops_h.items()):
+        _, _, eqs_b, figs_b = drops_b.get(n, ("", 0, -1, -1))
+        if (eqs, figs) != (eqs_b, figs_b):
+            return "", (f"{n} 行目の外す行: 今の版で外す範囲の式・図の数 (式 {eqs} 本・図 {figs} 個) が、 返事の表"
+                        f" (式 {eqs_b} 本・図 {figs_b} 個) と違う = 基準の後に範囲の中身が動いた。 今の版で表を作り直して聞き直す。"), {}
+    want_d, got_d = candidate_region_digests(rel, expected, repo), candidate_region_digests(rel, cand_text, repo)
+    if want_d != got_d:
+        bad = sorted(k for k in set(want_d) | set(got_d) if want_d.get(k) != got_d.get(k))
+        return "", ("候補の保護された所が、 今の版に直し方の表を当てたものと違う (" + ", ".join(bad[:6])
+                    + ") = 表に無い直し・表と違う候補は通さない。"), {}
+    sha = block[-1][len(RULING_SHA):].strip()
+    return f"table:{sha}", "", {"table_sha": sha, "base": full, "head": head, "applied_rows": applied}
+
+
+def ruling_table_mode(args: argparse.Namespace) -> int:
+    """ruling-table: 直し方の表を作って出す (RULING_TABLE の docstring)。 --write-candidate = 基準に当てた全文も書く。"""
+    p = Path(args.file)
+    if not p.is_absolute():
+        p = Path.cwd() / p
+    try:
+        repo = repo_root(p)
+        if repo is None:
+            print("ruling-table: git repo の外の file には作らない。", file=sys.stderr)
+            return 2
+        rel, _ = target_identity(p, repo)
+        edits = Path(args.edits).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError, InspectionError) as exc:
+        print(f"ruling-table: 原稿か --edits を読めない ({exc.__class__.__name__})。", file=sys.stderr)
+        return 2
+    rows, why = parse_ruling_rows(edits)
+    if rows is None:
+        print(f"ruling-table: --edits を読めない: {why}", file=sys.stderr)
+        return 2
+    r = git(repo, "rev-parse", "--verify", "--quiet", (args.base or "HEAD") + "^{commit}")
+    full = r.stdout.strip() if r is not None and r.returncode == 0 else ""
+    if not full:
+        print(f"ruling-table: 基準 {args.base or 'HEAD'} を git で引けない。", file=sys.stderr)
+        return 2
+    try:
+        base_text = head_text(repo, rel, full)
+    except InspectionError as exc:
+        print("ruling-table: " + inspection_reason(exc), file=sys.stderr)
+        return 1
+    cfg = load_config(repo)
+    if not manuscript_in_scope(repo, rel, base_text, base_text, cfg):
+        print(f"ruling-table: {rel} は原稿の範囲の外 = 直し方の表は原稿の保護領域だけに使う。", file=sys.stderr)
+        return 2
+    table, text, why = render_ruling_table(rel, full[:12], base_text, rows, repo, cfg)
+    if table is None:
+        print(f"ruling-table: {why}", file=sys.stderr)
+        return 2
+    print(table, end="")
+    if getattr(args, "write_candidate", None):
+        Path(args.write_candidate).write_text(text, encoding="utf-8")
+    print("ruling-table: この表を返事に code の枠 (```text と ```) で囲んでそのまま貼り、 箱で聞く (外す範囲と保護される所も"
+          " 本人の目に入る形)。 答えの後の当て ="
+          " apply --file <原稿> --candidate <全文> --owner-session claude:<答えた窓の id> --quote '<答え>' --change '<1 行>'",
+          file=sys.stderr)
+    return 0
 
 
 def button_press_selftests(check) -> None:
@@ -9261,6 +9715,307 @@ def owner_relay_manuscript_selftests(check) -> None:
                   and unapproved(ch_same, repo, ("claude", same)) == [])
             check("[relay-M8] 変更の後の中身の hash は、 節と式の変更に付く (数式を包む macro の定義の変更には付かない)",
                   all(isinstance(c.get("after_sha256"), str) for c in ch_same))
+        finally:
+            os.environ.clear()
+            os.environ.update(saved_env)
+            reset_caches()
+
+
+def owner_relay_table_selftests(check) -> None:
+    """直し方の表 (OWNER_RELAY の 4 の (b)・RULING_TABLE) を、 合成の会話記録 (本人が答えた指揮所の窓) と作業用の repo で確かめる。
+    鳴る形 = 表を見せたボタン・打った答え・自分の id・同じ窓のボタン・当て済みの組と外す行を飛ばす。 黙る形 = 1 字違う候補・
+    書き換えた一覧と SHA の行・別の文に直された所・2 回ある文と見出し・隣り合わない前後の行・別 file の表・答えの後の表・
+    違う表が 2 つ・祖先でない基準・規則の文書・表の外の保護領域の直し・基準の後に HEAD が動いて表に無い保護領域や外す範囲の
+    式と図が変わる形。"""
+    import contextlib
+    import io
+    import tempfile
+    import uuid as _uuid
+    saved_env = dict(os.environ)
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td).resolve()
+        home = root / "home"
+        repo = root / "repo"
+        repo.mkdir()
+        proj = home / ".claude" / "projects" / "-fixture"
+        proj.mkdir(parents=True)
+        env = dict(saved_env, HOME=str(home), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="f",
+                   GIT_AUTHOR_EMAIL="f@example.invalid", GIT_COMMITTER_NAME="f", GIT_COMMITTER_EMAIL="f@example.invalid",
+                   MANUSCRIPT_CLAIM_GUARD_STATE_DIR=str(root / "state"))
+        for key in (*AGENT_ENV_KEYS, "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "CLAUDE_CONFIG_DIR",
+                    "MANUSCRIPT_CLAIM_GUARD_HOME"):
+            env.pop(key, None)
+        os.environ.clear()
+        os.environ.update(env)
+        intro0 = "Toy models are useful. We compare the model with the data and list three checks."
+
+        def tex(title="A toy model of heat flow", intro=intro0, body="The body text explains the setup.",
+                concl="The model fits the data, which the appendix checks.\nOne caveat remains.",
+                two="\\subsection{Check two}", keep_two=True, keep_three=True, two_extra=""):
+            parts = ["\\documentclass{article}\n\\begin{document}\n", f"\\title{{{title}}}\n\\maketitle\n",
+                     "\\begin{abstract}\nWe find that the toy lattice conducts heat.\n\\end{abstract}\n",
+                     f"\\section{{Introduction}}\n{intro}\n", f"\\section{{Model}}\n{body}\n",
+                     "\\begin{equation}\nE = m c^2\n\\end{equation}\n", f"\\section{{Conclusion}}\n{concl}\n",
+                     "\\appendix\n\\section{Checks}\n\\subsection{Check one}\nThe first check.\n"
+                     "\\begin{equation}\n\\label{eq:one}\na = b\n\\end{equation}\nThat ends check one.\n"]
+            if keep_two:
+                parts.append(f"{two}\nThe second check.\n\\begin{{equation}}\n\\label{{eq:two}}\nc = d\n"
+                             f"\\end{{equation}}\n{two_extra}That ends check two.\n")
+            if keep_three:
+                parts.append("\\subsection{Check three}\nThe third check.\n\\begin{equation}\n"
+                             "\\label{eq:three}\ne = f\n\\end{equation}\nThat ends check three.\n")
+            parts.append("\\end{document}\n")
+            return "".join(parts)
+
+        def git_(*a):
+            return subprocess.run(["git", *a], cwd=repo, env=env, check=True, capture_output=True, text=True)
+
+        intro1 = "Toy models are useful. We compare the model with the data."
+        edits = ("@@@ old\n" + intro0 + "\n@@@ new\n" + intro1 + "\n@@@ end\n"
+                 "@@@ old\nOne caveat remains.\n@@@ new\n@@@ end\n"
+                 "@@@ drop \\subsection{Check two}\n@@@ drop \\subsection{Check three}\n")
+        try:
+            git_("init", "-q")
+            base = tex()
+            (repo / "paper.tex").write_text(base, encoding="utf-8")
+            git_("add", "-A")
+            git_("commit", "-qm", "x")
+            main_branch = git_("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+            base_full = git_("rev-parse", "HEAD").stdout.strip()
+            rows, _ = parse_ruling_rows(edits)
+            table, expected, why = render_ruling_table("paper.tex", base_full[:12], base, rows, repo)
+            check("[table-0] 表を作れる (置換の組 2・外す行 2)", table is not None and not why)
+            table = table or ""
+            canon, _ = parse_ruling_rows(table.split("\n", 1)[1].split(RULING_RANGE, 1)[0])
+            check("[table-0] 行ごとの削除の組は、 道具が前後の行を足して後の文を空にしない",
+                  bool(canon) and canon[1]["kind"] == "pair" and canon[1]["new"].strip() != ""
+                  and "One caveat remains." in canon[1]["old"])
+            again, _, _ = render_ruling_table("paper.tex", base_full[:12], base, canon or [], repo)
+            check("[table-0] 道具の本体から作り直した表は同じ表 (照らす側の作り直しと食い違わない)", again == table)
+            check("[table-0] 表に外す範囲 2 行・保護される所 (序論・結論・式 2 本)・表の SHA-256 が出る",
+                  table.count(RULING_RANGE) == 2 and "intro (change)" in table and "conclusion (change)" in table
+                  and "eq:two (delete)" in table and "eq:three (delete)" in table and RULING_SHA in table
+                  and "式 1 本" in table)
+            cand_text = expected or ""
+            cand = root / "cand.tex"
+            cand.write_text(cand_text, encoding="utf-8")
+            cid, wid = str(_uuid.uuid4()), str(_uuid.uuid4())
+            answer = "その直し方で回して"
+
+            def say(text, ts):
+                return {"type": "user", "timestamp": ts, "message": {"content": text}}
+
+            def reply(text, ts, labels=(answer, "後で")):
+                parts = [{"type": "text", "text": text}]
+                if labels:
+                    parts.append({"type": "tool_use", "id": "w", "name": "mcp__ccd_turn__wrap_up",
+                                  "input": {"recap": "直し方を並べた。", "ask": "この直し方で回しますか？",
+                                            "actions": [{"label": x} for x in labels]}})
+                return {"type": "assistant", "timestamp": ts, "message": {"content": parts}}
+
+            def owner_window(shown=None, labels=(answer, "後で"), said=answer, after=False):
+                text = "直し方の表です。\n```text\n" + (table if shown is None else shown) + "```\n"
+                rows_ = [say("第 3 節は外して", "2026-01-01T00:00:00Z")]
+                if after:
+                    rows_ += [say(said, "2026-01-01T00:02:00Z"), reply(text, "2026-01-01T00:03:00Z", labels)]
+                else:
+                    rows_ += [reply(text, "2026-01-01T00:01:00Z", labels), say(said, "2026-01-01T00:02:00Z")]
+                (proj / f"{cid}.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows_),
+                                                   encoding="utf-8")
+
+            def reset_repo(rev=None):
+                git_("checkout", "-q", main_branch)
+                git_("reset", "-q", "--hard", rev or base_full)
+                for sid in (cid, wid):
+                    approvals_path("claude", sid).unlink(missing_ok=True)
+                reset_caches()
+
+            def apply_(candidate=None, quote=answer, session=None, relay="cid", out=None):
+                reset_caches()
+                ns = argparse.Namespace(file=str(repo / "paper.tex"), candidate=str(candidate or cand), old=None, new=None,
+                                        edits=None, dry_run=False, change="第 3 節を外す", quote=quote, latest=False,
+                                        reviewer_approval=None, session=session or f"claude:{wid}", transcript=None,
+                                        target_mode=None, owner_session=(f"claude:{cid}" if relay == "cid" else relay))
+                buf = out if out is not None else io.StringIO()
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                    return apply_mode(ns)
+
+            def untouched(sid=None):
+                return ((repo / "paper.tex").read_text(encoding="utf-8") == base
+                        and not load_approvals("claude", sid or wid))
+
+            def commit_text(text, msg):
+                (repo / "paper.tex").write_text(text, encoding="utf-8")
+                git_("commit", "-qam", msg)
+                return git_("rev-parse", "HEAD").stdout.strip()
+
+            # 黙る形 (記録も書込みも残らない)
+            owner_window()
+            bad = root / "bad.tex"
+            bad.write_text(cand_text.replace("Toy models are useful.", "Toy models are usefull."), encoding="utf-8")
+            check("[table-S1] 表と候補の保護された所が 1 字違えば当てない", apply_(candidate=bad) != 0 and untouched())
+            listed = next(x for x in table.split("\n") if x.startswith(RULING_LIST))
+            owner_window(shown=table.replace(listed, listed.replace("eq:three (delete), ", "")))
+            check("[table-S2] 一覧を書き換えた表 (保護される所の行が本体と合わない) では当てない",
+                  apply_() != 0 and untouched())
+            sha_line = next(x for x in table.split("\n") if x.startswith(RULING_SHA))
+            owner_window(shown=table.replace(sha_line, RULING_SHA + "0" * 12))
+            check("[table-S3] 表の SHA-256 の行が本体と合わない表では当てない", apply_() != 0 and untouched())
+            ranged = next(x for x in table.split("\n") if x.startswith(RULING_RANGE))
+            owner_window(shown=table.replace(ranged, ranged.replace(" 行 (", " 行 (中身の要約: ")))
+            check("[table-S3] 外す範囲の行を書き換えた表でも当てない", apply_() != 0 and untouched())
+            owner_window()
+            commit_text(tex(intro="Toy models are useful. We use other words here."), "other wording")
+            check("[table-S4] 今の版で前の文が無く後の文も無い (別の文に直された) 組は当て済みと読まずに止める",
+                  apply_() != 0 and not load_approvals("claude", wid))
+            reset_repo()
+            commit_text(tex(intro=intro1, body=intro1 + "\nThe body text explains the setup."), "dup new")
+            check("[table-S5] 前の文が無く後の文が 2 回ある組は止める", apply_() != 0 and not load_approvals("claude", wid))
+            reset_repo()
+            commit_text(tex(body=intro0 + "\nThe body text explains the setup."), "dup old")
+            check("[table-S6] 前の文が 2 回ある組は止める", apply_() != 0 and not load_approvals("claude", wid))
+            reset_repo()
+            commit_text(tex(body="The body text explains the setup.\n\\subsection{Check two}\nAnother."), "dup heading")
+            check("[table-S7] 外す行の見出しが 2 回あれば止める", apply_() != 0 and not load_approvals("claude", wid))
+            reset_repo()
+            commit_text(tex(two="\\subsection{Check two, renamed}"), "renamed heading")
+            check("[table-S8] 見出しが無く、 前の行と後の行が隣り合わない外す行は止める",
+                  apply_() != 0 and not load_approvals("claude", wid))
+            reset_repo()
+            other_table = table.replace("直し方の表 paper.tex", "直し方の表 other.tex", 1)
+            owner_window(shown=other_table, labels=None, said="paper.tex はこの直し方で回して")
+            check("[table-S9] 別 file の表では当てない (打った答え = exit 5)",
+                  apply_(quote="paper.tex はこの直し方で回して") == 5 and untouched())
+            owner_window(after=True)
+            check("[table-S10] 答えの後に書いた表では当てない", apply_() != 0 and untouched())
+            rows2, _ = parse_ruling_rows(edits.split("@@@ old\nOne caveat")[0])
+            table2, _, _ = render_ruling_table("paper.tex", base_full[:12], base, rows2 or [], repo)
+            owner_window(shown=table + "\n" + (table2 or ""))
+            check("[table-S11] 同じ file の違う表が 2 つあれば当てない", apply_() != 0 and untouched())
+            git_("checkout", "-q", "-b", "side")
+            side_text = tex(body="A side branch body.")
+            side = commit_text(side_text, "side")
+            git_("checkout", "-q", main_branch)
+            reset_caches()
+            side_table, side_expected, _ = render_ruling_table("paper.tex", side[:12], side_text, rows, repo)
+            owner_window(shown=side_table or "")
+            side_cand = root / "side.tex"
+            side_cand.write_text(side_expected or "", encoding="utf-8")
+            check("[table-S12] 基準が HEAD の祖先でない表では当てない", apply_(candidate=side_cand) != 0 and untouched())
+            (repo / "locked.py").write_text('# agent-authority:file\nprint("a")\n', encoding="utf-8")
+            git_("add", "locked.py")
+            git_("commit", "-qm", "locked")
+            locked_head = git_("rev-parse", "HEAD").stdout.strip()
+            lrows, _ = parse_ruling_rows('@@@ old\nprint("a")\n@@@ new\nprint("b")\n@@@ end\n')
+            ltable, lexp, _ = render_ruling_table("locked.py", locked_head[:12], (repo / "locked.py").read_text(encoding="utf-8"),
+                                                  lrows or [], repo)
+            lcand = root / "locked-cand.py"
+            lcand.write_text(lexp or "", encoding="utf-8")
+            owner_window(shown=ltable or "", labels=None, said="locked.py はこの直し方で回して")
+            reset_caches()
+            ns = argparse.Namespace(file=str(repo / "locked.py"), candidate=str(lcand), old=None, new=None, edits=None,
+                                    dry_run=False, change="規則", quote="locked.py はこの直し方で回して", latest=False,
+                                    reviewer_approval=None, session=f"claude:{wid}", transcript=None, target_mode=None,
+                                    owner_session=f"claude:{cid}")
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc_locked = apply_mode(ns)
+            check("[table-S13] 規則の文書・道具 (authority の領域) には直し方の表が効かない (exit 5)",
+                  rc_locked == 5 and 'print("a")' in (repo / "locked.py").read_text(encoding="utf-8"))
+            reset_repo()
+            owner_window()
+            retitled = root / "retitled.tex"
+            retitled.write_text(cand_text.replace("A toy model of heat flow", "Heat flow on a toy lattice"), encoding="utf-8")
+            check("[table-S14] 表の外の保護された所 (表題) も変える候補は当てない",
+                  apply_(candidate=retitled) != 0 and untouched())
+            # 基準の後に HEAD が動いた: HEAD に表を当てた結果の保護される所・外す範囲の式と図の数も照らす
+            rows_b, _ = parse_ruling_rows("@@@ old\nThe body text explains the setup.\n@@@ new\nThe body text explains it.\n"
+                                          "@@@ end\n")
+            table_b, _, _ = render_ruling_table("paper.tex", base_full[:12], base, rows_b or [], repo)
+            check("[table-S15] (前提) 本文だけの直しの表は「保護される所: なし」",
+                  bool(table_b) and RULING_LIST + "なし" in (table_b or ""))
+
+            def moved_head(text, rows_):
+                head = commit_text(text, "moved after base")
+                applied_text, _, _, _ = apply_ruling_rows(text, rows_, base=False)
+                c = root / "moved.tex"
+                c.write_text(applied_text or "", encoding="utf-8")
+                return head, c
+
+            _, c15 = moved_head(tex(body="A short body.", concl="The model fits the data, which the appendix checks.\n"
+                                    "One caveat remains.\nThe body text explains the setup."), rows_b or [])
+            owner_window(shown=table_b or "")
+            out = io.StringIO()
+            check("[table-S15] 基準の後に同じ文が結論へ移り、 表を当てると「保護される所」 に無い結論が変わるなら止める",
+                  apply_(candidate=c15, out=out) != 0 and "保護される所」 に無い保護領域" in out.getvalue()
+                  and not load_approvals("claude", wid))
+            reset_repo()
+            owner_window()
+            _, c16 = moved_head(tex(two_extra="\\begin{figure}[tp]\n\\centering\n\\end{figure}\n"), canon or [])
+            out = io.StringIO()
+            check("[table-S16] 基準の後に外す節へ図が足され、 外す範囲の図の数が表と違えば止める",
+                  apply_(candidate=c16, out=out) != 0 and "式・図の数" in out.getvalue()
+                  and not load_approvals("claude", wid))
+            reset_repo()
+            owner_window()
+            _, c17 = moved_head(tex(two_extra="\\begin{equation}\n\\label{eq:two-b}\ng = h\n\\end{equation}\n"),
+                                canon or [])
+            out = io.StringIO()
+            check("[table-S17] 基準の後に外す節へ式が足され、 表に無い式の削除が出るなら止める",
+                  apply_(candidate=c17, out=out) != 0 and "eq:two-b (delete)" in out.getvalue()
+                  and not load_approvals("claude", wid))
+            reset_repo()
+            # 鳴る形
+            owner_window()
+            check("[table-R1] 表を見せた箱のボタンの答えで、 別の窓 (worker) が当てる",
+                  apply_() == 0 and (repo / "paper.tex").read_text(encoding="utf-8") == cand_text)
+            recs = load_approvals("claude", wid)
+            e = recs[-1] if recs else {}
+            check("[table-R1] 記録は表の SHA-256・基準・候補の保護領域ごとの中身の hash と押したボタンを持つ",
+                  e.get("pressed_button") == answer and (e.get("ruling_table") or {}).get("base") == base_full
+                  and str(e.get("shown_sha", "")).startswith("table:")
+                  and e.get("region_sha256") == candidate_region_digests("paper.tex", cand_text, repo))
+            git_("add", "paper.tex")
+            reset_caches()
+            check("[table-R1] 当てた候補のままの commit は通る",
+                  unapproved(changes_for_repo(repo, "index", [], session=("claude", wid)), repo, ("claude", wid)) == [])
+            reset_repo()
+            owner_window(labels=None, said="paper.tex はこの直し方で回して")
+            check("[table-R2] 打った答えでも当てる", apply_(quote="paper.tex はこの直し方で回して") == 0)
+            reset_repo()
+            owner_window()
+            check("[table-R3] 本人が答えた窓自身が自分の id を渡して当てる (最新の 1 つは求めない)",
+                  apply_(session=f"claude:{cid}") == 0 and load_approvals("claude", cid))
+            reset_repo()
+            owner_window()
+            check("[table-R4] 同じ窓の承認 (--owner-session なし) でも、 表を見せた箱のボタンは答えとして引き、 中身に結ぶ",
+                  apply_(session=f"claude:{cid}", relay=None) == 0
+                  and "region_sha256" in (load_approvals("claude", cid) or [{}])[-1])
+            reset_repo()
+            owner_window()
+            commit_text(tex(intro=intro1), "first pair applied")
+            out = io.StringIO()
+            rc = apply_(out=out)
+            applied = ((load_approvals("claude", wid) or [{}])[-1].get("ruling_table") or {}).get("applied_rows")
+            check("[table-R5] 当て済みの組 (前の文が無く後の文が 1 回) を飛ばし、 記録と出力に出す",
+                  rc == 0 and applied == [{"row": 1, "kind": "pair"}] and "1 行目の組" in out.getvalue())
+            reset_repo()
+            owner_window()
+            commit_text(tex(keep_two=False), "check two dropped")
+            rc = apply_()
+            applied = ((load_approvals("claude", wid) or [{}])[-1].get("ruling_table") or {}).get("applied_rows")
+            check("[table-R6] 当て済みの外す行 (見出しが無く前後の行が隣り合って 1 回) を飛ばす",
+                  rc == 0 and applied == [{"row": 3, "kind": "drop"}])
+            reset_repo()
+            ef = root / "edits.txt"
+            ef.write_text(edits, encoding="utf-8")
+            wc = root / "written.tex"
+            buf = io.StringIO()
+            reset_caches()
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+                rc = ruling_table_mode(argparse.Namespace(file=str(repo / "paper.tex"), edits=str(ef), base=None,
+                                                          write_candidate=str(wc)))
+            check("[table-R7] ruling-table の口は同じ表を出し、 基準に当てた全文を書く",
+                  rc == 0 and buf.getvalue() == table and wc.read_text(encoding="utf-8") == cand_text)
         finally:
             os.environ.clear()
             os.environ.update(saved_env)
@@ -12127,6 +12882,7 @@ def selftest() -> int:
     button_press_selftests(check)
     owner_relay_selftests(check)
     owner_relay_manuscript_selftests(check)
+    owner_relay_table_selftests(check)
     refusal_tightening_selftests(check)
 
     print(f"selftest: {'FAILED ' + str(len(fails)) if fails else 'ALL PASS'}")
@@ -12172,8 +12928,8 @@ def main(argv: list[str] | None = None) -> int:
                         " conventions/agent-rule-ownership.md#reviewer-delegation)")
     y.add_argument("--owner-session", metavar="claude:SESSION_ID",
                    help="本人が答えた別の窓 (依頼元の指揮役・研究の対話係) の session。 --quote をその窓の会話記録で照らし、"
-                        " その発言の前の返事に file の名と候補の SHA-256 の頭 8 字以上が出ていることを確かめる。 原稿の保護"
-                        "領域は候補の保護領域ごとの中身に結ぶ (OWNER_RELAY)")
+                        " その発言の前の返事に file の名と候補の SHA-256 の頭 8 字以上か、 原稿なら ruling-table の直し方の表が"
+                        "出ていることを確かめる。 原稿の保護領域は候補の保護領域ごとの中身に結ぶ (OWNER_RELAY・RULING_TABLE)")
     y.add_argument("--session")
     y.add_argument("--transcript")
     y.add_argument("--target-mode", choices=["100644", "100755"],
@@ -12197,6 +12953,12 @@ def main(argv: list[str] | None = None) -> int:
                    help="記録ごとに、 返事に書いた session と処理済みにした session で分類して出す (読むだけ、 --days で窓)")
     g.add_argument("--reconcile", action="store_true",
                    help="持ち主の返事にもう書かれていた未処理の記録を処理済みにする (session の開始でも回る)")
+    rt = sub.add_parser("ruling-table", help="原稿の直し方の表を作って出す (候補の前に本人に見せる形 = RULING_TABLE)")
+    rt.add_argument("--file", required=True, help="原稿の path")
+    rt.add_argument("--edits", required=True,
+                    help="置換の組 (apply --edits と同じ) と外す行 (@@@ drop <見出しの行>) を当てる順に書いた file")
+    rt.add_argument("--base", help="表の基準の版 (既定 HEAD)")
+    rt.add_argument("--write-candidate", metavar="FILE", help="基準の版に表を当てた全文を書く (候補の全文の下書き)")
     dn = sub.add_parser("denied-log", help="止めた変更の記録 (検出だけ) を出す")
     dn.add_argument("--days", type=float, default=None)
     args = ap.parse_args(argv)
@@ -12220,6 +12982,8 @@ def main(argv: list[str] | None = None) -> int:
         return additive_log_mode(args)
     if args.mode == "denied-log":
         return denied_log_mode(args)
+    if args.mode == "ruling-table":
+        return ruling_table_mode(args)
     ap.print_help()
     return 2
 
