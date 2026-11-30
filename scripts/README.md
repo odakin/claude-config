@@ -427,6 +427,7 @@
 - **[sync-permission-rules.py](sync-permission-rules.py)** — settings.json の permission rule を spec (JSON) の宣言どおりに揃える (冪等)
 - **[sync-protected-dirs.py](sync-protected-dirs.py)** — 「触る前に確認を出す dir」 の宣言を machine-local の一覧 file に配る (冪等)
 - **[test-worker-safety-stop.py](test-worker-safety-stop.py)** — synthetic regression checks for refusal handling and duplicate guidance.
+- **[test_codex_close_settlement.py](test_codex_close_settlement.py)** — Regression cases for a review handoff, worker reassignment and a delivered shared-file row.
 - **[test_codex_mail_install.py](test_codex_mail_install.py)** — Installer tests run only below temporary directories, never real Codex home.
 - **[test_codex_worker_contract.py](test_codex_worker_contract.py)** — record-context boundaries and scoped observations (--selftest, --against OLD_HOOK).
 - **[test_reviewed_mail.py](test_reviewed_mail.py)** — Network-free adversarial checks of the reviewed-reply transaction.
@@ -515,6 +516,7 @@
 - **[lib/classroom-courses.mjs](lib/classroom-courses.mjs)** — Google Classroom course engine: create / update, invite (parallel), announcements and coursework readback, roster match by address, coursework list, short answers without names; takes a googleapis classroom client, no imports.
 - **[lib/classroom-courses.test.mjs](lib/classroom-courses.test.mjs)** — Hermetic self-test for classroom-courses.mjs; uses a fake Classroom client and needs no network or googleapis.
 - **[lib/claude_config_dirs.py](lib/claude_config_dirs.py)** — every Claude Code config dir on this machine, so readers of per-session state see all of them.
+- **[lib/close_settlement.py](lib/close_settlement.py)** — Evidence for releasing one finished responsibility of a Codex worker.
 - **[lib/codex_owner_input.py](lib/codex_owner_input.py)** — Read direct composer input in one native desktop Codex rollout, read-only.
 - **[lib/codex_owner_input_test.py](lib/codex_owner_input_test.py)** — Synthetic regression tests for the native direct-input authorization reader.
 - **[lib/codex_thread_reader.py](lib/codex_thread_reader.py)** — Read explicitly addressed Codex threads through app-server; never list history.
