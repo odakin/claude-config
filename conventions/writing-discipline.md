@@ -471,7 +471,7 @@ display は 1 目的 (定義と物理の恒等式を同じ display に並べな�
 
 ### <a id="no-internal-pointers-in-paper"></a>論文の本文に内部の note・audit・script の名前を書かない
 
-本文は中身 (規約の写像なら、 どの因子・どの符号が変わるか) だけを言う。 検算の住所は、 印字されない `% machine: SCRIPT [CHECK-ID] (in the companion repo)` (SCRIPT と CHECK-ID は検算の script と検査の名) の行に置く。 source の comment に査読の記録を書かない規則 = [latex.md#source-comment-scope](latex.md#source-comment-scope)。
+本文は中身 (規約の写像なら、 どの因子・どの符号が変わるか) だけを言う。 検算の住所は、 印字されない `% machine: SCRIPT [CHECK-ID] (in the companion repo)` (SCRIPT と CHECK-ID は検算の script と検査の名) の行に置く。 source の comment に査読の記録を書かない規則 = [latex.md#source-comment-scope](latex.md#source-comment-scope)。 SCRIPT は repo の検算の置き場 (root の検算の script) にある script の名前で書き、 記録の置き場 (review・results・plans・notes) の下の path を書かない = その path は記録への pointer になり、 その規則の commit の検査が警告する (実測: 依頼の作業の dir の下に置いた計算の script を `% machine:` の行に path で書き、 commit で警告を受けた)。 検算の script が記録の置き場にしか無いなら、 行には入力の値 (使った測定の値と出典の表) だけを書き、 script の所在は決定の台帳と報告から指す。
 
 ## <a id="japanese-academic-prose"></a>10. 日本語の学術文
 
