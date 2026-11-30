@@ -42,7 +42,12 @@ pending item is not permission to act on it.
 ## Find and show
 
 For a vague “返信来てる?”, resolve email vs agent result early. Once it is email,
-look up the known matter/account/message IDs in the relevant internal ledger.
+look up the matter in the relevant internal ledger. Use its account alias and
+thread ID to locate the conversation, and the correspondent's address as a search
+key. Before reporting the latest message, compare the relevant mailboxes even
+when the first search finds a match. For a recent exchange, search sent and
+received mail for the requested period and check the thread through its newest
+message in live Gmail.
 Use `search --account ALIAS --query 'GMAIL QUERY' --limit 50`. The JSON reports
 the actual account identity and `complete`; false means a cap was reached.
 Narrow the query or increase the limit (up to 500); never treat result estimates,
@@ -54,9 +59,11 @@ unread state, or confuse received mail with already processed mail.
 
 ## Draft, revise, preview
 
-1. Write the reply alone to a UTF-8 local file. Apply the rule checklist and
-   verify factual claims against the original mail or project SoT. Do not add
-   commitments or imply scientific findings that the user did not authorize.
+1. Write the new reply to a UTF-8 local file. Include the selected signature as
+   its last nonblank line. The gateway adds the original-message quotation.
+   Apply the rule checklist and verify factual claims against the original mail
+   or project SoT. Do not add commitments or imply scientific findings that
+   the user did not authorize.
    Check [commitment versus logistics](../../../../conventions/research-email.md#commitment-vs-logistics):
    state settled intent explicitly, keep timing requests separate, and do not
    turn the user's frustration into an unrequested tone or ambiguity.
