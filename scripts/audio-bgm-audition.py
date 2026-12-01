@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""本編の下に敷く BGM の音量を声の下で聞き比べて決める道具 (聞き比べの切り出し・間の多い箇所探し・曲の波の大きさ・仕上がりの静かな所)。
+"""本編の下に敷く BGM の音量を声の下で聞き比べて決める道具 (聞き比べの切り出し・間の多い箇所探し・曲の波の大きさ・仕上がりの静かな所・BGM が目立つ所)。
 
 BGM の integrated loudness を揃えて揃うのは平均だけ。 曲の波 (盛り上がり) の大きさや旋律の音色で、 同じ値でも静かな話の声に
 近づく曲がある (実測: 同じ値で、 ある曲は静かな話の声の約 13 dB 下まで来ていた)。 だから音量は曲ごとに、 実際の本編の
@@ -11,6 +11,10 @@ BGM の integrated loudness を揃えて揃うのは平均だけ。 曲の波 (�
              仕上がった配信音声のその箇所と同じ聞こえ方になる (--reference で照合する)
     profile  BGM を目標の loudness に揃えたときの 3 秒窓の大きさの分布 (中央値 / 90 % / 最大)・LRA・帯域の割合 = 曲同士の比較
     gaps     仕上がった音声の 0.4 秒窓の大きさの下側の分位 (2 / 5 / 10 / 25 / 50 %) = 話の間に BGM がどれだけ聞こえるか
+    loud     回全体から、 BGM がいちばん目立つ所を探す = 本人に流す所 (conventions/podcast-audio-finishing.md#bgm-level-listening)。
+             BGM 単体と声単体の 3 秒窓 (short-term) を、 窓 (既定 10 秒) ごとの中央値で比べ、 (a) BGM − 声 の差 = 話に対して
+             目立つ所 (b) BGM の最大 = BGM 自体がいちばん大きい所、 の上位を互いに離れた箇所から出す。 声の利得・頭の削りは
+             仕上げの記録 (.json) から取る。 出る時刻 = Part の時刻と配信音声の時刻、 と clips に渡す --at の値
 
 使い方:
     python3 audio-bgm-audition.py quiet parts/x-part1.m4a [--window 60 --top 5]
@@ -18,7 +22,9 @@ BGM の integrated loudness を揃えて揃うのは平均だけ。 曲の波 (�
         [--dur 60 --levels -40,-44,-48 --out-dir unclear-clips --prefix 聞き比べ --reference finished/x-part1.mp3 --force]
     python3 audio-bgm-audition.py profile a-loop.flac b-loop.flac [--target -40]
     python3 audio-bgm-audition.py gaps finished/x-part1.mp3 finished/y-part1.mp3 [--skip 20]
-    python3 audio-bgm-audition.py --selftest      # 合成音で 4 つを確かめる (数十秒)
+    python3 audio-bgm-audition.py loud parts/x-part1.m4a loop.flac --finish-json finished/x-part1.json --level -44 \\
+        [--window 10 --top 4 --sep 120]
+    python3 audio-bgm-audition.py --selftest      # 合成音で 5 つを確かめる (数十秒)
 
 --finish-json = audio-finish-episode.py の記録 (renders[-1] の gain_speech_dB / ceiling_dBFS、 trim_head_s、 intro_jingle_s、 bgm_lufs)。
 --speech-gain / --ceiling / --trim-head で個別に上書きできる (記録が無いときは 3 つとも渡す)。
@@ -213,6 +219,58 @@ def cmd_clips(a) -> int:
     return 0
 
 
+def loud_spots(part: Path, bgm: Path, level: float, g_speech: float, trim: float, window: float,
+               step: float, top: int, sep: float) -> dict[str, list[tuple[float, float, float, float]]]:
+    """(窓の頭の Part の秒, BGM の中央値, 声の中央値, BGM の最大) を、 (a) 差の大きい順 (b) BGM の最大の順に top 個ずつ。
+    BGM は本編の頭で頭から鳴り、 ループで折り返す = Part の時刻 t の BGM は (t - trim) % 曲の長さ の所。"""
+    b = ebur128(bgm)
+    off = level - b["I"]
+    b_len = duration(bgm)
+    b_st = {round(t, 1): s + off for t, _, s in b["frames"]}
+    s_st = {round(t, 1): s for t, _, s in ebur128(part, gain_db=g_speech)["frames"]}
+    rows = []
+    t0 = trim + 3.0                                # 3 秒窓が満ちるまでは short-term が無い
+    end = max(s_st) - window
+    start = t0
+    while start <= end:
+        xs = [t for t in s_st if start <= t < start + window]
+        bs = [b_st.get(round((t - trim) % b_len, 1), -math.inf) for t in xs]
+        if xs:
+            rows.append((start, pct(bs, 50), pct([s_st[t] for t in xs], 50), max(bs)))
+        start += step
+
+    def pick(key) -> list[tuple[float, float, float, float]]:
+        got: list[tuple[float, float, float, float]] = []
+        for r in sorted(rows, key=key, reverse=True):
+            if all(abs(r[0] - g[0]) >= sep for g in got):
+                got.append(r)
+            if len(got) == top:
+                break
+        return got
+    return {"diff": pick(lambda r: r[1] - r[2]), "max": pick(lambda r: r[3])}
+
+
+def cmd_loud(a) -> int:
+    rec = json.loads(Path(a.finish_json).read_text()) if a.finish_json else {}
+    g_speech = a.speech_gain if a.speech_gain is not None else (rec.get("renders") or [{}])[-1].get("gain_speech_dB")
+    trim = a.trim_head if a.trim_head is not None else rec.get("trim_head_s")
+    if None in (g_speech, trim):
+        raise SystemExit("声の利得・頭の削りが要る (--finish-json か --speech-gain / --trim-head)")
+    intro = rec.get("intro_jingle_s", 0.0)
+    got = loud_spots(Path(a.part), Path(a.bgm), a.level, g_speech, trim, a.window, a.step, a.top, a.sep)
+
+    def hms(s: float) -> str:
+        s = max(int(s), 0)
+        return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
+    print(f"BGM {a.level:g} LUFS、 声 {g_speech:+.1f} dB、 {a.window:g} 秒窓の中央値 (3 秒窓 = short-term)。 配信の時刻 = Part − 頭の削り + 冒頭 {intro:g} 秒")
+    for key, title in (("diff", "(a) BGM − 声 の差が大きい所 (話に対して目立つ)"), ("max", "(b) BGM 自体がいちばん大きい所")):
+        print(title)
+        for st, bm, sm, bx in got[key]:
+            print(f"  Part {hms(st)} (配信 {hms(st - trim + intro)})  BGM 中央値 {bm:.1f} / 声 中央値 {sm:.1f} / 差 {bm - sm:+.1f} / BGM 最大 {bx:.1f}"
+                  f"  → clips --at {max(st - 10, 0):.0f}")
+    return 0
+
+
 def selftest() -> int:
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
@@ -240,6 +298,11 @@ def selftest() -> int:
         prof = ebur128(bgm, gain_db=-40 - ebur128(bgm)["I"])
         assert abs(prof["I"] + 40) <= 0.3, prof["I"]
         cmd_quiet(ns(part=str(speech), window=6.0, top=2, below=20.0))
+        # loud: BGM は 13 秒周期で 11〜13 秒の所がいちばん大きい = どちらの並びも、 その所を含む窓が先頭に来る
+        got = loud_spots(speech, bgm, -40.0, 0.0, 0.0, 4.0, 1.0, 1, 5.0)
+        for key in ("diff", "max"):
+            st = got[key][0][0]
+            assert any((st + k / 10) % 13 > 11 for k in range(40)), (key, got[key])
     print("selftest OK")
     return 0
 
@@ -277,8 +340,19 @@ def main() -> int:
     g = sub.add_parser("gaps")
     g.add_argument("files", nargs="+")
     g.add_argument("--skip", type=float, default=20.0, help="頭と尾から除く秒 (ジングル・フェード)")
+    lo = sub.add_parser("loud")
+    lo.add_argument("part")
+    lo.add_argument("bgm")
+    lo.add_argument("--level", type=float, required=True, help="BGM の integrated loudness (LUFS、 聞かせたい段)")
+    lo.add_argument("--finish-json")
+    lo.add_argument("--speech-gain", type=float)
+    lo.add_argument("--trim-head", type=float)
+    lo.add_argument("--window", type=float, default=10.0, help="中央値を取る窓 (秒)")
+    lo.add_argument("--step", type=float, default=5.0, help="窓をずらす幅 (秒)")
+    lo.add_argument("--top", type=int, default=4)
+    lo.add_argument("--sep", type=float, default=120.0, help="出す所どうしを何秒離すか")
     a = ap.parse_args()
-    return {"quiet": cmd_quiet, "clips": cmd_clips, "profile": cmd_profile, "gaps": cmd_gaps}[a.cmd](a)
+    return {"quiet": cmd_quiet, "clips": cmd_clips, "profile": cmd_profile, "gaps": cmd_gaps, "loud": cmd_loud}[a.cmd](a)
 
 
 if __name__ == "__main__":
