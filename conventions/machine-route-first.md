@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: 外部 service / アプリを操作・データ取得する経路を選ぶとき (画面 drive を検討し始めた瞬間) + browser の cookie を再利用する script が login 切れで止まる・本人が毎回ログインに呼ばれるとき / ログインの切れを予告・監視しようとしたとき (#sso-session-recovery) + ログインの内側の配布物 (規則・通知・マニュアル) を読んで記録や文面に写すとき (#keep-fetched-originals) + 月送り・ページ送りが画面の widget だけの一覧を script で読むとき (#page-widget-walk)
+when: 外部 service / アプリを操作・データ取得する経路を選ぶとき (画面 drive を検討し始めた瞬間) + browser の cookie を再利用する script が login 切れで止まる・本人が毎回ログインに呼ばれるとき / ログインの切れを予告・監視しようとしたとき (#sso-session-recovery) + ログインの内側の配布物 (規則・通知・マニュアル) を読んで記録や文面に写すとき (#keep-fetched-originals) + 月送り・ページ送りが画面の widget だけの一覧を script で読むとき (#page-widget-walk) + 事務・委員会が色 (赤い欄 = 未提出 など) で状態を示す共有の表を自分の状態の正本として読むとき (#color-coded-shared-sheet)
 category: harness-core
 summary: 経路 ladder (dedicated MCP → API 直 → CLI → 経路を実装 → user 依頼 → 画面 drive) — 画面 drive は最終手段で、経路が無いときは「実装するのが先」 (#build-the-route-first = 実装した経路を auto-load 面に記録するまでが 1 単位)。 画面 drive の 3 重コスト (unreliable click / user のマシン拘束 / 対象取り違え) と許容例外。 **他人 owner の共有 document (sheet / form / doc) への書込は画面 drive 禁止級** (#shared-document-write = blast radius が自分の外、 xlsx は API in-place update、 native Sheets は Sheets API、 経路が無ければ user 依頼が先)。 公開 API の無い web app は #internal-endpoint-replay (= XHR hook で UI 操作 1 回を捕捉 → 同 endpoint を page context から叩く → rules/dry-run/apply → reload で確認)。 URL で切り替えられない一覧は widget のボタンを page context で押して読む (#page-widget-walk)
 -->
@@ -73,6 +73,18 @@ ladder 6 (画面 drive) の中でも、 **他人が owner の共有 document** (
 2. **token の scope が足りなければそこで止まって #build-the-route-first** (= `drive.file` は他人 owner の file に無力、 full `drive` を**別 token** に分離して 1 回 consent)。 「認証は user、 操作は agent」 の分業で、 consent click だけ user に渡す
 3. 経路が作れない (= API が無い / 権限が出ない) なら **ladder 5 (user 依頼) を画面 drive より先に**提案する — 所有者本人の 1 分の操作は、 agent の画面 drive より速くて安全
 4. 画面 drive に降りるのは user が「画面でやって」 と**この対象について**明示した時だけ。 その場合も 1 cell ずつ・書く前に name box を zoom で verify・書いた後は API で保存済 revision を読む
+
+## <a id="color-coded-shared-sheet"></a>色で状態を示す他人の共有表を正本にして読む
+
+事務や委員会が「赤い欄 = 未提出」 のように色で状態を示す共有の表を配り、 それを自分の状態の正本として見るときの読み方。
+
+1. **書かない** — 他人 owner の表は相手の台帳。 読むだけの scope の token で読む (書込の規律 = 上の [#shared-document-write](#shared-document-write))。
+2. **値と書式の両方を API で読む** — 値だけの出力 (Sheets の `values.get` など) は色を落とす。 書式は `spreadsheets.get` に `includeGridData` を付けて、 cell の `effectiveFormat` (条件付き書式の結果も入る) と sheet の `conditionalFormats` (規則と範囲) を読む。 画面の screenshot を目で読まない。
+3. **色の規則を読んでから色を信じる** — 色が条件付き書式 (「空欄なら赤」 など) なら、 (a) 規則の範囲の外の空欄は赤くならない = 赤い欄の一覧は未提出の一覧より狭いことがある、 (b) 期日の来ていない欄や、 その回には要らない欄の空欄も赤い = 赤 ≠ 期限切れ。 未提出は「空欄 × 自分が出す書類の行 × 期日の来た列」 で数え、 色だけで数えない (実測: 範囲の外の行の空欄が赤くならず、 期日前の列とその回に要らない列の空欄が赤かった)。
+4. **読むたびに形を確かめる** — 持ち主は列・行・規則の範囲を足す。 前回の cell 位置で読まず、 毎回、 規則の範囲と行見出しを読み直す。
+5. **表が覆わない用務を書いておく** — 正本にすると宣言する記録に、 その表に載らない用務を並べる (載らない用務まで「表で確かめた」 と言わないため)。
+6. **自分の記録と食い違ったら、 自分の記録を確かめ直す** — 「出した」 は自分の行為の記録で、 届いたかは相手の表にしか出ない (出したつもりの書類の取り違えが表で見つかる)。
+7. **写しには写しと書く** — 表から作った未提出の一覧は、 その時点の写しだと冒頭に書き、 次に確かめるときは表を読み直す。
 
 ## <a id="internal-endpoint-replay"></a>公開 API の無い web app: 内部 endpoint 再現 (= ladder 4 の一形態)
 
