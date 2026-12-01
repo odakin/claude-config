@@ -246,6 +246,7 @@ CLAUDE.md 95 → 35 KB)。
   全 commit が境界の取引になる (実測: 2.6 KB の余裕は 3 日で尽き、 その後 2 週間ほど毎 commit 止まった)。 ⑦ **経緯 payload (日付・RCA・実測・
   引用の括弧) が数 KB しか残っていない file は pointer 化の床** — 払いの原資が無いので、 行を落とすか構造を変える (列挙を生成 file へ・制約を
   使う瞬間の hook へ) 判断が要る。 その判断は owner のもので、 道具は `candidates` の合計で床に居ることを示すだけ。
+  ⑧ <a id="budget-at-candidate-time"></a>**本人の承認で当てる入口の file (守られた memory file など) の候補は、 候補を作る段で `status` を回して予算に収める** = 承認の後に門で止まると、 本人に示した候補を縮めてから当てることになり、 当てた中身が示した候補とずれる。 足した分だけを縮めると ⑥ の線に張り付く (実測: 候補が予算を数百 byte 越えて門で止まり、 足した 2 か所を縮めて予算の線の数 byte 手前で当てた)。 大きさの上限を持つほかの入口 (Codex の入口の上限 = [`scripts/check-codex-integration.py`](../scripts/check-codex-integration.py)) も同じで、 候補の段でその検査を回す (実測: 上限ちょうどの入口に 1 文を足した候補が、 承認の後に検査で落ちた)。
   構造を変えるときの道具 (owner の裁定の後): **routing table は全文を auto-load されない file (正本) に置き、 auto-load 面には
   [`scripts/generate-trigger-table.py`](../scripts/generate-trigger-table.py) が 3 列目の 1 文目 (trigger) と ⚠️ を含む文だけを marker の間に生成する**
   (= 行を足す人が何を書いても要約・経緯は auto-load 面に出ない。 [#generated-block-slimming](#generated-block-slimming) の表版)。
