@@ -19,6 +19,8 @@ cross-machine state の不可視問題 (multi-account-machine-surface.md #honest
 - **運び方は監視する対象から切り離す** (2026-12-01): upstream の在る repo では、 beat を作業 tree・index・HEAD に触らずに
   upstream の先端の上へ 1 file だけの commit として push する (lib/detached_commit.py = 一時の index + commit-tree)。
   落ちた git が残した index.lock・他の session の未 commit・手元の分岐のどれでも止まらず、 commit が手元に閉じることも無い。
+  運んだ後、 手元にだけ在る commit が無ければ手元の clone を早送りする (ff_after_push。 前の運び方は結果として毎回この clone を
+  揃えていた = それを失わない。 重なる未 commit・同じ名前の untracked・index.lock が在れば git が断り、 触らない)。
   なぜ (実測): 作業 tree の index で commit・push していた頃、 古い index.lock で commit が 70 回続けて失敗し (理由は捨てていた)、
   他の機械から見えるこのマシンの最後の状態が 3 日止まった = 同じ機械の別の repo の止まりも誰にも届かなかった。
   運べなかった回は理由を返り値と machine-local の記録 (~/.claude/state/fleet-heartbeat-transport.json) に残し、
@@ -1243,6 +1245,21 @@ def transport_update(st: dict, res: dict, now=None) -> dict:
     return t
 
 
+def ff_after_push(repo: Path) -> str:
+    """運んだ後、 手元にだけ在る commit が無ければ heartbeat の repo の手元の clone を upstream へ早送りする (best-effort)。
+    なぜ: 前の運び方 (手元に commit → 載せ直し) は、 結果として毎回この clone を upstream に揃えていた (session の開かない本番ホストで、
+    この clone を進める経路はほかに無かった)。 upstream の上に運ぶ形でそれを失わない。 未 commit の変更が upstream の変更と重なる・
+    同じ名前の untracked の file が在る・index.lock が在るときは git が断る = 触らない (その回は返り値に 1 句)。"""
+    rc, a = git(repo, "rev-list", "--count", "@{u}..HEAD")
+    if rc or a.strip() != "0":
+        return ""
+    rc, b = git(repo, "rev-list", "--count", "HEAD..@{u}")
+    if rc or b.strip() in ("", "0"):
+        return ""
+    rc, _ = git(repo, "merge", "--ff-only", "-q", "@{u}")
+    return f"fast-forwarded the local clone ({b.strip()} commits)" if rc == 0 else "local clone left behind (fast-forward refused)"
+
+
 def _fmt_t(epoch) -> str:
     try:
         return datetime.fromtimestamp(float(epoch)).strftime("%m/%d %H:%M")
@@ -1332,6 +1349,9 @@ def beat(repo: Path, subdir: str, min_interval_h: float, rc_prefix: str, cron_pr
         if res.get("state") == "pushed" and data.get("transport"):
             t.pop("recovered_from", None)    # 運べなかった回の記録を載せた beat が届いた = 次からは載せない
         out = "committed+pushed" if res["state"] == "pushed" else "skip (upstream already has this beat)"
+        ffn = ff_after_push(repo)
+        if ffn:
+            out += f"; {ffn}"
     else:
         out = f"not carried ({res.get('state')}: {res.get('reason')}; {t['streak']} beat(s) in a row; retry next beat)"
         if t["streak"] >= TRANSPORT_ALERT_STREAK and now - (t.get("last_alert") or 0) >= ALERT_REPEAT_S and alert_cmd:
@@ -1458,11 +1478,10 @@ def _selftest_rewrite(td: Path):
         wc(mac_local, {"z.txt": "mine\n"}, "local work")     # 書き換えの前から手元だけの commit
         head_mac = g1(mac, "rev-parse", "HEAD")
         r = test_beat(mac)
-        assert r == "committed+pushed", r
+        assert r.startswith("committed+pushed; fast-forwarded the local clone"), r
         b1 = g1(rem, "rev-parse", "main")
-        assert g1(rem, "rev-parse", "main~1") == head_mac and g1(mac, "rev-parse", "HEAD") == head_mac, \
-            "beat は upstream の上に載り、 手元の HEAD は動かない"
-        assert not (mac / "fleet" / f"{hostname_short()}.json").exists(), "作業 tree に beat を書いた"
+        assert g1(rem, "rev-parse", "main~1") == head_mac and g1(mac, "rev-parse", "HEAD") == b1, \
+            "beat は upstream の上に載り、 手元にだけ在る commit の無い clone は運んだ後に早送りされる"
         beat_json = subprocess.run(["git", "-C", str(rem), "show", f"main:fleet/{hostname_short()}.json"],
                                    capture_output=True, check=True).stdout
         # 書き換え: c2 の a.txt を scrub、 c3 と beat の tree は同じ。 対応表 + forbidden-blobs を通常 commit で置く
@@ -1484,6 +1503,7 @@ def _selftest_rewrite(td: Path):
         assert g1(rem, "rev-parse", "main") == n5, "fixture: remote main is the rewritten tip"
         # (A)
         r = test_beat(mac)
+        r = r.split("; fast-forwarded")[0]
         rem_shas = set(g1(rem, "rev-list", "main").split())
         def remote_beat():
             return json.loads(g1(rem, "show", f"main:fleet/{hostname_short()}.json"))
@@ -1528,7 +1548,7 @@ def _selftest_rewrite(td: Path):
         (mac_ut / "added.md").write_text("same\n")
         head_before = g1(mac_ut, "rev-parse", "HEAD")
         r = test_beat(mac_ut)
-        assert r == "committed+pushed", r
+        assert r == "committed+pushed; local clone left behind (fast-forward refused)", r
         assert g1(mac_ut, "rev-parse", "HEAD") == head_before and g1(rem, "rev-parse", "main~1") == added, \
             "beat は upstream の上に載り、 写しの居る手元の HEAD は動かない"
         st = g1(mac_ut, "status", "--porcelain", "--untracked-files=all").splitlines()
@@ -1545,10 +1565,9 @@ def _selftest_rewrite(td: Path):
         (mac_e / "a.txt").write_text("their work in progress\n")
         (mac_e / "c.txt").write_text("staged by them\n")
         g1(mac_e, "add", "c.txt")
-        head_before = g1(mac_e, "rev-parse", "HEAD")
         r = test_beat(mac_e)
-        assert r == "committed+pushed", r
-        assert g1(rem, "rev-parse", "main~1") == up_e and g1(mac_e, "rev-parse", "HEAD") == head_before, \
+        assert r.startswith("committed+pushed; fast-forwarded the local clone"), r
+        assert g1(rem, "rev-parse", "main~1") == up_e and g1(mac_e, "rev-parse", "HEAD") == g1(rem, "rev-parse", "main"), \
             g1(rem, "log", "--oneline", "-3", "main")
         assert g1(rem, "show", "--name-only", "--format=", "main").split() == [f"fleet/{hostname_short()}.json"]
         assert (mac_e / "a.txt").read_text() == "their work in progress\n", "相手の未 stage の変更が消えた"
@@ -1565,7 +1584,7 @@ def _selftest_rewrite(td: Path):
         (mac_f / "a.txt").write_text("their edit of a\n")
         head_before = g1(mac_f, "rev-parse", "HEAD")
         r = test_beat(mac_f)
-        assert r == "committed+pushed", r
+        assert r == "committed+pushed; local clone left behind (fast-forward refused)", r
         assert g1(mac_f, "rev-parse", "HEAD") == head_before and g1(rem, "rev-parse", "main~1") == up_f
         assert (mac_f / "a.txt").read_text() == "their edit of a\n" and not g1(mac_f, "stash", "list")
         assert [s.strip() for s in g1(mac_f, "status", "--porcelain").splitlines()] == ["M a.txt"]
@@ -1613,7 +1632,7 @@ def _selftest_transport(td: Path):
         alert_cmd = f"sh -c 'printf \"%s\\n\" \"$@\" >> {alert_log}; printf \"%s\\n\" ---- >> {alert_log}' alert"
         # 1. 運べた beat: 作業 tree の index.lock が在っても運ぶ
         (mac / ".git" / "index.lock").write_text("")
-        assert tb(mac, alert_cmd=alert_cmd) == "committed+pushed"
+        assert tb(mac, alert_cmd=alert_cmd).startswith("committed+pushed")
         (mac / ".git" / "index.lock").unlink()
         n += 1
         # 2. 3 回続けて運べない = 3 回目で知らせが 1 通、 4 回目は (1 日以内なので) 出さない。 理由は返り値と記録に残る
@@ -1629,12 +1648,12 @@ def _selftest_transport(td: Path):
         n += 1
         # 3. 戻った beat は運び、 運べなかった回数と理由を transport に載せる。 次の beat からは載せない
         g1(mac, "remote", "set-url", "origin", str(rem))
-        assert tb(mac, alert_cmd=alert_cmd) == "committed+pushed"
+        assert tb(mac, alert_cmd=alert_cmd).startswith("committed+pushed")
         d = json.loads(g1(rem, "show", f"main:fleet/{hostname_short()}.json"))
         assert d["transport"]["failed_beats"] == 4 and "fetch" in d["transport"]["last_reason"], d.get("transport")
         st = load_state()
         assert not st["transport"].get("streak") and not st["transport"].get("recovered_from"), st
-        assert tb(mac, alert_cmd=alert_cmd) == "committed+pushed"
+        assert tb(mac, alert_cmd=alert_cmd).startswith("committed+pushed")
         d = json.loads(g1(rem, "show", f"main:fleet/{hostname_short()}.json"))
         assert "transport" not in d, d.get("transport")
         n += 1
