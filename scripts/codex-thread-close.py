@@ -913,6 +913,21 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
     for (_, rid), v in linked.items():
         row = {"thread": v["thread"], "project": v["project"], "request": rid, "how": sorted(v["how"]),
                "status": request_status(v["events"], rid)}
+        if (reducer and row['status']=='requested' and owners.get(v['root']) and v['root'] not in unreadable
+                and hasattr(close_settlement, 'corrected_unclaimed_request')):
+            def replacement(request_id):
+                dest = home.get(request_id)
+                if not dest or dest['root']!=v['root'] or dest['dir'].parent.name!=v['project']:
+                    return None
+                keys = [e.get('event_id') for b in threads if b['root']==v['root']
+                        for e in b['events'] if e.get('kind')=='request' and e.get('event_id') in {rid,request_id}]
+                if sorted(keys)==sorted([rid,request_id]):
+                    return dest['events'], reducer(dest['events'], now)
+                return None
+            correction = close_settlement.corrected_unclaimed_request(
+                v['events'], reducer(v['events'],now), tid, replacement)
+            if correction:
+                row['corrected_unclaimed'] = correction
         matching = receipts.get((v["root"], v["project"]), [])
         if matching and row["status"] == "submitted" and all(
                 (e.get("project") or {}).get("key") == v["project"] for e in v["events"]):
@@ -1235,6 +1250,10 @@ def judge(tid: str, thread: dict, row: dict | None, links: dict, evidence: str |
             continue
         if r.get("mention_only"):
             notes.append(f"{r['request']}: 本文中の言及、正式な手番は他の窓")
+            continue
+        if r.get('corrected_unclaimed'):
+            correction = r['corrected_unclaimed']
+            notes.append(f"{r['request']}: 未着手の誤宛先、訂正版 {correction['replacement']} の受領 {correction['receipt']}")
             continue
         if r.get("settled_review"):
             proof = r["settled_review"]

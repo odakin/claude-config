@@ -18,6 +18,73 @@ ENTRY = re.compile(r'^- \*\*([^*\r\n]+)\*\*(?:\s|$)')
 HANDOFF_RECEIPT_VERSION = 2
 
 
+def corrected_unclaimed_request(events, state, native, lookup, product_of_reader='codex'):
+    """Release only a reporting obligation. Neither ticket's recorded workflow or permissions change."""
+    changes = [e for e in events if e['kind']!='note']
+    if (state['errors'] or state['status'] != 'requested' or not NATIVE.fullmatch(native or '')
+            or [e['kind'] for e in changes] != ['request', 'handover'] or events[-1]['kind'] != 'note'):
+        return None
+    original, handover = changes
+    note = events[-1]
+    def signer(event):
+        person = event.get('actor') or {}
+        return person.get('agent'), person.get('session_id'), person.get('instance')
+    sender = signer(original)
+    bad = state['reviewer']
+    product, sep, real = (bad.get('session_id') or '').partition(':')
+    assigned = original['assignee']
+    owners = {(assigned['agent'],assigned['session_id']), sender[:2], (product,real)}
+    if (not sep or product != bad.get('agent') or not NATIVE.fullmatch(real)
+            or not NATIVE.fullmatch(sender[1] or '') or not NATIVE.fullmatch(assigned.get('session_id') or '')
+            or (product_of_reader,native) not in owners or len(owners) != 3
+            or not (sender[2] or '').startswith(str(sender[0])+'@') or not sender[2].partition('@')[2]
+            or any(signer(e) != sender for e in events)
+            or handover.get('handover_role') != 'reviewer' or handover.get('target') != bad
+            or handover.get('reply_to') != original['event_id'] or note.get('reply_to') != original['event_id']
+            or note.get('touches') or note.get('details') or len(note.get('references') or []) != 3
+            or note['references'][0] != 'review-address-correction/v1'):
+        return None
+    other = lookup(note['references'][1])
+    if not other:
+        return None
+    history, accepted = other
+    new = accepted['request']
+    envelope = {'event_id','request_id','thread_id','created_at','references'}
+    def body(request):
+        return {k:v for k,v in request.items() if k not in envelope and not k.startswith('_')}
+    if (accepted['errors'] or accepted['status'] != 'accepted' or signer(new) != sender
+            or not handover['created_at'] < new['created_at'] <= note['created_at']
+            or new['event_id'] != note['references'][1] or new['thread_id'] == original['thread_id']
+            or body(new) != body(original)
+            or set(new.get('references') or []) != set(original.get('references') or []) | {original['event_id']}):
+        return None
+    who = {'agent':product, 'session_id':real}
+    claim, offer, receipt = (accepted.get(k) or {} for k in ('claim','submission','review'))
+    transfers = [e for e in history if e['kind']=='handover']
+    if (len(transfers) != 1 or transfers[0].get('handover_role')!='reviewer'
+            or transfers[0].get('target') != who or signer(transfers[0]) != sender
+            or accepted['reviewer'] != who or accepted['assigned_to'] != assigned
+            or signer(claim)[:2] != (assigned['agent'],assigned['session_id'])
+            or signer(offer) != signer(claim) or offer.get('reply_to') != claim.get('event_id')
+            or receipt.get('kind') != 'accept' or signer(receipt)[:2] != (product,real)
+            or any(signer(e)[2] != str(signer(e)[0])+'@'+sender[2].partition('@')[2] for e in (claim,offer,receipt))
+            or receipt.get('reply_to') != offer.get('event_id')
+            or note['references'][2] != receipt.get('event_id')
+            or not (receipt['created_at'] < note['created_at'] and transfers[0]['created_at'] <= claim['created_at'])):
+        return None
+    if not all(e.get('schema_version') == 2 and e.get('request_id') == req['event_id']
+               and e.get('thread_id') == req['thread_id'] and e.get('project') == req.get('project')
+               and e.get('source_policy') == 'ordinary' for group,req in ((events,original),(history,new)) for e in group):
+        return None
+    for e in (original,handover,note,new,transfers[0],claim,offer,receipt):
+        label = str(e['actor'].get('task') or '')
+        native_ids = set(NATIVE.findall(label))
+        short = re.match(r'^([0-9a-f]{8})(?![0-9a-z-])',label)
+        if (native_ids and native_ids != {signer(e)[1]}) or (short and not signer(e)[1].startswith(short[1])):
+            return None
+    return {'replacement':new['event_id'],'receipt':receipt['event_id'],'reviewer':real}
+
+
 def actor(event):
     who = (event or {}).get('actor') or {}
     return who.get('session_id') if who.get('agent') == 'codex' else None
