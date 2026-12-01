@@ -51,6 +51,7 @@ origin: 官製様式の運用で得た知見 (= 様式 1 研究計画調書 xlsx
 | PyMuPDF で追記した日本語/数字が**画面では正常・印刷で文字化け / 位置ずれ** | `japan`/`helv` 組み込み font は glyph 非埋め込み = printer に代替 font が無い | 印刷用は 600dpi **RGB** raster 版を刷る (font 埋め込みでも同 printer で化けた) → [`pymupdf-builtin-font-print-mojibake`](#pymupdf-builtin-font-print-mojibake) |
 | 値を入れた docx 様式の表で、 **長い本文の後半が画面にも PDF にも無い** (頁は増えない・見出しの検査は通る) | 行の高さが固定 (`hRule="exact"`) = 枠を超えた字は描かれない | Word の PDF の文字に書いた値が全部在るかで止める、 行の高さは変えず本文を詰める → [`docx-exact-row-height-clipping`](#docx-exact-row-height-clipping) |
 | 値を入れた docx 様式が **1 頁→2 頁にはみ出す**、 折り返すのは触っていない行 | autofit 表は 1 セルの長い値で grid 列幅を組み替え、 別行のセルが狭まる (`tblLayout fixed` でも直らず) | 可変長値・○・認印は overlay、 溢れる 1 行だけ 9.5pt、 雛形 render と y 座標突合 → [`docx-autofit-grid-overflow`](#docx-autofit-grid-overflow) |
+| 日程表型の docx 様式 (見出しの行 + 書き込む 1 行) で、 **日ごとの行が列の間でずれる / 字の間が広がる / 欧文だけ別の font で出る** | 狭い列の行が Word で折れて行数が食い違う、 両端揃えの段落の中の改行で終わる行が広がる、 雛形の既定の欧文 font が紙に無い | 行を列の幅に切って揃え、 書く cell を左揃えに、 欧文を雛形の紙の font に → [`docx-one-cell-many-lines`](#docx-one-cell-many-lines) |
 | 値を入れた docx 様式が **1 頁→2 頁にはみ出す**、 表は崩れず末尾の行 (「以上」・空の段落) が次頁へ | 本文の段落の値が長く、 下の段落が下余白を越えた (末尾の空の段落も 1 行取る) | 前の版の PDF と docx の下余白から余りの行数を測って詰める、 値が揃う前は案件の写しに仮の値で build → [`docx-body-line-budget`](#docx-body-line-budget) |
 | Excel がクラッシュ /「作業内容を回復」 dialog | 同 session で osascript の open/save/close/quit を多数 cycle し既存 instance を酷使 | **補正を 1 pass に織り込む単発記入** + round が要る時だけ guard の reset (user の文書があれば quit しない) → [`excel-osascript-cell-write`](#excel-osascript-cell-write) / [`office-app-reset-guard`](#office-app-reset-guard) |
 | osascript が `-1712` (AppleEvent timeout) | Excel が固まり / **background 実行で automation 許可 dialog を出せない** | `office-app-guard.sh state` → `clear` なら reset、 user の文書があれば user に終了を頼む (kill しない) / **初回は foreground で許可 dialog に応答** → [`office-app-reset-guard`](#office-app-reset-guard) / [`xlsx-to-pdf-script`](#xlsx-to-pdf-script) |
@@ -3740,6 +3741,22 @@ origin: 実測 (様式 + 付属表の overlay 文字が紙で化け → OTF 埋�
 4. ⚠️ 変換結果が変わらない時は Word の stale in-memory cache ([`docx-pdf-stale-cache`](#docx-pdf-stale-cache)) を疑い、 staging 経由 (= 毎回ちがう path) で再変換する (`docx-to-pdf.sh` の既定。 Word は kill しない = [`office-app-reset-guard`](#office-app-reset-guard))。
 
 origin: 実測 (autofit 表の docx 様式) — 変換を繰り返して (1)+(2) に収束、 雛形と y 座標一致を確認してから印刷。
+
+- **狭い列の短い値でも同じことが起きる**: 全角 5 字ほどの狭い列 (国名・都市名) に 7 字の片仮名の国名を入れると、 その cell の中で 2 行に折れて行が伸び、 1 頁の様式が 2 頁になった (実測)。 描いた PDF でどの cell が折れたかを見て、 その値を短い正式の表記 (漢字の略称など) にする。 頁数の検査は「はみ出した」 しか言わないので、 原因の cell は描いた紙の目視で探す。
+
+## <a id="docx-one-cell-many-lines"></a>docx 様式の「見出しの行 + 書き込む 1 行」 の表 (日程表型) — 列ごとの行数を揃え、 左揃えにする。 旧形式 (.doc) は Word で docx に保存してから書く
+
+日程表・予定表のように、 表が「見出しの行」 と「全体を書き込む大きな 1 行」 だけでできていて、 各 cell の中に日ごとの行を並べて書く様式がある。 日ごとの行は cell をまたいで横に揃って見えないと読めない。
+
+**壊れ方 (どれも実測)**:
+1. **Word が折り返した行で、 列の間の行の対応がずれる**: 狭い列 (年月日の列など) の 1 行が Word で 2 行に折れると、 その列だけ行が 1 つ増え、 以降の日の行が他の列と食い違っていく。 → 各行を列の幅に収まる長さに先に切り (例: 「2027年」「2月20日」「（土）」 を 3 行に)、 日ごとの塊の行数を全列で揃え (足りない列は空の行で埋める)、 塊の間に空の行を 1 つ置く。 列の幅の目安 (10.5pt の全角で何字か) を記入の script の冒頭に書く。
+2. **両端揃え (`jc both`) の段落で、 段落の中の改行 (`w:br`) で終わる行の字の間が広がる** (「シ ド ニ ー 着」 のようになる): Word は段落の最後の行だけを両端揃えから外し、 段落の中の改行で終わる行は両端に引き伸ばす。 → 書き込む行の cell の段落を左揃えにする (雛形の見出しの行は触らない)。 行を別の段落にする手もあるが、 雛形の段落を足すことになる ([`docx-paragraph-split`](#docx-paragraph-split))。
+3. **欧文・数字だけが雛形の紙に無い font で出る**: 雛形の文書の既定の欧文の font (`styles.xml` の `docDefaults` の `w:ascii` / `w:hAnsi`。 Century のことが多い) は、 雛形の紙に欧文が 1 字も無いと紙に現れない。 記入で足した数字・英字はその既定の font で描かれ、 `diff-form-docx.py` は `PDF_FONT_NEW` (雛形の紙に無い font) で止める。 足した run の `w:rFonts` は雛形の隣の run と同じ (東アジアの指定だけ) なので、 [`docx-new-run-rfonts-fallback`](#docx-new-run-rfonts-fallback) の theme の font 落ちとは別物。 → 雛形の紙と書体を揃えるなら、 書いた run の `w:ascii` / `w:hAnsi` を雛形の紙の font (明朝など) にする。 既定の欧文の font のまま残すと決めたなら、 その理由 (docDefaults が明示の値で theme ではない) を記入の script に書く。
+4. **旧形式の雛形 (.doc) は python-docx も Word の段落書きの道具も読めない** → Word に開かせて docx で保存してから書く。 AppleScript の罠: 文書を変数で指して `save as d file name … file format format document` と書くと -1728 (オブジェクトが無い) で落ちた。 文書は `documents` の index で指し (`save as document idx file name "<POSIX path>" file format format document default`)、 開くのは staging の写し ([`office-pregranted-staging-dir`](#office-pregranted-staging-dir))。 保存した docx は雛形として案件に置き、 元の .doc も並べて残す。
+
+**確かめ方**: `diff-form-docx.py <記入済み> <雛形の docx> --keep-pdf <dir>` が exit 0 になり、 描いた PDF の画像で各日の行が列をまたいで揃っているかを目で見る (行の揃いは検査が見ない)。
+
+origin: 実測 (日程表型の 1 頁の様式) — 1 回目は年月日の列の折れで行がずれ、 両端揃えで字が広がり、 欧文が別の font で出た。 行を切って揃え、 左揃えにし、 欧文を雛形の紙の font にして 1 頁・検査通過。
 
 ## <a id="docx-body-line-budget"></a>docx 様式の本文の段落に長い値を入れると、 末尾の行 (「以上」・空の段落) が 2 頁目に落ちる — 余りの行数を先に測る
 

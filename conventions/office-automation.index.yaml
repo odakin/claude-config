@@ -737,6 +737,10 @@ sections:
   - id: docx-autofit-grid-overflow
     level: 2
     title: "docx 様式の autofit 表は「1 セルの長い値」 で**別の行**が折り返し、 1 頁様式が 2 頁にはみ出す"
+  - id: docx-one-cell-many-lines
+    level: 2
+    title: "docx 様式の「見出しの行 + 書き込む 1 行」 の表 (日程表型) — 列ごとの行数を揃え、 左揃えにする。 旧形式 (.doc) は Word で docx に保存してから書く"
+    related: [docx-autofit-grid-overflow, diff-form-docx-detection]
   - id: docx-body-line-budget
     level: 2
     title: "docx 様式の本文の段落に長い値を入れると、 末尾の行 (「以上」・空の段落) が 2 頁目に落ちる — 余りの行数を先に測る"
