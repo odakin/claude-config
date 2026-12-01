@@ -337,6 +337,54 @@ class Closing(unittest.TestCase):
                     items=[dict(type='commandExecution',command='change a file')]))
         self.assertFalse(self.check(self.probe,self.transfer,self.residual)['wrap_only'])
 
+    def test_claimed_transfer_before_first_submission(self):
+        req = assignment('W', PARENT, OLD, 0)
+        req['initial_reviewer'] = address(DESK)
+        moved = handoff('WH', 'W', DESK, NEXT, 'assignee', 3)
+        pickup = dict(claim('WC2', 'W', NEXT, 4), references=['WH'])
+        history = [req, claim('WC1', 'W', OLD, 1), moved, pickup]
+
+        def row(events, incomplete=False):
+            group = self.entries(events)
+            group[0]['complete'] = not incomplete
+            return G['board_links'](OLD, group, True)['requests'][0]
+
+        self.assertEqual(row(history)['settled_review']['receipt'], 'WC2')
+        for events in (history[:-1], history[:-1]+[dict(pickup, references=[])],
+                       history[:-1]+[dict(pickup, lease_until='2020-01-02T00:00:00Z')],
+                       history[:-1]+[dict(pickup, actor=dict(pickup['actor'], instance='codex@other'))],
+                       [dict(req, initial_reviewer=address(OLD)), *history[1:]],
+                       [*history[:2], submitted('WS', 'W', OLD, 2, 'WC1', ['work/code.py']), *history[2:]],
+                       history+[handoff('back', 'W', DESK, OLD, 'assignee', 7)]):
+            with self.subTest(events=events):
+                self.assertNotIn('settled_review', row(events))
+        self.assertNotIn('settled_review', row(history, incomplete=True))
+        # Git delivery is checked independently, and a successful transfer cannot synthesize a wrap.
+        self.assertFalse(G['board_links'](OLD, self.entries(history), True)['delegated'])
+
+    def test_unanswered_blocker_needs_explicit_successor_custody(self):
+        req = assignment('W', PARENT, OLD, 0)
+        req['initial_reviewer'] = address(DESK)
+        question = event('blocker', 'Q', 'W', OLD, 2, reply_to='WC')
+        history = [req, claim('WC', 'W', OLD, 1), question, handoff('WH', 'W', DESK, NEXT, 'assignee', 3)]
+        refs = ['WH', 'WC', 'Q']
+        audit = [assignment('A', NEXT, DESK, 5, ['W']), claim('AC', 'A', DESK, 6),
+                 submitted('AS', 'A', DESK, 7, 'AC', ['record'], refs),
+                 event('accept', 'AA', 'A', NEXT, 8, reply_to='AS', references=refs)]
+
+        def current(groups):
+            links = G['board_links'](OLD, self.entries(*groups), True)
+            return next(row for row in links['requests'] if row['request'] == 'W')
+
+        self.assertNotIn('settled_review', current([history]))
+        row = current([history, audit])
+        self.assertEqual(row['status'], 'blocked')
+        self.assertEqual(row['settled_review']['receipt'], 'AA')
+        for ref in refs:
+            incomplete = copy.deepcopy(audit)
+            incomplete[-1]['references'] = [item for item in refs if item != ref]
+            self.assertNotIn('settled_review', current([history, incomplete]))
+
     def test_delegated_delivery_and_reassigned_worker(self):
         work=[assignment('W',DESK,ROLE,0),claim('WC','W',ROLE,1,OLD),
               submitted('WS','W',ROLE,2,'WC',['work/SESSION.md']),

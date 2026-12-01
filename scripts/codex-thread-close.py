@@ -683,7 +683,8 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
                                                        confirmations.get((v["root"], v["project"]), {}), reducer, now)
             if proof:
                 row["settled_review"] = proof
-        if transfer_cases.get((v["root"], v["project"])):
+        if reducer and owners.get(v["root"]) and v["root"] not in unreadable and any(
+                e.get("kind") == "handover" and e.get("handover_role") == "assignee" for e in v["events"]):
             result = close_settlement.reassigned_work(v["events"], tid,
                 transfer_cases.get((v["root"], v["project"]), []), reducer, now)
             if result:

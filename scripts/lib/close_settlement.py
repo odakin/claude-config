@@ -79,7 +79,7 @@ def historical_review(events, tid, receipts, handover_records, reduce, now):
 
 def reassigned_work(events, tid, cases, reduce, now):
     """An actual assignee handoff, individually acknowledged by the receiving native coordinator."""
-    if not cases or not reduce:
+    if not reduce:
         return None
     state = reduce(events, now)
     req = state.get('request') or {}
@@ -101,8 +101,11 @@ def reassigned_work(events, tid, cases, reduce, now):
     previous = reduce(events[:events.index(handoff)], now)
     claim = previous.get('claim') or {}
     offer = previous.get('submission') or {}
-    if (previous['errors'] or not claim or not offer
-            or offer.get('reply_to') != claim['event_id'] or actor(offer) != actor(claim)):
+    if previous['errors'] or not claim:
+        return None
+    if not offer:
+        return pre_submission_transfer(events, tid, state, previous, handoff, cases)
+    if offer.get('reply_to') != claim['event_id'] or actor(offer) != actor(claim):
         return None
     native = re.findall(NATIVE.pattern, (claim.get('actor') or {}).get('task') or '')
     if actor(claim) != tid and not (actor(claim) and native == [tid]):
@@ -119,6 +122,46 @@ def reassigned_work(events, tid, cases, reduce, now):
         project = (req.get('project') or {}).get('key')
         delivered = any(x == f'{project}/SESSION.md' for x in paths)
         return proof, ((assignment, sub, accepted) if delivered else None)
+    return None
+
+
+def pre_submission_transfer(events, tid, state, previous, handoff, cases):
+    """Discharge an earlier assignment only. The successor still owns the open work and its Git delivery."""
+    req, old = state['request'], previous['claim']
+    new = state['assigned_to']['session_id']
+    reviewer = state.get('reviewer') or {}
+    if (not NATIVE.fullmatch(tid) or actor(old) != tid
+            or previous.get('assigned_to') != {'agent': 'codex', 'session_id': tid}
+            or not NATIVE.fullmatch(actor(req) or '') or actor(req) == tid
+            or reviewer.get('agent') != 'codex' or not NATIVE.fullmatch(reviewer.get('session_id') or '')
+            or state.get('waiting_on') not in (state['assigned_to'], reviewer)
+            or actor(handoff) not in {actor(req), reviewer['session_id']}
+            or handoff.get('reply_to') != req['event_id']):
+        return None
+    if any(e.get('schema_version') != 2 or e.get('source_policy') != 'ordinary'
+           or e.get('request_id') != req['event_id'] or e.get('thread_id') != req['thread_id']
+           or e.get('project') != req.get('project') or e['kind'] == 'submit' for e in events):
+        return None
+    host = old['actor'].get('instance') or ''
+    if not host.startswith('codex@') or not host[6:] or not old['created_at'] < handoff['created_at']:
+        return None
+    references = {handoff['event_id']}
+    if previous.get('blocker'):
+        references.add(previous['blocker']['event_id'])
+    pickup = state.get('claim') or {}
+    if (actor(pickup) == new and not state.get('claim_expired') and state['status'] in {'working', 'blocked'}
+            and pickup['actor'].get('instance') == host and handoff['created_at'] < pickup['created_at']
+            and references.issubset(pickup.get('references') or [])):
+        return {'handover': handoff['event_id'], 'reviewer': new, 'receipt': pickup['event_id']}, None
+    # An open question can prevent a new claim. The successor may explicitly accept custody
+    # in a separately reviewed ordinary request, retaining the old claim and open question by ID.
+    references.add(old['event_id'])
+    for audit, sub, accepted in cases:
+        if (actor(accepted) == new and accepted['actor'].get('instance') == host
+                and audit.get('project') == req.get('project') and req['event_id'] in audit.get('references', [])
+                and handoff['created_at'] < audit['created_at'] and references.issubset(sub.get('references', []))
+                and references.issubset(accepted.get('references', []))):
+            return {'handover': handoff['event_id'], 'reviewer': new, 'receipt': accepted['event_id']}, None
     return None
 
 
