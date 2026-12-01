@@ -23,7 +23,7 @@ summary: Claude for Mac の通知が鳴らない原因を 5 層で切り分け�
 
 観測版 = Claude for Mac 1.52386.3 (2026-09)。 版が変わったら下の「読み直し方」 で確かめる。
 
-- **設定 key**: `~/Library/Application Support/Claude/claude_desktop_config.json` の `preferences.notificationSound` = `"system"` (鳴らす) | `"none"`。 **key が無ければ既定 `"system"`**。 同じ場所に `notificationLevels` (permission / idle / question ごとの banner・badge) と `dockBounceEnabled`。
+- **設定 key**: `~/Library/Application Support/Claude/claude_desktop_config.json` の `preferences.notificationSound` = `"system"` (鳴らす) | `"none"`。 **key が無ければ既定 `"system"`**。 変えるのは画面の 設定 → Claude Code の通知音か、 agent なら desktop の設定の道具 (`set_setting` の `notification_sound`、 本人が card で承認) = file を手で書かない (実測: 道具で `none` にすると、 無かった key がこの file に書かれた)。 同じ場所に `notificationLevels` (permission / idle / question ごとの banner・badge) と `dockBounceEnabled`。
 - **鳴るのは 許可要求 / 質問 (AskUserQuestion) / 入力待ち だけ**。 **タスク完了 (`turn_complete` =「Claude finished a task」) は silent 固定 + `interruptionLevel: passive`** で、 設定では変えられない (remote session の完了も同じ)。
 - 1.5 秒以内の連続通知は 2 通目以降を無音にする (chime の重複抑制)。
 - **アプリの window が前面かつその session を表示中なら、 許可要求の通知自体を出さない** (`viewing_session` で抑制)。 「見ている間は鳴らない」 は仕様。 ほかの抑制理由 = `level_off` (notificationLevels で banner も badge も off) / `banners_disabled`。
@@ -78,6 +78,7 @@ summary: Claude for Mac の通知が鳴らない原因を 5 層で切り分け�
 完了通知はアプリの仕様で無音なので、 設定では鳴らせない。 代わりに Stop hook [`hooks/turn-complete-sound-nudge.sh`](../hooks/turn-complete-sound-nudge.sh) が応答の終わりごとに音を鳴らす。 層1 の配線 list に入っているが、 **既定は無音**。
 - **有効化**: `touch ~/.claude/turn-complete-sound.on` (machine-local)。 止めるときは `touch ~/.claude/turn-complete-sound.off` (off が優先)。 `.on` の 1 行目に音声 file の path を書くとその音 (既定 `/System/Library/Sounds/Glass.aiff`)。
 - **鳴らない条件**: `CLAUDE_CODE_ENTRYPOINT` が許可 list (既定 = `claude-desktop` だけ) に無い = headless の `claude -p` で夜中に鳴らない。 対話 CLI も鳴らしたいなら env `CLAUDE_TURN_SOUND_ENTRYPOINTS="claude-desktop cli"` のように足す (headless の値は足さない) / 別の Stop hook が block して turn が続いた後の 2 回目 (`stop_hook_active`) / macOS 以外 (afplay が無い)。
+- `.off` はその machine にしか効かない = 1 台で止めても、 ほかの machine と、 `.on` を配る仕組みがある環境の新しい machine では鳴る ([`hook-authoring.md#opt-out-is-machine-local`](hook-authoring.md#opt-out-is-machine-local))。
 - 並列 session が多いとそのぶん鳴る。 アプリの「表示中の session は通知しない」 抑制も集中モードも効かない (afplay は通知ではない)。 アプリ自身の入力待ち通知と重なって 2 回鳴ることがある。
 - 同じ turn で別の Stop hook が block すると、 鳴るのは最初の Stop (= 実際の終わりより少し早い) の 1 回。
 - 最後に鳴らした時刻 = `~/.claude/state/turn-complete-sound.last` (効いているかの確認用)。
