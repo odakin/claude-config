@@ -687,6 +687,62 @@ def other_native_holders(state, tid):
                     and person["session_id"] != tid for person in participants))
 
 
+def accepted_note_reports(item, receipts, tid, roles, host, reducer, now):
+    """An independently accepted assignment can account for its worker's exact reports on a different open case."""
+    notes = item['by_worker']
+    if (not receipts or not notes or item['how'] - {'actor', 'named'}
+            or not all(ordinary_worker_note(e, tid, host) for e in notes)):
+        return None
+    history = item['events']
+    events = [e for e in history if e.get('request_id') == item['request']]
+    if (not all(e.get('thread_id') == item['thread'] and (e.get('project') or {}).get('key') == item['project']
+                and (e.get('request_id') == item['request'] or
+                     (e['kind'] == 'note' and e.get('request_id') == e.get('event_id')
+                      and (e.get('actor') or {}).get('session_id') != tid)) for e in history)
+            or not all(any(e is n for e in events) for n in notes)):
+        return None
+    state = reducer(events, now)
+    req, claim = state.get('request') or {}, state.get('claim') or {}
+    owner, worker = req.get('actor') or {}, claim.get('actor') or {}
+    participants = [owner, worker, state.get('assigned_to'), state.get('reviewer'), state.get('waiting_on')]
+    if (state['errors'] or state['status'] not in {'working','revision','blocked','submitted'}
+            or state['claim_expired'] or req.get('source_policy') != 'ordinary'
+            or not all(a and a.get('session_id') and a['session_id'] not in {tid, *roles} for a in participants)):
+        return None
+    # A native holder, or a standing case entirely held by a different product with a live claim.
+    # No authority or completion is inferred for the standing role itself.
+    if not other_native_holders(state, tid) and not (
+            owner.get('agent') and owner['agent'] != 'codex' and re.fullmatch(NATIVE_ID, owner['session_id'])
+            and all(a.get('agent') == owner['agent'] for a in participants)
+            and worker['session_id'] == state['assigned_to']['session_id']
+            and worker.get('instance') == owner['agent']+'@'+host):
+        return None
+    contacts = {(a.get('agent'), a['session_id'], a.get('instance')) for a in (owner, worker)
+                if re.fullmatch(NATIVE_ID, a['session_id']) and a.get('instance') == a.get('agent','')+'@'+host}
+    by_id = {e['event_id']: e for e in notes}
+    proofs = {key: [] for key in by_id}
+    for assignment, offer, review in receipts:
+        rid, sid = assignment['event_id'], offer['event_id']
+        if rid == item['request'] or (offer.get('actor') or {}).get('instance') != 'codex@'+host:
+            continue
+        reviewed = set(review.get('references') or [])
+        replies = {e['reply_to'] for e in events if e['kind'] == 'note' and e.get('reply_to') in by_id
+                   and e['event_id'] in reviewed and e.get('source_policy') == 'ordinary'
+                   and by_id[e['reply_to']]['created_at'] < e['created_at'] <= review['created_at']
+                   and tuple((e.get('actor') or {}).get(k) for k in ('agent','session_id','instance')) in contacts}
+        if not replies:
+            continue
+        for key, note in by_id.items():
+            refs = note.get('references') or []
+            if rid not in refs or not assignment['created_at'] <= note['created_at'] <= review['created_at']:
+                continue
+            in_submission = key in reviewed and key in (offer.get('references') or []) and note['created_at'] < offer['created_at']
+            after_submission = key in replies and sid in refs and offer['created_at'] <= note['created_at']
+            if in_submission or after_submission:
+                proofs[key].append({'note':key, 'request':rid, 'claim':offer['reply_to'], 'receipt':review['event_id']})
+    return [matches[0] for matches in proofs.values()] if all(len(matches)==1 for matches in proofs.values()) else None
+
+
 def claimed_note_handoffs(threads, linked, tid, host, reducer, now, unreadable, owners):
     """Return the actual downstream claims for note-only participation, within one owner board/project."""
     if not reducer:
@@ -886,6 +942,8 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
                     and native != tid and claimant.get("session_id") != tid):
                 row["mention_only"] = True
         proof = handoffs.get((v["root"], v["project"], rid))
+        if not proof and reducer and v['root'] not in unreadable and owners.get(v['root']):
+            proof = accepted_note_reports(v, matching, tid, roles, socket.gethostname().split('.')[0], reducer, now)
         if proof:
             row["note_handoffs"] = proof
         out.append(row)

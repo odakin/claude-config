@@ -168,6 +168,47 @@ class Closing(unittest.TestCase):
         with patch.dict(G['board_links'].__globals__,{'board_reducer':lambda:None}):
             self.assertFalse(self.check(self.probe,self.transfer,self.residual)['wrap_only'])
 
+    def test_accepted_reports_preserve_the_open_case_and_other_duties(self):
+        case = [assignment('resident', PARENT, DESK, 0), claim('resident-claim','resident',DESK,1)]
+        task = [assignment('work-item', NEXT, OLD, 2), claim('work-claim','work-item',OLD,3)]
+        before = event('note','before','resident',OLD,4,references=['work-item'])
+        submitted_work = submitted('offered','work-item',OLD,6,'work-claim',['data'],['before'])
+        after = event('note','after','resident',OLD,7,references=['work-item','offered'])
+        reply = event('note','acknowledged','resident',DESK,8,reply_to='after')
+        accepted = event('accept','receipt','work-item',NEXT,9,reply_to='offered',
+                         references=['before','acknowledged'])
+        source = case+[before,after,reply]
+        history = task+[submitted_work,accepted]
+        def row(local, other, *, damaged=False):
+            items = self.entries(local,other)
+            items[0]['complete'] = not damaged
+            with patch('socket.gethostname',return_value='fixture'):
+                rows = G['board_links'](OLD,items,True)['requests']
+            return next(r for r in rows if r['request']=='resident')
+        actual = row(source,history)
+        self.assertEqual(actual['status'],'working')
+        self.assertEqual([p['receipt'] for p in actual['note_handoffs']], ['receipt','receipt'])
+        for local, other in ((source,history[:-1]),
+                             (source,history[:-1]+[dict(accepted,references=['acknowledged'])]),
+                             (source,history[:-1]+[dict(accepted,references=['before'])]),
+                             (source[:-1]+[dict(reply,actor=dict(reply['actor'],session_id=NEXT))],history),
+                             (source[:3]+[dict(after,references=['work-item']),reply],history),
+                             (source+[event('note','still-open','resident',OLD,10)],history),
+                             (source+[handoff('new-duty','resident',PARENT,OLD,'assignee',10)],history)):
+            with self.subTest(local=local,other=other):
+                self.assertNotIn('note_handoffs',row(local,other))
+        self.assertNotIn('note_handoffs',row(source,history,damaged=True))
+        unrelated = dict(event('note','other','resident',PARENT,10),request_id='other')
+        self.assertIn('note_handoffs',row(source+[unrelated],history))
+        self.assertNotIn('note_handoffs',row(source+[dict(unrelated,request_id='another-request')],history))
+        foreign = copy.deepcopy(source)
+        foreign[0]['assignee'] = {'agent':'claude', 'session_id':'role-foreign-desk'}
+        for e,person in ((foreign[0],PARENT),(foreign[1],'role-foreign-desk'),(foreign[-1],PARENT)):
+            e['actor'].update(agent='claude',session_id=person,task='workflow',instance='claude@fixture')
+        self.assertIn('note_handoffs',row(foreign,history))
+        foreign[-1]['actor']['instance']='claude@elsewhere'
+        self.assertNotIn('note_handoffs',row(foreign,history))
+
     def test_note_custody_and_formal_obligations(self):
         case = [assignment('ops', PARENT, DESK, 10), claim('ops-claim', 'ops', DESK, 11),
                 event('note', 'memo', 'ops', OLD, 12, references=['FA'], summary='Hand over the records'),
