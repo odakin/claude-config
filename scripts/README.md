@@ -596,6 +596,7 @@
 - **[lib/todo_ledger.py](lib/todo_ledger.py)** — 1 entry 1 file の TODO 台帳 (`<repo>/todo/<id>.yaml`) の読み書き (単一 home)。
 - **[lib/todo_thread_links.py](lib/todo_thread_links.py)** — 台帳の項目 (TODO) と mail thread を結ぶ link の読み方 (単一 home)。
 - **[lib/transcript_turns.py](lib/transcript_turns.py)** — Claude Code の transcript (jsonl) を turn に分けて最終 assistant 発話を取り出す共通部品（Stop hook の「今の turn の最終発話」 と、 過去 transcript で句を校正する calibrate-final-message-pattern.py が同じ境界で読む。 引用の中かの判定 inside_quote と、 match を含む 1 文を返す sentence_around も持つ）
+- **[lib/unattended_stop.py](lib/unattended_stop.py)** — 無人の書き手が「正しく止めた回」 (関門で書かなかった・push できなかった) を machine-local に記録し、 定期実行の失敗の一覧 (check-cron-health.py) が数える部品。 --selftest 内蔵。
 - **[lib/web_driver.py](lib/web_driver.py)** — 「値の正本 → 画面に打つ操作列」 を決定的に生成する site 非依存 harness
 - **[lib/worker_observations.py](lib/worker_observations.py)** — Machine-local worker observations for a Codex parent; metadata, not authority.
 - **[lib/worker_record_clause.py](lib/worker_record_clause.py)** — Shared report contract text for vendor-specific delegation adapters.

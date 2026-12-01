@@ -19,6 +19,9 @@ fleet heartbeat (scripts/fleet-heartbeat.py) は他のマシンに「そのジ�
     = plist の読み込み直しで終了コードが 0 に戻った失敗
   - 各行に log の鮮度 (mtime) と、 既知の失敗なら原因 (認証切れ + config dir / Prompt is too long) を付ける
   - 認証切れがあれば config dir ごとに 1 行: 今ログイン済みなら「次の run で消える」、 未ログインなら login の command
+  - 🔴 = 無人の書き手が関門で止めた回 (lib/unattended_stop.py の記録 = 揃っていない clone に書かなかった・push できなかった)。
+    routine の終了値は 0 のままでも、 記録が進んでいない (2026-12-01、 実測 = ある無人の書き手の 6 回が全部止まり、 一度も出なかった)。
+    書けた回で記録は消える。 env (test 用): CLAUDE_UNATTENDED_STOP_DIR
   - 該当 0 件なら silent (= dashboard 契約)。 launchctl が無い (非 macOS) なら fail-open (exit 0)
 
 ⚠️ 限界: exit 0 で中身が壊れている run (= 既知の文言を出さない論理故障) は射程外 = 各 routine 固有の heartbeat が相補する。
@@ -32,6 +35,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import launchd_job_log as jl  # noqa: E402
+try:
+    import unattended_stop as us  # noqa: E402  (無人の書き手が関門で止めた回の記録)
+except Exception:                 # 部品の無い古い checkout では数えない
+    us = None
 
 LOG_DIR = Path(os.environ.get("CLAUDE_CRON_HEALTH_LOGDIR", str(Path.home() / "Library" / "Logs")))
 LAUNCH_AGENTS = Path(os.environ.get("CLAUDE_CRON_HEALTH_AGENTS", str(Path.home() / "Library" / "LaunchAgents")))
@@ -99,6 +106,23 @@ def findings(text: str, prefixes: list[str], now: float | None = None) -> list[s
     return out
 
 
+def stop_findings(now: float | None = None) -> list[str]:
+    """無人の書き手が関門で止めた回 (lib/unattended_stop.py の記録) を 1 行ずつ。 記録が無ければ空。"""
+    if us is None:
+        return []
+    import time as _t
+    now = _t.time() if now is None else now
+    out = []
+    for d in us.read_all():
+        since = _t.strftime("%m/%d %H:%M", _t.localtime(d.get("since") or now))
+        age_h = max(0, now - (d.get("last") or now)) / 3600
+        out.append(f"  🔴 {d['name']}: 無人の書き手が関門で止めた回が {d.get('count', 1)} 回続いている ({since} から、 最後は"
+                   f" {age_h:.0f}h 前。 理由 = {d.get('reason') or '?'}) = routine の終了値は 0 でも記録は進んでいない。"
+                   f" 止めた理由 (多くは手元が upstream と揃っていない) を解く = 層1 multi-session-coordination.md"
+                   f"#stale-base-writer-self-block")
+    return out
+
+
 def auth_remedies(text: str, prefixes: list[str]) -> list[str]:
     """認証切れの job がある config dir ごとに 1 行 (ログイン済みなら「次の run で消える」、 未ログインなら command)。"""
     dirs: list[str] = []
@@ -139,12 +163,12 @@ def main(argv: list[str]) -> int:
         text = subprocess.run(["launchctl", "list"], capture_output=True, text=True, timeout=15).stdout
     except (OSError, subprocess.TimeoutExpired):
         return 0  # fail-open (非 macOS / launchctl 不在)
-    rows = findings(text, prefixes)
+    rows = findings(text, prefixes) + stop_findings()
     if not rows:
         return 0
     print()
-    print("🚦 launchd cron の失敗 (= LastExitStatus != 0、 または exit 0 でも直近 run の log 末尾が既知の失敗。"
-          " log は job の plist の出力先)")
+    print("🚦 launchd cron の失敗 (= LastExitStatus != 0、 または exit 0 でも直近 run の log 末尾が既知の失敗、"
+          " または無人の書き手が関門で止めた回。 log は job の plist の出力先)")
     for r in rows:
         print(r)
     rem = auth_remedies(text, prefixes)
@@ -216,6 +240,25 @@ def selftest() -> int:
            auth_remedies(fx2, P) == ["  🔑 そのマシンの terminal で: CLAUDE_CONFIG_DIR=/nonexistent/.claude-acct"
                                      " claude auth login"])
         ck("--prefix の解釈", prefixes_from(["--prefix", "a.", "--prefix=b."]) == ["a.", "b."])
+        # 無人の書き手が関門で止めた回 (lib/unattended_stop.py) を数える、 書けた回で消える
+        if us is not None:
+            _sd_prev = os.environ.get(us.STOP_DIR_ENV)
+            os.environ[us.STOP_DIR_ENV] = str(Path(td) / "stops")
+            try:
+                ck("止めた回の記録が無ければ行を出さない", stop_findings() == [])
+                us.mark_stopped("書き手 A", "手元が 7 commit 遅れ", now=1_800_000_000)
+                us.mark_stopped("書き手 A", "手元が 17 commit 遅れ", now=1_800_000_000 + 3600)
+                sf = stop_findings(now=1_800_000_000 + 7200)
+                ck("止めた回を回数と最後の理由つきで出す",
+                   len(sf) == 1 and "書き手 A: 無人の書き手が関門で止めた回が 2 回" in sf[0] and "17 commit 遅れ" in sf[0]
+                   and "1h 前" in sf[0])
+                us.clear("書き手 A")
+                ck("書けた回の後は出さない", stop_findings() == [])
+            finally:
+                if _sd_prev is None:
+                    os.environ.pop(us.STOP_DIR_ENV, None)
+                else:
+                    os.environ[us.STOP_DIR_ENV] = _sd_prev
         # usage を確かめる case なので stderr は捨てる。 漏らすと、 通った selftest の
         # 出力に usage の文が残り、 それを読む側 (run-all-checks を回す local-ci 等) が
         # 「この検査はこれで落ちた」 と誤って報告する (= 正常な出力が失敗の合図と同じ姿)。

@@ -206,16 +206,21 @@ def commit_file(repo, rel: str, data: bytes, message: str, *, fetch: bool = True
 
 
 def restore_own_file(repo, rel: str) -> str:
-    """自分だけが書く file が作業 tree で HEAD と違っていたら、 HEAD の版に戻す (前の版の呼び手が作業 tree に書いた残り)。
-    index.lock が在る・stage 済み・HEAD に無い file は触らない。 戻り値 = 何をしたかの短い文 ("" = 何もしない)。"""
+    """自分だけが書く file が作業 tree・index で HEAD と違っていたら、 HEAD の版に戻す (前の版の呼び手が作業 tree に書き、
+    `git add` の後の commit が失敗して stage 済みのまま残した形も = 実測)。 index.lock が在る・HEAD に無い file (A) は触らない。
+    呼び手だけが書く file にだけ使う (他人の stage を外さない)。 戻り値 = 何をしたかの短い文 ("" = 何もしない)。"""
     try:
         rc, gd, _ = _run(repo, ["rev-parse", "--path-format=absolute", "--git-dir"])
         if rc != 0 or (Path(gd.strip()) / "index.lock").exists():
             return ""
         rc, st, _ = _run(repo, ["status", "--porcelain", "--untracked-files=no", "--", rel])
         st = st.rstrip("\n")
-        if rc != 0 or not st or not st.startswith(" M"):
+        if rc != 0 or not st or st[:2] not in (" M", "M ", "MM"):
             return ""
+        if st[0] == "M":
+            rc, _, err = _run(repo, ["reset", "-q", "--", rel])
+            if rc != 0:
+                return f"restore of {rel} failed (unstage): {_last_line(err)}"
         rc, _, err = _run(repo, ["checkout", "-q", "--", rel])
         return f"restored {rel} to HEAD" if rc == 0 else f"restore of {rel} failed: {_last_line(err)}"
     except Exception:
@@ -350,6 +355,14 @@ def selftest() -> int:
         out = restore_own_file(a, "status/m.json")
         check(out.startswith("restored") and (a / "status" / "m.json").read_text() == '{"n": 0}\n',
               f"D7 HEAD の版に戻す ({out})")
+        (a / "status" / "m.json").write_text('{"n": "staged"}\n')
+        g(a, "add", "status/m.json")
+        (a / "other.txt").write_text("their staged change\n")
+        g(a, "add", "other.txt")
+        out = restore_own_file(a, "status/m.json")
+        staged = subprocess.run(["git", "-C", str(a), "diff", "--cached", "--name-only"], capture_output=True, text=True).stdout.split()
+        check(out.startswith("restored") and (a / "status" / "m.json").read_text() == '{"n": 0}\n' and staged == ["other.txt"],
+              f"D7 stage 済みで残った自分の file も戻し、 他人の stage は外さない ({out}, staged={staged})")
     finally:
         for k, v in saved.items():
             if v is None:
