@@ -24,7 +24,11 @@
 #                                           pop conflict は自動解決せず所在と手順を出す / merge・rebase
 #                                           進行中は触らない / CLAUDE_SYNC_AUTOSTASH=0 で A 行のみに戻す /
 #                                           未 commit の変更と upstream の変更が同じ file に当たるなら
-#                                           stash せず A 行 (= 持ち主の commit 待ち)
+#                                           stash せず、 まず道具 (intersect-sync.py --auto) で解く = 重なった file を
+#                                           upstream が全部含み・30 分以上書かれていない時だけ → P 行。 解けなければ
+#                                           A 行 (= 持ち主の commit 待ち、 試走の結果と道具が解かなかった理由を添える)
+#   ff が upstream と同じ名前の untracked の写しで止まる → 写しが upstream と同じ中身・30 分以上書かれていない時だけ
+#                                           道具が消して ff → P 行 (中身が違えば A 行)。 止める = CLAUDE_SYNC_SWEEP_AUTO_INTERSECT=0
 #   behind>0 ∧ ahead>0 (diverged)       → 履歴が書き換えられた (force-push) repo なら層1 lib/git_rewrite_follow.py で
 #                                           中身で揃える (対応表 / tree の一致だけで判定、 reset --keep = 未 commit は保つ、
 #                                           pull / merge / rebase はしない) → P 行。 揃えられない (手元にしか無い中身) なら
@@ -59,7 +63,9 @@
 #   CLAUDE_SYNC_SWEEP_INTERSECT    「未 commit の変更が upstream と同じ file に当たる」 repo で読むだけの試走をする engine の path
 #                                  (既定 = 同じ dir の intersect-sync.py、 無ければ <root>/claude-config/scripts/ の同名。 存在しない
 #                                  path を渡すと試走しない)。 結果は A 行の末尾に 1 句と machine-local の記録だけ = repo には書かない
-#                                  (自動で解く道具に同期を繋ぐかは試走の記録を見てから決める = intersect-sync.py の docstring)
+#                                  (2026-12-01 から同じ engine の --auto も呼ぶ = 安全と分かる形だけ解く。 下の
+#                                  CLAUDE_SYNC_SWEEP_AUTO_INTERSECT)
+#   CLAUDE_SYNC_SWEEP_AUTO_INTERSECT=0  自動の解き方 (intersect-sync.py --auto) を呼ばない = 試走の 1 句と A 行だけに戻す
 #   CLAUDE_SYNC_SWEEP_TEST=1 の時だけ効く (test で並走の窓を決定的に開ける):
 #     CLAUDE_SYNC_SWEEP_TEST_HOLD_PRE / _POST  stash push の直前 / 直後に lock を持ったまま止まる秒数
 #     CLAUDE_SYNC_SWEEP_TEST_SKIP_OVERLAP=1     同じ file に当たる検査を外す (pop conflict の経路を test するため)
@@ -371,6 +377,20 @@ _untracked_collide() {
     "$n" "$(printf '%s\n' "$hit" | head -3 | tr '\n' ' ' | sed 's/ $//')" "$([ "$n" -gt 3 ] && printf ' 他 %s 件' "$((n - 3))")"
 }
 
+# lock の内側。 重なった未 commit / upstream と同じ中身の untracked の写しを道具で解く (2026-12-01 の owner の裁定 =
+# 試走は止まって 1 時間後から 3 日間「upstream が全部含む = 安全に解ける」 と記録し続けたが、 誰も解かなかった)。
+# 0 = 揃えた。 道具の 1 行 (理由) を _AUTO_WHY に置く。 lock は自分が持っている = owner の文字列を渡して取り直させない
+_auto_intersect() {
+  _AUTO_WHY=""
+  [ -n "$_INTERSECT" ] && [ "${CLAUDE_SYNC_SWEEP_AUTO_INTERSECT:-1}" != "0" ] && [ -n "$_LOCK_MINE" ] || return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+  local out rc
+  out="$(_t 30 python3 "$_INTERSECT" --auto "$PWD" --held-lock-owner "$_LOCK_MINE" --source sweep 2>/dev/null)"; rc=$?
+  out="${out%%$'\n'*}"
+  _AUTO_WHY="${out#* }"; _AUTO_WHY="${_AUTO_WHY#*: }"
+  [ "$rc" -eq 0 ]
+}
+
 # lock の内側 (diverged): 履歴が書き換えられた repo なら層1 lib で中身で揃える (P 行)、 揃えられなければ A 行。
 # 判定は fetch 済みの remote-tracking ref だけを読む (--no-fetch = §1 の fetch を使う)。 merge / rebase はしない。
 _follow_locked() {
@@ -427,8 +447,11 @@ _pull_locked() {
     # .git/FETCH_HEAD 経由で読み、 並列の fetch と重なると書き換えられうる (#pull-fetch-head-race)。
     if _t 20 git merge --ff-only -q '@{u}' >/dev/null 2>&1; then
       printf 'P\t%s (was behind %s)\n' "$name" "$behind"
+    elif [ -n "$(_untracked_collide)" ] && _auto_intersect; then
+      printf 'P\t%s (was behind %s、 %s = 道具で揃えた)\n' "$name" "$behind" "$_AUTO_WHY"
     else
-      printf 'A\t%s: behind=%s、 ff-merge 失敗 (= 作業前に手動 pull)%s\n' "$name" "$behind" "$(_untracked_collide)"
+      printf 'A\t%s: behind=%s、 ff-merge 失敗 (= 作業前に手動 pull)%s%s\n' "$name" "$behind" "$(_untracked_collide)" \
+        "${_AUTO_WHY:+ [道具が解かなかった理由: $_AUTO_WHY]}"
     fi
     return 0
   fi
@@ -455,6 +478,10 @@ _pull_locked() {
     overlap="$(comm -12 <(git diff --name-only HEAD..@{u} 2>/dev/null | sort -u) \
                         <({ git diff --name-only; git diff --cached --name-only; } 2>/dev/null | sort -u))"
     if [ -n "$overlap" ]; then
+      if _auto_intersect; then
+        printf 'P\t%s (was behind %s、 %s = 道具で揃えた)\n' "$name" "$behind" "$_AUTO_WHY"
+        return 0
+      fi
       ov3="$(printf '%s\n' "$overlap" | head -3 | tr '\n' ' ')"
       ovn="$(printf '%s\n' "$overlap" | wc -l | tr -d ' ')"
       [ "$ovn" -gt 3 ] && ov3="${ov3}他 $((ovn - 3)) 件 "
@@ -462,8 +489,8 @@ _pull_locked() {
       if [ -n "$_INTERSECT" ] && command -v python3 >/dev/null 2>&1; then
         tnote="$(_t 10 python3 "$_INTERSECT" --trial "$PWD" --log --line --source sweep 2>/dev/null | head -1)"
       fi
-      printf 'A\t%s: behind=%s だが未 commit の変更が upstream の変更と同じ file に当たる (%s) → stash しない (pop の conflict が作業中の file に入る)。 変更の持ち主が commit してから最新化する (確認 = git -C %s/%s status -sb。 持ち主が居ないなら conventions/multi-session-coordination.md#owner-gone-intersect-sync)%s\n' \
-        "$name" "$behind" "${ov3% }" "$_DISP" "$name" "${tnote:+ [$tnote]}"
+      printf 'A\t%s: behind=%s だが未 commit の変更が upstream の変更と同じ file に当たる (%s) → stash しない (pop の conflict が作業中の file に入る)。 変更の持ち主が commit してから最新化する (確認 = git -C %s/%s status -sb。 持ち主が居ないなら conventions/multi-session-coordination.md#owner-gone-intersect-sync)%s%s\n' \
+        "$name" "$behind" "${ov3% }" "$_DISP" "$name" "${tnote:+ [$tnote]}" "${_AUTO_WHY:+ [道具が解かなかった理由: $_AUTO_WHY]}"
       return 0
     fi
     # 交差が空 = upstream の変更は未 commit の file に触れない = stash せずに ff する (同じ規約の節の「空なら
@@ -472,6 +499,11 @@ _pull_locked() {
     # ff が断ったときだけ下の stash の経路に落とす (従来の挙動)。
     if _t 20 git merge --ff-only -q '@{u}' >/dev/null 2>&1; then
       printf 'P\t%s (was behind %s、 未 commit の変更には触れずに ff = upstream と同じ file なし)\n' "$name" "$behind"
+      return 0
+    fi
+    # ff を止めているのが upstream と同じ中身の untracked の写しなら、 道具が消して揃える (stash の経路に落とさない)
+    if [ -n "$(_untracked_collide)" ] && _auto_intersect; then
+      printf 'P\t%s (was behind %s、 %s = 道具で揃えた。 未 commit の変更には触れていない)\n' "$name" "$behind" "$_AUTO_WHY"
       return 0
     fi
   fi

@@ -91,6 +91,8 @@ usage:
 
 import argparse
 import json
+import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -316,18 +318,70 @@ def auth_findings(host, d, self_host=None, routine=None):
     return out
 
 
+def _git_out(dir_, *args):
+    try:
+        r = subprocess.run(["git", "-C", str(dir_), *args], capture_output=True, text=True, errors="replace", timeout=15)
+    except Exception:
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def upstream_beats(dir_) -> dict:
+    """dir_ が git の作業 tree の中なら、 upstream (@{u}) の同じ dir の *.json を {file 名: dict} で。 git でない・upstream が無い = {}。
+    fetch はしない (呼び元の同期・heartbeat の fetch に任せる)。
+    なぜ (2026-12-01): writer は beat を作業 tree に書かずに upstream へ運ぶ形になった。 読み手の clone が遅れていると (作業 tree の
+    写しだけを読んでいた頃は) 新しい beat が届いていても古いまま見え、 自分の機械の beat まで古く見えた。"""
+    top = _git_out(dir_, "rev-parse", "--show-toplevel")
+    up = _git_out(dir_, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+    if not top or not up:
+        return {}
+    try:
+        rel = os.path.relpath(Path(dir_).resolve(), Path(top.strip()).resolve())
+    except Exception:
+        return {}
+    sub = "" if rel == "." else rel.replace(os.sep, "/")
+    spec = f"{up.strip()}:" + (sub + "/" if sub else "")       # show の path の前置き
+    # 末尾の / は tree-ish に付けない。 --full-tree = 下の dir から呼ぶと ls-tree は cwd の相対で絞り、 何も出さない (実測)
+    names = _git_out(dir_, "ls-tree", "--full-tree", "--name-only", f"{up.strip()}:{sub}" if sub else up.strip())
+    out = {}
+    for name in (names or "").split("\n"):
+        if not name.endswith(".json") or "/" in name:
+            continue
+        txt = _git_out(dir_, "show", spec + name)
+        try:
+            out[name] = json.loads(txt) if txt else None
+        except Exception:
+            out[name] = None
+    return out
+
+
+def load_beats(dir_):
+    """[(file 名, beat の dict または None = 読めない)]。 作業 tree の写しと upstream の版のうち epoch の新しい方を取る
+    (upstream にだけ在る host も入る)。"""
+    local = {}
+    for f in sorted(Path(dir_).glob("*.json")):
+        try:
+            local[f.name] = json.load(open(f))
+        except Exception:
+            local[f.name] = None
+    for name, d in upstream_beats(dir_).items():
+        if not isinstance(d, dict):
+            local.setdefault(name, None)
+            continue
+        cur = local.get(name)
+        if not isinstance(cur, dict) or (d.get("epoch") or 0) > (cur.get("epoch") or 0):
+            local[name] = d
+    return sorted(local.items())
+
+
 def switch_check(dir_, host, now=None):
     """本番を host に切り替える前の確認 (docstring の `--switch-check`)。 (行の list, exit code) を返す。
     beat の config_dir_auth のうち、 関門つきの定期実行が使う (uses.gated > 0、 uses の無い旧 beat は全部) フォルダごとに
     1 行。 待機中かは問わない (= 切り替えた後に、 止まるかどうかを言う)。"""
     now = now or time.time()
     d = None
-    for f in sorted(Path(dir_).glob("*.json")):
-        try:
-            x = json.load(open(f))
-        except Exception:
-            continue
-        if _same_host(x.get("host", f.stem), host):
+    for fname, x in load_beats(dir_):
+        if isinstance(x, dict) and _same_host(x.get("host", Path(fname).stem), host):
             d = x
             break
     if d is None:
@@ -375,6 +429,32 @@ SYNC_BLOCKED_H = 12    # 最新化を止める未 commit がこれより古け�
 def _ago(sec):
     h = max(0, int(sec)) // 3600
     return f"{h} 時間" if h < 48 else f"{h // 24} 日"
+
+
+AUTO_CODES = {"young": "交差した file か写しが 30 分以内に書かれた = 持ち主が作業中かもしれない",
+              "not-subsumed": "手元にだけ在る変更が残る (upstream が全部は含まない) = 自動では解かない",
+              "untracked-differs": "upstream と中身の違う untracked の写しが在る", "locked": "lock がある = 別の git が動いている",
+              "ff-failed": "fast-forward が通らず元に戻した", "not-clean": "道具では解けない形"}
+
+
+def _auto_note(v):
+    """writer が自動の解き方 (lib/intersect_sync.auto) を試して揃えなかった理由の 1 句。"""
+    code = v.get("auto")
+    if not isinstance(code, str) or not code:
+        return ""
+    return f" [自動の解き方: {AUTO_CODES.get(code, code)}]"
+
+
+def transport_findings(host, d, age_h=0.0):
+    """writer が beat を運べなかった回があった (transport、 2026-12-01) = 次に運べた beat に 1 回だけ載る。"""
+    t = d.get("transport")
+    if not isinstance(t, dict) or not t.get("failed_beats"):
+        return []
+    note = f" [beat {age_h:.0f}h 前]" if age_h >= 1 else ""
+    since = t.get("since")
+    when = time.strftime("%m/%d %H:%M", time.localtime(since)) if isinstance(since, (int, float)) else "?"
+    return [f"🟠 {host}: 状態の報告を {t['failed_beats']} 回続けて運べなかった ({when} から、 最後の理由 = {t.get('last_reason') or '?'})。"
+            f" 今は運べている = その間このマシンの状態は他の機械から古く見えていた (multi-machine-state.md#fleet-heartbeat){note}"]
 
 
 def sync_findings(host, d, now, age_h=0.0):
@@ -425,9 +505,10 @@ def sync_findings(host, d, now, age_h=0.0):
                      else f" [試走: 道具では解けない = {tr}]" if isinstance(tr, str) and tr else "")
             out.append(f"🟠 {host}: {name} が {b} commit 遅れたまま最新化できない (未 commit の変更 {k} file が upstream の変更と"
                        f"重なる、 遅れの最古 {_ago(now - ws)}前) = 持ち主の session に commit させる / 居なければ"
-                       f" multi-session-coordination.md#owner-gone-intersect-sync{tnote}{unote}{note}")
+                       f" multi-session-coordination.md#owner-gone-intersect-sync{tnote}{_auto_note(v)}{unote}{note}")
         elif b and u and isinstance(ws, (int, float)) and now - ws >= SYNC_BLOCKED_H * 3600:
-            out.append(f"🟠 {host}: {name} が {b} commit 遅れたまま最新化できない (遅れの最古 {_ago(now - ws)}前){unote}{note}")
+            out.append(f"🟠 {host}: {name} が {b} commit 遅れたまま最新化できない (遅れの最古 {_ago(now - ws)}前){_auto_note(v)}{unote}"
+                       f"{note}")
     return out
 
 
@@ -436,7 +517,8 @@ def gc_findings(host, d, now, age_h=0.0):
     - 🟠 1 日より古い .git/gc.log.lock = 裏の gc が異常終了した跡 (以後の裏の gc は毎回この lock で死に、 repack が走らない)
     - 🟠 15 日より古い loose object が git の閾値を超える = gc が repack と prune を終えていない
     - 🟠 macOS で gc.autoDetach が false でない = 裏の gc が異常終了する設定のまま
-    直し方の正本 = conventions/multi-session-coordination.md#interrupted-fast-forward。
+    - 🟠 1 時間より古く開いている process の無い .git/index.lock (index_lock_since、 2026-12-01) = 落ちた git の残り。 消すのは人
+    直し方の正本 = conventions/multi-session-coordination.md#interrupted-fast-forward (index.lock = #stale-index-lock-blocks-clone)。
     なぜ (実測): 掃除の印は毎時の記録の外にあり、 裏の gc がいくつもの repo で死んだまま何週間も誰も気づかなかった。"""
     note = f" [beat {age_h:.0f}h 前]" if age_h >= 1 else ""
     ref = "multi-session-coordination.md#interrupted-fast-forward"
@@ -449,6 +531,11 @@ def gc_findings(host, d, now, age_h=0.0):
             out.append(f"🟠 {host}: {name} の .git/gc.log.lock が {_ago(now - ls)}前から残っている (裏の gc が異常終了した跡 ="
                        f" 以後の裏の gc は毎回死ぬ) = そのマシンで gc が動いていないことを確かめて lock を消し、 git gc を前景で"
                        f"最後まで ({ref}){note}")
+        il = v.get("index_lock_since")
+        if isinstance(il, (int, float)):
+            out.append(f"🟠 {host}: {name} の .git/index.lock が {_ago(now - il)}前から残り、 開いている process が無い (落ちた git の残り"
+                       f" = その clone の index を書く操作が全部止まる) = そのマシンで git が動いていないことを確かめて lock を退避する"
+                       f" (自動では消さない。 multi-session-coordination.md#stale-index-lock-blocks-clone){note}")
         if v.get("stale_loose"):
             out.append(f"🟠 {host}: {name} の git の掃除が終わっていない (15 日より古い loose object が標本で {v['stale_loose']} 個、"
                        f" 閾値 {v.get('stale_limit')}) = そのマシンで git gc を前景で最後まで ({ref}){note}")
@@ -469,13 +556,11 @@ def scan(dir_, roles, stale_hours, now=None, expect_accounts=None, warn_desktop_
     findings = []
     seen = set()
     beats = []
-    for f in sorted(dir_.glob("*.json")):
-        try:
-            d = json.load(open(f))
-        except Exception:
-            findings.append(f"🟠 {f.name}: parse 不能 (壊れた heartbeat file)")
+    for fname, d in load_beats(dir_):
+        if not isinstance(d, dict):
+            findings.append(f"🟠 {fname}: parse 不能 (壊れた heartbeat file)")
             continue
-        host = d.get("host", f.stem)
+        host = d.get("host", Path(fname).stem)
         seen.add(host)
         role = next((v for h, v in roles.items() if _same_host(h, host)), "best-effort")
         age_h = (now - d.get("epoch", 0)) / 3600
@@ -507,6 +592,7 @@ def scan(dir_, roles, stale_hours, now=None, expect_accounts=None, warn_desktop_
         findings.extend(auth_findings(host, d, self_host, routine))
         findings.extend(sync_findings(host, d, now, age_h))
         findings.extend(gc_findings(host, d, now, age_h))
+        findings.extend(transport_findings(host, d, age_h))
         if role == "always-on" and not d.get("servers"):
             findings.append(f"🟠 {host} (always-on): RC server が 1 本も loaded されていない")
         # coverage check: expected account の suffix server (= label 末尾 .<acct>) が居るか
@@ -885,7 +971,57 @@ def selftest():
             "掃除が済み設定も届いた machine は黙る"
         assert gc_findings("mini", {"host": "mini"}, now) == [], "旧 beat (gc・git_gc 欄なし、 macOS 以外) は黙る"
         ok += 1
-    print(f"selftest: {ok}/23 PASS")
+        # 古い index.lock・運べなかった回・自動の解き方の句 (2026-12-01)
+        gi = gc_findings("mini", {"host": "mini", "repos": {"gc": {"eo": {"index_lock_since": now - 5 * 3600}}},
+                                  "git_gc": {"auto_detach": "false"}}, now)
+        assert len(gi) == 1 and "eo の .git/index.lock が 5 時間前から" in gi[0] and "#stale-index-lock-blocks-clone" in gi[0], gi
+        tf = transport_findings("mini", {"transport": {"failed_beats": 70, "since": now - 3 * 86400, "last_reason": "commit: lock"}})
+        assert len(tf) == 1 and "70 回続けて運べなかった" in tf[0] and "commit: lock" in tf[0], tf
+        assert transport_findings("mini", {}) == [] and transport_findings("mini", {"transport": {"recovered_from": {}}}) == []
+        fa = sync_findings("mini", {"host": "mini", "repos": {"sync": {"eo": {"behind": 9, "wip_overlap": 1, "trial": "clean",
+                                                                              "auto": "young", "behind_since": now - 13 * 3600}}}}, now)
+        assert len(fa) == 1 and "[自動の解き方: 交差した file か写しが 30 分以内に書かれた" in fa[0], fa
+        assert sync_findings("mini", {"host": "mini", "repos": {"sync": {"eo": {"auto_applied": now}}}}, now) == [], \
+            "自動で揃えた repo は出さない"
+        ok += 1
+        # upstream の版が作業 tree の写しより新しければ、 そちらを読む (writer は作業 tree に beat を書かない)
+        import shutil as _sh
+        if _sh.which("git"):
+            genv = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
+                        GIT_AUTHOR_EMAIL="t@" + "example.invalid", GIT_COMMITTER_NAME="t",
+                        GIT_COMMITTER_EMAIL="t@" + "example.invalid")
+
+            def g(repo, *a):
+                r = subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True, env=genv)
+                assert r.returncode == 0, (a, r.stderr)
+                return r.stdout
+
+            rem, wa, wb = d / "ub-rem.git", d / "ub-a", d / "ub-b"
+            subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(rem)], check=True, env=genv)
+            for w in (wa, wb):
+                subprocess.run(["git", "clone", "-q", str(rem), str(w)], check=True, capture_output=True, env=genv)
+            (wa / "fs").mkdir()
+            json.dump({"host": "mini", "epoch": now - 10 * 3600, "servers": []}, open(wa / "fs" / "mini.json", "w"))
+            g(wa, "add", "-A")
+            g(wa, "commit", "-q", "-m", "old beat")
+            g(wa, "push", "-q", "origin", "HEAD:main")
+            g(wb, "pull", "-q", "origin", "main")
+            g(wb, "branch", "-q", "--set-upstream-to=origin/main")
+            json.dump({"host": "mini", "epoch": now - 600, "servers": []}, open(wa / "fs" / "mini.json", "w"))
+            json.dump({"host": "lap", "epoch": now - 600, "servers": []}, open(wa / "fs" / "lap.json", "w"))
+            g(wa, "add", "-A")
+            g(wa, "commit", "-q", "-m", "new beat")
+            g(wa, "push", "-q", "origin", "HEAD:main")
+            g(wb, "fetch", "-q")
+            lb = dict(load_beats(wb / "fs"))
+            assert lb["mini.json"]["epoch"] == now - 600 and "lap.json" in lb, lb
+            fs_ = scan(wb / "fs", {"mini": "always-on"}, 6, now=now)
+            assert not any("停止" in x for x in fs_), fs_
+            json.dump({"host": "mini", "epoch": now - 60, "servers": []}, open(wb / "fs" / "mini.json", "w"))
+            assert dict(load_beats(wb / "fs"))["mini.json"]["epoch"] == now - 60, "作業 tree の方が新しければそちら"
+            assert load_beats(d / "not-a-repo") == [] and upstream_beats(d) == {}
+            ok += 1
+    print(f"selftest: {ok}/25 PASS")
 
 
 def main():

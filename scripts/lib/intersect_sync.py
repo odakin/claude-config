@@ -8,6 +8,7 @@
   apply(repo)  = trial と同じ判定が全部 clean のときだけ、 同期の sweep と同じ lock の内側で ③ 控え → ④ 交差した file を
                  HEAD に戻して `merge --ff-only @{u}` → ⑤ 合わせた版を書き戻す。 ff が通らなければ控えから戻す。
                  作業 tree の file が最近書かれた (持ち主が作業中かもしれない) ときは触らない (min_age_min)。
+  auto(repo)   = 同期が呼ぶ自動の解き方 (下の「同期への接続」)。 安全と分かる形 (subsumed の clean・同じ中身の写し) だけ
   record / report = 試走の結果を machine-local の記録 (JSONL) に書き、 期間で集計する。 記録には path を書かない
                  (path の hash と拡張子・数だけ = file 名に人や案件が出る repo がある)。
 
@@ -22,7 +23,10 @@
 なぜ (実測): 遅れた clone の未 commit が upstream の同じ file に当たると同期の sweep は「持ち主の commit 待ち」 で止まり、
   持ち主の session には届かないまま何時間も止まった。 同じ変更が両側に在る形 (記録を 2 つの機械が書いた・origin の worktree で
   push した後の live copy) は平文の 3-way で衝突なく 1 つになる。
-同期に自動で繋ぐかは試走の記録を見てから決める (それまで sweep と fleet heartbeat は trial だけを呼ぶ)。
+同期への接続 (2026-12-01 の owner の裁定): sweep と fleet heartbeat は auto(repo) を呼ぶ = 交差した file を upstream が
+  全部含み (subsumed)・30 分以上書かれておらず、 untracked の写しが upstream と同じ中身の時だけ、 写しを消して fast-forward する
+  (手元だけの行が残る clean は書き戻しが要るので自動では解かず、 手の apply に残す)。 根拠 = 試走の記録で、 止まった詰まりが
+  止まって 1 時間後から 3 日間すべての回で subsumed の clean だった (RCA = 個人層の 2026-12-01 の記録)。
 """
 from __future__ import annotations
 
@@ -314,7 +318,7 @@ def one_line(res: dict) -> str:
     return ""
 
 
-# ---------------- apply (手で呼ぶ。 同期にはまだ繋いでいない) ----------------
+# ---------------- apply (手で呼ぶ。 同期が呼ぶのは下の auto = 安全と分かる形だけ) ----------------
 
 def _lock(gcd: Path):
     lk = gcd / LOCK_NAME
@@ -457,6 +461,141 @@ def apply(repo, min_age_min: int = MIN_AGE_MIN) -> dict:
         return out
     finally:
         _unlock(lk, owner)
+
+
+# ---------------- auto (同期が呼ぶ。 2026-12-01 の owner の裁定) ----------------
+
+def untracked_copies(root) -> tuple[list, list]:
+    """upstream が足す file と同じ名前の untracked の file を (中身が upstream の版と同じ, 違う) に分ける。 比べるのは平文
+    (git-crypt の file も復号して比べる)。 規約 = multi-session-coordination.md#origin-worktree-untracked-copy。"""
+    _, add = git(root, "-c", "core.quotepath=off", "diff", "--name-only", "-z", "--diff-filter=A", "HEAD...@{u}")
+    _, oth = git(root, "ls-files", "-z", "--others", "--exclude-standard")
+    same, differ = [], []
+    for rel in sorted(set(_z(add)) & set(_z(oth))):
+        p = Path(root) / rel
+        up = _blob(root, "@{u}", rel)
+        try:
+            ok = p.is_file() and not p.is_symlink() and up is not None and p.read_bytes() == up
+        except OSError:
+            ok = False
+        (same if ok else differ).append(rel)
+    return same, differ
+
+
+def auto(repo, min_age_min: int = MIN_AGE_MIN, held_owner: str | None = None) -> dict:
+    """同期 (session 開始の sweep・毎時の heartbeat) が呼ぶ自動の解き方。 解くのは安全と分かる形だけ:
+    ① 交差した file がすべて clean で、 しかも upstream が手元の変更を全部含む (subsumed = 書き戻すと upstream の版と同じ)
+    ② upstream が足す file と同じ名前の untracked の写しは、 中身が upstream の版と同じものだけ (違えば何もしない)
+    ③ 交差した file・写しが min_age_min 分以上書かれていない (持ち主が作業中かもしれない)。
+    満たせば、 交差した file を HEAD に戻し写しを消して fast-forward する (通らなければ控えから全部戻す)。 手元にだけ残る変更が無い
+    形だけなので、 書き戻しで失うものは無い (手元だけの行が残る clean は自動では解かず、 手の --apply に残す)。
+    held_owner = 呼び元 (sweep) が既に持っている lock の owner の文字列。 渡すと lock を取り直さず、 owner が一致する時だけ進む。
+    戻り値 = public な結果 + applied + code (applied / not-behind / not-clean / not-subsumed / untracked-differs / young /
+    locked / ff-failed / verify-failed / error) + reason。
+    なぜ (実測): 無人の書き手の取り残しと別の機械の同じ記録が重なり、 同期・持ち主・人の 3 者が互いを待って 70 時間止まった。
+    試走は止まって 1 時間後から全部の回で「upstream が全部含む = 安全に解ける」 と記録していたが、 書き換えはしなかった。"""
+    root = repo_root(repo)
+    if root is None:
+        return {"verdict": "error", "applied": False, "code": "error", "reason": "git の repo でない"}
+    gcd = _git_dir(root, common=True)
+    if gcd is None:
+        return {"repo": root.name, "verdict": "error", "applied": False, "code": "error", "reason": "git dir を解決できない"}
+    lk = owner = None
+    if held_owner:
+        try:
+            cur = (gcd / LOCK_NAME / "owner").read_text().strip()
+        except OSError:
+            cur = ""
+        if cur != held_owner.strip():
+            return {"repo": root.name, "verdict": "error", "applied": False, "code": "locked",
+                    "reason": "呼び元が持つはずの同期の lock を確かめられない = 触らない"}
+    else:
+        lk, owner = _lock(gcd)
+        if lk is None:
+            return {"repo": root.name, "verdict": "error", "applied": False, "code": "locked",
+                    "reason": f"同期の sweep か別の apply がこの repo を処理中 (lock: {owner or '?'})"}
+    try:
+        return _auto_locked(root, min_age_min)
+    except Exception as exc:   # 呼び元 (同期) を止めない
+        return {"repo": root.name, "verdict": "error", "applied": False, "code": "error",
+                "reason": f"{type(exc).__name__}: {str(exc)[:120]}"}
+    finally:
+        if lk is not None:
+            _unlock(lk, owner)
+
+
+def _auto_locked(root: Path, min_age_min: int) -> dict:
+    now = time.time()
+    res = trial(root, now)
+    out = dict(public(res), applied=False, mode="auto")
+
+    def stop(code, reason):
+        out.update(code=code, reason=reason)
+        return out
+
+    if not res.get("behind"):
+        return stop("not-behind", "遅れていない")
+    if res.get("ahead"):
+        return stop("not-clean", "手元にだけ在る commit がある (通常の分岐は別の手順)")
+    if _busy(root):
+        return stop("not-clean", "merge / rebase の途中")
+    gd = _git_dir(root)
+    if gd is None or (gd / "index.lock").exists():
+        return stop("locked", "index の lock がある = 別の git が動いている (触らない)")
+    files = res.get("_files") or []
+    if res["verdict"] not in ("clean", "none"):
+        return stop("not-clean", one_line(res) or f"道具では解けない ({res['verdict']})")
+    if not all(f.get("subsumed") for _, f in files):
+        return stop("not-subsumed", "手元にだけ在る変更が残る file がある = 自動では解かない (持ち主に commit させるか手で --apply)")
+    same, differ = untracked_copies(root)
+    if differ:
+        return stop("untracked-differs", f"upstream と中身の違う untracked の写しが {len(differ)} 件ある = 人が見る")
+    if not files and not same:
+        return stop("not-clean", "重なる未 commit も同じ中身の写しも無い")
+    young = [rel for rel, f in files if f.get("tree_age_min", 0) < min_age_min]
+    for rel in same:
+        try:
+            if now - (root / rel).stat().st_mtime < min_age_min * 60:
+                young.append(rel)
+        except OSError:
+            young.append(rel)
+    if young:
+        return stop("young", f"{len(young)} つが {min_age_min} 分以内に書かれた = 持ち主が作業中かもしれない (待つ)")
+    backup = {}
+    for rel, f in files:
+        p = root / rel
+        cur = p.read_bytes()
+        if cur != f["_tree"]:
+            return stop("young", "判定の後に作業 tree の file が書き換わった = 持ち主が作業中 (触らない)")
+        backup[rel] = (cur, stat.S_IMODE(p.stat().st_mode))
+    for rel in same:
+        p = root / rel
+        backup[rel] = (p.read_bytes(), stat.S_IMODE(p.stat().st_mode))
+
+    def restore():
+        for rel, (data, mode) in backup.items():
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+            os.chmod(p, mode)
+
+    rels = [rel for rel, _ in files]
+    if rels and git(root, "checkout", "--", *rels)[0] != 0:
+        restore()
+        return stop("ff-failed", "交差した file を HEAD に戻せなかった = 控えから戻した (何も変わっていない)")
+    for rel in same:
+        (root / rel).unlink()
+    if git(root, "merge", "--ff-only", "-q", "@{u}")[0] != 0:
+        restore()
+        return stop("ff-failed", "fast-forward が通らなかった = 控えから戻した (何も変わっていない)")
+    bad = [rel for rel, f in files if (root / rel).read_bytes() != f["_merged"]]
+    bad += [rel for rel in same if (root / rel).read_bytes() != backup[rel][0]]
+    if bad:
+        return stop("verify-failed", f"最新化したが、 {len(bad)} つの file が控えと合わない = 手で確かめる")
+    parts = ([f"重なった未 commit {len(files)} file は upstream が全部含んでいた"] if files else []) + \
+            ([f"upstream と同じ中身の untracked の写し {len(same)} 件を消した"] if same else [])
+    out.update(applied=True, code="applied", reason="最新化した: " + "、 ".join(parts))
+    return out
 
 
 # ---------------- report ----------------

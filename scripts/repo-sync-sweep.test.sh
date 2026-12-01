@@ -445,6 +445,46 @@ rm "$ROOT/repoV/added.md"
 out="$(run)"
 if line_of "$out" A repoV | grep -q "untracked"; then ng "写しを消しても名指しが残る"; else ok "写しを消せば名指しは消える"; fi
 
+age_file() { python3 -c 'import os, sys, time; t = time.time() - 7200; os.utime(sys.argv[1], (t, t))' "$1"; }
+
+echo "=== T24: 重なった未 commit を upstream が全部含む (二重の記録の形)・2 時間前 → 道具が揃える (P 行) ==="
+RW="$(mk_remote w)"; git_quiet clone -q "$RW" "$ROOT/repoW"
+( cd "$TMP/seed-w" && echo "same-record" >> f.txt && git_quiet add -A && git_quiet commit -qm "record" && git_quiet push -q origin HEAD:main )
+echo "same-record" >> "$ROOT/repoW/f.txt"; age_file "$ROOT/repoW/f.txt"
+out="$(run)"
+line_of "$out" P repoW | grep -q "道具で揃えた" && ok "upstream が全部含む重なりは道具が揃える" || ng "expected P repoW (got: $out)"
+[ "$(cd "$ROOT/repoW" && git rev-list --count HEAD..@{u})" = "0" ] && [ -z "$(cd "$ROOT/repoW" && git status --porcelain)" ] \
+  && [ -z "$(cd "$ROOT/repoW" && git stash list)" ] && ok "揃えた repo は behind 0・clean・stash なし" || ng "repoW の状態"
+grep -q '"mode": "auto"' "$CLAUDE_INTERSECT_SYNC_LOG" && ok "自動の解き方も machine-local の記録に" || ng "auto の記録が無い"
+
+echo "=== T25: 重なるが最近書かれた → 道具は待つ (A 行に理由)、 止める env で道具を呼ばない ==="
+RX="$(mk_remote x)"; git_quiet clone -q "$RX" "$ROOT/repoX"
+( cd "$TMP/seed-x" && echo "same-record" >> f.txt && git_quiet add -A && git_quiet commit -qm "record" && git_quiet push -q origin HEAD:main )
+echo "same-record" >> "$ROOT/repoX/f.txt"
+out="$(run)"
+line_of "$out" A repoX | grep -q "道具が解かなかった理由: .*30 分以内" && ok "最近書かれた重なりは待ち、 理由を A 行に添える" \
+  || ng "expected A repoX 30 分以内 (got: $out)"
+age_file "$ROOT/repoX/f.txt"
+out="$(CLAUDE_SYNC_SWEEP_AUTO_INTERSECT=0 run)"
+line_of "$out" A repoX | grep -q "同じ file に当たる" && ! line_of "$out" A repoX | grep -q "道具が解かなかった" \
+  && ok "CLAUDE_SYNC_SWEEP_AUTO_INTERSECT=0 = 道具を呼ばない (A 行のまま)" || ng "kill switch (got: $out)"
+out="$(run)"
+line_of "$out" P repoX | grep -q "道具で揃えた" && ok "止める env を外せば次の sweep で揃える" || ng "expected P repoX (got: $out)"
+
+echo "=== T26: 同じ中身の untracked の写しが ff を止める・2 時間前 → 道具が消して揃える / 中身が違えば触らない ==="
+RY="$(mk_remote y)"; git_quiet clone -q "$RY" "$ROOT/repoY"
+( cd "$TMP/seed-y" && echo "month" > month.yaml && git_quiet add -A && git_quiet commit -qm "add month" && git_quiet push -q origin HEAD:main )
+echo "month" > "$ROOT/repoY/month.yaml"; age_file "$ROOT/repoY/month.yaml"
+out="$(run)"
+line_of "$out" P repoY | grep -q "写し 1 件を消した" && [ "$(cd "$ROOT/repoY" && git rev-list --count HEAD..@{u})" = "0" ] \
+  && [ -z "$(cd "$ROOT/repoY" && git status --porcelain)" ] && ok "同じ中身の写しは消して ff" || ng "expected P repoY (got: $out)"
+RZ="$(mk_remote z)"; git_quiet clone -q "$RZ" "$ROOT/repoZ"
+( cd "$TMP/seed-z" && echo "upstream" > month.yaml && git_quiet add -A && git_quiet commit -qm "add month" && git_quiet push -q origin HEAD:main )
+echo "local" > "$ROOT/repoZ/month.yaml"; age_file "$ROOT/repoZ/month.yaml"
+out="$(run)"
+line_of "$out" A repoZ | grep -q "中身の違う untracked" && grep -q "^local$" "$ROOT/repoZ/month.yaml" \
+  && ok "中身の違う写しは触らない (A 行に理由)" || ng "expected A repoZ (got: $out)"
+
 echo
 echo "==== RESULT: PASS=$PASS FAIL=$FAIL ===="
 [ "$FAIL" -eq 0 ]

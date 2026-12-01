@@ -15,17 +15,21 @@ cross-machine state の不可視問題 (multi-account-machine-surface.md #honest
   essence (= server の loaded/status、 auth metadata、 設定) が変わった時 + 最終 commit
   から --min-commit-interval-hours 経過時のみ commit。 変化なし & 期間内なら working
   tree に触らない (= 他の git 機構を汚さない)。 liveness の上限 = interval + cron 周期。
-- **fail-open**: 何が起きても exit 0 (= cron を止めない)。 push 失敗は local commit を
-  残して次 beat で再 push。 commit 後に upstream が進んでいれば載せ直す — 他 session が
-  無関係な dirty file を残置していると rebase が拒否され、 beat が local commit に積み上がる
-  だけで push されない = fleet からこのマシンが silent 死に見え、 このマシン自身の fleet view
-  も stale 化する (= 双方向の盲目)。 failure mode の正本 = conventions/multi-machine-state.md#fleet-heartbeat
-  設計原則 5。 dirty file は退避しない (autostash は相手の変更を stash して戻す = 相手の file に
-  conflict が入りうる、 conventions/multi-session-coordination.md#autostash-foreign-wip): dirty が無ければ rebase、
-  在れば beat の commit を外して upstream へ早送り (merge --ff-only = 相手の変更と upstream の変更が同じ
-  file に当たらない時だけ通る) してから commit し直す。 載せ直せない時 (早送りが拒まれる・upstream が足した
-  file と同じ名前の untracked の file が作業木に居る等) は、 その回の beat の commit を外し (file は未 commit で
-  残す)、 git の理由の行を返り値に載せる = 手元に commit を積んで分岐させない。
+- **fail-open**: 何が起きても exit 0 (= cron を止めない)。
+- **運び方は監視する対象から切り離す** (2026-12-01): upstream の在る repo では、 beat を作業 tree・index・HEAD に触らずに
+  upstream の先端の上へ 1 file だけの commit として push する (lib/detached_commit.py = 一時の index + commit-tree)。
+  落ちた git が残した index.lock・他の session の未 commit・手元の分岐のどれでも止まらず、 commit が手元に閉じることも無い。
+  なぜ (実測): 作業 tree の index で commit・push していた頃、 古い index.lock で commit が 70 回続けて失敗し (理由は捨てていた)、
+  他の機械から見えるこのマシンの最後の状態が 3 日止まった = 同じ機械の別の repo の止まりも誰にも届かなかった。
+  運べなかった回は理由を返り値と machine-local の記録 (~/.claude/state/fleet-heartbeat-transport.json) に残し、
+  次に運べた beat の `transport` に載せる。 3 回続けて運べなければ --alert-cmd で知らせる (git に依らない経路、 1 日 1 回まで)。
+  upstream の無い repo (= 試験・部品の無い古い checkout) だけ従来の作業 tree の commit で運ぶ: dirty file は退避しない
+  (conventions/multi-session-coordination.md#autostash-foreign-wip)。 dirty が無ければ rebase、 在れば beat の commit を外して
+  早送りしてから commit し直し、 載せ直せない回は beat の commit を外して理由を返す (= 手元に commit を積まない)。
+  failure mode の正本 = conventions/multi-machine-state.md#fleet-heartbeat 設計原則 5。
+- **本番ホストの同期の止まりを人に届ける** (--stall-alert-hours、 2026-12-01): 定期の仕事を回す機械は session が始まらないことが
+  多く、 session 開始の表示は誰にも出ない (実測: 週末をまたいで 70 時間)。 repo の分岐・追従の停止・遅れたまま最新化を止める
+  未 commit / untracked の写し・古い index.lock が N 時間続いたら、 --alert-cmd で 1 行ずつ知らせる (同じ repo は 1 日 1 回まで)。
 - server の実況は **launchd loaded/pid + server ログ末尾の marker parse** で判定
   (= "Connected" / "Not logged in" / "too old" / "Enable Remote Control?" を新しい順に
   評価)。 process が生きていても auth 失効で cycling している状態を検出できるのが肝。
@@ -225,6 +229,10 @@ try:
     import rc_server_state as _rs     # RC サーバーの中身と起こし直しの判定
 except Exception:                     # 部品が無い古い checkout では detail を載せない
     _rs = None
+try:
+    import detached_commit as _dc     # 作業 tree・index・HEAD に触らずに beat を upstream の上に運ぶ (定期実行の heartbeat と共有)
+except Exception:                     # 部品が無い古い checkout では従来の作業 tree の commit で運ぶ
+    _dc = None
 
 RC_LABEL_PREFIX_DEFAULT = "com.claude-config.remote-control-server"
 
@@ -688,7 +696,7 @@ def essence(d: dict):
                            for n, v in ((d.get("repos") or {}).get("sync") or {}).items()),
             # git の掃除が終わっていない印は「古い lock が在る / 古い loose object が閾値を超える」 の有無だけ (数・時刻は入れない)、
             # 裏に回す設定の値は変われば即 commit (macOS の機械に設定が届いたかを他の machine の reader が読む)
-            "gc": sorted([n, bool(v.get("lock_since")), bool(v.get("stale_loose"))]
+            "gc": sorted([n, bool(v.get("lock_since")), bool(v.get("stale_loose")), bool(v.get("index_lock_since"))]
                          for n, v in ((d.get("repos") or {}).get("gc") or {}).items()),
             "git_gc": d.get("git_gc"),
         },
@@ -816,7 +824,7 @@ def _porcelain_paths(z: str):
     return out
 
 
-def sync_facts(root: Path, names):
+def sync_facts(root: Path, names, auto=False):
     """root/*/ の clone ごとの同期の事実 (判定はしない = reader が古さで判定する): 手元にだけ在る commit の数と最古の commit の時刻
     (ahead / ahead_since)、 upstream にだけ在る commit の数と最古の commit の時刻 (behind / behind_since = どれだけ前から遅れているか)、
     behind の時に upstream の変更と重なる未 commit の file の数 (wip_overlap) と、 upstream が足す file と同じ名前の untracked の file の数
@@ -830,7 +838,12 @@ def sync_facts(root: Path, names):
     新しく見える) = 遅れの最古の commit の時刻で測る。
     path は載せない (file 名に人や案件が出る repo がある = 数と時刻だけ。 どの file かはその machine で git status を見る)。
     なぜ (実測): 無人の書き手の commit が手元に閉じ、 session を開かない機械では誰も気づかなかった。 heads は sha だけで、
-    reader は「手元にだけ在る commit がいつから在るか」 「最新化を止めている未 commit がいつから在るか」 を見分けられなかった。"""
+    reader は「手元にだけ在る commit がいつから在るか」 「最新化を止めている未 commit がいつから在るか」 を見分けられなかった。
+    auto=True (2026-12-01 の owner の裁定) = 重なりか untracked の写しが在り手元にだけ在る commit が無い repo で、
+    lib/intersect_sync.auto を呼ぶ (重なった file を upstream が全部含み 30 分以上書かれていない・untracked の写しが upstream と
+    同じ中身の時だけ、 写しを消して fast-forward する)。 揃えた repo は auto_applied (時刻) だけを返し、 揃えなかった repo は
+    理由の code を auto に載せる。 なぜ (実測): 試走は止まって 1 時間後から 3 日間「道具なら安全に解ける」 と記録し続けたが、
+    同期に繋がれておらず誰も解かなかった。"""
     out = {}
     for name in names:
         repo = root / name
@@ -865,6 +878,16 @@ def sync_facts(root: Path, names):
                 ub = {x for x in unt.split("\0") if x} & {x for x in add.split("\0") if x}
                 if ub:
                     e["untracked_block"] = len(ub)
+                if auto and not ahead and (ov or ub) and _is is not None and hasattr(_is, "auto"):
+                    try:   # 自動の解き方の失敗で beat を止めない
+                        ar = _is.auto(repo)
+                        _is.record(ar, mode="auto", source="heartbeat")
+                        if ar.get("applied"):
+                            out[name] = {"auto_applied": int(time.time())}
+                            continue
+                        e["auto"] = ar.get("code") or "not-applied"
+                    except Exception:
+                        e["auto"] = "error"
             if e:
                 if behind:
                     e["behind"] = behind
@@ -879,6 +902,26 @@ def sync_facts(root: Path, names):
 
 
 GC_STALE_DAYS = 15      # gc の prune の既定 (2 週間) + 1 日: これより古い loose object は、 gc が終わっていれば残らない
+INDEX_LOCK_STALE_S = 3600   # これより古い index.lock を、 開いている process が無ければ「落ちた git の残り」 として載せる
+
+
+def stale_index_lock(gd: Path, now=None) -> int:
+    """gd (main worktree の git dir = common dir) の index.lock が古く、 開いている process が無ければ lock の時刻、 違えば 0。
+    lsof が無い・失敗した時は古さだけで判定する (出さないより出す側に倒す = 消すのは人)。"""
+    now = time.time() if now is None else now
+    lk = gd / "index.lock"
+    try:
+        if not lk.exists():
+            return 0
+        mt = lk.stat().st_mtime
+    except OSError:
+        return 0
+    if now - mt <= INDEX_LOCK_STALE_S:
+        return 0
+    rc, out = sh(["lsof", "-t", "--", str(lk)], timeout=15)
+    if rc == 0 and out.strip():
+        return 0          # 開いている process が在る = 長い git が動いている
+    return int(mt)
 
 
 def gc_facts(root: Path, names, now=None):
@@ -889,7 +932,11 @@ def gc_facts(root: Path, names, now=None):
     (2 週間より若い到達不能な object は gc が正しく残すので数えない)。
     なぜ (実測): macOS の git の裏の gc が異常終了して lock を残し、 何週間も repack が走らずに loose object が数万個溜まった。
     git を叩くたびに前景で走る reflog の整理が ref の lock を取り、 fast-forward の HEAD の更新とぶつかった
-    (conventions/multi-session-coordination.md#interrupted-fast-forward)。"""
+    (conventions/multi-session-coordination.md#interrupted-fast-forward)。
+    index_lock_since (2026-12-01) = `.git/index.lock` が INDEX_LOCK_STALE_S より古く、 開いている process が無い時の lock の時刻
+    (落ちた git の残り = その clone の index を書く操作が全部止まる。 lsof が無い機械では古さだけで載せる)。 消すのは人 (動いている
+    git の lock を消すと index が壊れる) = 直し方 = conventions/multi-session-coordination.md#stale-index-lock-blocks-clone。
+    なぜ (実測): 落ちた git の lock が 20 時間・3 日と残り、 その間 commit を試みる無人の書き手が理由を捨てて失敗し続けた。"""
     now = time.time() if now is None else now
     out = {}
     for name in names:
@@ -902,6 +949,9 @@ def gc_facts(root: Path, names, now=None):
             lk = gd / "gc.log.lock"
             if lk.exists() and now - lk.stat().st_mtime > 86400:
                 e["lock_since"] = int(lk.stat().st_mtime)
+            il = stale_index_lock(gd, now)
+            if il:
+                e["index_lock_since"] = il
             d17 = gd / "objects" / "17"
             if d17.is_dir():
                 old = sum(1 for f in d17.iterdir() if now - f.stat().st_mtime > GC_STALE_DAYS * 86400)
@@ -927,7 +977,7 @@ def git_gc_config():
     return {"auto_detach": out.strip() if rc == 0 else ""}
 
 
-def repos_rollcall(root: Path, follow=False, skip=()):
+def repos_rollcall(root: Path, follow=False, skip=(), auto=False):
     """root/*/ の全 repo に pre-push stub を置き、 repo ごとの事実と、 この machine 自身が分かっている未追従を返す
     (docstring「repo ごとの点呼」)。 follow=True なら、 その前に全 repo を fetch して追従する。 部品が古い / 失敗 = None
     (beat は止めない)。"""
@@ -947,7 +997,7 @@ def repos_rollcall(root: Path, follow=False, skip=()):
         out = {"heads": heads, "stale": sorted(stale),
                "no_stub": sorted(n for n, f in heads.items() if f.get("prepush") != "stub"),
                "stub_placed": len(placed), "stub_failed": failed[:5],
-               "sync": sync_facts(root, sorted(heads)), "gc": gc_facts(root, sorted(heads))}
+               "sync": sync_facts(root, sorted(heads), auto=auto), "gc": gc_facts(root, sorted(heads))}
         if follow:
             out["followed"], out["stopped"] = sorted(followed), sorted(stopped)
             if fetch_failed:
@@ -1083,9 +1133,126 @@ def git(repo: Path, *args, timeout=60):
     return sh(["git", "-C", str(repo), *args], timeout=timeout)
 
 
+STATE_ENV = "FLEET_HB_STATE_FILE"        # machine-local の記録の置き場 (試験用。 既定 = ~/.claude/state/fleet-heartbeat-transport.json)
+TRANSPORT_ALERT_STREAK = 3               # 続けて運べなかった beat がこの回数になったら知らせる
+ALERT_REPEAT_S = 86400                   # 同じ知らせ (運べない / 同じ repo の止まり) を繰り返す間隔の下限
+
+
+def state_path() -> Path:
+    return Path(os.environ.get(STATE_ENV) or (Path.home() / ".claude" / "state" / "fleet-heartbeat-transport.json"))
+
+
+def load_state() -> dict:
+    try:
+        d = json.loads(state_path().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_state(st: dict) -> None:
+    p = state_path()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(f"{p.name}.tmp.{os.getpid()}")
+        tmp.write_text(json.dumps(st, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(tmp, p)
+    except Exception:
+        pass   # 記録の失敗で beat を止めない
+
+
+def send_alert(cmd: str, lines) -> tuple:
+    """--alert-cmd を `cmd <行> [<行> ...]` の形で呼ぶ (cmd は shlex で分ける。 git に依らない経路 = 層3 が渡す)。
+    (届いたか, 届かなかった理由)。"""
+    import shlex
+    if not cmd or not lines:
+        return False, "no alert command"
+    try:
+        r = subprocess.run([*shlex.split(cmd), *lines], capture_output=True, text=True, errors="replace", timeout=90)
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {str(exc)[:120]}"
+    if r.returncode == 0:
+        return True, ""
+    tail = [ln for ln in (r.stdout + r.stderr).splitlines() if ln.strip()]
+    return False, (tail[-1] if tail else f"exit {r.returncode}")[:200]
+
+
+def stall_kinds(rr) -> dict:
+    """repos の点呼 (repos_rollcall の戻り値) から、 repo ごとの同期の止まりの句。 止まっていない repo は載らない。
+    手元にだけ在る commit だけの repo (push 前の作業) は数えない = 遅れていない repo は人の作業を待てばよい。"""
+    out = {}
+    if not isinstance(rr, dict):
+        return out
+    for name in rr.get("stopped") or []:
+        if isinstance(name, str):
+            out.setdefault(name, []).append("書き換えられた履歴への追従が止まっている")
+    for name, v in (rr.get("sync") or {}).items():
+        if not isinstance(v, dict):
+            continue
+        a, b = v.get("ahead") or 0, v.get("behind") or 0
+        if a and b:
+            out.setdefault(name, []).append(f"upstream と分岐している (手元にだけ {a}・upstream にだけ {b} commit)")
+        elif b and v.get("wip_overlap"):
+            out.setdefault(name, []).append(f"{b} commit 遅れ、 未 commit の変更 {v['wip_overlap']} file が upstream の変更と重なる")
+        elif b and v.get("untracked_block"):
+            out.setdefault(name, []).append(f"{b} commit 遅れ、 upstream が足す file と同じ名前の untracked の file "
+                                            f"{v['untracked_block']} 件が止める")
+    for name, v in (rr.get("gc") or {}).items():
+        if isinstance(v, dict) and v.get("index_lock_since"):
+            out.setdefault(name, []).append("古い index.lock が残っている (開いている process なし)")
+    return {k: "・".join(v) for k, v in out.items()}
+
+
+def stall_update(rr, st: dict, hours: float, now=None) -> list:
+    """st["stall"] (repo → 止まりを最初に見た時刻・句・最後に知らせた時刻) を今回の点呼で更新し、 知らせる repo 名を返す
+    (止まりが hours 時間以上続き、 最後に知らせてから ALERT_REPEAT_S 以上)。 解けた repo は記録から消える。"""
+    now = time.time() if now is None else now
+    prev = st.get("stall") if isinstance(st.get("stall"), dict) else {}
+    cur, due = {}, []
+    for name, kind in sorted(stall_kinds(rr).items()):
+        p = prev.get(name) if isinstance(prev.get(name), dict) else {}
+        since = p.get("since") if isinstance(p.get("since"), (int, float)) else now
+        e = {"since": int(since), "kind": kind}
+        if isinstance(p.get("last_alert"), (int, float)):
+            e["last_alert"] = int(p["last_alert"])
+        cur[name] = e
+        if now - since >= hours * 3600 and now - e.get("last_alert", 0) >= ALERT_REPEAT_S:
+            due.append(name)
+    st["stall"] = cur
+    return due
+
+
+def transport_update(st: dict, res: dict, now=None) -> dict:
+    """運べたか (detached_commit.commit_file の結果) で st["transport"] を更新して返す。 運べた / 同じ中身 = 続けて失敗した
+    回数を消す (消す前の回数は recovered_from に残し、 次に運べる beat の transport に載せる)。"""
+    now = time.time() if now is None else now
+    t = st.get("transport") if isinstance(st.get("transport"), dict) else {}
+    if res.get("ok"):
+        if t.get("streak"):
+            t["recovered_from"] = {"failed_beats": t["streak"], "since": t.get("first_fail"),
+                                   "last_reason": t.get("last_reason"), "recovered_at": int(now)}
+        for k in ("streak", "first_fail", "last_reason", "last_state", "last_fail"):
+            t.pop(k, None)
+    else:
+        t["streak"] = int(t.get("streak") or 0) + 1
+        t.setdefault("first_fail", int(now))
+        t["last_fail"] = int(now)
+        t["last_state"] = res.get("state") or "?"
+        t["last_reason"] = (res.get("reason") or "")[:300]
+    st["transport"] = t
+    return t
+
+
+def _fmt_t(epoch) -> str:
+    try:
+        return datetime.fromtimestamp(float(epoch)).strftime("%m/%d %H:%M")
+    except Exception:
+        return "?"
+
+
 def beat(repo: Path, subdir: str, min_interval_h: float, rc_prefix: str, cron_prefix,
          inventory_specs=None, job_prefixes=None, job_modules=None, repos_root=None, repos_follow=False,
-         rc_refresh=False):
+         rc_refresh=False, repos_auto=False, alert_cmd=None, stall_alert_hours=0.0):
     data = collect(rc_prefix, cron_prefix, inventory_specs, job_prefixes, job_modules)
     if rc_refresh and _rs is not None:
         try:
@@ -1099,18 +1266,93 @@ def beat(repo: Path, subdir: str, min_interval_h: float, rc_prefix: str, cron_pr
     hh = harness_hooks(Path.home())
     if hh is not None:
         data["harness_hooks"] = hh
-    # 書き換えられた履歴の追従は commit の前 (= 古い履歴の上に beat を積まない)。 揃えられなければ beat を止める
+    up = _dc.upstream_of(repo) if _dc is not None else None
+    # 書き換えられた履歴の追従は commit の前。 作業 tree の commit で運ぶ (upstream の無い) 経路では、 揃えられなければ beat を
+    # 止める (= 古い履歴の上に beat を積まない)。 upstream の上に運ぶ経路は手元の履歴に依らないので止めない (状態に載せる)
     pre = None
     if _rf is not None:
         pre = rewrite_preflight(repo, subdir)
         data["rewrite_follow"] = {k: pre[k] for k in ("capable", "state", "upstream", "manifest", "prepush_stub", "forced_update_seen")}
-        if pre["state"] == "stopped":
+        if pre["state"] == "stopped" and up is None:
             return "deferred (rewrite follow stopped; no commit, no rebase): " + pre["line"]
+    st = load_state()
     if repos_root:
-        rr = repos_rollcall(Path(repos_root).expanduser(), follow=repos_follow, skip=[repo])
+        rr = repos_rollcall(Path(repos_root).expanduser(), follow=repos_follow, skip=[repo], auto=repos_auto)
         if rr is not None:
             data["repos"] = rr
+    note = ""
+    if stall_alert_hours and stall_alert_hours > 0:
+        now = time.time()
+        due = stall_update(data.get("repos"), st, float(stall_alert_hours), now)
+        if due and alert_cmd:
+            lines = [f"{data['host']} の同期が {stall_alert_hours:g} 時間以上止まっている repo:"]
+            lines += [f"・{n}: {st['stall'][n]['kind']} ({_fmt_t(st['stall'][n]['since'])} から)" for n in due]
+            lines.append("そのマシンで git -C <repo> status -sb を見る (持ち主の居ない重なり = multi-session-coordination.md"
+                         "#owner-gone-intersect-sync、 古い index.lock = #stale-index-lock-blocks-clone、 分岐 = #ordinary-divergence-replay)")
+            sent, why = send_alert(alert_cmd, lines)
+            if sent:
+                for n in due:
+                    st["stall"][n]["last_alert"] = int(now)
+            else:
+                note += f"; stall alert not delivered: {why}"
     rel = f"{subdir}/{data['host']}.json"
+    if up is None:
+        out = _beat_worktree(repo, rel, data, pre, min_interval_h)
+        save_state(st)
+        return out + note
+    upref, remote, _branch = up
+    if pre is None or not pre.get("fetched"):
+        git(repo, "fetch", "-q", remote, timeout=_dc.FETCH_TIMEOUT)
+    old_ess = None
+    old_raw = _dc.read_upstream(repo, rel, upref)
+    if old_raw:
+        try:
+            old_ess = essence(json.loads(old_raw))
+        except Exception:
+            pass
+    rc, out = git(repo, "log", "-1", "--format=%ct", upref, "--", rel)
+    last_commit = int(out.strip()) if (rc == 0 and out.strip().isdigit()) else 0
+    aged = (time.time() - last_commit) >= min_interval_h * 3600
+    t = st.get("transport") if isinstance(st.get("transport"), dict) else {}
+    if t.get("streak") or t.get("recovered_from"):
+        # 運べなかった回があったことを、 次に運べた beat に載せる (他の機械から「止まっていた・なぜ」 が見える)
+        data["transport"] = {k: v for k, v in (("failed_beats", t.get("streak")), ("since", t.get("first_fail")),
+                                               ("last_reason", t.get("last_reason")),
+                                               ("recovered_from", t.get("recovered_from"))) if v}
+    if old_ess == essence(data) and not aged and not t.get("streak") and not t.get("recovered_from"):
+        save_state(st)
+        return "skip (no change, within interval)" + note
+    # 前の版の engine が作業 tree に残した自分の file を HEAD の版に戻す (残すと upstream の同じ file と重なり、 clone の最新化を止める)
+    restored = _dc.restore_own_file(repo, rel)
+    msg = f"fleet-heartbeat: {data['host']}"
+    res = _dc.commit_file(repo, rel, (json.dumps(data, indent=1, ensure_ascii=False) + "\n").encode("utf-8"), msg)
+    now = time.time()
+    t = transport_update(st, res, now)
+    if res.get("ok"):
+        if res.get("state") == "pushed" and data.get("transport"):
+            t.pop("recovered_from", None)    # 運べなかった回の記録を載せた beat が届いた = 次からは載せない
+        out = "committed+pushed" if res["state"] == "pushed" else "skip (upstream already has this beat)"
+    else:
+        out = f"not carried ({res.get('state')}: {res.get('reason')}; {t['streak']} beat(s) in a row; retry next beat)"
+        if t["streak"] >= TRANSPORT_ALERT_STREAK and now - (t.get("last_alert") or 0) >= ALERT_REPEAT_S and alert_cmd:
+            lines = [f"{data['host']} の状態の報告 (fleet heartbeat) を {t['streak']} 回続けて運べなかった",
+                     f"最後の理由 = {res.get('state')}: {res.get('reason')}",
+                     f"最初の失敗 = {_fmt_t(t.get('first_fail'))}。 他の機械からは、 この機械の最後の状態が古いまま見える",
+                     "そのマシンで heartbeat の log と ~/.claude/state/fleet-heartbeat-transport.json を見る"
+                     " (conventions/multi-machine-state.md#fleet-heartbeat)"]
+            sent, why = send_alert(alert_cmd, lines)
+            if sent:
+                t["last_alert"] = int(now)
+            else:
+                note += f"; transport alert not delivered: {why}"
+    save_state(st)
+    if restored:
+        out += f"; {restored}"
+    return out + note
+
+
+def _beat_worktree(repo: Path, rel: str, data: dict, pre, min_interval_h: float) -> str:
+    """upstream の無い repo の運び方 (= 作業 tree に書いて commit する従来の形)。 upstream が在れば beat() はこちらを使わない。"""
     fpath = repo / rel
     fpath.parent.mkdir(parents=True, exist_ok=True)
 
@@ -1131,9 +1373,17 @@ def beat(repo: Path, subdir: str, min_interval_h: float, rc_prefix: str, cron_pr
     git(repo, "add", rel)
     msg = f"fleet-heartbeat: {data['host']}"
     # path を付けて自分の file だけを commit する (付けないと、 他の session が git add した file を index ごと beat の commit に吸う = 実測)
-    rc, _ = git(repo, "commit", "-q", "-m", msg, "--", rel)
+    try:
+        r = subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", msg, "--", rel], capture_output=True, text=True,
+                           errors="replace", timeout=60)
+        rc, why = r.returncode, (r.stderr + r.stdout)
+    except Exception as exc:
+        rc, why = 1, f"{type(exc).__name__}: {str(exc)[:120]}"
     if rc != 0:
-        return "commit failed (fail-open)"
+        # 理由を捨てない (実測: 古い index.lock で 70 回続けて失敗した間、 log には「commit failed」 しか残らなかった)
+        lines = [ln.strip() for ln in why.splitlines() if ln.strip()]
+        pick = next((ln for ln in lines if ln.startswith(("fatal:", "error:"))), lines[-1] if lines else f"exit {rc}")
+        return f"commit failed (fail-open): {pick[:200]}"
     # 他 session が残した無関係な dirty file で載せ直しが拒否されると、 beat が local commit に積み上がるだけで push されず
     # 他マシンから silent 死に見える (2026-07-10 実測 RCA: dirty 残置 2 日で divergence 76/12 まで雪だるま化)。 そこで
     # 載せ直しは dirty file を退避せず (autostash は相手の変更を stash して戻す = 相手の file に conflict が入りうる)、 dirty が在れば
@@ -1150,8 +1400,11 @@ def beat(repo: Path, subdir: str, min_interval_h: float, rc_prefix: str, cron_pr
 
 
 def _selftest_rewrite(td: Path):
-    """書き換えられた remote への beat: (A) 古い履歴 + 自分の beat の上の Mac は揃えてから載せる (旧 sha は remote に戻らない)
-    (B) 手元にしか無い commit を持つ Mac は beat を止める (C) 古い履歴を merge してしまった Mac の push は guard が止める。"""
+    """書き換えられた remote への beat (運び方 = upstream の先端の上に 1 file の commit、 lib/detached_commit):
+    (A) 古い履歴の Mac は手元を揃え、 beat は新しい履歴の先端の上に載る (旧 sha は remote に戻らない)
+    (B) 手元にしか無い commit を持つ Mac (追従が止まる) も beat は運ぶ。 手元の commit は出ない・HEAD は動かない
+    (C) 古い履歴を merge してしまった Mac も beat だけを運ぶ (旧 sha は remote に戻らない)
+    (D)〜(F) untracked の写し・他の session の未 commit (重なりの有無) が在っても運び、 手元の HEAD・作業 tree・stage・stash に触らない。"""
     from itertools import count
     from unittest.mock import patch
 
@@ -1203,10 +1456,15 @@ def _selftest_rewrite(td: Path):
         for m in (mac, mac_local, mac_merge):
             subprocess.run(["git", "clone", "-q", str(rem), str(m)], check=True)
         wc(mac_local, {"z.txt": "mine\n"}, "local work")     # 書き換えの前から手元だけの commit
+        head_mac = g1(mac, "rev-parse", "HEAD")
         r = test_beat(mac)
         assert r == "committed+pushed", r
-        b1 = g1(mac, "rev-parse", "HEAD")
-        beat_json = (mac / "fleet" / f"{hostname_short()}.json").read_bytes()
+        b1 = g1(rem, "rev-parse", "main")
+        assert g1(rem, "rev-parse", "main~1") == head_mac and g1(mac, "rev-parse", "HEAD") == head_mac, \
+            "beat は upstream の上に載り、 手元の HEAD は動かない"
+        assert not (mac / "fleet" / f"{hostname_short()}.json").exists(), "作業 tree に beat を書いた"
+        beat_json = subprocess.run(["git", "-C", str(rem), "show", f"main:fleet/{hostname_short()}.json"],
+                                   capture_output=True, check=True).stdout
         # 書き換え: c2 の a.txt を scrub、 c3 と beat の tree は同じ。 対応表 + forbidden-blobs を通常 commit で置く
         os.environ["GIT_AUTHOR_DATE"] = os.environ["GIT_COMMITTER_DATE"] = "2000-01-02T00:00:00 +0000"   # 新履歴は別の日時 (sha の一致を避ける)
         new = td / "new"
@@ -1227,13 +1485,15 @@ def _selftest_rewrite(td: Path):
         # (A)
         r = test_beat(mac)
         rem_shas = set(g1(rem, "rev-list", "main").split())
+        def remote_beat():
+            return json.loads(g1(rem, "show", f"main:fleet/{hostname_short()}.json"))
         diag = (f"beat={r!r} remote={g1(rem, 'log', '--oneline', 'main')!r} mac={g1(mac, 'log', '--oneline', '-3')!r} "
-                f"rf={json.loads((mac / 'fleet' / f'{hostname_short()}.json').read_text()).get('rewrite_follow')!r} "
+                f"rf={remote_beat().get('rewrite_follow')!r} "
                 f"log={(td / 'rf.log').read_text() if (td / 'rf.log').exists() else ''!r}")
         assert r == "committed+pushed", diag
         assert not ({o1, o2, o3, b1} & rem_shas), "旧 sha が remote に戻った: " + diag
-        assert n5 in rem_shas and g1(mac, "rev-parse", "HEAD~1") == n5, "beat は新しい履歴の先頭の上"
-        d = json.loads((mac / "fleet" / f"{hostname_short()}.json").read_text())
+        assert n5 in rem_shas and g1(rem, "rev-parse", "main~1") == n5, "beat は新しい履歴の先頭の上"
+        d = remote_beat()
         rf = d["rewrite_follow"]
         assert rf["state"] == "followed" and rf["capable"] and rf["manifest"] and rf["prepush_stub"], rf
         assert (mac / ".git" / "hooks" / "pre-push").exists(), "pre-push stub が置かれる"
@@ -1243,17 +1503,20 @@ def _selftest_rewrite(td: Path):
         # (B)
         head_before = g1(mac_local, "rev-parse", "HEAD")
         r = test_beat(mac_local)
-        assert r.startswith("deferred (rewrite follow stopped"), r
-        assert g1(mac_local, "rev-parse", "HEAD") == head_before, "止めた Mac の HEAD が動いた"
-        assert "local work" not in g1(rem, "log", "main", "--format=%s"), "止めた Mac の commit が remote に出た"
+        assert r == "committed+pushed", r
+        assert remote_beat()["rewrite_follow"]["state"] == "stopped", remote_beat().get("rewrite_follow")
+        assert g1(mac_local, "rev-parse", "HEAD") == head_before, "追従の止まった Mac の HEAD が動いた"
+        assert "local work" not in g1(rem, "log", "main", "--format=%s"), "追従の止まった Mac の commit が remote に出た"
         n += 1
         # (C)
         git(mac_merge, "fetch", "-q", "origin")
         rc_m, _ = git(mac_merge, "merge", "-q", "--no-edit", "--allow-unrelated-histories", "origin/main")
         assert rc_m == 0, "fixture: merge"
+        head_before = g1(mac_merge, "rev-parse", "HEAD")
         r = test_beat(mac_merge)
-        assert "push refused by the rewrite guard" in r, r
+        assert r == "committed+pushed", r
         assert not ({o1, o2, o3} & set(g1(rem, "rev-list", "main").split())), "merge した Mac の push で旧 sha が戻った"
+        assert g1(mac_merge, "rev-parse", "HEAD") == head_before
         n += 1
         # (D) upstream が足した file と同じ名前の untracked の写しが居る Mac (origin から切った worktree で commit した後の残り) =
         # rebase の checkout が止まる。 beat の commit を手元に積まず、 理由を返し、 写しが消えた次の beat で push する
@@ -1265,16 +1528,12 @@ def _selftest_rewrite(td: Path):
         (mac_ut / "added.md").write_text("same\n")
         head_before = g1(mac_ut, "rev-parse", "HEAD")
         r = test_beat(mac_ut)
-        assert r.startswith("deferred (rebase onto upstream failed") and "untracked" in r and "added.md" in r \
-            and "beat commit undone" in r, r
-        assert g1(mac_ut, "rev-parse", "HEAD") == head_before, "rebase できなかった beat の commit が手元に残った"
-        st = g1(mac_ut, "status", "--porcelain", "--untracked-files=all").splitlines()
-        assert f"M fleet/{hostname_short()}.json" in [s.strip() for s in st] and "?? added.md" in st, st
-        assert not g1(mac_ut, "diff", "--cached", "--name-only"), "外した beat の file が stage に残った"
-        (mac_ut / "added.md").unlink()
-        r = test_beat(mac_ut)
         assert r == "committed+pushed", r
-        assert g1(mac_ut, "rev-parse", "HEAD~1") == added and g1(rem, "rev-parse", "main") == g1(mac_ut, "rev-parse", "HEAD")
+        assert g1(mac_ut, "rev-parse", "HEAD") == head_before and g1(rem, "rev-parse", "main~1") == added, \
+            "beat は upstream の上に載り、 写しの居る手元の HEAD は動かない"
+        st = g1(mac_ut, "status", "--porcelain", "--untracked-files=all").splitlines()
+        assert st == ["?? added.md"], st
+        assert not g1(mac_ut, "diff", "--cached", "--name-only"), "stage に何か入った"
         n += 1
         # (E) 他の session の未 commit の変更 (stage 済みと未 stage) が居る Mac で upstream が進んだ = rebase も autostash もせず、
         # beat を外して早送りしてから commit し直す。 相手の変更はそのまま残り (stage もそのまま)、 stash を使わない
@@ -1286,11 +1545,12 @@ def _selftest_rewrite(td: Path):
         (mac_e / "a.txt").write_text("their work in progress\n")
         (mac_e / "c.txt").write_text("staged by them\n")
         g1(mac_e, "add", "c.txt")
+        head_before = g1(mac_e, "rev-parse", "HEAD")
         r = test_beat(mac_e)
         assert r == "committed+pushed", r
-        assert g1(mac_e, "rev-parse", "HEAD~1") == up_e and g1(rem, "rev-parse", "main") == g1(mac_e, "rev-parse", "HEAD"), \
-            g1(mac_e, "log", "--oneline", "-3")
-        assert g1(mac_e, "show", "--name-only", "--format=", "HEAD").split() == [f"fleet/{hostname_short()}.json"]
+        assert g1(rem, "rev-parse", "main~1") == up_e and g1(mac_e, "rev-parse", "HEAD") == head_before, \
+            g1(rem, "log", "--oneline", "-3", "main")
+        assert g1(rem, "show", "--name-only", "--format=", "main").split() == [f"fleet/{hostname_short()}.json"]
         assert (mac_e / "a.txt").read_text() == "their work in progress\n", "相手の未 stage の変更が消えた"
         assert g1(mac_e, "diff", "--cached", "--name-only").split() == ["c.txt"], "相手の stage が崩れた"
         assert not g1(mac_e, "stash", "list"), "stash を使った"
@@ -1305,17 +1565,175 @@ def _selftest_rewrite(td: Path):
         (mac_f / "a.txt").write_text("their edit of a\n")
         head_before = g1(mac_f, "rev-parse", "HEAD")
         r = test_beat(mac_f)
-        assert r.startswith("deferred (other sessions' uncommitted changes in the tree: a.txt") \
-            and "fast-forward refused" in r and "beat commit undone" in r, r
-        assert g1(mac_f, "rev-parse", "HEAD") == head_before, "載せ直せなかった beat の commit が手元に残った"
-        assert (mac_f / "a.txt").read_text() == "their edit of a\n" and not g1(mac_f, "stash", "list")
-        assert sorted(s.strip() for s in g1(mac_f, "status", "--porcelain").splitlines()) == \
-            sorted(["M a.txt", f"M fleet/{hostname_short()}.json"])
-        g1(mac_f, "checkout", "--", "a.txt")
-        r = test_beat(mac_f)
         assert r == "committed+pushed", r
-        assert g1(mac_f, "rev-parse", "HEAD~1") == up_f and g1(rem, "rev-parse", "main") == g1(mac_f, "rev-parse", "HEAD")
+        assert g1(mac_f, "rev-parse", "HEAD") == head_before and g1(rem, "rev-parse", "main~1") == up_f
+        assert (mac_f / "a.txt").read_text() == "their edit of a\n" and not g1(mac_f, "stash", "list")
+        assert [s.strip() for s in g1(mac_f, "status", "--porcelain").splitlines()] == ["M a.txt"]
         n += 1
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    return n
+
+
+def _selftest_transport(td: Path):
+    """運べない回の記録と知らせ・回復の記録・同期の止まりの知らせ・古い index.lock・従来の形の commit の失敗の理由。"""
+    from unittest.mock import patch
+    n = 0
+    env = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t",
+           "GIT_AUTHOR_EMAIL": "t@" + "example.invalid", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@" + "example.invalid", STATE_ENV: str(td / "tr-state.json"),
+           "CLAUDE_INTERSECT_SYNC_LOG": str(td / "tr-intersect.jsonl")}   # 試走・自動の記録を本物に書かない
+    saved = {k: os.environ.get(k) for k in env}
+    os.environ.update(env)
+    epochs = iter(range(1_700_000_000, 1_700_100_000, 7))
+    try:
+        def g1(p, *a):
+            r = subprocess.run(["git", "-C", str(p), *a], capture_output=True, text=True, errors="replace")
+            assert r.returncode == 0, f"fixture git {' '.join(a)}: {r.stderr.strip()[:300]}"
+            return r.stdout.strip()
+
+        def tb(repo, **kw):
+            obs = {"host": hostname_short(), "servers": [], "epoch": next(epochs), "cron_jobs": next(epochs)}
+            with patch.dict(beat.__globals__, {"collect": lambda *_a: dict(obs)}):
+                return beat(repo, "fleet", 4, RC_LABEL_PREFIX_DEFAULT, None, **kw)
+
+        rem = td / "tr-rem.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(rem)], check=True)
+        mac = td / "tr-mac"
+        subprocess.run(["git", "clone", "-q", str(rem), str(mac)], check=True, capture_output=True)
+        (mac / "a.txt").write_text("a\n")
+        g1(mac, "add", "a.txt")
+        g1(mac, "commit", "-q", "-m", "init")
+        g1(mac, "push", "-q", "-u", "origin", "main")
+        alert_log = td / "alerts.txt"
+        alert_cmd = f"sh -c 'printf \"%s\\n\" \"$@\" >> {alert_log}; printf \"%s\\n\" ---- >> {alert_log}' alert"
+        # 1. 運べた beat: 作業 tree の index.lock が在っても運ぶ
+        (mac / ".git" / "index.lock").write_text("")
+        assert tb(mac, alert_cmd=alert_cmd) == "committed+pushed"
+        (mac / ".git" / "index.lock").unlink()
+        n += 1
+        # 2. 3 回続けて運べない = 3 回目で知らせが 1 通、 4 回目は (1 日以内なので) 出さない。 理由は返り値と記録に残る
+        g1(mac, "remote", "set-url", "origin", str(td / "missing.git"))
+        outs = [tb(mac, alert_cmd=alert_cmd) for _ in range(4)]
+        assert all(o.startswith("not carried (fetch-failed") for o in outs), outs
+        assert "3 beat(s) in a row" in outs[2], outs[2]
+        txt = alert_log.read_text() if alert_log.exists() else ""
+        assert txt.count("----") == 1 and "3 回続けて運べなかった" in txt and "fetch-failed" in txt, txt
+        st = load_state()
+        assert st["transport"]["streak"] == 4 and st["transport"]["last_state"] == "fetch-failed" \
+            and st["transport"].get("last_alert"), st
+        n += 1
+        # 3. 戻った beat は運び、 運べなかった回数と理由を transport に載せる。 次の beat からは載せない
+        g1(mac, "remote", "set-url", "origin", str(rem))
+        assert tb(mac, alert_cmd=alert_cmd) == "committed+pushed"
+        d = json.loads(g1(rem, "show", f"main:fleet/{hostname_short()}.json"))
+        assert d["transport"]["failed_beats"] == 4 and "fetch" in d["transport"]["last_reason"], d.get("transport")
+        st = load_state()
+        assert not st["transport"].get("streak") and not st["transport"].get("recovered_from"), st
+        assert tb(mac, alert_cmd=alert_cmd) == "committed+pushed"
+        d = json.loads(g1(rem, "show", f"main:fleet/{hostname_short()}.json"))
+        assert "transport" not in d, d.get("transport")
+        n += 1
+        # 4. 知らせの command が失敗したら、 次の beat でまた送る (送れた時だけ last_alert)
+        save_state({"transport": {"streak": 2, "first_fail": 1}})
+        g1(mac, "remote", "set-url", "origin", str(td / "missing.git"))
+        o = tb(mac, alert_cmd="false")
+        assert "transport alert not delivered" in o and not load_state()["transport"].get("last_alert"), o
+        g1(mac, "remote", "set-url", "origin", str(rem))
+        save_state({})
+        n += 1
+        # 5. 同期の止まり: 6 時間続いた repo だけ知らせる、 同じ repo は 1 日 1 回、 解けたら記録から消える
+        rr = {"stopped": [], "sync": {"r1": {"behind": 3, "wip_overlap": 1}, "r2": {"ahead": 1},
+                                      "r3": {"behind": 2, "untracked_block": 1}, "r4": {"ahead": 1, "behind": 1}},
+              "gc": {"r5": {"index_lock_since": 1}}}
+        assert set(stall_kinds(rr)) == {"r1", "r3", "r4", "r5"}, stall_kinds(rr)   # push 前の commit だけ (r2) は数えない
+        st = {}
+        t0 = 1_800_000_000
+        assert stall_update(rr, st, 6, t0) == []
+        assert stall_update(rr, st, 6, t0 + 5 * 3600) == []
+        due = stall_update(rr, st, 6, t0 + 6 * 3600)
+        assert due == ["r1", "r3", "r4", "r5"], due
+        for k in due:
+            st["stall"][k]["last_alert"] = t0 + 6 * 3600
+        assert stall_update(rr, st, 6, t0 + 20 * 3600) == []
+        rr2 = {"sync": {"r1": {"behind": 3, "wip_overlap": 1}}}
+        assert stall_update(rr2, st, 6, t0 + 31 * 3600) == ["r1"] and set(st["stall"]) == {"r1"}
+        n += 1
+        # 6. beat が止まりを知らせる (本番ホストの wrapper が --stall-alert-hours を渡した時だけ)
+        alert_log.unlink()
+        save_state({"stall": {"rX": {"since": int(time.time()) - 7 * 3600, "kind": "x"}}})
+        with patch.dict(beat.__globals__, {"repos_rollcall": lambda *a, **k: {"sync": {"rX": {"behind": 2, "wip_overlap": 1}}}}):
+            tb(mac, alert_cmd=alert_cmd, repos_root=str(td), stall_alert_hours=6)
+            txt = alert_log.read_text()
+            assert "rX" in txt and "2 commit 遅れ" in txt and txt.count("----") == 1, txt
+            tb(mac, alert_cmd=alert_cmd, repos_root=str(td), stall_alert_hours=6)
+            assert alert_log.read_text().count("----") == 1, "同じ repo を 1 日に 2 回知らせた"
+            tb(mac, alert_cmd=alert_cmd, repos_root=str(td))
+        n += 1
+        # 7. 古い index.lock: 1 時間より古く開いている process が無ければ時刻、 若い・開かれていれば 0
+        gd = td / "tr-gd"
+        gd.mkdir()
+        lk = gd / "index.lock"
+        lk.write_text("")
+        assert stale_index_lock(gd) == 0, "若い lock を出した"
+        old_t = time.time() - 2 * 3600
+        os.utime(lk, (old_t, old_t))
+        assert stale_index_lock(gd) == int(old_t)
+        holder = subprocess.Popen([sys.executable, "-c", "import sys, time; f = open(sys.argv[1]); time.sleep(30)", str(lk)])
+        try:
+            time.sleep(0.5)
+            if sh(["sh", "-c", "command -v lsof"])[0] == 0:
+                assert stale_index_lock(gd) == 0, "開かれている lock を出した"
+        finally:
+            holder.kill()
+            holder.wait()
+        n += 1
+        # 8. 従来の形 (upstream の無い repo) の commit の失敗は理由を返す
+        legacy = td / "tr-legacy"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(legacy)], check=True)
+        assert tb(legacy).startswith("committed"), "fixture: 従来の形の最初の beat"
+        (legacy / ".git" / "index.lock").write_text("")
+        o = tb(legacy)
+        assert o.startswith("commit failed (fail-open): ") and "index.lock" in o, o
+        n += 1
+        # 9. 点呼の自動の解き方 (auto=True): upstream が全部含む重なり (二重の記録) は揃えて auto_applied だけを返す、
+        #    手元だけの行が残る重なりは揃えずに理由の code を載せる。 auto=False は試走だけ
+        if _is is not None and hasattr(_is, "auto"):
+            root = td / "tr-root"
+            root.mkdir()
+            rem9 = td / "tr-rem9.git"
+            subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(rem9)], check=True)
+            for nm in ("dup", "own", "seed"):
+                subprocess.run(["git", "clone", "-q", str(rem9), str(root / nm if nm != "seed" else td / "tr-seed")],
+                               check=True, capture_output=True)
+            seed = td / "tr-seed"
+            (seed / "ledger.txt").write_text("".join(f"line {i}\n" for i in range(10)))
+            g1(seed, "add", "-A")
+            g1(seed, "commit", "-q", "-m", "init")
+            g1(seed, "push", "-q", "origin", "HEAD:main")
+            for nm in ("dup", "own"):
+                g1(root / nm, "pull", "-q", "origin", "main")
+                g1(root / nm, "branch", "-q", "--set-upstream-to=origin/main")
+            (seed / "ledger.txt").write_text("".join(f"line {i}\n" for i in range(10)) + "record\n")
+            g1(seed, "commit", "-q", "-am", "record")
+            g1(seed, "push", "-q", "origin", "HEAD:main")
+            old_t = time.time() - 7200
+            (root / "dup" / "ledger.txt").write_text("".join(f"line {i}\n" for i in range(10)) + "record\n")
+            (root / "own" / "ledger.txt").write_text("own\n" + "".join(f"line {i}\n" for i in range(10)))
+            for nm in ("dup", "own"):
+                os.utime(root / nm / "ledger.txt", (old_t, old_t))
+                g1(root / nm, "fetch", "-q")
+            f0 = sync_facts(root, ["dup", "own"])
+            assert f0["dup"].get("trial") == "clean" and "auto" not in f0["dup"], f0
+            f1 = sync_facts(root, ["dup", "own"], auto=True)
+            assert set(f1["dup"]) == {"auto_applied"} and g1(root / "dup", "rev-parse", "HEAD") == g1(root / "dup", "rev-parse", "@{u}"), f1
+            assert f1["own"].get("auto") == "not-subsumed" and f1["own"].get("wip_overlap") == 1 \
+                and g1(root / "own", "rev-list", "--count", "HEAD..@{u}") == "1", f1
+            n += 1
     finally:
         for k, v in saved.items():
             if v is None:
@@ -1332,6 +1750,8 @@ def selftest():
     if _rs is not None:
         _rs.selftest()
     with tempfile.TemporaryDirectory() as td:
+        _st_prev = os.environ.get(STATE_ENV)
+        os.environ[STATE_ENV] = str(Path(td) / "hb-state.json")   # 本物の記録に書かない
         # ANSI strip + marker priority (後に出た marker が勝つ)
         log = Path(td) / "x.log"
         log.write_bytes("·✔︎· Connected\x1b[6A\x1b[J\nNot logged in\n".encode())
@@ -1574,6 +1994,8 @@ def selftest():
             ok += 1
         if _rf is not None:
             ok += _selftest_rewrite(Path(td))
+        if _dc is not None:
+            ok += _selftest_transport(Path(td))
         # inventory: name = 最初の `*` 以降の最初の path 要素 (= 親 dir 名 / file 名の両形)
         inv_root = Path(td) / "invroot"
         for a in ("a1", "a2"):
@@ -1669,6 +2091,10 @@ def selftest():
             assert essence({"jobs": [ja]}) == essence({"jobs": [dict(ja, log_mtime=1)]}), "log の時刻は commit の理由にしない"
         assert job_health("j.nolog", "0", None, [], jroot)["log_failure"] is None
         ok += 1
+        if _st_prev is None:
+            os.environ.pop(STATE_ENV, None)
+        else:
+            os.environ[STATE_ENV] = _st_prev
     print(f"selftest: {ok} PASS")
 
 
@@ -1695,6 +2121,15 @@ def main():
                          "(session を開かない machine でも追従する)")
     ap.add_argument("--rc-refresh-stale", action="store_true",
                     help="古い CLI で動き続ける RC server を、 会話記録が止まっていて子孫が忙しくない時に起こし直す")
+    ap.add_argument("--repos-auto-intersect", action="store_true",
+                    help="--repos-root の repo で、 重なった未 commit を upstream が全部含む (30 分以上書かれていない)・untracked の写しが"
+                         " upstream と同じ中身の時だけ、 写しを消して fast-forward する (lib/intersect_sync.auto)")
+    ap.add_argument("--alert-cmd", default=None,
+                    help="知らせの command (`<cmd> <行> [<行> ...]` で呼ぶ、 git に依らない経路)。 beat を 3 回続けて運べない時と、"
+                         " --stall-alert-hours の止まりで使う (同じ知らせは 1 日 1 回まで)")
+    ap.add_argument("--stall-alert-hours", type=float, default=0.0,
+                    help="repo の同期の止まり (分岐・追従の停止・遅れたまま最新化を止める未 commit / untracked・古い index.lock) が"
+                         " この時間続いたら --alert-cmd で知らせる (0 = 知らせない。 本番ホストの wrapper が渡す)")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
     if args.selftest:
@@ -1709,7 +2144,8 @@ def main():
                    args.cron_label_prefix, args.inventory, args.job_label_prefix,
                    [m.strip() for m in args.job_python_modules.split(",") if m.strip()],
                    repos_root=args.repos_root, repos_follow=args.repos_follow,
-                   rc_refresh=args.rc_refresh_stale)
+                   rc_refresh=args.rc_refresh_stale, repos_auto=args.repos_auto_intersect,
+                   alert_cmd=args.alert_cmd, stall_alert_hours=args.stall_alert_hours)
         print(msg)
     except Exception as e:
         print(f"fail-open: {e}", file=sys.stderr)

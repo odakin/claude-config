@@ -9,11 +9,16 @@
   intersect-sync.py --apply <repo> [--min-age-min N]
       ①〜⑤ を同期の sweep と同じ lock の内側で行う。 判定が clean でなければ何もしない。 終了値 0 = 最新化した /
       3 = しなかった (理由を 1 行) / 2 = 使い方の誤り。 持ち主の居る未 commit (N 分以内に書かれた file) には触らない (既定 30)
+  intersect-sync.py --auto <repo> [--held-lock-owner OWNER] [--min-age-min N] [--source NAME]
+      同期 (scripts/repo-sync-sweep.sh / scripts/fleet-heartbeat.py) が呼ぶ自動の解き方 (lib/intersect_sync.auto)。 交差した file を
+      upstream が全部含み・N 分以上書かれておらず、 untracked の写しが upstream と同じ中身の時だけ、 写しを消して fast-forward する。
+      終了値 0 = 最新化した / 3 = しなかった (理由を 1 行)。 --held-lock-owner = 呼び元が既に持つ同期の lock の owner の文字列
+      (sweep は lock の内側から呼ぶ = 取り直すと自分の lock に阻まれる)
   intersect-sync.py --report [--days N]   試走の記録を集計 (既定 7 日)
   intersect-sync.py --selftest
 手順と考え方の正本 = conventions/multi-session-coordination.md#owner-gone-intersect-sync、 実装 = lib/intersect_sync.py。
-⚠️ 同期 (scripts/repo-sync-sweep.sh / scripts/fleet-heartbeat.py) は trial だけを呼ぶ (= 試走)。 apply を同期に繋ぐかは
-   試走の記録を見てから決める。 --apply を手で使うのは、 持ち主が居ない (閉じた session・無人の job の取り残し) と分かったときだけ。
+⚠️ 同期が呼ぶのは trial (試走 = 記録だけ) と auto (安全と分かる形だけ書き換える、 2026-12-01 の owner の裁定)。
+   手元だけの行が残る clean を書き戻す --apply は手で使う = 持ち主が居ない (閉じた session・無人の job の取り残し) と分かったときだけ。
 """
 from __future__ import annotations
 
@@ -36,6 +41,7 @@ def main(argv=None) -> int:
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--trial", nargs="+", metavar="REPO")
     g.add_argument("--apply", metavar="REPO")
+    g.add_argument("--auto", metavar="REPO")
     g.add_argument("--report", action="store_true")
     g.add_argument("--selftest", action="store_true")
     ap.add_argument("--log", action="store_true")
@@ -43,12 +49,18 @@ def main(argv=None) -> int:
     ap.add_argument("--source", default="manual")
     ap.add_argument("--min-age-min", type=int, default=isync.MIN_AGE_MIN)
     ap.add_argument("--days", type=int, default=7)
+    ap.add_argument("--held-lock-owner", default=None)
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
     if a.report:
         print(isync.report(a.days))
         return 0
+    if a.auto:
+        res = isync.auto(a.auto, min_age_min=a.min_age_min, held_owner=a.held_lock_owner)
+        isync.record(res, mode="auto", source=a.source)
+        print(("✓ " if res.get("applied") else "✗ ") + f"{res.get('repo', a.auto)}: {res.get('reason', '')}")
+        return 0 if res.get("applied") else 3
     if a.apply:
         res = isync.apply(a.apply, min_age_min=a.min_age_min)
         isync.record(res, mode="apply", source=a.source)
@@ -304,6 +316,83 @@ def selftest() -> int:
         rep = isync.report(7)
         check("詰まり" in rep and "clean" in rep and "s11" not in rep.split("\n")[0], "S11 集計が出る")
 
+        # A1〜A7 auto (同期が呼ぶ自動の解き方): upstream が全部含む交差・同じ中身の untracked の写しだけを解く
+        w, a, b = world("a1")                       # A1 同じ変更が両側 (= subsumed) → 解く
+        (a / "ledger.yaml").write_text(base_ledger + "- id: e11\n  status: open\n")
+        push_b(b, lambda r: (r / "ledger.yaml").write_text(base_ledger + "- id: e11\n  status: open\n"))
+        g(a, "fetch", "-q")
+        age(a / "ledger.yaml", 60)
+        x = isync.auto(a)
+        check(x.get("applied") and x.get("code") == "applied" and g(a, "rev-parse", "HEAD") == g(a, "rev-parse", "@{u}")
+              and not g(a, "status", "--porcelain").strip(), f"A1 subsumed の交差 = 解いて HEAD = upstream、 clean ({x.get('reason')})")
+        w, a, b = world("a2")                       # A2 手元だけの行が残る clean → 自動では解かない
+        edit(a / "ledger.yaml", "- id: e2\n  status: open", "- id: e2\n  status: done")
+        push_b(b, lambda r: edit(r / "ledger.yaml", "- id: e9\n  status: open", "- id: e9\n  status: waiting"))
+        g(a, "fetch", "-q")
+        age(a / "ledger.yaml", 60)
+        head0, file0 = g(a, "rev-parse", "HEAD"), (a / "ledger.yaml").read_text()
+        x = isync.auto(a)
+        check(not x.get("applied") and x.get("code") == "not-subsumed" and g(a, "rev-parse", "HEAD") == head0
+              and (a / "ledger.yaml").read_text() == file0, f"A2 手元だけの行が残る = not-subsumed、 触らない ({x.get('reason')})")
+        w, a, b = world("a3")                       # A3 subsumed でも最近書かれた → 待つ
+        (a / "ledger.yaml").write_text(base_ledger + "- id: e11\n  status: open\n")
+        push_b(b, lambda r: (r / "ledger.yaml").write_text(base_ledger + "- id: e11\n  status: open\n"))
+        g(a, "fetch", "-q")
+        head0 = g(a, "rev-parse", "HEAD")
+        x = isync.auto(a, min_age_min=30)
+        check(not x.get("applied") and x.get("code") == "young" and g(a, "rev-parse", "HEAD") == head0,
+              f"A3 30 分以内 = young、 触らない ({x.get('reason')})")
+        w, a, b = world("a4")                       # A4 同じ中身の untracked の写しだけ (交差なし) → 消して ff
+        push_b(b, lambda r: (r / "new.yaml").write_text("same\n"))
+        (a / "new.yaml").write_text("same\n")
+        age(a / "new.yaml", 60)
+        g(a, "fetch", "-q")
+        x = isync.auto(a)
+        check(x.get("applied") and g(a, "rev-parse", "HEAD") == g(a, "rev-parse", "@{u}")
+              and (a / "new.yaml").read_text() == "same\n" and not g(a, "status", "--porcelain").strip(),
+              f"A4 同じ中身の写し = 消して ff、 file は upstream の版として残る ({x.get('reason')})")
+        w, a, b = world("a5")                       # A5 中身の違う写し → 触らない
+        push_b(b, lambda r: (r / "new.yaml").write_text("upstream\n"))
+        (a / "new.yaml").write_text("local\n")
+        age(a / "new.yaml", 60)
+        g(a, "fetch", "-q")
+        head0 = g(a, "rev-parse", "HEAD")
+        x = isync.auto(a)
+        check(not x.get("applied") and x.get("code") == "untracked-differs" and (a / "new.yaml").read_text() == "local\n"
+              and g(a, "rev-parse", "HEAD") == head0, f"A5 中身の違う写し = untracked-differs、 触らない ({x.get('reason')})")
+        w, a, b = world("a6")                       # A6 今回の事故の形: subsumed の交差 + 同じ中身の写し → まとめて解く
+
+        def m6(r):
+            (r / "ledger.yaml").write_text(base_ledger + "- id: e11\n  status: open\n")
+            (r / "month.yaml").write_text("- m: 1\n")
+        push_b(b, m6)
+        (a / "ledger.yaml").write_text(base_ledger + "- id: e11\n  status: open\n")
+        (a / "month.yaml").write_text("- m: 1\n")
+        age(a / "ledger.yaml", 60)
+        age(a / "month.yaml", 60)
+        g(a, "fetch", "-q")
+        r6 = isync.trial(a)
+        x = isync.auto(a)
+        check(r6["verdict"] == "clean" and x.get("applied") and g(a, "rev-parse", "HEAD") == g(a, "rev-parse", "@{u}")
+              and not g(a, "status", "--porcelain").strip(), f"A6 交差 + 写し = まとめて解く ({x.get('reason')})")
+        w, a, b = world("a7")                       # A7 呼び元が持つ lock の owner が合う時だけ進む
+        (a / "ledger.yaml").write_text(base_ledger + "- id: e11\n  status: open\n")
+        push_b(b, lambda r: (r / "ledger.yaml").write_text(base_ledger + "- id: e11\n  status: open\n"))
+        g(a, "fetch", "-q")
+        age(a / "ledger.yaml", 60)
+        lk = Path(g(a, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()) / isync.LOCK_NAME
+        lk.mkdir()
+        own = f"{os.getpid()} {int(time.time())} beef"
+        (lk / "owner").write_text(own + "\n")
+        x1 = isync.auto(a)
+        x2 = isync.auto(a, held_owner="999 1 dead")
+        check(not x1.get("applied") and x1.get("code") == "locked" and not x2.get("applied") and x2.get("code") == "locked",
+              "A7 lock を別の者が持つ・owner が合わない = locked")
+        x3 = isync.auto(a, held_owner=own)
+        check(x3.get("applied") and lk.exists() and (lk / "owner").read_text().strip() == own,
+              f"A7 owner が合えば進み、 呼び元の lock は消さない ({x3.get('reason')})")
+        rc = main(["--auto", str(a), "--source", "selftest"])
+        check(rc == 3, "A7 CLI: 別の者が lock を持つ (持ち主の process が生きている) = 終了値 3")
         # S12 git-crypt の file (鍵のある clone) = 平文で 3-way し、 index には暗号文のまま入る
         if shutil.which("git-crypt"):
             w = td / "s12"
