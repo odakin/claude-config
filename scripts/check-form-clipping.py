@@ -88,10 +88,15 @@ _RADICAL_TABLE = str.maketrans(_RADICAL_SUPPLEMENT)
 # (実測: Mac Excel の PDF、 住所欄の「黒」)。 対応 = NFKC の前に日本語の字形へ置き換える。 実測した字だけを足す。
 _KANGXI_JP = str.maketrans({"⿊": "黒"})
 
+# 波の記号: 値の「～」 (U+FF5E 全角チルダ) は NFKC で ASCII の「~」 になるが、 Mac Excel の PDF の text 層は
+# 「〜」 (U+301C 波ダッシュ) を返し、 これは NFKC で変わらない = 値と一致せず、 完全に描かれた値を clip と
+# 誤検出する (実測: Mac Excel の PDF、 記入欄の「～」)。 対応 = NFKC の後に波ダッシュを「~」 に揃える。
+_WAVE_TABLE = str.maketrans({"〜": "~"})
+
 
 def _norm(s: str) -> str:
-    """NFKC 正規化 + CJK 部首補助の統合漢字化 + 空白除去 (= ⾼→高 / ⻑→長 / ⿊→黒 等の互換字、 折り返し空白、 全/半角差を吸収)。"""
-    s = unicodedata.normalize("NFKC", s.translate(_KANGXI_JP)).translate(_RADICAL_TABLE)
+    """NFKC 正規化 + CJK 部首補助の統合漢字化 + 波ダッシュの統一 + 空白除去 (= ⾼→高 / ⻑→長 / ⿊→黒 / 〜→~ 等の互換字、 折り返し空白、 全/半角差を吸収)。"""
+    s = unicodedata.normalize("NFKC", s.translate(_KANGXI_JP)).translate(_RADICAL_TABLE).translate(_WAVE_TABLE)
     return "".join(ch for ch in s if not ch.isspace())
 
 
@@ -393,6 +398,8 @@ def _selftest():
         [("S!A1", "架空の長い説明を含む文")], "架空の⻑い説明を含む文") == []))  # ⻑=U+2ED1 → 長
     cases.append(("康熙部首の旧字体の戻り先を日本語の字に (⿊ は NFKC で 黑)", find_clipping(
         [("S!A1", "架空の黒い箱を置いた長い説明の文")], "架空の⿊い箱を置いた長い説明の文") == []))  # ⿊=U+2FCA → 黒
+    cases.append(("全角チルダと波ダッシュを同一視 (Mac Excel の PDF は ～ を 〜 で返す)", find_clipping(
+        [("S!A1", "架空の題～副題までの長い説明の文")], "架空の題〜副題までの長い説明の文") == []))  # ～=U+FF5E / 〜=U+301C → ~
     cases.append(("別ページ非検出", find_clipping(
         [("S!A1", "まったく無関係な長い文字列")], "ここには別の短い内容のみ") == []))
     cases.append(("折返し空白吸収", find_clipping(
