@@ -598,6 +598,24 @@ def board_reducer():
     return _BOARD_REDUCER[0]
 
 
+def local_board_deliveries(tid, roots, threads):
+    """Use the writer's board-specific outbox, including pending requests with no published thread yet."""
+    result = []
+    companion = Path(os.environ.get("AI_COLLABORATION_DIR") or HERE.parents[1] / "ai-collaboration") / "board/board_local_outbox.py"
+    for root in roots:
+        try:
+            if json.loads((Path(root) / "board.json").read_text())["audience"] != "owner":
+                continue
+            spec = importlib.util.spec_from_file_location("closing_board_outbox", companion)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            published = (e for entry in threads if entry["root"] == root for e in entry["events"])
+            result.extend(module.pending_for_window(root, published, tid, board_reducer()))
+        except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
+            result.append("送信箱を照合できない")
+    return result
+
+
 def reduce_fallback(evs: list[dict], request_id: str) -> dict:
     """The same transitions as the board's reducer (board_workflow.apply) without its validation: the request names its
     worker in `assignee`; a handover with handover_role=assignee moves the work to its `target` (and drops the claim);
@@ -909,10 +927,34 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
                 candidates.append(verified)
         custody.extend(close_settlement.custody_manifests(candidates, tid))
     handoffs = claimed_note_handoffs(threads, linked, tid, socket.gethostname().split(".")[0], reducer, now, unreadable, owners)
+    retirements = {}
+    if reducer and hasattr(close_settlement,'retired_role_scopes'):
+        for root in owners:
+            if not owners[root] or root in unreadable:
+                continue
+            local = [bt for bt in threads if bt['root']==root]
+            if not any((e.get('references') or [])[:2]==[close_settlement.ROLE_RETIREMENT,tid]
+                       for bt in local for e in bt['events']):
+                continue
+            states = {}
+            for bt in local:
+                st = reducer(bt['events'],now)
+                req = st.get('request') or {}
+                if st['errors'] or req.get('source_policy')!='ordinary':
+                    continue
+                key = (bt['dir'].parent.name,bt['dir'].name,req['event_id'])
+                if key[:2] != ((req.get('project') or {}).get('key'),req.get('thread_id')):
+                    continue
+                states[key] = bt['events'],st
+            for key,proof in close_settlement.retired_role_scopes(states,tid).items():
+                retirements[(root,*key)]=proof
     out = []
     for (_, rid), v in linked.items():
         row = {"thread": v["thread"], "project": v["project"], "request": rid, "how": sorted(v["how"]),
                "status": request_status(v["events"], rid)}
+        retirement=retirements.get((v['root'],v['project'],v['thread'],rid))
+        if retirement:
+            row['retired_standing_role']=retirement
         if (reducer and row['status']=='requested' and owners.get(v['root']) and v['root'] not in unreadable
                 and hasattr(close_settlement, 'corrected_unclaimed_request')):
             def replacement(request_id):
@@ -975,6 +1017,8 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
             st = reduce_request(bt["events"], e["event_id"])
             who = (st.get("assigned_to") or {}).get("session_id")
             if who in roles and st.get("claim") is None and st.get("status") not in CLOSED_BOARD:
+                if (bt['root'],bt['dir'].parent.name,bt['dir'].name,e['event_id']) in retirements:
+                    continue
                 nxt.append({"thread": bt["dir"].name, "project": bt["dir"].parent.name, "request": e["event_id"],
                             "role": who, "status": st.get("status")})
     return {"requests": out, "roles": sorted(roles), "next": nxt, "unreadable": bool(unreadable), "custody": custody, "delegated": delegated, "settlements": [
@@ -1240,6 +1284,8 @@ def judge(tid: str, thread: dict, row: dict | None, links: dict, evidence: str |
     accepted_link = False
     if links.get("unreadable"):
         reasons.append("掲示板の証拠の一部を読み取れない")
+    for pending in links.get("local_deliveries", ()):
+        reasons.append("掲示板の手元の配送を確認してください: " + pending)
     for r in links.get("requests", []):
         if r["status"] in CLOSED_BOARD:
             accepted_link = accepted_link or r["status"] == "accepted"
@@ -1254,6 +1300,13 @@ def judge(tid: str, thread: dict, row: dict | None, links: dict, evidence: str |
         if r.get('corrected_unclaimed'):
             correction = r['corrected_unclaimed']
             notes.append(f"{r['request']}: 未着手の誤宛先、訂正版 {correction['replacement']} の受領 {correction['receipt']}")
+            continue
+        if r.get('retired_standing_role'):
+            proof=r['retired_standing_role']
+            if proof.get('disposition'):
+                notes.append(f"{r['request']}: 旧窓に現在の手番がないことを、現担当の記録 {proof['witness']} と照合記録 {proof['handoff']} で確認")
+            else:
+                notes.append(f"{r['request']}: 退任した常駐役の追跡は {proof['tracker']} が {proof['handoff']} で引受")
             continue
         if r.get("settled_review"):
             proof = r["settled_review"]
@@ -1364,6 +1417,7 @@ def evaluate(tid: str, roots, evidence=None, row=None, threads_cache=None, ids_c
     ids = ids_cache if ids_cache is not None else all_ids()
     unique8 = sum(1 for i in ids if i.startswith(tid[:8])) == 1 if ids else False
     links = board_links(tid, threads, unique8)
+    links["local_deliveries"] = local_board_deliveries(tid, roots, threads)
     cwd = thread.get("cwd") or (row or {}).get("cwd")
     kind = dir_kind(cwd)
     sandbox = sandbox_state(cwd) if kind == "sealed" else None

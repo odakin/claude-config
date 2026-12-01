@@ -64,6 +64,8 @@ class CrossProductChildClose(unittest.TestCase):
         self.addCleanup(self.stack.close)
         self.root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
         self.board = self.root / "board with spaces"
+        self.board.mkdir()
+        (self.board / "board.json").write_text(json.dumps({"audience": "owner"}))
         self.work = self.root / "work"
         self.work.mkdir()
         self.db = {tid: {"id": tid, "source": "appServer", "archived": False} for tid in (ONE, TWO)}

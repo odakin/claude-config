@@ -17,6 +17,267 @@ OID = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 ENTRY = re.compile(r'^- \*\*([^*\r\n]+)\*\*(?:\s|$)')
 HANDOFF_RECEIPT_VERSION = 2
 
+ROLE_RETIREMENT = 'standing-role-retirement/v1'
+
+
+def retired_role_scopes(states, native):
+    """Return individually acknowledged role-only obligations of a finished standing worker.
+
+    states contains the current, valid workflows of one complete owner board. The original
+    assignments, reviewers and state stay untouched; this is evidence for one native window.
+    """
+    if not NATIVE.fullmatch(native or ''):
+        return {}
+    def signer(e):
+        a = (e or {}).get('actor') or {}
+        return a.get('agent'),a.get('session_id'),a.get('instance')
+    def agrees(e, sid):
+        label = str(((e or {}).get('actor') or {}).get('task') or '')
+        names = set(NATIVE.findall(label))
+        prefix = re.match(r'^([0-9a-f]{8})(?![0-9a-z-])',label)
+        return (not names or names == {sid}) and (not prefix or sid.startswith(prefix[1]))
+    def stamp(e):
+        return datetime.fromisoformat(e['created_at'].replace('Z','+00:00'))
+    def old_window(e):
+        a = signer(e)
+        label = str(((e or {}).get('actor') or {}).get('task') or '')
+        return a[0]=='codex' and (a[1]==native or native in NATIVE.findall(label)
+                                  or re.match(re.escape(native[:8])+r'(?![0-9a-z-])',label))
+    def in_scope(event, key):
+        return (event.get('schema_version')==2 and event.get('source_policy')=='ordinary'
+                and (event.get('project') or {}).get('key')==key[0] and event.get('thread_id')==key[1]
+                and event.get('request_id')==key[2])
+    def outstanding_old_action(history, old):
+        offer = reserved = None
+        for e in history:
+            kind = e['kind']
+            if (e.get('target') or {}).get('session_id') == native:
+                return True
+            if kind == 'note':
+                pickup = (e.get('summary') or '').startswith('引き受けた:')
+                if reserved and pickup:
+                    return True
+                if old_window(e):
+                    if e.get('touches') or e.get('details') or (e.get('summary') or '').startswith('起動した:'):
+                        return True
+                    if pickup:
+                        if not offer:
+                            return True
+                        reserved = offer
+                continue
+            if reserved:
+                if (kind not in {'accept','revise'} or e.get('reply_to')!=reserved
+                        or signer(e)!=old or not agrees(e,native)):
+                    return True
+                reserved = None
+            if kind in {'claim','submit','blocker'} and old_window(e):
+                return True
+            offer = e['event_id'] if kind=='submit' else None
+        return reserved is not None
+
+    def confirmed_disposition(mode, item, witness, states, role):
+        """Identify the current duty from formal state plus a corroborating source record."""
+        key, state, request = item
+        witness_key, witness_state, note = witness
+        if note['kind'] != 'note' or not in_scope(note, witness_key) or key[0] != witness_key[0]:
+            return False
+        witness_history = states[witness_key][0]
+        if any(e is not note and e['kind'] == 'note' and stamp(e) >= stamp(note)
+               and (e.get('reply_to') == note['event_id'] or note['event_id'] in (e.get('supersedes') or []))
+               for e in witness_history):
+            return False
+        assignee, reviewer = (state.get(k) or {} for k in ('assigned_to', 'reviewer'))
+        claimant = state.get('claim') or {}
+        author = signer(note)
+        if author[0] == role['agent'] or author[0] not in ('claude', 'codex'):
+            return False
+
+        def active_desk(seat_key, seat):
+            req = seat.get('request') or {}
+            assigned = seat.get('assigned_to') or {}
+            claimed = seat.get('claim') or {}
+            return ('-standing-' in seat_key[1] and seat['status'] == 'working' and not seat.get('claim_expired')
+                    and assigned == req.get('assignee') and assigned == seat.get('waiting_on')
+                    and assigned == {'agent': author[0], 'session_id': role['session_id']}
+                    and signer(claimed) == (author[0], role['session_id'], author[2])
+                    and signer(req)[0] == author[0] and NATIVE.fullmatch(signer(req)[1] or '')
+                    and signer(req)[2] == author[2] and (author[2] or '').startswith(author[0] + '@')
+                    and (seat.get('reviewer') or {}).get('session_id') not in (native, role['session_id']))
+
+        if mode == 'tracked-question':
+            # The actual future reviewer stays on the ticket. An original-host conductor tracks its open question.
+            origin_product, _, origin = signer(request)
+            host = (author[2] or '').partition('@')[2]
+            if (witness_key != key or state['status'] != 'requested' or claimant or state.get('submission')
+                    or reviewer != role or state.get('waiting_on') != assignee
+                    or not NATIVE.fullmatch(assignee.get('session_id') or '')
+                    or not NATIVE.fullmatch(author[1] or '') or not agrees(note, author[1])
+                    or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9.-]*', host)
+                    or origin not in (origin_product + '@' + host, host + '/' + origin_product.capitalize() + ' desktop')):
+                return False
+            if not any(k[0] == key[0] and active_desk(k, st) and signer(st['request']) == author
+                       for k, (_, st) in states.items()):
+                return False
+            return any(e['kind'] == 'note' and e.get('request_id') == key[2] and signer(e) == author
+                       and (e.get('summary') or '').startswith('引き受けた:') and stamp(e) < stamp(note)
+                       for e in witness_history)
+
+        if not active_desk(witness_key, witness_state):
+            return False
+        seat_claim = witness_state['claim']
+        seat_request = witness_state['request']
+        if stamp(note) <= stamp(seat_claim) or author not in (signer(seat_claim), signer(seat_request)):
+            return False
+        # A note can refer back to the claim in its references or by answering a question on that claim.
+        if seat_claim['event_id'] not in (note.get('references') or []) and note.get('reply_to') != seat_claim['event_id']:
+            questions = [e for e in witness_history if e.get('event_id') == note.get('reply_to')]
+            if (len(questions) != 1 or questions[0]['kind'] != 'note'
+                    or questions[0].get('reply_to') != seat_claim['event_id']
+                    or not in_scope(questions[0], witness_key)
+                    or not stamp(seat_claim) <= stamp(questions[0]) < stamp(note)):
+                return False
+        if mode == 'other-standing-claim':
+            return witness_key == key
+        if (mode != 'other-review-desk' or witness_key == key or author != signer(seat_claim)
+                or state['status'] != 'working' or state.get('claim_expired') or not claimant
+                or state.get('waiting_on') != assignee or reviewer != witness_state['assigned_to']
+                or not NATIVE.fullmatch(assignee.get('session_id') or '')
+                or signer(claimant)[:2] != (assignee.get('agent'), assignee['session_id'])
+                or signer(request)[2] != str(signer(request)[0]) + '@' + author[2].partition('@')[2]
+                or not agrees(claimant, assignee['session_id'])):
+            return False
+        moves = [e for e in states[key][0] if e.get('request_id') == key[2] and e['kind'] == 'handover'
+                 and e.get('handover_role') == 'reviewer']
+        return (bool(moves) and moves[-1].get('target') == reviewer
+                and moves[-1]['event_id'] in (note.get('references') or [])
+                and stamp(moves[-1]) < stamp(note))
+
+    notes = [(key,events,state,e) for key,(events,state) in states.items() for e in events
+             if e.get('kind') == 'note' and (e.get('references') or [])[:2] == [ROLE_RETIREMENT,native]]
+    if not notes:
+        return {}
+    by_id = {}
+    for key,(events,state) in states.items():
+        for e in events:
+            eid = e.get('event_id')
+            if eid in by_id:
+                return {}
+            by_id[eid] = (key,state,e)
+    result = {}
+    for key,events,state,transfer in notes:
+        refs = transfer['references']
+        if (len(refs) < 8 or state['status']!='accepted' or '-standing-' not in key[1]
+                or transfer.get('schema_version')!=2 or transfer.get('source_policy')!='ordinary'
+                or transfer.get('thread_id')!=key[1] or (transfer.get('project') or {}).get('key')!=key[0]):
+            continue
+        req,claim,sub,acc = (state.get(k) or {} for k in ('request','claim','submission','review'))
+        role = req.get('assignee') or {}
+        old = signer(claim)
+        reviewer = signer(acc)
+        if (old[:2] != (role.get('agent'),role.get('session_id')) or old[0]!='codex'
+                or not str(old[1]).startswith(('role-','resident-')) or not (old[2] or '').startswith('codex@')
+                or str(claim.get('actor',{}).get('task','')).split()[:1] != [native] or not agrees(claim,native)
+                or state.get('assigned_to') != role or not all(in_scope(e,key) for e in (req,claim,sub,acc))
+                or reviewer[2] != str(reviewer[0])+'@'+old[2].partition('@')[2]
+                or signer(sub) != old or not agrees(sub,native)
+                or sub.get('reply_to') != claim.get('event_id') or acc.get('reply_to') != sub.get('event_id')
+                or reviewer[:2] == old[:2] or (reviewer[0]=='codex'
+                    and (not NATIVE.fullmatch(reviewer[1] or '') or reviewer[1]==native))
+                or refs[2:5] != [claim.get('event_id'),sub.get('event_id'),acc.get('event_id')]
+                or transfer.get('reply_to') != acc.get('event_id') or transfer.get('request_id') != key[2]
+                or not stamp(acc) < stamp(transfer)):
+            continue
+        takeover = by_id.get(refs[5])
+        confirmation = by_id.get(refs[6])
+        if not takeover or not confirmation or takeover[0]!=confirmation[0]:
+            continue
+        tracking_key, tracking, pickup = takeover
+        _, _, confirmed = confirmation
+        successor = signer(transfer)
+        if (tracking['status']!='accepted' or pickup['kind']!='note'
+                or pickup.get('request_id')!=tracking['request']['event_id'] or not NATIVE.fullmatch(successor[1] or '')
+                or not all(in_scope(e,tracking_key) for e in (pickup,tracking['request'],tracking['submission'],confirmed))
+                or transfer.get('touches') or transfer.get('details') or not agrees(pickup,successor[1])
+                or successor[1]==native or signer(pickup)!=successor or not agrees(transfer,successor[1])
+                or successor[2] != str(successor[0])+'@'+old[2].partition('@')[2]
+                or (tracking.get('review') or {}).get('event_id')!=confirmed['event_id']
+                or confirmed.get('reply_to')!=(tracking.get('submission') or {}).get('event_id')
+                or any(refs[5] not in (e.get('references') or []) for e in
+                       (tracking['submission'],confirmed,sub,acc))
+                or refs[6] not in (sub.get('references') or [])
+                or not stamp(confirmed) <= stamp(sub) <= stamp(acc)):
+            continue
+        if any(e.get('kind')=='note' and e is not transfer and stamp(e)>=stamp(transfer)
+               and (e.get('reply_to') in (acc['event_id'],transfer['event_id']) or ROLE_RETIREMENT in (e.get('references') or []))
+               for e in events):
+            continue
+        # Rejoining a role is a new duty; include a role the old window may have reclaimed under a legacy short label.
+        if any(st.get('claim') and st['status'] not in {'accepted','abandoned'} and
+               signer(st['claim'])[:2]==old[:2] and agrees(st['claim'],native) and stamp(st['claim'])>=stamp(transfer)
+               for _,st in states.values()):
+            continue
+        proof={'retired_native':native,'retired_role':role,'tracker':successor[1],'handoff':transfer['event_id']}
+        entries = [(ref, proof, transfer) for ref in refs[7:]]
+        # A distinct, independently corroborated disposition is not an expansion of the successor's custody.
+        dispositions = [e for e in states[tracking_key][0] if e['kind'] == 'note'
+                        and (e.get('references') or [])[:3] == [ROLE_RETIREMENT + '/dispositions', native, transfer['event_id']]
+                        and e.get('reply_to') == confirmed['event_id']]
+        if (len(dispositions) == 1 and NATIVE.fullmatch(signer(req)[1] or '')
+                and signer(dispositions[0]) == signer(req) == signer(tracking['submission'])
+                and signer(req)[1] not in (native, successor[1])):
+            record = dispositions[0]
+            if (in_scope(record, tracking_key) and agrees(record, signer(req)[1])
+                    and not any(record.get(k) for k in ('touches','details','supersedes'))
+                    and stamp(record) > stamp(transfer)
+                    and not any(e is not record and (e.get('reply_to') == record['event_id']
+                                or record['event_id'] in (e.get('supersedes') or []))
+                                for e in states[tracking_key][0])):
+                for ref in record['references'][3:]:
+                    fields = ref.split('/')
+                    if len(fields) != 5:
+                        continue
+                    project, rid, generation, mode, evidence_id = fields
+                    subject, witness = by_id.get(rid), by_id.get(evidence_id)
+                    if (not subject or not witness or subject[0][0] != project or subject[0][2] != rid
+                            or subject[2]['kind'] != 'request' or not stamp(witness[2]) < stamp(record)
+                            or not confirmed_disposition(mode, subject, witness, states, role)):
+                        continue
+                    verified = dict(retired_native=native, retired_role=role, disposition=mode,
+                                    witness=evidence_id, handoff=record['event_id'])
+                    entries.append(('/'.join(fields[:3]), verified, record))
+        for ref, scope_proof, attestation in entries:
+            parts = ref.split('/')
+            if len(parts)!=3:
+                continue
+            project, request_id, transition = parts
+            item = by_id.get(request_id)
+            if not item or item[0][0]!=project or item[0][2]!=request_id:
+                continue
+            k,st,request = item
+            if request['kind']!='request' or st['status'] in {'accepted','abandoned'}:
+                continue
+            history=[e for e in states[k][0] if e.get('request_id')==request_id]
+            chain=[e for e in history if e['kind']!='note']
+            if (not chain or not all(in_scope(e,k) for e in chain) or chain[-1]['event_id']!=transition
+                    or stamp(chain[-1])>=stamp(attestation)):
+                continue
+            current=[st.get(n) or {} for n in ('assigned_to','reviewer','waiting_on')]
+            if not any(a.get('session_id')==role['session_id'] for a in current):
+                continue
+            if (signer(request)[1] in {native,role['session_id']} or any(a.get('session_id')==native for a in current)
+                    or old_window(request) or (request.get('assignee') or {}).get('session_id')==native):
+                continue
+            if outstanding_old_action(history, old):
+                continue
+            claimant=st.get('claim') or {}
+            a=signer(claimant)
+            label=str((claimant.get('actor') or {}).get('task') or '')
+            if a[0]=='codex' and (a[1]==native or native in label or re.match(re.escape(native[:8])+r'(?:-|\b)',label)
+                                   or (a[1]==role['session_id'] and agrees(claimant,native))):
+                continue
+            result[k]=scope_proof
+    return result
+
 
 def corrected_unclaimed_request(events, state, native, lookup, product_of_reader='codex'):
     """Release only a reporting obligation. Neither ticket's recorded workflow or permissions change."""

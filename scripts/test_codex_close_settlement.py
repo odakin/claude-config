@@ -296,6 +296,35 @@ class Closing(unittest.TestCase):
         self.git('remote','set-url','origin',str(self.root/'missing.git'))
         self.assertFalse(ready())
 
+    def test_parent_does_not_start_wrap_or_archive_with_an_unsent_native_request(self):
+        pending=assignment('20260101T100001Z-codex-abcdef',PARENT,OLD,1)
+        folder=self.board/'.local/outbox'
+        folder.mkdir(parents=True)
+        receipt=folder/(pending['event_id']+'.json')
+        groups=self.probe,self.transfer,self.residual
+        args=SimpleNamespace(thread=OLD,board_root=[str(self.board)],evidence=None,
+                             model='gpt-6.2-sol',effort='xhigh',writer='app')
+        send=Mock(return_value=(True,'fixture'))
+        def attempt(command):
+            state=self.check(*groups)
+            with patch.dict(G[command].__globals__,{
+                    'resolve':lambda _:OLD,'evaluate':lambda *a:state,'send_wrap':send,
+                    'wrap_model':lambda model:(model,None),'ledger_append':Mock(),
+                    '_reader_cls':Mock(side_effect=AssertionError('must not archive'))}):
+                return G[command](args)
+        self.assertEqual(attempt('cmd_wrap'),0)
+        send.reset_mock()
+        receipt.write_text(json.dumps(pending))
+        self.assertEqual(attempt('cmd_wrap'),1)
+        send.assert_not_called()
+        self.thread['turns'].append(dict(status='completed',startedAt=103,completedAt=104,
+            items=[dict(type='userMessage',content='/wrap'),dict(type='agentMessage',text='Finished.')]))
+        self.assertEqual(attempt('cmd_archive'),1)
+        self.assertTrue(receipt.exists())
+        self.assertIn(pending['event_id'],' '.join(self.check(*groups)['reasons']))
+        receipt.unlink()
+        self.assertTrue(self.check(*groups)['closable'])
+
     def test_delivered_row_does_not_discharge_unattributed_residual(self):
         groups = self.probe, self.transfer, self.residual
         value = self.check(*groups, include_foreign=False)
