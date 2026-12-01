@@ -253,9 +253,15 @@ exit status にしか痕跡が残らない)。
 
 ### 対処の選択 (= trade-off を明示して選ぶ)
 
-- **1M context model に pin する** (`CRON_MODEL` に full ID) — **規約を保ったまま** context を
-  広げる。 memory file が運ぶ規約 (メール文体 / calendar の書き先 / leak 規則) を無人実行が
-  失わない。 mail draft や calendar 書き込みをする routine ではこちらが正解。
+- **1M context に解ける名前を `CRON_MODEL` に** (系統の語が 1M に解けるならその語 = 例 `opus[1m]`。
+  1M に解ける系統の語が無ければ版つきの full ID を書き、 それが
+  [`multi-session-coordination.md#newest-version-default`](multi-session-coordination.md#newest-version-default)
+  の版を書く理由になる) — **規約を保ったまま** context を広げる。 memory file が運ぶ規約
+  (メール文体 / calendar の書き先 / leak 規則) を無人実行が失わない。 mail draft や calendar
+  書き込みをする routine ではこちらが正解。 解けた先は routine と同じ config dir と CLI で
+  `claude -p --model <名> --output-format stream-json --verbose` を 1 回回し、 `result` の行の
+  `modelUsage` の `contextWindow` で確かめる (最初の `system` の行の `model` は `[1m]` を落として
+  出すので、 1M かどうかを見分けられない = 実測)。
 - **workdir を memory file の無い場所へ逃がす** — 安価だが **規約が全て失われる**。
   読み取り専用で規約非依存の routine に限る。
 - ⚠️ どちらも対症で、 **真の root = memory file の肥大**。 定期的な縮退 (hot/cold 分離、
