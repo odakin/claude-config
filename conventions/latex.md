@@ -640,7 +640,10 @@ mode 切替で作り、 各案を組んで数箇所ずつの左右比較を渡�
 - **当てる組の確かめ** — 原稿の守りの道具があるなら、 その空回し (書き込まない形、 例 = `manuscript-claim-guard.py apply --edits <組> --dry-run`) で
   今の作業ツリーにちょうど 1 か所当たることを見る。 作業ツリーに他の人の未 commit の変更があると、 空回しが出す「触る保護領域」 にその変更の領域も並ぶ
   (道具は HEAD と比べる) = 組の 1 行の分か、 他の変更の分かを分けて報告する (実測: preamble の 1 行は保護領域に入らず、 並んだ領域は全部、
-  作業ツリーの別の書き換えの分だった)。
+  作業ツリーの別の書き換えの分だった)。 <a id="edits-file-whole-lines"></a>組の file (`--edits`) の old と new は、 印の間の各行に改行を付けて繋いだ行の単位の文で、
+  行の途中の文だけを old に書いた組は当たらない = 行全体を old と new に書き、 行を消す組は new を空にする (行の途中だけを変えるなら `--old` / `--new` で渡す。
+  読み方の正本 = guard の組の file の読み方の説明)。 当てた後の全文の SHA-256 は空回しが出さない = 数え方は
+  [`multi-session-coordination.md#candidate-sha-same-application`](multi-session-coordination.md#candidate-sha-same-application)。
 
 ## <a id="stash-roundtrip-build-artifacts"></a>baseline 比較に git stash round-trip を使わない (tracked 生成物と衝突する)
 
