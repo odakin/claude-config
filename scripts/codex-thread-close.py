@@ -48,6 +48,9 @@ subcommand:
       model を決めていれば渡す = 物理の model で働いた thread も締めは安い model で)。 予約の経路は文しか渡せないので、
       指定があれば送らずに止める (アプリで閉じて daemon で頼み直すか、 アプリで model を選んで指定なしで予約する)。
       台帳に指定した値を残す (確かめた値ではない = 走った model は thread の記録で読む)。
+      --retry-held TURN = 同じ窓の子側判定の拒否を新しく照合し、一度だけ再試行する。
+      --prepare-desktop = 正式なモデル付き Desktop 送信を予約し、発信せず引数を出す。
+  hold THREAD --turn TURN   明示保留を同じ窓の締めターンに結び付けて記録する。
   wait THREAD [--timeout SEC] [--board-root R]...   wrap の依頼の後の turn が終わるまで待ち (daemon が書き手なら手放すまで)、
       照合を出す。 Bash の run_in_background で出す (終わりが指揮役の turn を始める)。
   archive THREAD [--board-root R]... [--evidence TEXT]   照合が通ったときだけ使い捨ての app-server の thread/archive を呼び
@@ -65,12 +68,15 @@ WAL の -wal/-shm が片づいた後 (書き手が全部閉じた時) は読み�
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import datetime as _dt
+from contextlib import contextmanager
 import glob
 import importlib.util
 import json
 import os
 import re
+import secrets
 import shlex
 import socket
 import sqlite3
@@ -96,6 +102,8 @@ WRAP_TEXT = ("$wrap — wrap skill で仕上げてください (この thread �
              " 起動時のモデル指定は依頼作業に適用します。このターンは締めの依頼です。"
              " 掲示板で引き受けた作業は受領と残る担当を照合してください。"
              " 締めに適用されるモデルと effort を、このターンの実行記録で確かめてから進めてください。")
+RETRY_PROMPT_PREFIX = WRAP_TEXT + "\n締めの再試行照合ID "
+RETRY_TOKEN = re.compile(r"[0-9a-f]{32}")
 WRAP_RX = re.compile(r"[$/]wrap(?:\s+(?:please|してください|お願いします)[。.!！]?)?", re.I)
 GIT_WRITE_RX = re.compile(r"\bgit\b[^\n|;&]*\b(?:commit|push|merge|rebase|cherry-pick|reset|revert)\b")
 QUESTION_TAIL = re.compile(r"[?？]\s*$|(?:ますか|でしょうか|ませんか|どうしますか|いかがですか|よいですか|いいですか)[。．]?\s*$"
@@ -106,6 +114,7 @@ CLOSED_BOARD = {"accepted", "abandoned"}
 ROLE_PREFIXES = ("role-", "resident-")  # the board's role ids (board_workflow.ROLE_PREFIXES)
 NATIVE_ID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 NATIVE_IN_LABEL = re.compile(rf"(?<![0-9a-z-])({NATIVE_ID})(?![0-9a-z-])")
+REQUEST_ID = re.compile(r"\d{8}T\d{6}Z-[a-z0-9][a-z0-9-]{5,63}")
 APP_DELEGATION = re.compile(
     rf"<codex_delegation>\n  <source_thread_id>({NATIVE_ID})</source_thread_id>\n"
     r"  <input>(.*?)</input>\n</codex_delegation>\s*\Z", re.S,
@@ -141,6 +150,9 @@ def ledger_append(rec: dict) -> None:
     rec = {"at": _dt.datetime.now().astimezone().isoformat(timespec="seconds"), **rec}
     with p.open("a", encoding="utf-8") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        if rec.get("event") in {"wrap_retry_reserved", "wrap_hold"} or rec.get("received_turn"):
+            f.flush()
+            os.fsync(f.fileno())
 
 
 def ledger_records(tid: str) -> list[dict]:
@@ -165,6 +177,14 @@ def text_of(content) -> str:
     return "\n".join(x.get("text", "") for x in content if isinstance(x, dict) and isinstance(x.get("text"), str))
 
 
+def retry_prompt_token(prompt: str) -> str | None:
+    if prompt.startswith(RETRY_PROMPT_PREFIX):
+        token = prompt[len(RETRY_PROMPT_PREFIX):]
+        if RETRY_TOKEN.fullmatch(token):
+            return token
+    return None
+
+
 def is_wrap_input(item: dict) -> bool:
     """A user message that asks for the wrap skill: the typed skill input, or the request text naming it."""
     content = item.get("content")
@@ -172,7 +192,7 @@ def is_wrap_input(item: dict) -> bool:
                                          for x in content):
         return True
     text = text_of(content).strip()
-    return text == WRAP_TEXT or bool(WRAP_RX.fullmatch(text))
+    return text == WRAP_TEXT or bool(WRAP_RX.fullmatch(text)) or retry_prompt_token(text) is not None
 
 
 def wrap_delegation(item: dict) -> tuple[str, str] | None:
@@ -209,9 +229,9 @@ def app_wrap_sent(sent: dict, tid: str, prompt: str, received_ms: float) -> bool
             and started <= completed <= received_ms + 1000)
 
 
-def verified_wrap_turns(tid: str, thread: dict, reader) -> set[int]:
-    """Match an inbound wrap to an actual successful app send addressed to this thread."""
-    verified = set()
+def verified_wrap_turns(tid: str, thread: dict, reader) -> dict[int, set[str]]:
+    """Keep the exact inbound prompts attested by successful sends addressed to this thread."""
+    verified = {}
     sources = {}
     for index, turn in enumerate(thread.get("turns") or []):
         started = turn.get("startedAt")
@@ -235,8 +255,169 @@ def verified_wrap_turns(tid: str, thread: dict, reader) -> set[int]:
             if any(app_wrap_sent(sent, tid, prompt, received_ms)
                    for outgoing in sources[source].get("turns") or []
                    for sent in outgoing.get("items") or []):
-                verified.add(index)
+                verified.setdefault(index, set()).add(prompt)
     return verified
+
+
+def board_engine_path() -> Path:
+    return Path(os.environ.get("AI_COLLABORATION_DIR") or HERE.parents[1] / "ai-collaboration") / "board/board.py"
+
+
+def wrap_gate_command(item, tid):
+    """Read exact board argv and the typed process result, independent of stdout and agent prose."""
+    if item.get("type") != "commandExecution" or not isinstance(item.get("command"), str):
+        return None
+    try:
+        words = shlex.split(item["command"])
+        if (len(words) == 3 and Path(words[0]).name in {"zsh", "bash", "sh"}
+                and words[1] in {"-c", "-lc"}):
+            words = shlex.split(words[2])
+    except ValueError:
+        return None
+    if not words or not re.fullmatch(r"python3(?:\.\d+)?", Path(words.pop(0)).name):
+        return None
+    if words[:1] == ["-B"]:
+        words.pop(0)
+    if (len(words) < 2 or Path(words[0]).expanduser().resolve() != board_engine_path().resolve()
+            or words[1] != "show" or "--wrap-ready" not in words[2:]):
+        return None
+
+    options, flags = {}, set()
+    args = iter(words[2:])
+    for token in args:
+        if token in {"--sync", "--wrap-ready"} and token not in flags:
+            flags.add(token)
+        elif token in {"--root", "--agent", "--session", "--request"} and token not in options:
+            value = next(args, "")
+            if not value or value.startswith("-"):
+                return "unverified", None
+            options[token] = value
+        else:
+            return "unverified", None
+    root, role, request = (options.get(k, "") for k in ("--root", "--session", "--request"))
+    if (flags != {"--sync", "--wrap-ready"} or options.get("--agent") != "codex"
+            or not Path(root).expanduser().is_absolute() or not REQUEST_ID.fullmatch(request)
+            or not (role == tid or re.fullmatch(r"(?:role|resident)-[a-z0-9][a-z0-9._-]*", role))):
+        return "unverified", None
+    gate = {"root": str(Path(root).expanduser().resolve()), "role": role, "request": request}
+    code = item.get("exitCode")
+    if type(code) is not int or item.get("status") not in {"completed", "failed"}:
+        return "unverified", gate
+    return ("passed" if code == 0 and item["status"] == "completed" else "failed"), gate
+
+
+def wrap_gate(turn, tid):
+    results = [result for item in (turn.get("items") or []) if (result := wrap_gate_command(item, tid))]
+    if not results:
+        return "missing", None
+    status, gate = results[-1]
+    if gate is None or any(other != gate for _, other in results):
+        return "unverified", None
+    return status, gate
+
+
+def possible_app_wrap(item):
+    if wrap_delegation(item):
+        return True
+    output = item.get("output")
+    return ((item.get("type"), item.get("namespace"), item.get("name"))
+            == ("functionCallOutput", "codex_app", "send_message_to_thread")
+            and isinstance(output, dict) and output.get("truncated") is True)
+
+
+def wrap_attempts(turns, tid, delegated, records):
+    holds = {item.get("turn") for item in records if item.get("event") == "wrap_hold"}
+    attempts = []
+    for index, turn in enumerate(turns):
+        items = turn.get("items") or []
+        user = [it for it in items if it.get("type") == "userMessage"]
+        trusted = index in delegated or any(is_wrap_input(it) for it in user)
+        if not trusted and not any(possible_app_wrap(it) for it in items):
+            continue
+        gate_status, gate = wrap_gate(turn, tid) if trusted else ("unverified", None)
+        turn_id = turn.get("id")
+        attempts.append({"index": index, "turn": turn_id, "trusted": trusted,
+                         "gate_status": gate_status, "gate": gate, "held": turn_id in holds,
+                         "completed": turn.get("status") == "completed" and not turn_running(turn)})
+    return attempts
+
+
+def newer_turns(turns, after):
+    if not isinstance(after, str) or not re.fullmatch(NATIVE_ID, after):
+        return []
+    positions = [index for index, turn in enumerate(turns) if turn.get("id") == after]
+    return turns[positions[0] + 1:] if len(positions) == 1 else []
+
+
+def retry_receipts(turns, attempts, delegated, reservation, records):
+    """The exact dispatched prompt and an unseen native turn establish receipt and order."""
+    token = reservation.get("nonce")
+    after = reservation.get("after")
+    original = reservation.get("turn")
+    if not isinstance(token, str) or not RETRY_TOKEN.fullmatch(token):
+        return []
+    writer = reservation.get("writer")
+    confirmed = None
+    if writer == "daemon":
+        sends = [r for r in records
+                 if r.get("event") == "wrap_asked" and r.get("writer") == "daemon"
+                 and r.get("thread") == reservation.get("thread") and r.get("retry_of") == original
+                 and r.get("nonce") == token]
+        if len(sends) != 1:
+            return []
+        confirmed = sends[0].get("received_turn")
+        if not isinstance(confirmed, str) or not re.fullmatch(NATIVE_ID, confirmed):
+            return []
+    elif writer != "desktop":
+        return []
+    prompt = RETRY_PROMPT_PREFIX + token
+    later = newer_turns(turns, after)
+    matching_ids = {turn.get("id") for turn in later}
+    failed = [a for a in attempts if a["turn"] == original and a["gate_status"] == "failed"
+              and a["gate"] == reservation.get("gate")]
+    if len(failed) != 1 or original in matching_ids:
+        return []
+    receipts = []
+    for attempt in attempts:
+        turn_id = attempt["turn"]
+        if (turn_id not in matching_ids or not isinstance(turn_id, str) or not re.fullmatch(NATIVE_ID, turn_id)
+                or sum(turn.get("id") == turn_id for turn in turns) != 1):
+            continue
+        index = attempt["index"]
+        if writer == "desktop":
+            received = prompt in delegated.get(index, ())
+        else:
+            received = turn_id == confirmed and any(
+                item.get("type") == "userMessage" and text_of(item.get("content")) == prompt
+                for item in turns[index].get("items") or ())
+        if received:
+            receipts.append(attempt)
+    return receipts
+
+
+def wrap_barrier(turns, attempts, delegated, records):
+    holds = [record for record in records if record.get("event") == "wrap_hold"]
+    if holds:
+        return "held", next((attempt for attempt in attempts if attempt["held"]), None)
+    recovered = []
+    for index, reservation in enumerate(records):
+        if reservation.get("event") != "wrap_retry_reserved":
+            continue
+        receipts = retry_receipts(turns, attempts, delegated, reservation, records[index + 1:])
+        if len(receipts) != 1:
+            return "retry_pending", None
+        receipt = receipts[0]
+        if (not receipt["trusted"] or not receipt["completed"] or receipt["held"]
+                or receipt["gate_status"] != "passed" or receipt["gate"] != reservation.get("gate")):
+            return "retry_pending", receipt
+        recovered.append(receipt)
+
+    for attempt in attempts:
+        if (attempt["gate_status"] == "failed"
+                and not any(later["index"] > attempt["index"] and later["gate"] == attempt["gate"]
+                            for later in recovered)):
+            return "gate_failed", attempt
+    return None, None
 
 
 def turn_running(turn: dict) -> bool:
@@ -959,7 +1140,7 @@ def git_findings(cwd: str | None, changed: list[str], windows=(), *, thread=None
 
 def judge(tid: str, thread: dict, row: dict | None, links: dict, evidence: str | None = None,
           queued: int | None = 0, sandbox: dict | None = None, git: list[str] | None = None,
-          app_wrap_turns: set[int] = frozenset()) -> dict:
+          app_wrap_turns: dict[int, set[str]] | None = None, records=()) -> dict:
     """Facts and keep-reasons for one thread. closable = no reason; wrap_only = the only reason is the missing wrap."""
     turns = thread.get("turns") or []
     reasons, notes = [], []
@@ -1009,7 +1190,22 @@ def judge(tid: str, thread: dict, row: dict | None, links: dict, evidence: str |
     kind = dir_kind(cwd)
     wrap_state = "n/a"
     wrap_missing = False
-    if kind == "sealed":
+    delegated = app_wrap_turns or {}
+    attempts = wrap_attempts(turns, tid, delegated, records)
+    barrier, original = wrap_barrier(turns, attempts, delegated, records)
+    attempt = attempts[-1] if attempts else None
+    wrap_problem = None
+    if barrier:
+        if barrier == "gate_failed" and (not attempt["trusted"] or attempt["gate_status"] == "unverified"):
+            reasons.append("元の子側判定は失敗し、後続ターンの受付または実行結果を確認できない")
+        attempt = original
+        wrap_state = barrier
+        wrap_problem = {
+            "retry_pending": "再試行の受付、既存ターンより後の記録、または同じ依頼の子側判定を確認できない",
+            "held": "親の記録でこの締めターンは明示保留",
+            "gate_failed": "同じ窓の子側の締め判定が失敗した記録がある",
+        }[barrier]
+    elif kind == "sealed":
         st = (sandbox or {}).get("state")
         if st == "collected" and not (sandbox or {}).get("changed"):
             notes.append(f"封じた sandbox = wrap は頼まない (回収済み {sandbox.get('collected_at', '?')[:16]}、 回収の後の変化なし)")
@@ -1026,35 +1222,44 @@ def judge(tid: str, thread: dict, row: dict | None, links: dict, evidence: str |
         if not accepted_link and not evidence:
             reasons.append("完了の根拠が機械に見えない (作業 dir が無く、 掲示板の受け取り済みの依頼にも結び付かない) = 指揮役が --evidence で渡す")
     else:
-        wrap_turn = None
-        for n, tu in enumerate(turns):
-            if n in app_wrap_turns or any(
-                it.get("type") == "userMessage" and is_wrap_input(it) for it in tu.get("items") or []
-            ):
-                wrap_turn = n
-        if wrap_turn is None:
+        if attempt is None:
             wrap_state, wrap_missing = "missing", True
             reasons.append("wrap の記録が無い (wrap skill を頼んで終わった turn が無い)")
-        elif turns[wrap_turn].get("status") != "completed" or turn_running(turns[wrap_turn]):
+        elif not attempt["trusted"] or attempt["gate_status"] == "unverified":
+            wrap_state, wrap_problem = "unverified", "締めの受付または子側判定の実行結果を確認できない"
+        elif not attempt["completed"]:
+            wrap_turn = attempt["index"]
             wrap_state, wrap_missing = "unfinished", True
             reasons.append(f"wrap の turn が終わっていない ({turns[wrap_turn].get('status')})")
         else:
+            wrap_turn = attempt["index"]
             later = [it for tu in turns[wrap_turn + 1:] for it in tu.get("items") or []
                      if it.get("type") == "fileChange" or (it.get("type") == "commandExecution"
                                                             and GIT_WRITE_RX.search(it.get("command") or ""))]
             if later:
                 wrap_state, wrap_missing = "stale", True
-                reasons.append(f"wrap の後にこの thread が file を変えた・commit した ({len(later)} 件) = その分は wrap されていない")
+                reasons.append("wrap の後にこの thread が file を変えた・commit した ("
+                               f"{len(later)} 件) = その分は wrap されていない")
             else:
                 wrap_state = f"turn {wrap_turn + 1}"
         if not accepted_link and not evidence:
             reasons.append("完了の根拠が機械に見えない (掲示板の受け取り済みの依頼に結び付かない) = 指揮役が最後の報告を読み、 --evidence で渡す")
     for g in git or []:
         reasons.append("git: " + g)
+    last_id = last.get("id")
+    retryable = (kind == "work" and wrap_state == "gate_failed" and not reasons
+                 and isinstance(attempt["turn"], str) and bool(re.fullmatch(NATIVE_ID, attempt["turn"]))
+                 and sum(turn.get("id") == attempt["turn"] for turn in turns) == 1
+                 and isinstance(last_id, str) and bool(re.fullmatch(NATIVE_ID, last_id))
+                 and sum(turn.get("id") == last_id for turn in turns) == 1)
+    if wrap_problem:
+        reasons.append(wrap_problem)
     others = [r for r in reasons if not r.startswith(("wrap の記録が無い", "wrap の turn が終わっていない", "wrap の後に"))]
     return {"thread": tid, "title": (row or {}).get("name") or thread.get("name") or (row or {}).get("title") or "",
             "cwd": cwd, "kind": kind, "turns": len(turns), "last_status": status, "last_end": ended,
-            "wrap": wrap_state, "board": links.get("requests", []), "next": links.get("next", []),
+            "last_turn_id": last_id,
+            "wrap": wrap_state, "wrap_attempt": attempt, "wrap_retry": retryable, "git_pending": bool(git),
+            "board": links.get("requests", []), "next": links.get("next", []),
             "evidence": evidence, "reasons": reasons, "notes": notes,
             "closable": not reasons, "wrap_only": wrap_missing and not others}
 
@@ -1089,9 +1294,10 @@ def evaluate(tid: str, roots, evidence=None, row=None, threads_cache=None, ids_c
     git = git_findings(cwd, changed_paths(thread), active_windows(thread), thread=thread, tid=tid,
                        receipts=links.get("settlements", []), delegated=links.get("delegated", []),
                        custody=links.get("custody", []), notes=git_notes) if kind == "work" else []
-    ev = evidence or next((r.get("evidence") for r in reversed(ledger_records(tid)) if r.get("evidence")), None)
+    records = ledger_records(tid)
+    ev = evidence or next((r.get("evidence") for r in reversed(records) if r.get("evidence")), None)
     res = judge(tid, thread, row, links, ev, queued_count(tid), sandbox, git,
-                verified_wrap_turns(tid, thread, read_thread) if kind == "work" else frozenset())
+                verified_wrap_turns(tid, thread, read_thread), records)
     res["notes"].extend(git_notes)
     held = held_ids()
     res["held"] = None if held is None else tid in held
@@ -1106,6 +1312,8 @@ def render(res: dict, verbose=True) -> str:
         mark = "📦 archive 済み"
     elif res["closable"]:
         mark = "✅ 畳める"
+    elif res.get("wrap_retry"):
+        mark = "⏸ 子側の再照合待ち"
     elif res["wrap_only"]:
         mark = "🧹 wrap を頼む番"
     else:
@@ -1122,7 +1330,14 @@ def render(res: dict, verbose=True) -> str:
             lines.append(f"   · 掲示板 {b['project']}/{b['thread']} = {b['status']} ({'・'.join(b['how'])})")
         if res.get("evidence"):
             lines.append(f"   · 指揮役の根拠: {res['evidence'][:200]}")
-    if res["wrap_only"]:
+    if res.get("wrap_retry") and not res.get("archived"):
+        if res.get("held") is None:
+            lines.append("   → 書き手の状態を確認してから元の判定を再照合する")
+        else:
+            desktop = " --prepare-desktop" if res["held"] else ""
+            lines.append(f"   → 元の判定を再照合: python3 {__file__} wrap {res['thread']}"
+                         f" --retry-held {res['wrap_attempt']['turn']} --model sol --effort xhigh{desktop}")
+    elif res["wrap_only"]:
         lines.append(f"   → 次の一手 = python3 {__file__} wrap {res['thread']}" + (" --evidence '…'" if res.get("evidence") else ""))
     elif res["closable"] and not res.get("archived") and res.get("held"):
         lines.append("   → アプリか daemon が開いている = 外から archive しない (手放してから archive、 またはアプリの中で)")
@@ -1158,18 +1373,21 @@ QUEUE_NO_MODEL = ("予約 (`codex queue`) の経路は model・effort を渡せ�
                   " アプリでその thread の model・effort を選んでから --model / --effort なしの --writer app で頼む")
 
 
-def send_wrap(tid: str, cwd: str, writer: str, model: str = "", effort: str = "") -> tuple[bool, str]:
+def send_wrap(tid: str, cwd: str, writer: str, model: str = "", effort: str = "",
+              *, prompt: str = WRAP_TEXT, on_started: Callable[[str], None] | None = None) -> tuple[bool, str]:
     """Start the wrap turn. model / effort (the rule's wrap model, e.g. a cheaper one than the thread worked on) go into
     turn/start, which overrides them for this turn and the later ones (the thread is archived after the wrap). The queued
-    path (`codex queue`) takes only the text, so with a model or effort asked it does not send."""
+    path (`codex queue`) takes only the text, so with a model or effort asked it does not send.
+    Retry callers receive the native turn ID only from a successful daemon turn/start response.
+    """
     m = _launch_module()
     cli = m.codex_cli()
     if writer == "app":
-        if model or effort:
+        if model or effort or on_started is not None:
             return False, QUEUE_NO_MODEL
         if not cli:
             return False, "Codex の CLI が見つからない"
-        ok, out = m.queue_message(cli, tid, WRAP_TEXT)
+        ok, out = m.queue_message(cli, tid, prompt)
         if ok:
             m.open_in_app(m.reveal_url(tid))
         return ok, "予約してアプリに開かせた" if ok else out
@@ -1184,13 +1402,13 @@ def send_wrap(tid: str, cwd: str, writer: str, model: str = "", effort: str = ""
         try:
             w.call("thread/resume", {"threadId": tid})
         except RuntimeError as e:
-            if "active writer" in str(e) and (model or effort):
+            if "active writer" in str(e) and (model or effort or on_started is not None):
                 return False, "アプリが開いている = " + QUEUE_NO_MODEL
             if "active writer" in str(e) and cli:
-                ok, out = m.queue_message(cli, tid, WRAP_TEXT)
+                ok, out = m.queue_message(cli, tid, prompt)
                 return ok, ("アプリが開いている = 予約した (アプリが次の turn として走らせる)" if ok else out)
             return False, f"daemon で開けない ({e})"
-        inp = [{"type": "text", "text": WRAP_TEXT}]
+        inp = [{"type": "text", "text": prompt}]
         if skill:
             inp.append({"type": "skill", "name": "wrap", "path": skill})
         turn = {"threadId": tid, "input": inp}
@@ -1198,7 +1416,13 @@ def send_wrap(tid: str, cwd: str, writer: str, model: str = "", effort: str = ""
             turn["model"] = model
         if effort:
             turn["effort"] = effort
-        w.call("turn/start", turn)
+        response = w.call("turn/start", turn)
+        if on_started is not None:
+            accepted = response.get("turn") if isinstance(response, dict) else None
+            received_turn = accepted.get("id") if isinstance(accepted, dict) else None
+            if not isinstance(received_turn, str) or not re.fullmatch(NATIVE_ID, received_turn):
+                return False, "daemon の turn/start 応答からターンの完全 ID を確認できない"
+            on_started(received_turn)
     finally:
         w.close()
     return True, ("daemon で wrap の turn を始めた" + ("" if skill else " (wrap skill の path が引けず、 依頼文だけ)")
@@ -1219,7 +1443,146 @@ def wrap_model(model: str) -> tuple[str, str]:
     return (best, "") if best else ("", why)
 
 
+def recheck_child_gate(tid, gate, roots):
+    """Run the existing board predicate from a fresh snapshot, without claiming the child's identity."""
+    path = Path(gate["root"])
+    if path not in {Path(root).resolve() for root in roots}:
+        return "子側が照合した掲示板を完全に指定してください。"
+    engine_path = board_engine_path().resolve()
+    spec = importlib.util.spec_from_file_location("codex_close_board_engine", engine_path)
+    if spec is None or spec.loader is None:
+        raise ValueError("掲示板の正規エンジンを読み取れない")
+    engine = importlib.util.module_from_spec(spec)
+    directory = str(engine_path.parent)
+    sys.path.insert(0, directory)
+    try:
+        spec.loader.exec_module(engine)
+        from board_wrap_settlement import verified_handoffs
+
+        with engine.snapshot(path, fresh=True) as checkout:
+            events = engine.read(checkout)
+            if any(issue.unscoped for issue in events.invalid):
+                return "掲示板の依頼の範囲を確定できない。"
+            now = engine.view.now_utc()
+            threads = engine.view.derive(events, now)
+            targets = [key for key, thread in threads.items()
+                       if (thread.get("workflow") or {}).get("request_id") == gate["request"]]
+            invalid = {key for issue in events.invalid for key in issue.keys}
+            if len(targets) != 1 or targets[0] in invalid:
+                return "子側が判定した同じ依頼を照合できない。"
+            target = targets[0]
+            state = engine.reduce_workflow(threads[target]["events"], now)
+            others = (engine.reduce_workflow(thread["events"], now) for key, thread in threads.items()
+                      if key != target and (thread.get("workflow") or {}).get("request"))
+            released = verified_handoffs(threads, now, tid, audience=engine.bc.load(checkout)["audience"],
+                                         damaged=False, invalid_keys=invalid)
+            ids = all_ids()
+
+            def resolve_prefix(prefix):
+                matches = [known for known in ids or () if known.startswith(prefix)]
+                return matches[0] if len(matches) == 1 else None
+
+            return engine.wrap_ready_error(state, others, {"agent": "codex", "session_id": gate["role"]},
+                                           tid, resolve_prefix, released=released)
+    finally:
+        sys.path.remove(directory)
+
+
+@contextmanager
+def wrap_retry_lock(tid):
+    import fcntl
+    ledger = ledger_path()
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    with ledger.with_name(f"{ledger.name}.{tid}.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def cmd_hold_wrap(a):
+    if not re.fullmatch(NATIVE_ID, a.thread) or not re.fullmatch(NATIVE_ID, a.turn):
+        print("⛔ 窓と締めターンの完全な ID が必要です。", file=sys.stderr)
+        return 1
+    try:
+        with wrap_retry_lock(a.thread):
+            result = evaluate(a.thread, board_roots(a.board_root))
+            attempt = result.get("wrap_attempt") or {}
+            if result.get("thread") != a.thread or attempt.get("turn") != a.turn or not attempt.get("trusted"):
+                print("⛔ 同じ窓の締めターンを照合できない。", file=sys.stderr)
+                return 1
+            ledger_append({"event": "wrap_hold", "thread": a.thread, "turn": a.turn})
+    except (OSError, ValueError, RuntimeError, ImportError) as exc:
+        print(f"⛔ 明示保留を記録できない ({exc})", file=sys.stderr)
+        return 1
+    print(f"{a.thread} の締めターン {a.turn} の明示保留を記録しました。")
+    return 0
+
+
+def cmd_retry_wrap(a):
+    tid, turn = a.thread, a.retry_held
+    if not re.fullmatch(NATIVE_ID, tid) or not re.fullmatch(NATIVE_ID, turn):
+        print("⛔ 再試行には窓と保留ターンの完全な ID が必要です。", file=sys.stderr)
+        return 1
+    roots = board_roots(a.board_root)
+
+    def current():
+        result = evaluate(tid, roots, a.evidence)
+        attempt = result.get("wrap_attempt") or {}
+        if (result.get("thread") != tid or result.get("archived") or not result.get("wrap_retry")
+                or attempt.get("turn") != turn):
+            raise ValueError("元の保留ターンまたは現在の準備と担当を確認できない")
+        if a.prepare_desktop:
+            if result.get("held") is not True or not a.model or not a.effort:
+                raise ValueError("Desktop の書き手と指定するモデル・effort を確認してください")
+        elif a.writer != "daemon" or result.get("held") is not False:
+            raise ValueError("書き手の解放を待つか、正式な Desktop 経路を使ってください")
+        return result, attempt["gate"]
+
+    try:
+        with wrap_retry_lock(tid):
+            if any(r.get("event") == "wrap_retry_reserved" and r.get("turn") == turn for r in ledger_records(tid)):
+                raise ValueError("同じ保留ターンの再試行は予約済み。受付を読み戻してください")
+            before, gate = current()
+            if why := recheck_child_gate(tid, gate, roots):
+                raise ValueError(why)
+            model, why = wrap_model(a.model or "sol")
+            effort = a.effort or "xhigh"
+            if why:
+                raise ValueError(f"締めのモデルを確認できない ({why})")
+            result, latest_gate = current()
+            if latest_gate != gate or result["last_turn_id"] != before["last_turn_id"]:
+                raise ValueError("照合中に窓の履歴が変わりました")
+            asked = now_ts()
+            nonce = secrets.token_hex(16)
+            writer = "desktop" if a.prepare_desktop else "daemon"
+            ledger_append({"event": "wrap_retry_reserved", "thread": tid, "turn": turn, "writer": writer,
+                           "gate": gate, "asked_ts": asked, "nonce": nonce, "after": result["last_turn_id"]})
+            prompt = RETRY_PROMPT_PREFIX + nonce
+            if a.prepare_desktop:
+                print(json.dumps({"threadId": tid, "prompt": prompt, "model": model, "thinking": effort},
+                                 ensure_ascii=False))
+                return 0
+            confirmed = []
+            ok, message = send_wrap(tid, result["cwd"], "daemon", model, effort, prompt=prompt,
+                                    on_started=confirmed.append)
+            if not ok or len(confirmed) != 1:
+                print(f"⛔ 再試行の受付を確認できない ({message})。予約は保持してください。", file=sys.stderr)
+                return 2
+            ledger_append({"event": "wrap_asked", "thread": tid, "asked_ts": asked, "title": result["title"],
+                           "writer": "daemon", "model_asked": model, "effort_asked": effort, "how": message,
+                           "retry_of": turn, "nonce": nonce, "received_turn": confirmed[0]})
+    except (OSError, EOFError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError) as exc:
+        print(f"⛔ 締めの再試行を保留 ({exc})", file=sys.stderr)
+        return 1
+    print(f"{tid} の保留ターン {turn} に対する再試行を送りました。同じ窓で wait と check を行ってください。")
+    return 0
+
+
 def cmd_wrap(a) -> int:
+    if getattr(a, "retry_held", None):
+        return cmd_retry_wrap(a)
+    if getattr(a, "prepare_desktop", False):
+        print("⛔ --prepare-desktop には --retry-held が必要です。", file=sys.stderr)
+        return 2
     tid = resolve(a.thread)
     res = evaluate(tid, board_roots(a.board_root), a.evidence)
     if not res["wrap_only"]:
@@ -1247,14 +1610,20 @@ def cmd_wrap(a) -> int:
 
 def cmd_wait(a) -> int:
     tid = resolve(a.thread)
-    asked = [r for r in ledger_records(tid) if r.get("event") == "wrap_asked"]
-    since = float(asked[-1]["asked_ts"]) - 5 if asked else now_ts() - 5
+    asked = [r for r in ledger_records(tid) if r.get("event") in {"wrap_asked", "wrap_retry_reserved"}]
+    last = asked[-1] if asked else {}
+    retry = last if last.get("event") == "wrap_retry_reserved" else None
+    if last.get("retry_of"):
+        retry = next((r for r in reversed(asked)
+                      if r["event"] == "wrap_retry_reserved" and r.get("turn") == last["retry_of"]), None)
+    since = float(last["asked_ts"]) - 5 if last else now_ts() - 5
     deadline = time.time() + a.timeout
     seen_turn = False
     while time.time() < deadline:
         th = read_thread(tid)
         turns = th.get("turns") or []
-        newer = [t for t in turns if (t.get("startedAt") or 0) >= since]
+        newer = (newer_turns(turns, retry.get("after")) if retry else
+                 [t for t in turns if (t.get("startedAt") or 0) >= since])
         if newer:
             seen_turn = True
             if not turn_running(newer[-1]) and not queued_count(tid):
@@ -1316,8 +1685,8 @@ def cmd_archive(a) -> int:
     with Writer(timeout=60) as w:
         w.mutate("thread/archive", {"threadId": tid})
     row = (state_rows([tid]) or [{}])[0]
-    if not row.get("archived"):
-        print(f"⛔ thread/archive は返ったが状態 DB で archived になっていない ({tid})", file=sys.stderr)
+    if row.get("id") != tid or not row.get("archived"):
+        print(f"⛔ thread/archive は返ったが同じ窓の archived を読み戻せない ({tid})", file=sys.stderr)
         return 2
     ledger_append({"event": "archived", "thread": tid, "title": res["title"], "kind": res["kind"], "cwd": res["cwd"],
                    "notes": res["notes"], "board": [f"{b['project']}/{b['thread']}={b['status']}" for b in res["board"]],
@@ -1450,7 +1819,14 @@ def parent_child_plan(child: dict, roots) -> list[str]:
         return shlex.join(["python3", str(HERE / "codex-thread-close.py"), action, tid, *board_args, *args])
 
     lines.append(f"  掲示板を同期し、個別に照合: `{command('check', '--json')}`")
-    if check["wrap_only"]:
+    if check.get("wrap_retry"):
+        args = ["--retry-held", check["wrap_attempt"]["turn"], "--model", "sol", "--effort", "xhigh"]
+        if check.get("held") is False:
+            lines.append(f"  元の子側判定を再照合して再試行するには `{command('wrap', *args)}`")
+        elif check.get("held") is True:
+            lines.append(f"  正式な Desktop 経路で同じ窓に送る場合は `{command('wrap', *args, '--prepare-desktop')}` で先に予約")
+        lines += ["  ⏸ " + reason for reason in check["reasons"]]
+    elif check["wrap_only"]:
         lines.append("  wrap_only=true の間に限り、" + f"`{command('wrap', '--writer', 'daemon', '--model', 'sol', '--effort', 'xhigh')}`")
         lines.append("  アプリが書き手でモデル・effortを渡せない場合は送信を保留。モデル指定付きで正式に送れる経路を使うか、書き手の解放を待つ。文字だけの予約では指定できない。")
         lines.append("  送信成功後に待機: " + f"`{command('wait')}` → 掲示板を再同期し、上の check を再実行")
@@ -1570,7 +1946,7 @@ def _selftest() -> int:
     child = th(work, turn("do x", "done."), delegated)
     observed = verified_wrap_turns(T, child, lambda _: {"turns": [{"items": [sent]}]})
     r = judge(T, child, None, done, app_wrap_turns=observed)
-    check("Desktop: 送信先・入力を照合した終了済み wrap を数える", observed == {1} and r["closable"])
+    check("Desktop: 送信先・入力を照合した終了済み wrap を数える", observed == {1: {prompt}} and r["closable"])
     for mismatched in (dict(sent, status="failed"), dict(sent, arguments={"threadId": parent, "prompt": prompt}),
                        dict(sent, arguments={"threadId": T, "prompt": "別の依頼"}),
                        dict(sent, result={"isError": True}), dict(sent, completedAtMs=1794200000000)):
@@ -1581,7 +1957,7 @@ def _selftest() -> int:
           not wrap_delegation(dict(incoming, output=incoming["output"].replace(prompt, "先ほどの $wrap の記録"))))
     delegated["status"] = "inProgress"
     delegated["completedAt"] = None
-    r = judge(T, child, None, done, app_wrap_turns={1})
+    r = judge(T, child, None, done, app_wrap_turns={1: {WRAP_TEXT}})
     check("foil: app の wrap が実行中なら畳まない", not r["closable"] and r["wrap"] == "unfinished")
     r = judge(T, th(work, turn("do x", "done."), turn("$wrap please", "ok"),
                     turn("fix one more", "fixed", extra=[{"type": "fileChange", "changes": []}])), None, done)
@@ -1885,7 +2261,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--selftest", action="store_true")
     sub = ap.add_subparsers(dest="cmd")
-    for name in ("list", "parent", "check", "wrap", "wait", "archive", "unarchive"):
+    for name in ("list", "parent", "check", "wrap", "hold", "wait", "archive", "unarchive"):
         p = sub.add_parser(name)
         if name != "list":
             p.add_argument("thread")
@@ -1904,13 +2280,18 @@ def main(argv=None) -> int:
             p.add_argument("--model", help="wrap の turn の model (turn/start の model。 規則が wrap の model を決めていれば渡す。"
                            " 系統の語 (sol) なら、 この機械の Codex の一覧の最新の版)")
             p.add_argument("--effort", help="wrap の turn の effort (turn/start の effort)")
+            p.add_argument("--retry-held", metavar="TURN", help="同じ完全ID・拒否された締めターンで一度だけ再試行")
+            p.add_argument("--prepare-desktop", action="store_true", help="正式Desktop送信を予約し引数だけ出す")
+        if name == "hold":
+            p.add_argument("--turn", required=True, help="明示保留する締めターンの完全ID")
         if name == "wait":
             p.add_argument("--timeout", type=int, default=2400)
             p.add_argument("--interval", type=int, default=15)
     a = ap.parse_args(argv)
     if a.selftest:
         return _selftest()
-    fn = {"list": cmd_list, "parent": cmd_parent, "check": cmd_check, "wrap": cmd_wrap, "wait": cmd_wait, "archive": cmd_archive,
+    fn = {"list": cmd_list, "parent": cmd_parent, "check": cmd_check, "wrap": cmd_wrap, "hold": cmd_hold_wrap,
+          "wait": cmd_wait, "archive": cmd_archive,
           "unarchive": cmd_unarchive}.get(a.cmd)
     if not fn:
         ap.print_help()

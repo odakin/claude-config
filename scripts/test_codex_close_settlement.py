@@ -1,5 +1,7 @@
 """Regression cases for a review handoff, worker reassignment and a delivered shared-file row."""
 import copy
+from contextlib import redirect_stdout
+import io
 import hashlib
 import json
 import os
@@ -9,7 +11,8 @@ import shlex
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock, patch
 
 G = runpy.run_path(str(Path(__file__).with_name('codex-thread-close.py')))
 C = G['close_settlement']
@@ -459,6 +462,363 @@ class Closing(unittest.TestCase):
         self.assertTrue(G['board_links'](OLD,items,True)['unreadable'])
         other=[assignment('later',PARENT,OLD,12)]
         self.assertFalse(self.check(self.probe,self.transfer,self.residual,other)['wrap_only'])
+
+
+class WrapRetry(unittest.TestCase):
+    first = "10000001-1111-4222-8333-000000000001"
+    second = "10000002-1111-4222-8333-000000000002"
+    third = "10000003-1111-4222-8333-000000000003"
+    request = "20261201T010000Z-codex-abc123"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.board = self.root / "board"
+        self.board.mkdir()
+        self.repo = self.root / "work"
+        self.repo.mkdir()
+        self.gate = {"root": str(self.board), "role": ROLE, "request": self.request}
+        self.event = {"project": "example", "thread": "work", "request": self.request,
+                      "how": ["actor"], "status": "accepted"}
+        self.globals = G["judge"].__globals__
+        env = patch.dict(os.environ, {"CODEX_THREAD_CLOSE_NOW": "900.75", "CODEX_THREAD_CLOSE_LOG":
+                                      str(self.root / "wrap.jsonl"), "GIT_ALLOW_PROTOCOL": "file"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def gate_item(self, code, **flags):
+        shell = {"--root": str(self.board), "--agent": "codex", "--session": ROLE,
+                 "--request": self.request} | flags
+        command = shlex.join(["python3", str(G["board_engine_path"]()), "show",
+                              *(v for kv in shell.items() for v in kv), "--sync", "--wrap-ready"])
+        return {"type": "commandExecution", "command": "/bin/zsh -lc " + shlex.quote(command),
+                "status": "completed", "exitCode": code}
+
+    def turn(self, turn_id, started, *items):
+        return {"id": turn_id, "status": "completed", "startedAt": started, "completedAt": started + 1,
+                "items": [{"type": "userMessage", "content": "/wrap"}, *items]}
+
+    def check(self, turns, **kwargs):
+        options = {"git": [], "records": G["ledger_records"](OLD)} | kwargs
+        result = G["judge"](OLD, {"cwd": str(self.repo), "turns": turns}, None,
+                            {"requests": [self.event], "next": []}, **options)
+        return dict(result, held=False, archived=False)
+
+    def args(self, **kwargs):
+        return SimpleNamespace(**({"thread": OLD, "retry_held": self.first, "prepare_desktop": False,
+                                   "board_root": [str(self.board)], "evidence": None, "writer": "daemon",
+                                   "model": "gpt-6.2-sol", "effort": "xhigh"} | kwargs))
+
+    def daemon(self, *, reply=None, resume_error=False):
+        channel = MagicMock()
+
+        def call(method, _):
+            if method == "thread/resume" and resume_error:
+                raise RuntimeError("thread/resume refused before turn/start")
+            return reply if method == "turn/start" else {}
+
+        channel.call.side_effect = call
+        launch = SimpleNamespace(CLIENT={}, codex_cli=lambda: None, daemon_socket=lambda **_: "fixture",
+                                 WS=lambda _: channel)
+        return channel, {"_launch_module": lambda: launch, "wrap_skill_path": lambda _: None}
+
+    def test_completed_turn_with_failed_native_gate_cannot_archive(self):
+        turn = self.turn(self.first, 100, self.gate_item(1), {"type": "agentMessage", "text": "finished"})
+        settled = self.check([turn])
+        self.assertEqual("gate_failed", settled["wrap"])
+        self.assertFalse(settled["closable"])
+        self.assertFalse(settled["wrap_only"])
+        self.assertTrue(settled["wrap_retry"])
+        self.assertEqual(self.gate, settled["wrap_attempt"]["gate"])
+
+    def test_missing_receipt_or_gate_resolution_is_a_hold(self):
+        incoming = {"type": "functionCallOutput", "namespace": "codex_app", "name": "send_message_to_thread",
+                    "output": f"<codex_delegation>\n  <source_thread_id>{PARENT}</source_thread_id>\n"
+                              "  <input>$wrap\nfinish</input>\n</codex_delegation>"}
+        unknown = self.turn(self.first, 100)
+        unknown["items"][0] = incoming
+        truncated = dict(unknown, items=[dict(incoming, output={"truncated": True})])
+        for turn in [unknown, truncated, self.turn(self.first, 100, self.gate_item(None)),
+                     self.turn(self.first, 100, self.gate_item(0, **{"--session": NEXT}))]:
+            with self.subTest(turn=turn):
+                status = self.check([turn])
+                self.assertEqual("unverified", status["wrap"])
+                self.assertFalse(status["wrap_retry"])
+                self.assertFalse(status["wrap_only"])
+
+    def test_explicit_parent_hold_and_pending_git_remain_distinct(self):
+        turn = self.turn(self.first, 100, self.gate_item(0))
+        normal = self.check([turn])
+        self.assertTrue(normal["closable"])
+        with patch.dict(self.globals, {"evaluate": lambda *a: normal}):
+            self.assertEqual(0, G["cmd_hold_wrap"](self.args(turn=self.first)))
+        held = self.check([turn])
+        self.assertEqual("held", held["wrap"])
+        self.assertFalse(held["wrap_retry"])
+        self.assertEqual("held", self.check([turn, self.turn(self.second, 200, self.gate_item(0))])["wrap"])
+        no_send = Mock()
+        with patch.dict(self.globals, {"evaluate": lambda *a: held, "send_wrap": no_send}):
+            self.assertEqual(1, G["cmd_wrap"](self.args()))
+            self.assertEqual(1, G["cmd_wrap"](self.args(retry_held=None)))
+        no_send.assert_not_called()
+        delivery = self.check([turn], records=[], git=["repo: tracked delivery has not landed"])
+        self.assertEqual("turn 1", delivery["wrap"])
+        self.assertTrue(delivery["git_pending"])
+        self.assertFalse(delivery["closable"])
+
+    def test_only_one_retry_after_fresh_board_check_and_delivery_before_archive(self):
+        old = self.turn(self.first, 100, self.gate_item(1))
+        status = self.check([old])
+        channel, transport = self.daemon(reply={"turn": {"id": self.second, "status": "inProgress"}})
+        recheck = Mock(side_effect=["still held", None])
+        with patch.dict(self.globals, transport | {"evaluate": lambda *a: status, "recheck_child_gate": recheck}):
+            self.assertEqual(1, G["cmd_wrap"](self.args(retry_held=None)))
+            self.assertEqual(1, G["cmd_wrap"](self.args(thread=NEXT)))
+            self.assertEqual(1, G["cmd_wrap"](self.args()))
+            channel.call.assert_not_called()
+            self.assertEqual(0, G["cmd_wrap"](self.args()))
+            self.assertEqual(1, G["cmd_wrap"](self.args()))
+            self.assertEqual(2, recheck.call_count)
+        (start,) = [entry.args[1] for entry in channel.call.call_args_list if entry.args[0] == "turn/start"]
+        self.assertEqual(OLD, start["threadId"])
+        prepared, acknowledged = G["ledger_records"](OLD)
+        self.assertEqual(self.second, acknowledged["received_turn"])
+        self.assertEqual(prepared["nonce"], acknowledged["nonce"])
+        self.assertEqual("retry_pending", self.check([old])["wrap"])
+        self.assertEqual("retry_pending", self.check([old, self.turn(self.second, 901)])["wrap"])
+        received = self.turn(self.second, 900, self.gate_item(0))
+        received["items"][0]["content"] = start["input"]
+        self.assertEqual("retry_pending", self.check([old, self.turn(self.second, 900, self.gate_item(0))])["wrap"])
+        self.assertEqual("retry_pending", self.check([old, dict(received, id=self.third)])["wrap"])
+        self.assertEqual("retry_pending", self.check([old, received], records=[acknowledged, prepared])["wrap"])
+        turns = [old, received]
+        dirty = self.check(turns, git=["repo: Git delivery pending"])
+        with patch.dict(self.globals, {"evaluate": lambda *a: dirty, "_reader_cls": Mock(
+                side_effect=AssertionError("a held archive must not start the writer"))}):
+            self.assertEqual(1, G["cmd_archive"](self.args()))
+        status = self.check(turns)
+        self.assertTrue(status["closable"])
+        self.assertEqual("turn 2", status["wrap"])
+        writer = MagicMock()
+        with patch.dict(self.globals, {"evaluate": lambda *a: status, "_reader_cls": lambda: (None, writer),
+                                       "state_rows": lambda _: [{"id": NEXT, "archived": True}]}):
+            self.assertEqual(2, G["cmd_archive"](self.args()))
+        with patch.dict(self.globals, {"evaluate": lambda *a: status, "_reader_cls": lambda: (None, writer),
+                                       "state_rows": lambda _: [{"id": OLD, "archived": True}]}):
+            self.assertEqual(0, G["cmd_archive"](self.args()))
+
+    def test_daemon_refusal_before_start_keeps_reservation_despite_copied_input(self):
+        old = self.turn(self.first, 100, self.gate_item(1))
+        status = self.check([old])
+        channel, transport = self.daemon(resume_error=True)
+        with patch.dict(self.globals, transport | {"evaluate": lambda *a: status, "recheck_child_gate": lambda *a: None}):
+            self.assertEqual(2, G["cmd_wrap"](self.args()))
+            self.assertEqual(1, G["cmd_wrap"](self.args()))
+        self.assertEqual(["initialize", "thread/resume"], [call.args[0] for call in channel.call.call_args_list])
+        (reserved,) = G["ledger_records"](OLD)
+        self.assertEqual("wrap_retry_reserved", reserved["event"])
+        copy = self.turn(self.second, 901, self.gate_item(0))
+        copy["items"][0]["content"] = G["RETRY_PROMPT_PREFIX"] + reserved["nonce"]
+        bare_send_claim = {"event": "wrap_asked", "thread": OLD, "writer": "daemon",
+                           "retry_of": self.first, "nonce": reserved["nonce"]}
+        for records in ([reserved], [reserved, bare_send_claim]):
+            with self.subTest(records=records):
+                pending = self.check([old, copy], records=records)
+                self.assertEqual("retry_pending", pending["wrap"])
+                self.assertFalse(pending["wrap_retry"])
+                writer = MagicMock()
+                with patch.dict(self.globals, {"evaluate": lambda *a: pending, "_reader_cls": lambda: (None, writer)}):
+                    self.assertEqual(1, G["cmd_archive"](self.args()))
+                writer.assert_not_called()
+
+    def test_daemon_start_without_native_turn_id_is_unconfirmed(self):
+        for response in ({}, {"id": self.second}, {"turn": {"id": self.second[:8]}}):
+            with self.subTest(response=response):
+                channel, transport = self.daemon(reply=response)
+                receipt = Mock()
+                with patch.dict(self.globals, transport):
+                    ok, message = G["send_wrap"](OLD, str(self.repo), "daemon", on_started=receipt)
+                self.assertFalse(ok)
+                self.assertIn("turn/start", message)
+                self.assertIn("turn/start", [call.args[0] for call in channel.call.call_args_list])
+                receipt.assert_not_called()
+
+    def test_failed_gate_survives_a_turn_that_never_completed(self):
+        old = self.turn(self.first, 100, self.gate_item(1))
+        next_wrap = self.turn(self.second, 901)
+        for status, ended in (("interrupted", 101), ("interrupted", None), ("failed", 101)):
+            with self.subTest(status=status, ended=ended):
+                interrupted = dict(old, status=status, completedAt=ended)
+                state = self.check([interrupted, next_wrap])
+                self.assertEqual("gate_failed", state["wrap"])
+                self.assertEqual(self.first, state["wrap_attempt"]["turn"])
+                writer = MagicMock()
+                with patch.dict(self.globals, {"evaluate": lambda *a: state, "_reader_cls": lambda: (None, writer)}):
+                    self.assertEqual(1, G["cmd_archive"](self.args()))
+                writer.assert_not_called()
+
+    def test_later_wrap_cannot_erase_the_failed_request_without_a_bound_retry(self):
+        rejected = self.turn(self.first, 100, self.gate_item(1))
+        later = [
+            self.turn(self.second, 901, {"type": "agentMessage", "text": "wrapped"}),
+            self.turn(self.second, 901, self.gate_item(0, **{"--request": "20261201T010000Z-codex-001122"})),
+            self.turn(self.second, 901, self.gate_item(0)),
+        ]
+        for candidate in later:
+            with self.subTest(candidate=candidate):
+                blocked = self.check([rejected, candidate])
+                self.assertEqual("gate_failed", blocked["wrap"])
+                self.assertEqual(self.first, blocked["wrap_attempt"]["turn"])
+                self.assertFalse(blocked["wrap_only"])
+                self.assertTrue(blocked["wrap_retry"])
+                writer = MagicMock()
+                with patch.dict(self.globals, {"evaluate": lambda *a: blocked, "_reader_cls": lambda: (None, writer)}):
+                    self.assertEqual(1, G["cmd_archive"](self.args()))
+                writer.assert_not_called()
+
+        unknown = self.turn(self.second, 901)
+        unknown["items"] = [{"type": "functionCallOutput", "namespace": "codex_app",
+                             "name": "send_message_to_thread", "output": {"truncated": True}}]
+        blocked = self.check([rejected, unknown])
+        self.assertFalse(blocked["closable"])
+        self.assertFalse(blocked["wrap_retry"])
+
+    def test_desktop_retry_requires_exact_app_receipt_after_reservation_anchor(self):
+        blocked = dict(self.turn(self.first, 100, self.gate_item(1)), status="interrupted", completedAt=None)
+        existing = self.turn(self.second, 900, self.gate_item(0))
+        status = dict(self.check([blocked, existing]), held=True)
+        no_send = Mock()
+        with patch.dict(self.globals, {"evaluate": lambda *a: status, "send_wrap": no_send,
+                                       "recheck_child_gate": lambda *a: None}), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(0, G["cmd_wrap"](self.args(prepare_desktop=True)))
+            prepared = json.loads(output.getvalue())
+            self.assertEqual(OLD, prepared["threadId"])
+            self.assertEqual(1, G["cmd_wrap"](self.args(prepare_desktop=True)))
+        no_send.assert_not_called()
+        (record,) = G["ledger_records"](OLD)
+        self.assertEqual(self.second, record["after"])
+        prompt = prepared["prompt"]
+        sent = {"type": "mcpToolCall", "server": "codex_app", "tool": "send_message_to_thread", "status": "completed",
+                "arguments": {"threadId": OLD, "prompt": prompt}, "result": {"content": []},
+                "startedAtMs": 900800, "completedAtMs": 900900}
+        incoming = {"type": "functionCallOutput", "namespace": "codex_app", "name": "send_message_to_thread",
+                    "startedAtMs": 900950, "output": f"<codex_delegation>\n  <source_thread_id>{PARENT}</source_thread_id>\n"
+                                                    f"  <input>{prompt}</input>\n</codex_delegation>"}
+        received = self.turn(self.third, 900, self.gate_item(0))
+        received["items"][0] = incoming
+
+        def read(turns, outgoing):
+            attested = G["verified_wrap_turns"](OLD, {"turns": turns}, lambda _: {"turns": [{"items": outgoing}]})
+            return self.check(turns, app_wrap_turns=attested)
+
+        earlier = dict(received, id=self.second)
+        direct = dict(received, items=[{"type": "userMessage", "content": prompt}, self.gate_item(0)])
+        other_prompt = G["WRAP_TEXT"]
+        second_incoming = dict(incoming, output=incoming["output"].replace(prompt, other_prompt))
+        another_verified = dict(received, items=[*received["items"], second_incoming])
+        another_sent = dict(sent, arguments={"threadId": OLD, "prompt": other_prompt})
+        different_gate = dict(received, items=[incoming, self.gate_item(0, **{"--request": "20261201T010000Z-codex-001122"})])
+        alternatives = [
+            ([blocked, existing], []),
+            ([blocked, earlier], [sent]),
+            ([blocked, received], [sent]),
+            ([blocked, existing, received], []),
+            ([blocked, existing, direct], [sent]),
+            ([blocked, existing, another_verified], [another_sent]),
+            ([blocked, existing, different_gate], [sent]),
+        ]
+        for turns, outgoing in alternatives:
+            with self.subTest(turns=turns, outgoing=outgoing):
+                pending = read(turns, outgoing)
+                self.assertEqual("retry_pending", pending["wrap"])
+                writer = MagicMock()
+                with patch.dict(self.globals, {"evaluate": lambda *a: pending, "_reader_cls": lambda: (None, writer)}):
+                    self.assertEqual(1, G["cmd_archive"](self.args()))
+                writer.assert_not_called()
+        matching = read([blocked, existing, received], [sent])
+        self.assertTrue(matching["closable"])
+        self.assertEqual("turn 3", matching["wrap"])
+
+    def test_history_change_during_recheck_prevents_reservation_and_send(self):
+        old = self.turn(self.first, 100, self.gate_item(1))
+        later = self.turn(self.second, 901, self.gate_item(0))
+        snapshots = Mock(side_effect=[self.check([old]), self.check([old, later])])
+        send = Mock()
+        with patch.dict(self.globals, {"evaluate": snapshots, "recheck_child_gate": lambda *a: None,
+                                       "send_wrap": send}):
+            self.assertEqual(1, G["cmd_wrap"](self.args()))
+        send.assert_not_called()
+        self.assertEqual([], G["ledger_records"](OLD))
+
+    def test_fresh_board_check_requires_pushed_acceptance_for_exact_native_id(self):
+        remote = self.root / "upstream.git"
+        config = {"board_format": 1, "audience": "owner", "encryption": "none"}
+        git_env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                       GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
+                       GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid")
+
+        def git(*args):
+            subprocess.run(["git", *args], check=True, cwd=self.board, env=git_env, capture_output=True)
+
+        def write(row, n):
+            row.update(thread_id="wrap-retry-fixture", project={"key": "work", "repo": None},
+                       summary=row["kind"], touches=[], promoted_to=[], supersedes=[],
+                       created_at=f"2026-12-01T01:00:{n:02d}Z")
+            stamp = f"20261201T0100{n:02d}Z"
+            path = self.board / "events/work" / row["thread_id"] / f"{stamp}--{row['event_id']}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(row))
+
+        r = self.request
+        c, sub, accepted = (f"20261201T0100{n:02d}Z-codex-00000{n}" for n in range(1, 4))
+        git("init", "-q", "-b", "main")
+        git("init", "-q", "--bare", str(remote))
+        git("remote", "add", "origin", str(remote))
+        (self.board / "board.json").write_text(json.dumps(config))
+        write(assignment(r, PARENT, ROLE, 0), 0)
+        write(claim(c, r, ROLE, 1, OLD), 1)
+        write(submitted(sub, r, ROLE, 2, c, ["evidence"]), 2)
+        git("add", "board.json", "events")
+        git("commit", "-qm", "Submitted")
+        git("push", "-qu", "origin", "main")
+        with patch.dict(os.environ, {"AGENT_BOARD_CACHE_DIR": str(self.root / "cache")}), patch.dict(
+            self.globals, {"all_ids": lambda: [OLD, NEXT]}
+        ):
+            rejected = G["recheck_child_gate"](OLD, self.gate, [self.board])
+            self.assertIn("正式受領", rejected)
+            write(event("accept", accepted, r, PARENT, 3, reply_to=sub, references=["evidence"]), 3)
+            git("add", "events")
+            git("commit", "-qm", "Accepted")
+            self.assertIn("正式受領", G["recheck_child_gate"](OLD, self.gate, [self.board]))
+            git("push", "-q", "origin", "main")
+            self.assertIsNone(G["recheck_child_gate"](OLD, self.gate, [self.board]))
+            self.assertIsNotNone(G["recheck_child_gate"](NEXT, self.gate, [self.board]))
+
+    def test_unknown_daemon_result_cannot_send_twice(self):
+        status = self.check([self.turn(self.first, 100, self.gate_item(1))])
+        send = Mock(return_value=(False, "no receipt"))
+        with patch.dict(self.globals, {"evaluate": lambda *a: status, "send_wrap": send,
+                                       "recheck_child_gate": lambda *a: None}):
+            self.assertEqual(2, G["cmd_wrap"](self.args()))
+            self.assertEqual(1, G["cmd_wrap"](self.args()))
+        send.assert_called_once()
+
+    def test_same_turn_gate_recovery_and_conflicting_scope(self):
+        passed = self.turn(self.first, 100, self.gate_item(1), self.gate_item(0))
+        self.assertTrue(self.check([passed])["closable"])
+        other = self.gate_item(0, **{"--request": "20261201T010000Z-codex-001122"})
+        self.assertEqual("unverified", self.check([self.turn(self.first, 100, self.gate_item(1), other)])["wrap"])
+
+    def test_live_work_owner_wait_and_git_are_not_retryable(self):
+        failed = self.turn(self.first, 100, self.gate_item(1))
+        active = dict(failed, status="inProgress", completedAt=None)
+        question = self.turn(self.first, 100, self.gate_item(1),
+                             {"type": "agentMessage", "questions": [{"text": "Waiting for owner"}]})
+        for turn, kwargs in [(active, {}), (question, {}), (failed, {"git": ["push pending"]}),
+                             (failed, {"queued": None}), (failed, {"queued": 1})]:
+            with self.subTest(turn=turn, kwargs=kwargs):
+                self.assertFalse(self.check([turn], **kwargs)["wrap_retry"])
 
 
 if __name__=='__main__':
