@@ -265,6 +265,9 @@ python-pptx の notes part を Keynote が拒否する上の既知事例を否�
 
 - 部品: metropolis を使わず plain beamer にし、 `background` template に tikz で現在地の線・モチーフ・頁番号を描く。 カードは `tcolorbox`
 - 図はすべて自作 (§10)。 写真や観測の画像を使うなら出所の公式頁から取り、 クレジットを頁に入れる
+  - <a id="photo-pages"></a>写真の取り方と頁の作り方 (実測): Wikimedia Commons の画像は [`../scripts/commons-image-fetch.py`](../scripts/commons-image-fetch.py) で取る (`search` で候補とライセンス、 `fetch` で原本を取り Commons の記録の SHA-1 と照合して来歴の JSON を書く、 `credits` で頁ごとのクレジットの記録の雛形)。 原本の配信は続けて数枚取ると HTTP 429 を返す = 道具が待って取り直す。 原本は数 MB〜数十 MB なので、 deck の `img/` には長辺 2000〜2600 px に縮めた版を置き、 原本は git の外に置く (来歴の URL と SHA-1 で取り直せる)。 取り込む前に `downloaded-file-scan.py` で検査する
+  - 写真の頁は地を黒にして白地の頁と交互に置く (6 の hero): `{\setbeamercolor{background canvas}{bg=black} \begin{frame}[t,plain] … \end{frame}}` の中で、 `tikzpicture[remember picture,overlay]` に写真を `\paperwidth` で置き、 題字の側に `\fill[black,opacity=0.85,path fading=east]` (`\usetikzlibrary{fadings}`) を重ねて字のコントラストを保つ。 説明の文は半透明の黒の箱 (`fill opacity=0.6,text opacity=1`) に入れ、 クレジットは下端に 6 pt で、 頁番号は地の色に合わせて明るい灰にする。 写真の頁は 1 頁 1 分以内で通す前提で、 頁数の予算 (§5) に数える
+  - 写真の頁の説明文には、 写真の出所の説明に書いてあることを書く。 写真から読み取れないこと (その観測にどの望遠鏡を使ったか) を推測で書き足さない (実測: 写真の望遠鏡と、 講演で引いた測定の望遠鏡が別だった)
 - 罠 = §4b と §10
 - <a id="principled-deck-pitfalls"></a>組版と言葉の罠 (実測):
   - <a id="inter-tabular-hyphen"></a>Inter に `Numbers=Tabular` (tnum) を付けると、 ハイフンも数字と同じ幅になる (Inter Bold で 6.46 pt、 付けなければ 4.68 pt = lualatex の `\settowidth` で実測)。 本文・題の font に付けると、 すべてのハイフンの両側に隙間が出る (two - point)。 組版の error にも overfull にもならず、 頁を画像にして初めて見える。 数字の列を揃える箇所だけ `\addfontfeature{Numbers=Tabular}` で局所に付ける
