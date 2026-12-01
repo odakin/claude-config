@@ -781,7 +781,7 @@ orientation 直後の silent stall (session は running のまま・活動 times
 宛先の model は送った後には変えられない (変えられるが context と cache を読み直す = 無駄なコスト) ので、 合わせる判断は**送る前**にしか効かない。 題名の `[model: …]` tag・chip の文面・起票時の記憶は model を決めない (tag は推奨、 desktop の picker はアプリ全体で途中でも変わる = 最初の応答と最後の応答で model が違う session が実測で在る)。 実際の model は transcript の**最後の応答**の `message.model` にしか無い。
 
 1. **読む**: 既存の session に送る前に `scripts/session-model.py <id | name | local_…>` (= 最後の応答の model と tier、 name は ListAgents に出る名前、 `local_…` は cross-session message の from-session)。 `list-live-sessions.py` は生きている兄弟の model を列に出す。 掲示板の `request` / `handover` は宛先の model を表示し、 `--expect-model <fable|opus|…>` を付ければ違うときに post を止める (model がこの機の記録に無ければ表示して通す)。 新しい宛先は経路ごとに model を明示する (上の 3 経路: Agent の `model` 引数は alias、 custom agent は full id、 headless は `--model`、 chip の tag は推奨のみ = 既定は起票元と同じ model)。
-2. **合わせる**: 下の目安で仕事の難しさを当て、 宛先の tier と違えば (a) 合う宛先に変える (別の生きている session / pinned custom agent / headless。 chip は起票元と同じ model で開くので、 tier を下げる経路にならない = 下位 tier に回すなら、 その tier で生きている session に掲示板の request を出して `SendMessage` で知らせる (実測)) (b) 自分でやる (c) 本人に 1 行で聞く。 **本人が宛先を名指ししたときも同じ** = 名指しは宛先の指定であって model の不一致を承知した判断ではない → 「その宛先は Fable、 この仕事は Opus で足りる」 と 1 行言ってから送る (本人が「それでいい」 と言えば送る)。 受け取る側も同じ: 自分の tier に合わない仕事 (簡単すぎる・難しすぎる) を受けたら、 やる前に依頼元に返す (簡単すぎる = 上位 tier の窓なら自分でやらず作業書にして返す = 下の [#upper-tier-scope-handback](#upper-tier-scope-handback)、 難しすぎる = blocker)。
+2. **合わせる**: 下の目安で仕事の難しさを当て、 宛先の tier と違えば (a) 合う宛先に変える (別の生きている session / model と effort を定義に書いた custom agent / headless。 chip は起票元と同じ model で開くので、 tier を下げる経路にならない = 下位 tier に回すなら、 その tier で生きている session に掲示板の request を出して `SendMessage` で知らせる (実測)) (b) 自分でやる (c) 本人に 1 行で聞く。 **本人が宛先を名指ししたときも同じ** = 名指しは宛先の指定であって model の不一致を承知した判断ではない → 「その宛先は Fable、 この仕事は Opus で足りる」 と 1 行言ってから送る (本人が「それでいい」 と言えば送る)。 受け取る側も同じ: 自分の tier に合わない仕事 (簡単すぎる・難しすぎる) を受けたら、 やる前に依頼元に返す (簡単すぎる = 上位 tier の窓なら自分でやらず作業書にして返す = 下の [#upper-tier-scope-handback](#upper-tier-scope-handback)、 難しすぎる = blocker)。
 3. **目安** (機械では決めない = 送る側が表で当てる。 迷ったら「仕様が固まっているか」 で分ける = 固まっていれば下位で足りる):
 
    | 上位 tier (Fable) に回す | 下位 tier (Opus) で足りる |
@@ -809,6 +809,7 @@ orientation 直後の silent stall (session は running のまま・活動 times
   2. 返ってきた作業書を検収し (会話を見ていない受け手が手を動かせるか)、 下位の worker への依頼として出す。 下位の worker の提出に上位の判断の要る食い違いが出たら、 上位の worker に返す。
   3. 上位の worker の submit が下位の件を含んでいたら、 次の依頼書の線を直す。
 - **理由**: 上位の worker に依頼書の仕事を丸ごと渡すと、 下位でもできる書き換え・文書・公開まで上位の窓で回る (費用と時間)。 下位の件が上位の判断の後ろに一列に並び、 並べて回せない。 依頼元が依頼書で線を全部引いても、 上位の判断が要るかは仕事の途中で分かることがあるので、 worker の側にも線を引き直す口が要る。
+- **機械**: 掲示板の起動の文 (hand-off) が、 上位の model の worker (Claude の Fable、 Codex の Astra) にこの段落の要約を足す ([`CONTRACT.md#upper-tier-handoff`](../../ai-collaboration/board/CONTRACT.md#upper-tier-handoff))。 何が上位の仕事かは判定しない (依頼元の `--reason` があれば、 それを上位の仕事として写す)。
 
 <a id="premium-launch-reason"></a>**上位 tier と max は、 その仕事が要るものを 1 行で言えるときだけ頼む — 分野・repo・前の名指しで選ばない**:
 
