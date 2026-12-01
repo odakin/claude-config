@@ -165,9 +165,19 @@ QA は 3 の export PDF を頁画像化して §9 と同じ目視ループ。
   図 (`tikzpicture`) と式も同じ順で自動で画像にし、 名前を頁で付ける (deck の前付けの色・macro を読む `standalone` に写して組む)。
 - **和文の行は LuaLaTeX より長くなる** — luatexja は句読点・括弧を詰めるが、 Keynote・pptx の Hiragino は全角の幅で置くので、 Beamer で 1 行の題・本文が折れる。
   下端の帯に掛かる頁は、 その頁の本文と図だけを同じ割合で縮める。 **題の大きさは全頁で同じ**にする (題まで縮めると頁ごとに題の大きさが変わって見える)。
-  式が主役の頁は式の幅を決めて縮めず、 ほかを縮める。
+  式が主役の頁は式の幅を決めて縮めず、 ほかを縮める。 ほかを縮める割合には本文の字の下限を置き、 式の幅はその下限から決める ([#pptx-fixed-equation-width-floor](#pptx-fixed-equation-width-floor))。
 - **文中の式の字は欧文の書体の run にする** — Hiragino はギリシャ文字を全角の幅で描く。 式の run は `a:latin`・`a:ea`・`a:cs` の 3 つとも欧文の書体 (Times New Roman など) にし、
   和文より少し大きくする (同じ pt では小さく見える)。 帽子・横棒は、 ラテン文字なら NFC で合成済みの字 (`ê`)、 ギリシャ文字は結合文字 (`κ̂`)。
+- <a id="pptx-math-font-glyph-coverage"></a>**文中の式の書体に無い記号は、 字のある書体の run に分ける** — Times New Roman には ∇・⊃・≫ が無い (4 体とも。 STIXGeneral は通常体と太字に在り、 斜体には無い = fontTools の cmap で確かめた、 実測)。
+  自前の近似の絵では □ に描かれ、 近似の描き方の問題に見えたが、 書体に字が無いのが原因だった (実測)。 Keynote が別の書体で埋めるかは当てにしない。
+  組む script は式の run の字を書体の cmap と照らし、 無い字だけを字のある書体 (STIXGeneral の通常体、 斜体にしない) の run に分ける。
+  検査にも「どの run の字も、 その run の書体 (太さ・斜体ごとの file) に在る」 を足し、 直す前の版に当てて NG が出るのを見て、 検査が効くのを確かめる。
+- <a id="pptx-fixed-equation-width-floor"></a>**式の幅を決めて縮めない頁は、 本文の字の下限を決め、 それを割らない一番広い幅を測る** — 式を大きく決めると、 頁に収める割合で本文が縮む (実測: 標準の 6 割まで縮んだ)。
+  下限 (例: 8 割) を決め、 幅を変えて組み直して頁の縮みの割合を読み、 下限を割らない一番広い幅にする。
+  図の倍率を上げても、 頁の高さが上限なら図の大きさはほぼ変わらず本文だけが縮む (実測) = 図の倍率も同じように測って決める。
+- <a id="pptx-photo-position-from-figure"></a>**同じ頁の図の脇に置く写真は、 座標でなく図の位置から決める** — 図を描き直すと、 座標で置いた写真が図の名札に重なる (実測)。 組みの model の図の item の端から置く。
+- <a id="pptx-round-changed-parts"></a>**回を重ねる直しでは、 直すつもりの頁だけが変わったかを、 前の回の pptx と part ごとに比べる** — pptx を zip として開き、 part (slide の XML・画像) ごとの hash を前の回の commit の pptx と比べる。
+  部品を作り直すと、 中身の同じ LuaLaTeX の PDF も byte が変わる (作成日時などの metadata = 実測。 `pdftocairo` の PNG は同じ byte だった) = 比べる前に、 変えていない部品の PDF を git の版に戻す。
 - **写真の上の暗い帯は 1 枚の半透明の四角** — 透明度つきのグラデーション (`gradFill` の stop の alpha) は Quick Look で不透明に描かれ、 細い四角を並べたぼかしは縦の縞に見えた (実測)。
   黒い地の写真 (天体の画像など) を頁の片側に置くなら、 頁の地も黒にして写真の地とつなげる。
 - **Keynote を動かせないときの見た目の確かめ** (本人が別の文書を開いているなど = [`macos-gui-app-automation.md#ask-before-quit`](macos-gui-app-automation.md#ask-before-quit)) —
