@@ -1559,7 +1559,7 @@ origin: 2026-09-12、user「こういうのいちいち聞かれるのうざい�
 signal そのものが載る。 source を grep する / test fixture を読む / doc を diff する — どれも signal を
 含む text を観測 channel に流すので、 検出器は**自分自身の整備に対して鳴く**。
 
-観察 (n=5、 いずれも別々の機構):
+観察 (n=6、 いずれも別々の機構):
 
 | 機構 | 自己発火の経路 |
 |---|---|
@@ -1568,6 +1568,7 @@ signal そのものが載る。 source を grep する / test fixture を読む 
 | 機密 literal の漏洩 gate | pattern 一覧を gate と同じ repo に置くと、 **一覧そのものが push される** (= 自己発火でなく自己 leak) |
 | 止める印 (escape hatch) を持つ side-effect hook | 止める印の語を turn の会話記録の全体 (tool の出力を含む) で探していた → **その hook の source や規則の文書を読んだ turn で、 hook が丸ごと止まる** (= 自己発火の逆の自己無効化。 印の置き場所は決まっていた = Bash の command の comment と返事なので、 そこだけを見れば足りた = 構造 anchor) |
 | GUI app の dialog を探す probe | 検出語 (= 「アクセス」) が **probe 自身の失敗 message** (= UI を読む許可が無いという error) に含まれ、 UI を 1 つも読めていないのに「dialog あり」 と判定 (= 保守中の text でなく失敗経路の出力。 対策 = 出力を判定に使う前に probe の成否を見る、 [`macos-gui-app-automation.md#dialog-presence-probe`](../conventions/macos-gui-app-automation.md#dialog-presence-probe)) |
+| 守りの道具の配線の判定 (守りの道具を呼ぶ行を足す・消す変更を止める門) | 守りの道具の名を含む行を配線と数える → 別の道具の試験に、 error の見本として**守りの道具の名で始まる文字列**を書いた行で commit が止まり、 その行を消す編集も「配線を消す」 と数えて止まった (実測。 対策 = 試験・fixture の見本の文字列には架空の名を使う) |
 
 **対策は 2 つあり、 効く範囲が違う。 混同すると穴が残る**:
 

@@ -20,6 +20,7 @@ UTF-8 では日本語 1 文字 = 3 バイト、絵文字 = 4 バイト。**byte 
 | `${var:0:N}` (bash 部分文字列) | locale が C/POSIX (= `LANG` 空) や bash 3.2 だと byte 単位 | python / perl、または `LC_ALL` を `*.UTF-8` に確実に設定 |
 | `awk 'substr(...)'` / `awk '{print length($0)}'` | BSD awk は多バイト非対応のことが多い。 macOS の awk (version 20200816) は `LC_ALL=en_US.UTF-8` を付けても `length` が byte を数える (実測: 1,199 字の行に 2,149 と出し、 その数を字数として記録に書いた) | `python3` / `perl -CSD` (字数は `len(line)`) |
 | `wc -m` (字数を数える) | locale が C/POSIX だと **byte を数える** (日本語は 1 字 3 byte = 約 3 倍に出る)。 Claude Code の Bash tool も `LANG`・`LC_ALL` が空 (下の節)。 実測: 投稿先の字数の上限に合わせて文面を削ったが、 数えていたのは byte で、 実際は上限の半分ほどだった = 削らなくてよい文を削った | `python3 -c 'import sys;print(len(open(sys.argv[1],encoding="utf-8").read()))' <file>` |
+| `perl -CSD -pe 's/<日本語>/…/'` (置換・検索) | `-CSD` は入出力を文字に decode するが、 `-e` の program の literal は `use utf8` が無いと byte 列のまま = 日本語の literal は一致せず、 置換が 0 件のまま黙って終わる (実測) | `perl -Mutf8 -CSD …` か、 python の `str.replace` (件数を数えて確かめる) |
 
 ⚠️ **launchd / cron から走る script は `LANG` が空 (= C locale) になりがち** (= user の shell profile を読まないため)。bash の `${var:0:N}` 等が byte 単位に落ちるので、daemon 系 script では特に文字単位の truncate を明示する。
 
