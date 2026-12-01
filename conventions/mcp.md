@@ -368,6 +368,7 @@ create + UI で開く検証で associatedWithDeveloper 永続フラグによる 
 - **reflex**: メール本文が「空」に見えたら結論する前に、それが**表現の artifact でなく本当の空**かを 1 操作で verify する — (1) `format=full` で text/html パートを見る、または (2) 標準 `read_email` で読み直す。
 - body extractor を自作するなら **text/plain 不在時は text/html に fallback** し (de-tag + 「HTML-only」 marker)、空を返すのは plain も html も無い時だけにする (= 標準 MCP と同じ契約)。空文字列を「本文空」の意味で出さない。
 - <a id="gmail-body-crlf"></a>**text/plain は CRLF の改行で届く** — 行から値 (会議の passcode・受付番号・口座番号) を取り出すと末尾に `\r` が残り、 貼った先・比べた先で一致しない (実測: 取り出した passcode をクリップボードに入れて渡し、 Zoom に通らなかった。 `\r` は端末にも chat にも見えない)。 行末の `\r` は正規表現の行末 (`re.M` の `$`) の一致も黙って外す。 ∴ **本文を自分で decode する道具は、 decode の直後に `\r\n` → `\n` にそろえる** (表示・照合用の本文なので失うものが無い)。 本 repo の共有の取り出し口 [`scripts/lib/gmail_read.py`](../scripts/lib/gmail_read.py) と [`scripts/lib/mail_watch.py`](../scripts/lib/mail_watch.py) はそろえてある = 新しい道具は自前で decode せずこれを使う。 危ないのは本文の byte を shell の pipeline (`grep` → `pbcopy` など) に流す経路で、 MCP で読んだ本文から値を取るときは agent が値を打ち直すので `\r` は乗らない。 値を確かめるときは中身を出さず、 字の種類と長さだけを見る (例: 数字を `9` に置き換えて長さと並べる)。
+- <a id="gmail-colored-annotation"></a>**「青字で追記しました」 の便 (前に送った便の本文に色で書き足して転送する形) は、 text/plain では色が落ちる** — 追記の箇所が見分けられるのは、 書き手が「（追記）」 のような語を添えたときか、 太字の追記が `*…*` の印で残ったときだけ (実測: text/plain の読みで、 追記は `*〇（追記）…*` の形でだけ見え、 語を添えない色だけの直しは見分けられなかった)。 ∴ 「色で追記した」「赤字で直した」 と言う便は、 HTML の part (`format=full`) で色の付いた箇所を見るか、 前の便の本文と行ごとに比べて足された行を探してから、 返事の下書きを書く (追記が問いを足したり、 前の問いを変えたりしている)。
 
 ### 書き側: send_email の body は plain text — HTML entity を書かない
 
