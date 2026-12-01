@@ -158,6 +158,23 @@ for i, p in enumerate(d):
 
 QA は 3 の export PDF を頁画像化して §9 と同じ目視ループ。
 
+### <a id="beamer-to-pptx-generator"></a>Beamer の deck から pptx を組む script で分かったこと (実測)
+
+- **deck の source を frame の順に読んで組む** — 頁ごとの組みは frame の題 (か印の macro) で選び、 知らない frame は汎用の組み (題・箇条・注・表・式・図を source の順に積む) にする。
+  そうすると、 組みの途中で deck に足された frame (質問用の予備の頁など) が手を入れずに入る (実測: 組みの途中で予備の頁が十数枚足された)。
+  図 (`tikzpicture`) と式も同じ順で自動で画像にし、 名前を頁で付ける (deck の前付けの色・macro を読む `standalone` に写して組む)。
+- **和文の行は LuaLaTeX より長くなる** — luatexja は句読点・括弧を詰めるが、 Keynote・pptx の Hiragino は全角の幅で置くので、 Beamer で 1 行の題・本文が折れる。
+  下端の帯に掛かる頁は、 その頁の本文と図だけを同じ割合で縮める。 **題の大きさは全頁で同じ**にする (題まで縮めると頁ごとに題の大きさが変わって見える)。
+  式が主役の頁は式の幅を決めて縮めず、 ほかを縮める。
+- **文中の式の字は欧文の書体の run にする** — Hiragino はギリシャ文字を全角の幅で描く。 式の run は `a:latin`・`a:ea`・`a:cs` の 3 つとも欧文の書体 (Times New Roman など) にし、
+  和文より少し大きくする (同じ pt では小さく見える)。 帽子・横棒は、 ラテン文字なら NFC で合成済みの字 (`ê`)、 ギリシャ文字は結合文字 (`κ̂`)。
+- **写真の上の暗い帯は 1 枚の半透明の四角** — 透明度つきのグラデーション (`gradFill` の stop の alpha) は Quick Look で不透明に描かれ、 細い四角を並べたぼかしは縦の縞に見えた (実測)。
+  黒い地の写真 (天体の画像など) を頁の片側に置くなら、 頁の地も黒にして写真の地とつなげる。
+- **Keynote を動かせないときの見た目の確かめ** (本人が別の文書を開いているなど = [`macos-gui-app-automation.md#ask-before-quit`](macos-gui-app-automation.md#ask-before-quit)) —
+  Quick Look の縮小 (`qlmanage -t`) は 1 枚目しか出ない。 組みの model (座標・文字・書体) から自前で頁を描く近似 (同じ書体を読み込んで文字の幅を測って折る) と、
+  機械の検査 (頁数・頁の外の shape・notes の part が無いこと・題と本文が deck の source と一字も違わないこと・字と地のコントラスト比) を併せる。
+  近似の絵の折り返しは Keynote と違いうる = 報告に「Keynote で開いた姿は未確認」 と書く。
+
 ### <a id="keynote-iwa-text-fallback"></a>Keynote の本文を読む fallback — IWA は inventory にだけ使う
 
 既存 `.key` の review は **Keynote から PDF を書き出して頁画像を読む**のが第一選択。Keynote の操作が
@@ -265,7 +282,7 @@ python-pptx の notes part を Keynote が拒否する上の既知事例を否�
 
 - 部品: metropolis を使わず plain beamer にし、 `background` template に tikz で現在地の線・モチーフ・頁番号を描く。 カードは `tcolorbox`
 - 図はすべて自作 (§10)。 写真や観測の画像を使うなら出所の公式頁から取り、 クレジットを頁に入れる
-  - <a id="photo-pages"></a>写真の取り方と頁の作り方 (実測): Wikimedia Commons の画像は [`../scripts/commons-image-fetch.py`](../scripts/commons-image-fetch.py) で取る (`search` で候補とライセンス、 `fetch` で原本を取り Commons の記録の SHA-1 と照合して来歴の JSON を書く、 `credits` で頁ごとのクレジットの記録の雛形)。 原本の配信は続けて数枚取ると HTTP 429 を返す = 道具が待って取り直す。 原本は数 MB〜数十 MB なので、 deck の `img/` には長辺 2000〜2600 px に縮めた版を置き、 原本は git の外に置く (来歴の URL と SHA-1 で取り直せる)。 取り込む前に `downloaded-file-scan.py` で検査する
+  - <a id="photo-pages"></a>写真の取り方と頁の作り方 (実測): Wikimedia Commons の画像は [`../scripts/commons-image-fetch.py`](../scripts/commons-image-fetch.py) で取る (`search` で候補とライセンス、 `fetch` で原本を取り Commons の記録の SHA-1 と照合して来歴の JSON を書く、 `credits` で頁ごとのクレジットの記録の雛形)。 原本の配信は続けて数枚取ると HTTP 429 を返す = 道具が待って取り直す。 待っても 429 が続く file は、 道具がその file だけ ❌ と出して先へ進み、 取れた分の来歴は書く。 そういう file は `fetch --fallback-thumb 2400` で Commons の縮小版を取る (来歴に `source: thumbnail`、 縮小版の SHA-1 は Commons の記録と比べられない)。 原本は数 MB〜数十 MB なので、 deck の `img/` には長辺 2000〜2600 px に縮めた版を置き、 原本は git の外に置く (来歴の URL と SHA-1 で取り直せる)。 取り込む前に `downloaded-file-scan.py` で検査する
   - 写真の頁は地を黒にして白地の頁と交互に置く (6 の hero): `{\setbeamercolor{background canvas}{bg=black} \begin{frame}[t,plain] … \end{frame}}` の中で、 `tikzpicture[remember picture,overlay]` に写真を `\paperwidth` で置き、 題字の側に `\fill[black,opacity=0.85,path fading=east]` (`\usetikzlibrary{fadings}`) を重ねて字のコントラストを保つ。 説明の文は半透明の黒の箱 (`fill opacity=0.6,text opacity=1`) に入れ、 クレジットは下端に 6 pt で、 頁番号は地の色に合わせて明るい灰にする。 写真の頁は 1 頁 1 分以内で通す前提で、 頁数の予算 (§5) に数える
   - 写真の頁の説明文には、 写真の出所の説明に書いてあることを書く。 写真から読み取れないこと (その観測にどの望遠鏡を使ったか) を推測で書き足さない (実測: 写真の望遠鏡と、 講演で引いた測定の望遠鏡が別だった)
 - 罠 = §4b と §10

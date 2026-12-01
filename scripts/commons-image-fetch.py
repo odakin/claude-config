@@ -18,7 +18,11 @@ WHAT IT DOES
 - `fetch --out DIR "File:<名>" …`
                          原本を DIR に取り、 Commons の記録の SHA-1 と照合し、 来歴を DIR/../photo-provenance.json
                          (`--provenance` で場所を変える) に書く。 DIR に同名の file があれば取り直さずに照合だけする
-                         (= 前に取った原本の照合・来歴の書き直し)。 429 は 20・40・60・80 秒と待って取り直す
+                         (= 前に取った原本の照合・来歴の書き直し)。 429 は 20・40・60・80 秒と待って取り直す。
+                         待っても 429 が続いた file (と他の取得の失敗) は ❌ と出して次の file へ進み、 取れた分の来歴は
+                         必ず書く (前は 1 件の失敗で落ち、 取れていた file の来歴も書かれなかった = 実測)。
+                         `--fallback-thumb <幅>` を付けると、 原本が取れなかった file は Commons の縮小版 (その幅) を取り、
+                         来歴に `source: thumbnail` と `thumb_url` を書く (縮小版の SHA-1 は Commons の記録と比べられない)
 - `credits <provenance.json>`
                          来歴から、 頁に入れるクレジットの一覧 (Markdown、 1 枚 1 節) を標準出力に出す。
                          頁ごとの置き場所と加えた変更 (縮小・切り出し) は人が書き足す
@@ -120,6 +124,7 @@ def record_from_page(page: dict) -> dict:
         "artist": g("Artist"),
         "credit": g("Credit"),
         "description": g("ImageDescription", 900),
+        "thumb_url": ii.get("thumburl"),
     }
 
 
@@ -153,9 +158,10 @@ def cmd_info(titles: list[str]) -> int:
     return 0
 
 
-def cmd_fetch(titles: list[str], out: str, provenance: str | None) -> int:
+def cmd_fetch(titles: list[str], out: str, provenance: str | None, fallback_thumb: int = 0) -> int:
     os.makedirs(out, exist_ok=True)
-    d = api(imageinfo_params(titles="|".join(titles)))
+    extra = {"iiurlwidth": str(fallback_thumb)} if fallback_thumb else {}
+    d = api(imageinfo_params(titles="|".join(titles), **extra))
     recs, bad = [], 0
     for p in d.get("query", {}).get("pages", {}).values():
         if "missing" in p:
@@ -170,21 +176,47 @@ def cmd_fetch(titles: list[str], out: str, provenance: str | None) -> int:
             continue
         name = safe_name(url)
         path = os.path.join(out, name)
+        thumb = rec.get("thumb_url") if fallback_thumb else None
+        tname = thumb_name(thumb, fallback_thumb) if thumb else None
+        tpath = os.path.join(out, tname) if tname else None
+        source = "original"
         if os.path.exists(path):
             data = open(path, "rb").read()
             how = "手元の file を照合"
+        elif tpath and os.path.exists(tpath):
+            data, name, source, how = open(tpath, "rb").read(), tname, "thumbnail", "手元の縮小版"
         else:
-            data = http_get(url)
-            with open(path, "wb") as f:
-                f.write(data)
-            how = "取得"
+            try:
+                data = http_get(url)
+                with open(path, "wb") as f:
+                    f.write(data)
+                how = "取得"
+            except (urllib.error.URLError, OSError) as e:   # HTTPError (待っても続く 429 を含む) も入る
+                if not thumb:
+                    print("❌ %s: 原本を取れなかった (%s)%s" % (rec["title"], e,
+                          "" if fallback_thumb else " — --fallback-thumb <幅> で縮小版を取れる"))
+                    bad += 1
+                    continue
+                try:
+                    data = http_get(thumb)
+                except (urllib.error.URLError, OSError) as e2:
+                    print("❌ %s: 原本も縮小版も取れなかった (%s / %s)" % (rec["title"], e, e2))
+                    bad += 1
+                    continue
+                with open(tpath, "wb") as f:
+                    f.write(data)
+                name, source, how = tname, "thumbnail", "縮小版を取得 (原本は %s)" % e
         sha1 = hashlib.sha1(data).hexdigest()
-        rec.update({"file": name, "bytes": len(data), "sha1": sha1,
-                    "sha1_matches_commons": sha1 == rec["sha1_commons"],
+        rec.update({"file": name, "bytes": len(data), "sha1": sha1, "source": source,
+                    "sha1_matches_commons": (sha1 == rec["sha1_commons"]) if source == "original" else None,
                     "sha256": hashlib.sha256(data).hexdigest()})
-        mark = "✅" if rec["sha1_matches_commons"] else "❌ SHA-1 が Commons の記録と違う"
-        if not rec["sha1_matches_commons"]:
-            bad += 1
+        if source == "thumbnail":
+            rec["thumb_width"] = fallback_thumb
+            mark = "🟡 縮小版 (SHA-1 は比べられない)"
+        else:
+            mark = "✅" if rec["sha1_matches_commons"] else "❌ SHA-1 が Commons の記録と違う"
+            if not rec["sha1_matches_commons"]:
+                bad += 1
         print("%s %s (%s) | %d bytes | %sx%s | %s | %s" % (
             mark, rec["title"], how, len(data), rec["width"], rec["height"], rec["license"], rec["artist"][:80]))
         recs.append(rec)
@@ -193,6 +225,12 @@ def cmd_fetch(titles: list[str], out: str, provenance: str | None) -> int:
         json.dump(recs, f, ensure_ascii=False, indent=1)
     print("来歴: %s (%d 件)。 取り込む前に downloaded-file-scan.py で検査する" % (prov, len(recs)))
     return 1 if bad else 0
+
+
+def thumb_name(thumb_url: str, width: int) -> str:
+    """縮小版の file 名 = 原本の名の前に幅を付ける (同じ dir に原本と並んでも区別できる)。"""
+    base = safe_name(thumb_url)
+    return base if base.startswith("%dpx-" % width) else "%dpx-%s" % (width, base)
 
 
 def credit_line(rec: dict) -> str:
@@ -215,8 +253,10 @@ def credits_md(recs: list[dict]) -> str:
                 "- 作者・クレジット: %s" % r.get("artist"),
                 "- ライセンス: %s" % r.get("license"),
                 "- 頁に入れる文: %s" % credit_line(r),
-                "- 原本の SHA-1: `%s` (Commons の記録と%s) / SHA-256: `%s`" % (
-                    r.get("sha1"), "一致" if r.get("sha1_matches_commons") else "不一致", r.get("sha256")),
+                ("- 取った file: Commons の縮小版 (幅 %s px) <%s> (原本は取れなかった) / SHA-256: `%s`" % (
+                    r.get("thumb_width"), r.get("thumb_url"), r.get("sha256")) if r.get("source") == "thumbnail" else
+                 "- 原本の SHA-1: `%s` (Commons の記録と%s) / SHA-256: `%s`" % (
+                    r.get("sha1"), "一致" if r.get("sha1_matches_commons") else "不一致", r.get("sha256"))),
                 "- 置き場所と加えた変更: (書き足す)",
                 "- Commons の説明 (冒頭): %s" % (r.get("description") or "")[:300], ""]
     return "\n".join(out)
@@ -258,6 +298,40 @@ def selftest() -> int:
     md = credits_md([dict(rec, file="Example.jpg", bytes=10, sha1="0" * 40, sha1_matches_commons=True, sha256="1" * 64)])
     check("credits_md has license", "- ライセンス: CC BY 4.0" in md, True)
     check("credits_md match word", "Commons の記録と一致" in md, True)
+    check("thumb_name", thumb_name("https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Example.jpg/2400px-Example.jpg", 2400),
+          "2400px-Example.jpg")
+    check("thumb_name prefix", thumb_name("https://upload.wikimedia.org/x/Example.jpg", 1200), "1200px-Example.jpg")
+    md2 = credits_md([dict(rec, file="2400px-Example.jpg", bytes=10, sha1="2" * 40, sha1_matches_commons=None,
+                           source="thumbnail", thumb_width=2400, thumb_url="https://upload.wikimedia.org/t.jpg",
+                           sha256="3" * 64)])
+    check("credits_md thumbnail", "Commons の縮小版 (幅 2400 px)" in md2 and "不一致" not in md2, True)
+    # fetch without the network: the original answers 429 to the end, the thumbnail comes, the record is written
+    import tempfile
+    g = globals()
+    real_api, real_get = g["api"], g["http_get"]
+    thumb_page = {"query": {"pages": {"1": dict(page, imageinfo=[dict(
+        page["imageinfo"][0], thumburl="https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Example.jpg/600px-Example.jpg")]),
+        "2": {"title": "File:Gone.jpg", "imageinfo": [dict(page["imageinfo"][0],
+              url="https://upload.wikimedia.org/wikipedia/commons/z/zz/Gone.jpg")]}}}}
+
+    def fake_get(url, tries=5, wait=20.0):
+        if "/thumb/" in url:
+            return b"thumbnail-bytes"
+        raise urllib.error.HTTPError(url, 429, "Too many requests", {}, None)
+    try:
+        g["api"], g["http_get"] = (lambda params: thumb_page), fake_get
+        with tempfile.TemporaryDirectory() as td:
+            import contextlib
+            import io
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = cmd_fetch(["File:Example.jpg", "File:Gone.jpg"], os.path.join(td, "o"), os.path.join(td, "p.json"), 600)
+            recs = json.load(open(os.path.join(td, "p.json"), encoding="utf-8"))
+            check("fallback: provenance written", [r["title"] for r in recs], ["File:Example.jpg"])
+            check("fallback: source", recs[0].get("source"), "thumbnail")
+            check("fallback: file", recs[0].get("file"), "600px-Example.jpg")
+            check("fallback: failed file counted", rc, 1)
+    finally:
+        g["api"], g["http_get"] = real_api, real_get
     print("commons-image-fetch selftest:", "ALL PASS" if not fails else "FAIL")
     for f in fails:
         print("  " + f)
@@ -276,6 +350,8 @@ def main() -> int:
     f = sub.add_parser("fetch")
     f.add_argument("--out", required=True)
     f.add_argument("--provenance")
+    f.add_argument("--fallback-thumb", type=int, default=0, metavar="WIDTH",
+                   help="原本が取れなかった file は Commons の縮小版 (この幅の px) を取る (0 = 取らない)")
     f.add_argument("titles", nargs="+")
     c = sub.add_parser("credits")
     c.add_argument("provenance")
@@ -287,7 +363,7 @@ def main() -> int:
     if a.cmd == "info":
         return cmd_info(a.titles)
     if a.cmd == "fetch":
-        return cmd_fetch(a.titles, a.out, a.provenance)
+        return cmd_fetch(a.titles, a.out, a.provenance, a.fallback_thumb)
     if a.cmd == "credits":
         return cmd_credits(a.provenance)
     ap.print_help()
