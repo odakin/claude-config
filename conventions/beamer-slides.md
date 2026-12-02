@@ -120,6 +120,8 @@ for i, p in enumerate(d):
 
 ログ: `grep "^! " deck.log`(エラー)/ `grep Overfull deck.log`(はみ出し)/ `grep -i shrink deck.log`(意図しない縮小)。ただし**最終判定はレンダ画像**。
 
+頁の並びも見る: 終幕の頁の直前に「まとめ」 の頁があるか (規則と確かめ方の正本 = [`giving-talks.md#summary-slide`](giving-talks.md#summary-slide))。 組版の error にも見た目の崩れにも出ない欠けなので、 画像を見るこの段で数える。
+
 全頁を 1 枚に並べて見る = [`../scripts/pdf-contact-sheet.py`](../scripts/pdf-contact-sheet.py) `deck.pdf --cols 3` (頁をまたぐ揃い = 題の行数・余白・色の配分と、 どの頁がはみ出したかが一度に見える。 図の PDF の束も `figures/*.pdf` で並べられる。 透明な図は `--bg` の色の上)。 1 枚の一覧で気になった頁だけを上の snippet で大きく出す。 図の中の文字の大きさは一覧では判断しない = 原寸の頁で見る ([`matplotlib-figure-qa.md#draw-at-placed-size`](matplotlib-figure-qa.md#draw-at-placed-size))。
 
 ## <a id="generate-figures-not-scavenge"></a>10. 図は「拾う」のでなく「生成する」
@@ -148,7 +150,7 @@ for i, p in enumerate(d):
 
 1. python-pptx 等で**ネイティブ text box の pptx を再構築**する(デザイン token = 色・階層・余白を移植)。フォントは TeX 専用書体(Fira/原ノ味)でなく **Mac ネイティブ(例: Hiragino Sans)を明示**。CJK は `a:latin` だけでなく `a:ea`/`a:cs` にも typeface を書く。
 2. **数式だけは画像**にする(standalone LaTeX → pdfcrop → PNG)。**LaTeX ソースを README 等に添える** — Keynote は 挿入 > 方程式 が LaTeX を受けるので、受け手がネイティブ数式に置換できる。
-3. AppleScript で `.key` 化: `open (POSIX file …)` → `save d in POSIX file "….key"` → `export d to … as PDF`(この PDF が「Keynote が実際に描画した姿」= 視覚 QA の対象)。
+3. AppleScript で `.key` 化: `open (POSIX file …)` → `save d in POSIX file "….key"` → `export d to … as PDF`(この PDF が「Keynote が実際に描画した姿」= 視覚 QA の対象)。 別の書類の slide を AppleScript で写す (`duplicate … to … of document B`) と Keynote が落ちる = 写し先の書類の中で作り直す ([`macos-gui-app-automation.md#cross-document-command-crash`](macos-gui-app-automation.md#cross-document-command-crash))。
 
 **Keynote import の落とし穴 3 つ**(いずれも 2026-08 バイセクトで確定):
 
@@ -269,7 +271,7 @@ Keynote で仕上げた deck (LaTeX 頁の貼り込み混成を含む) を web �
 「前回と同じ感じ」は一つの値ではない。元デッキを全頁レンダリングし、次の三つを別々に読む。
 
 1. **意匠**: slide size、font の PostScript 名、色、余白、写真の crop、影、頁番号。
-2. **進行**: 表紙、実演、別件の短い案内、メッセージ一覧、説明、まとめ、終幕などの順と時間配分。
+2. **進行**: 表紙、実演、別件の短い案内、メッセージ一覧、説明、まとめ、終幕などの順と時間配分。 元デッキにまとめの頁が無くても、 新しいデッキには置く ([`giving-talks.md#summary-slide`](giving-talks.md#summary-slide))。
 3. **内容と素材**: 再利用する図・写真・式、その出所とライセンス。新しい講演の主張は今回の abstract / paper / case-SoT から取る。
 
 意匠だけを真似て進行を捨てたり、古い内容を新しい講演へ持ち越したりしない。元 PDF / PPTX は SHA-256 で

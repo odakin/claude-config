@@ -75,6 +75,8 @@ binary の inode と、 同じ path に今ある file の inode が違うこと 
 
 親 process が `launchd` でない (`Python` / `Exited process` 等) なら、 アプリを別の program が起動している。
 
+`runtime-crash` の落ちた thread に `NSScriptingAppleEventHandler handleCommandEvent:` が在れば、 AppleScript / JXA の命令を処理している最中に落ちた = 落ちた時刻に命令を送っていた script・agent を探す (書類をまたぐ命令で落ちた例と、 落ちた後に次の命令が app を隠れたまま起こし直す話 = [`macos-gui-app-automation.md#cross-document-command-crash`](macos-gui-app-automation.md#cross-document-command-crash))。
+
 ## <a id="update-relaunch-race"></a>更新中の bundle 差し替えと再起動の競合
 
 Sparkle で自己更新する Chromium 系ブラウザで実測した連鎖 (時間間隔は観測 1 例):

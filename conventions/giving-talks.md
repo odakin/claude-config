@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: 講演・セミナー・発表の準備をするとき
+when: 講演・セミナー・発表の準備をするとき + 発表のデッキを仕上げる前 (= 終幕の直前に「まとめ」 の頁があるか、 #summary-slide)
 category: paper
 summary: 講演のしかた (= Robert Geroch "Suggestions For Giving Talks" arXiv:gr-qc/9703019 の own-words ダイジェスト、 主題選択 / 3-4 メッセージ構成 / 導入は全体の 1-5 / 視覚資料は図>言葉>式 / 1h で非自明な式 5 本・スライド 10 枚 / 質問は完全に正直に 等。 セミナー・JC・卒論発表の準備時に読む、 英語本体)
 -->
@@ -133,6 +133,8 @@ the structure of your talk.
   messages together into a single whole.
 - State the questions still worth pursuing; optionally, predict where the subject is heading.
 
+(How the conclusion becomes a slide is a field note, not from Geroch: [Summary slide](#summary-slide).)
+
 ## 6. Visual material
 
 - **Hierarchy: figures beat words; words beat equations.**
@@ -216,6 +218,16 @@ Lessons from preparing and delivering a 2026 conference talk, kept separate from
 - **Make optional material removable at a named boundary.** A cross-promotion slide, extra example, or second demo pass
   should have an explicit skip rule in the notes. The conclusion gets a fixed latest start time, so a slow demo removes
   the optional unit instead of consuming the summary.
+- <a id="summary-slide"></a>**Every talk deck has a summary slide.** This is the one place this rule is written; other
+  documents point here. Put one slide titled with the plain word "Summary" ("まとめ" in a Japanese talk) right
+  before the closing "thank you" slide, after the last message and before any backup slides. On it, list the
+  three or four messages, numbered, in the same words as their titles in the body (not new slogans), and below
+  them on the same slide a few bullets of outlook: the questions still worth pursuing and where the subject is
+  heading. It is the slide form of §5 and gathers the closing summaries of §4 in one place. Before calling a deck
+  done, check three things: the slide exists, its title is the plain word, and each numbered line matches a
+  message title in the body. A deck built page by page from a plan can lose it with no build error and no
+  failed check (measured: a seminar deck was handed over with a summary box at the end of each message but no
+  summary slide, and the speaker caught it).
 - **Label an educational use as a proposal until it has been evaluated.** A classroom activity can invite prediction,
   action, and explanation without claiming a measured learning effect. Say that it is a suggested use when no student
   data or assessment supports an outcome claim.
