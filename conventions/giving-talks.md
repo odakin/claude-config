@@ -226,8 +226,7 @@ Lessons from preparing and delivering a 2026 conference talk, kept separate from
   heading. It is the slide form of §5 and gathers the closing summaries of §4 in one place. Before calling a deck
   done, check three things: the slide exists, its title is the plain word, and each numbered line matches a
   message title in the body. A deck built page by page from a plan can lose it with no build error and no
-  failed check (measured: a seminar deck was handed over with a summary box at the end of each message but no
-  summary slide, and the speaker caught it).
+  failed check, and a summary box at the end of each message can hide the gap (measured).
 - **Label an educational use as a proposal until it has been evaluated.** A classroom activity can invite prediction,
   action, and explanation without claiming a measured learning effect. Say that it is a suggested use when no student
   data or assessment supports an outcome claim.
