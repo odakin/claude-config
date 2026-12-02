@@ -1,7 +1,7 @@
 <!-- doc-meta
 when: macOS の GUI app (Office / Pages / Keynote / Preview 等) を osascript・AppleScript・JXA で駆動する script を書く・直すとき + app を quit / kill / 再起動しようとした瞬間 + 自動化のたびに app が前面に出る・user の文書が閉じられたと言われたとき + 本人が使っている browser に script から tab を開かせる・閉じるとき (#chromium-tab-scripting) + 自動化が止まった原因が app の dialog かを script から確かめるとき (#dialog-presence-probe) + script で動かせない項目を本人に Finder で操作してもらうとき (#hand-off-selected-item) + この Mac で特定の app を自動で起動させない・起動の経路が無いことを確かめるとき (#autostart-route-inventory) + 書類をまたぐ命令 (Keynote の slide を別の書類へ duplicate など) を書く前・script の途中で使えた参照が -1728 を返したとき (#cross-document-command-crash)
 category: macos
-summary: macOS の GUI app を script で駆動するときの作法。 (1) quit の前に app へ開いている文書を聞き、 自分が開いたもの以外が 1 つでもあれば quit も kill もしない (数え直しと quit は同じ osascript の中、 plain quit で saving no を付けない、 app 名指定の killall/pkill は禁止) (2) 背景で動かす = `open -g`、 `activate` を書かない、 `open -j` (hidden) は dialog まで隠して quit が -128 で取り消されたまま残るので使わない (3) `application id "…" is running` は app を起動しない probe、 `tell application` は起動する (4) 前面を奪ったら `path to frontmost application` で覚えた app へ `open -a` で返す (System Events 権限不要) (5) 文書は path か open が返す参照で指す (`active document` / `workbook 1` は user の文書を指しうる、 /private/tmp と /tmp の表記差を揃える) (6) Chromium 系 browser の tab = 裏で開いて前面の tab を戻す・id で指す・見るのは query を落とした URL と loading だけ・閉じるのは自分が開いた tab を場所を確かめてから (scripts/lib/browser_tab.py) (7) app が dialog を出しているかを読む = System Events は補助アクセスが要り、 無いと落ちる (番号は機械で変わる = 文言に当てる)、 代わりは画面撮影か「AppleScript が -1712 で止まったか」、 probe 自身の失敗 message に検出語が入る罠 (8) 本人に手で押してもらう項目 = 名前で探させず `open -R` で選択状態にして 1 つずつ渡す (同じ folder への連続の `open -R` は同じ窓の選択を移すだけ、 container の表示名は app を消すと bundle id に戻る、 保護された folder ではまとめて選ばせる AppleScript が通らない) (9) app を自動で起こす経路の数え上げ = launchd の agent / ログイン項目 / `sfltool dumpbtm` (bundle id で照合) / 再ログイン時のウインドウ復元 / 自分の script の `open -a`、 「無い」 は起動役の間隔より長く閉じたまま待って確かめ、 起動の時刻は launchservicesd の CHECKIN 行 (10) 書類をまたぐ命令 (Keynote の slide を別の書類へ duplicate) は app を落とした = 開いていた書類が全部閉じる・`try` は守らない・次の命令が app を隠れたまま起こし直して書類を開き直し、 落ちる前の参照は -1728、 代わりに写し先の書類の中でレイアウトを指定して slide を作り文を入れる。 Office 向け実装 = scripts/lib/office-app-guard.sh
+summary: macOS の GUI app を script で駆動するときの作法。 (1) quit の前に app へ開いている文書を聞き、 自分が開いたもの以外が 1 つでもあれば quit も kill もしない (数え直しと quit は同じ osascript の中、 plain quit で saving no を付けない、 app 名指定の killall/pkill は禁止) (2) 背景で動かす = `open -g`、 `activate` を書かない、 `open -j` (hidden) は dialog まで隠して quit が -128 で取り消されたまま残るので使わない (3) `application id "…" is running` は app を起動しない probe、 `tell application` は起動する、 bundle id は記憶で書かず `mdls` で app から読む (4) 前面を奪ったら `path to frontmost application` で覚えた app へ `open -a` で返す (System Events 権限不要) (5) 文書は path か open が返す参照で指す (`active document` / `workbook 1` は user の文書を指しうる、 /private/tmp と /tmp の表記差を揃える) (6) Chromium 系 browser の tab = 裏で開いて前面の tab を戻す・id で指す・見るのは query を落とした URL と loading だけ・閉じるのは自分が開いた tab を場所を確かめてから (scripts/lib/browser_tab.py) (7) app が dialog を出しているかを読む = System Events は補助アクセスが要り、 無いと落ちる (番号は機械で変わる = 文言に当てる)、 代わりは画面撮影か「AppleScript が -1712 で止まったか」、 probe 自身の失敗 message に検出語が入る罠 (8) 本人に手で押してもらう項目 = 名前で探させず `open -R` で選択状態にして 1 つずつ渡す (同じ folder への連続の `open -R` は同じ窓の選択を移すだけ、 container の表示名は app を消すと bundle id に戻る、 保護された folder ではまとめて選ばせる AppleScript が通らない) (9) app を自動で起こす経路の数え上げ = launchd の agent / ログイン項目 / `sfltool dumpbtm` (bundle id で照合) / 再ログイン時のウインドウ復元 / 自分の script の `open -a`、 「無い」 は起動役の間隔より長く閉じたまま待って確かめ、 起動の時刻は launchservicesd の CHECKIN 行 (10) 書類をまたぐ命令 (Keynote の slide を別の書類へ duplicate) は app を落とした = 開いていた書類が全部閉じる・`try` は守らない・次の命令が app を隠れたまま起こし直して書類を開き直し、 落ちる前の参照は -1728、 代わりに写し先の書類の中でレイアウトを指定して slide を作り文を入れる。 Office 向け実装 = scripts/lib/office-app-guard.sh
 -->
 
 # macOS の GUI app を script で駆動する作法 <a id="macos-gui-app-automation"></a>
@@ -31,16 +31,19 @@ osascript / AppleScript / JXA で GUI app を動かす script は、 **user が�
 - `osascript -e 'application id "com.microsoft.Excel" is running'` は **app を起動しない** probe (System Events の権限も要らない)。
 - `tell application "X" to …` は **app を起動する**。 状態を聞くだけのつもりの script が app を立ち上げないよう、 先に `is running` で分岐する (script の中でも `if application id "…" is running then tell …`)。
 - `pgrep -x` は process の有無しか分からない (= 文書を持っているか、 応答するかは分からない)。
+- **bundle id は記憶で書かず、 app から読む** (`mdls -name kMDItemCFBundleIdentifier "<app の path>"`)。 版で app の名前と id が変わる (実測: Keynote の版によって、 古い id `com.apple.iWork.Keynote` が syntax error -1728 で通らず、 `com.apple.Keynote` で通った)。
 
 ## <a id="focus-handback"></a>4. 奪った前面を返す
 
 - 始める前に `osascript -e 'POSIX path of (path to frontmost application)'` で前面 app の path を覚える (System Events 不要)。
 - 終わった時点で **駆動した app が前面にいて、 かつ覚えた app が別** なら `open -a "<覚えた path>"` で返す。 駆動した app が前面にいなければ何もしない (= user が途中で別 app に移っている)、 もとからその app が前面なら返さない。
+- `open -g` で背景のまま開いても、 後の命令で app が前面に出ることがある (実測: Keynote は開いた直後は背景で、 保存・書き出し・閉じる の後に前面にいた。 どの命令かは切り分けていない) = 開いたときの前面だけを見て安心せず、 終わりに確かめる。
 
 ## <a id="address-by-path"></a>5. 文書は path か参照で指す
 
 - `active document` / `active presentation` / `active workbook` / `workbook 1` は、 user が同じ app で文書を開いていると **user の文書を指しうる** (= save / close が user の文書に当たる)。 `open workbook …` が返す参照か、 `full name` が自分の path に一致する文書だけを save / close する。
 - 同じ path (Excel は同名の book を 2 つ開けないので**同名**) の文書が既に開いていたら、 開かずに止まる (= 開いていた方を自分のものとして閉じると未保存の編集が消える)。
+- **Keynote は `file of document` を POSIX path に変えられない** (実測: `POSIX path of (file of d)` が -1700)。 開く前に `count of documents` と同名の書類が無いことを確かめ、 開いた書類は名前 (`document "<名前>.key"`) で指す。
 - **path の表記差を揃えてから比べる**: app は `/private/tmp/x` を `/tmp/x` と答えることがある (実測: Excel)。 古い版は HFS path (`Macintosh HD:Users:…`) で答えるので POSIX に変換してから比べる (変換は scripting addition なので `tell` の外で)。
 
 ## <a id="chromium-tab-scripting"></a>6. Chromium 系 browser の tab を裏で開き、 行き先を見て、 自分の tab だけ閉じる

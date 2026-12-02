@@ -1,7 +1,7 @@
 <!-- doc-meta
-when: Beamer/metropolis または編集可能な PPTX / Keynote で研究スライドを作る・直すとき + 既存デッキの「同じ感じ」を引き継ぐとき + 「最新のデザインでかっこよく」 と頼まれたとき (#design-from-principles) + 原則から組んだデッキの組版と言葉の罠 (#principled-deck-pitfalls)
+when: Beamer/metropolis または編集可能な PPTX / Keynote で研究スライドを作る・直すとき + 既存デッキの「同じ感じ」を引き継ぐとき + 「最新のデザインでかっこよく」 と頼まれたとき (#design-from-principles) + 原則から組んだデッキの組版と言葉の罠 (#principled-deck-pitfalls) + 本人が Keynote で直している既存の .key の何枚もの頁に同じ印を足すとき (#keynote-mark-existing-key)
 category: paper
-summary: 研究スライドの技術規約 (= Beamer の build・font・section・page label / 既存デッキの構成・意匠・素材を分けて継承 / editable PPTX の共通 artifact-tool helper / Keynote 読戻し + PDF 出荷 / 全頁 visual QA / QR payload と link 検査。giving-talks.md〔中身/作法〕と相補)
+summary: 研究スライドの技術規約 (= Beamer の build・font・section・page label / 既存デッキの構成・意匠・素材を分けて継承 / editable PPTX の共通 artifact-tool helper / Keynote 読戻し + PDF 出荷 / 既存の .key に AppleScript で印 (画像) を足して書き出しの前後で確かめる / 全頁 visual QA / QR payload と link 検査。giving-talks.md〔中身/作法〕と相補)
 -->
 # 研究スライド — Beamer・PPTX・Keynote のビルドと検収
 
@@ -143,7 +143,7 @@ for i, p in enumerate(d):
 
 ## <a id="editable-keynote-handoff"></a>12. 出力形式の現実 — Keynote へ「編集できる」デッキを渡す
 
-- **`.key`(Keynote)はバイナリ package(IWA)で直接編集不可**。Keynote ユーザーへ渡すなら `.pptx`(Keynote が import 可)か、Beamer PDF で投影。
+- **`.key`(Keynote)はバイナリ package(IWA)で直接編集不可**。Keynote ユーザーへ渡すなら `.pptx`(Keynote が import 可)か、Beamer PDF で投影。 Keynote に開かせた書類の中に AppleScript で物を足すことはできる = [#keynote-mark-existing-key](#keynote-mark-existing-key)。
 - **Marp**(Markdown → PDF/PPTX)はデッキをテキスト管理したい時の選択肢。レイアウト自由度は Beamer より低い。
 
 **編集可能な形で渡す実務レシピ**(2026-08 実測。「PDF 各頁を画像で貼った pptx」は 100% 忠実だが編集ベースにならない):
@@ -159,6 +159,17 @@ for i, p in enumerate(d):
 - 検証は必ず「documents 数の polling」で(open の戻り値は import 成功でも missing value のことがある)。
 
 QA は 3 の export PDF を頁画像化して §9 と同じ目視ループ。
+
+### <a id="keynote-mark-existing-key"></a>既存の `.key` の何枚もの頁に同じ印を足す (AppleScript で書類の中だけ、 実測)
+
+file としての `.key` は直せないが、 Keynote に開かせて AppleScript で書類の中に物を足すことはできる。 本人が Keynote で直している書類に、 頁の種類を示す印 (色の帯・札) を何枚もの頁にまとめて入れたときの手順:
+
+- **前に**: `.key` の写しを同じ dir に作り、 Keynote に開いている書類と未保存 (`modified of d`) を聞く (本人の書類が開いていれば手を付けずに本人に聞く = [`macos-gui-app-automation.md#ask-before-quit`](macos-gui-app-automation.md#ask-before-quit))。 開くのは `open -g -a <Keynote の app> <file>`、 書類は名前で指す (`document "<名前>.key"`)。
+- **対象の頁は中身で選ぶ**: 頁の文字の箱を読み (`object text of text items of slide i`)、 札の文字と位置 (上端の小さな箱) で頁を決める。 足す script の中でも同じ条件で確かめ、 外れた頁は飛ばして名前を出す (頁番号の一覧だけで足すと、 本人が頁を足した後の番号のずれで別の頁に入る)。
+- **色は画像で入れる**: Keynote の AppleScript は図形・文字の箱の塗りの色を書けない (`background fill type` は読めるが、 塗りの色の property も命令も無い)。 印は PNG (頁の大きさの数倍の画素) を作り、 `make new image with properties {file:<POSIX file>}` で載せてから `width`・`height`・`position` を置き直す。
+- **新しい物は最前面に載り、 重なりの順を変える命令は無い**: 既存の箱の色だけを変えたいときは、 箱の文字ごと描いた画像を同じ位置・大きさで上に重ねる (元の箱と文字は下に隠れて残る = 消さないので戻せる)。 足す script は 2 回回すと 2 枚重なるので、 印の無い書類にだけ回す。
+- **確かめは書き出しの前後の比較**: 足す前と後に `export d to <dir> as slide images` で全頁を書き出し、 頁ごとに画素の差の範囲 (`PIL.ImageChops.difference(...).getbbox()`) を取る。 変わった頁の集合が狙いと同じで、 範囲が印の位置だけなら、 本編の頁が変わっていないことまで機械で言える。 書き出しは数十頁で数秒 (実測) で、 Keynote 自身が描いた姿を画面を読まずに比べられる。 最後に狙いの頁の縮小一覧を 1 枚にして目で見る。
+- **後で**: 保存して、 自分が開いた書類だけを閉じ、 前面を戻す (`open -g` で開いても、 保存・書き出し・閉じる の後に Keynote が前面に出ていた = [`macos-gui-app-automation.md#focus-handback`](macos-gui-app-automation.md#focus-handback))。
 
 ### <a id="beamer-to-pptx-generator"></a>Beamer の deck から pptx を組む script で分かったこと (実測)
 
