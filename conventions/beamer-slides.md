@@ -183,7 +183,32 @@ QA は 3 の export PDF を頁画像化して §9 と同じ目視ループ。
 - **Keynote を動かせないときの見た目の確かめ** (本人が別の文書を開いているなど = [`macos-gui-app-automation.md#ask-before-quit`](macos-gui-app-automation.md#ask-before-quit)) —
   Quick Look の縮小 (`qlmanage -t`) は 1 枚目しか出ない。 組みの model (座標・文字・書体) から自前で頁を描く近似 (同じ書体を読み込んで文字の幅を測って折る) と、
   機械の検査 (頁数・頁の外の shape・notes の part が無いこと・題と本文が deck の source と一字も違わないこと・字と地のコントラスト比) を併せる。
-  近似の絵の折り返しは Keynote と違いうる = 報告に「Keynote で開いた姿は未確認」 と書く。
+  近似の絵の折り返しは Keynote と違いうる = 報告に「Keynote で開いた姿は未確認」 と書く。 本人が開いて見ることを許したら、 下の小節の手順で全頁を見る。
+
+### <a id="keynote-pptx-rendering"></a>pptx を Keynote で開いて分かったこと (実測)
+
+近似の絵と機械の検査が全部通った pptx でも、 Keynote で開くと次の崩れが出た。 どれも組む script の側で直せる (最後の 2 つを除く)。
+
+- <a id="keynote-exact-line-pitch"></a>**行の間は固定の pt (`a:spcPts`) で書く** — 倍率 (`a:spcPct`) は、 Keynote が run の書体ごとの行の高さ (hhea の ascent + descent + lineGap: Hiragino Sans 1.5 em、 Optima 1.21 em、 STIX Two 1.25 em) に掛ける。
+  組みの計算 (行の高さ = 行送り × 字の大きさ) より 2 割ほど高くなり、 複数行の箱が下の箱に掛かった。 行に入る書体で行の高さも変わった。 段落ごとに組みの行の高さを pt で書き、 検査に「倍率の段落が 0」 を足す。
+- <a id="keynote-baseline-shrinks-itself"></a>**上付き・下付きは位置 (`baseline`) だけを書く** — Keynote は位置の付いた run を自分で本文の 6〜7 割に縮める。 字の大きさも縮めると二重に小さい。
+  検査 = 位置の付いた run の字が、 同じ段落の同じ書体の run より小さくない。 組みの計算は、 位置の付いた run の幅を少し大きめ (0.8 倍ほど) に見積もる。
+- <a id="keynote-split-runs-by-script"></a>**欧文と和文で書体を変えるなら run を分ける** — 1 つの run に 1 つの書体を書き、 `a:latin`・`a:ea`・`a:cs` の 3 つに同じ名前を書いた (全角の括弧・句読点・「＝」 は和文の側、 空白は前の run に付ける)。
+  この形で Keynote は欧文を欧文の書体、 和文を和文の書体で描いた。 1 つの run の `a:latin` と `a:ea` に別の書体を書く形は試していない。
+- <a id="keynote-ignores-no-break-in-japanese"></a>**Keynote は和文の段落の中で改行を禁じる字を守らない** — 語をつなぐ U+2060、 細い改行なしの空白 U+202F、 割り算の斜線 U+2215 のどれを置いても、 文中の分数 (`c/24`) の斜線の後と、 和文の 2 字の間で折った。
+  式の途中で折らせないには、 組みの計算で続けて並ぶ式の run を 1 つの塊として扱い、 行に入らないときはその前に明示の改行 (`a:br`) を書く。 段落の最後の 1 字だけが次の行に落ちるのは、 生成の側では止められない (Keynote で箱の幅を変えて直す)。
+- <a id="keynote-fills-box-width"></a>**箱は文の幅のまま作り、 行数は少し狭い幅で見積もる** — Keynote は箱の幅いっぱいまで字を詰める。 箱を広げると帯の余白を越えて字が出た。 表の欄の箱が隣の欄に接するほど広いと、 字も接した。
+  Keynote の字の幅は、 組みの計算 (同じ書体の file を PIL で測る) より 1〜3% 広い。 ぎりぎりの行が 1 行多く折れ、 下の物に掛かった。 行数と高さは箱の幅の 97% ほどで見積もる (箱そのものは広げない)。
+- <a id="keynote-fonts-installed-after-launch"></a>**Keynote を起動した後に入れた書体は、 その Keynote から見えない** — `~/Library/Fonts/` に写し、 システムには見えている (`atsutil fonts -list`)。
+  それでも起動中の Keynote は、 どの名前で書いても「見つからないフォント」 として Helvetica に置き換えた (family 名・別名・PostScript 名を並べた 1 枚の試しの pptx で確かめた)。
+  確かめる前に、 Keynote の起動時刻 (`ps -o lstart -p "$(pgrep -x Keynote)"`) を書体を入れた時刻と比べる。 古ければ本人に起動し直してもらう (worker から終了しない)。 渡す pptx の注にも「書体を入れた後に起動した Keynote で開く」 と書く。
+- <a id="keynote-latin-modern-inline-math"></a>**文中の式を Latin Modern (Computer Modern) で書くとき** — LM Roman 10 にはギリシャ小文字が無く、 太字は別の file になる。
+  ギリシャ小文字は Latin Modern Math の数式用の斜体の番地 (U+1D6FC〜) に写す (TeX と同じ斜体になる)。 太字の式は数式用の太字に写し、 太字の印は付けない (斜体 U+1D482〜・立体 U+1D41A〜・数字 U+1D7CE〜・ギリシャ U+1D736〜)。
+  割り算の斜線 U+2215 は、 Latin Modern では前後の字に重なる (「1∕15」 が「115」 に読めた) = 普通の「/」 を書く。
+- <a id="keynote-view-every-slide"></a>**Keynote で全頁を見る手順** (本人が開いて見ることを許したとき。 保存・閉じる・書き出し・AppleScript はしない = [`macos-gui-app-automation.md#ask-before-quit`](macos-gui-app-automation.md#ask-before-quit)) —
+  `open -a Keynote <写し>` で、 確かめ用の名前の写し (`keynote-check-vN.pptx` など) を開く (本人の書類と取り違えない。 開いた写しは本人が閉じる)。
+  画面は computer-use の窓ごとの screenshot と拡大で読み、 頁は左の一覧で ↓ キーを送る (他のアプリでパスワード欄が開いていると key が止まる = 一覧の縮小図を押す)。
+  直して開き直すときは、 前に見た写しと slide の XML の hash を比べ、 変わった頁だけを見直す。 見た写しと最後に渡す版が同じ byte かも確かめる (中身が同じでも zip の時刻で byte は変わる = part ごとに比べてから、 見た写しの byte を渡す)。
 
 ### <a id="keynote-iwa-text-fallback"></a>Keynote の本文を読む fallback — IWA は inventory にだけ使う
 
