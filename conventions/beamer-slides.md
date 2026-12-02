@@ -218,6 +218,7 @@ file としての `.key` は直せないが、 Keynote に開かせて AppleScri
 - <a id="keynote-latin-modern-inline-math"></a>**文中の式を Latin Modern (Computer Modern) で書くとき** — LM Roman 10 にはギリシャ小文字が無く、 太字は別の file になる。
   ギリシャ小文字は Latin Modern Math の数式用の斜体の番地 (U+1D6FC〜) に写す (TeX と同じ斜体になる)。 太字の式は数式用の太字に写し、 太字の印は付けない (斜体 U+1D482〜・立体 U+1D41A〜・数字 U+1D7CE〜・ギリシャ U+1D736〜)。
   割り算の斜線 U+2215 は、 Latin Modern では前後の字に重なる (「1∕15」 が「115」 に読めた) = 普通の「/」 を書く。
+- <a id="keynote-blank-layouts"></a>**題をレイアウトの枠に入れないと、 Keynote のスライドレイアウトにならない** — python-pptx で全頁を「空白 (Blank)」 のレイアウトに置き、 題も本文も文字の箱で組んだ pptx は、 Keynote で開いても全頁が「Blank」 で、 題・本文の枠が 0 個 (実測)。 右の欄の「タイトル」「本文」 は切れ、 アウトラインの表示は空で、 レイアウトを編集しても題はまとめて動かない。 本人が Keynote で手を入れる前提なら、 組む前に、 題をレイアウトの題の枠 (題だけのレイアウトなど) に入れる形にするかを聞く (Keynote のテーマのレイアウトそのものは pptx に載せられない。 本人の前の講演の `.key` のレイアウトの名は、 zip の中の `Index/TemplateSlide-*.iwa` から読める)。
 - <a id="keynote-view-every-slide"></a>**Keynote で全頁を見る手順** (本人が開いて見ることを許したとき。 保存・閉じる・書き出し・AppleScript はしない = [`macos-gui-app-automation.md#ask-before-quit`](macos-gui-app-automation.md#ask-before-quit)) —
   `open -a Keynote <写し>` で、 確かめ用の名前の写し (`keynote-check-vN.pptx` など) を開く (本人の書類と取り違えない。 開いた写しは本人が閉じる)。
   画面は computer-use の窓ごとの screenshot と拡大で読み、 頁は左の一覧で ↓ キーを送る (他のアプリでパスワード欄が開いていると key が止まる = 一覧の縮小図を押す)。
@@ -330,6 +331,7 @@ python-pptx の notes part を Keynote が拒否する上の既知事例を否�
 
 - 部品: metropolis を使わず plain beamer にし、 `background` template に tikz で現在地の線・モチーフ・頁番号を描く。 カードは `tcolorbox`
 - 図はすべて自作 (§10)。 写真や観測の画像を使うなら出所の公式頁から取り、 クレジットを頁に入れる
+- <a id="show-figure-variants"></a>1 つの主張に絵の案を何枚か作ったら、 見た目で捨てる前に、 案を並べた 1 枚の絵にして見せ、 本人に選んでもらう。 agent の見た目の順位 (「波に見える」「矢印が短い」) は、 聞き手の読みやすさと逆になることがある (実測: 捨てた案のほうが分かりやすいと言われた)。 比べる絵は、 同じ道具立てで「ない場合」 と「ある場合」 を並べる形を先に考える
   - <a id="photo-pages"></a>写真の取り方と頁の作り方 (実測): Wikimedia Commons の画像は [`../scripts/commons-image-fetch.py`](../scripts/commons-image-fetch.py) で取る (`search` で候補とライセンス、 `fetch` で原本を取り Commons の記録の SHA-1 と照合して来歴の JSON を書く、 `credits` で頁ごとのクレジットの記録の雛形)。 原本の配信は続けて数枚取ると HTTP 429 を返す = 道具が待って取り直す。 待っても 429 が続く file は、 道具がその file だけ ❌ と出して先へ進み、 取れた分の来歴は書く。 そういう file は `fetch --fallback-thumb 2400` で Commons の縮小版を取る (来歴に `source: thumbnail`、 縮小版の SHA-1 は Commons の記録と比べられない)。 原本は数 MB〜数十 MB なので、 deck の `img/` には長辺 2000〜2600 px に縮めた版を置き、 原本は git の外に置く (来歴の URL と SHA-1 で取り直せる)。 取り込む前に `downloaded-file-scan.py` で検査する
   - 写真の頁は地を黒にして白地の頁と交互に置く (6 の hero): `{\setbeamercolor{background canvas}{bg=black} \begin{frame}[t,plain] … \end{frame}}` の中で、 `tikzpicture[remember picture,overlay]` に写真を `\paperwidth` で置き、 題字の側に `\fill[black,opacity=0.85,path fading=east]` (`\usetikzlibrary{fadings}`) を重ねて字のコントラストを保つ。 説明の文は半透明の黒の箱 (`fill opacity=0.6,text opacity=1`) に入れ、 クレジットは下端に 6 pt で、 頁番号は地の色に合わせて明るい灰にする。 写真の頁は 1 頁 1 分以内で通す前提で、 頁数の予算 (§5) に数える
   - 写真の頁の説明文には、 写真の出所の説明に書いてあることを書く。 写真から読み取れないこと (その観測にどの望遠鏡を使ったか) を推測で書き足さない (実測: 写真の望遠鏡と、 講演で引いた測定の望遠鏡が別だった)
