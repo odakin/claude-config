@@ -602,6 +602,123 @@ class WrapRetry(unittest.TestCase):
         self.assertTrue(settled["wrap_retry"])
         self.assertEqual(self.gate, settled["wrap_attempt"]["gate"])
 
+    def completed_readback_fixture(self):
+        (self.board/'board.json').write_text('{"audience":"owner"}')
+        (self.repo/'result').write_text('record')
+        env=dict(os.environ,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',
+                 GIT_AUTHOR_NAME='Fixture',GIT_AUTHOR_EMAIL='test@example.invalid',
+                 GIT_COMMITTER_NAME='Fixture',GIT_COMMITTER_EMAIL='test@example.invalid')
+        def git(*args):
+            return subprocess.check_output(['git','-C',str(self.repo),*args],env=env,text=True,stderr=subprocess.STDOUT).strip()
+        git('init','-q','-b','main');git('init','-q','--bare',str(self.root/'remote.git'))
+        git('add','result')
+        git('commit','-qm','wrapped','-m','Agent-Session: codex:'+OLD+'\nAgent-Model: gpt-6.2-sol\nAgent-Effort: xhigh')
+        git('remote','add','origin',str(self.root/'remote.git'));git('push','-qu','origin','main')
+        delivery='work@'+git('rev-parse','HEAD')
+        req=assignment(self.request,PARENT,ROLE,0)
+        gate=[req,claim('claim',self.request,ROLE,1,OLD),submitted('submit',self.request,ROLE,2,'claim',['artifact']),
+              event('accept','accepted',self.request,PARENT,3,reply_to='submit')]
+        ops='20261201T020000Z-codex-bbb123'
+        report=event('note','20261201T030000Z-codex-ccc123',ops,OLD,4,references=['accepted',delivery])
+        report['created_at']='1970-01-01T00:03:20Z'
+        ack=event('note','confirmed',ops,PARENT,5,reply_to=report['event_id'],references=[
+                  G['COMPLETION_READBACK'],OLD,self.request,self.first,self.second,report['event_id'],delivery])
+        ack['created_at']='1970-01-01T00:05:00Z'
+        operations=[assignment(ops,NEXT,PARENT,0),claim('c',ops,PARENT,1),submitted('s',ops,PARENT,2,'c',['file']),
+                    event('accept','a',ops,NEXT,3,reply_to='s'),report,ack]
+        entries=[dict(root=self.board,dir=self.board/'events/work'/rid,events=e)
+                 for rid,e in ((self.request,gate),(ops,operations))]
+        turns=[self.turn(self.first,100,self.gate_item(1)),self.turn(self.second,200,self.gate_item(0))]
+        sends=[]
+        for t,prompt in zip(turns,['$wrap first request','$wrap checked new request']):
+            ms=t['startedAt']*1000
+            t['items'][0]={'type':'functionCallOutput','namespace':'codex_app','name':'send_message_to_thread',
+                'startedAtMs':ms,'output':f'<codex_delegation>\n  <source_thread_id>{PARENT}</source_thread_id>\n  <input>{prompt}</input>\n</codex_delegation>'}
+            sends.append(dict(type='mcpToolCall',server='codex_app',tool='send_message_to_thread',status='completed',
+                              startedAtMs=ms-500,completedAtMs=ms-100,result={'isError':False},
+                              arguments=dict(threadId=OLD,prompt=prompt,model='gpt-6.2-sol',thinking='xhigh')))
+        def command(*args,output=''):
+            return dict(type='commandExecution',status='completed',exitCode=0,
+                        command=shlex.join(['python3',*map(str,args)]),aggregatedOutput=output)
+        turns[-1]['items'] += [command(G['HERE']/'codex-app-launch.py','check-self','--model','gpt-6.2-sol','--effort','xhigh'),
+            command(G['board_engine_path'](),'note','--root',self.board,'--agent','codex','--session',OLD,
+                    '--request',ops,'--policy','ordinary',output='posted '+report['event_id'])]
+        return dict(cwd=str(self.repo),turns=turns),entries,sends
+
+    def test_native_completion_readback_keeps_failed_history_and_other_holds(self):
+        child,entries,sends=self.completed_readback_fixture()
+        def check(c,e,s,records=()):
+            reader=lambda _: dict(turns=[dict(items=s)])
+            bound=G['verified_wrap_turns'](OLD,c,reader)
+            with patch('socket.gethostname',return_value='fixture'):
+                proof=G['verified_completed_wrap'](OLD,c,records,e,bound,reader)
+            return proof,bound
+        proof,bound=check(child,entries,sends)
+        self.assertIsNotNone(proof)
+        self.assertEqual([self.first],proof['failed_turns'])
+        links=dict(requests=[self.event],next=[],completed_wrap_readback=proof)
+        passed=G['judge'](OLD,child,None,links,app_wrap_turns=bound)
+        self.assertEqual('turn 2',passed['wrap'])
+        self.assertTrue(passed['closable'])
+        self.assertFalse(G['judge'](OLD,child,None,links,app_wrap_turns=bound,git=['pending'])['closable'])
+        self.assertFalse(G['judge'](OLD,child,None,links,app_wrap_turns=bound,queued=1)['closable'])
+        ordinary=copy.deepcopy(entries)
+        mark=ordinary[-1]['events'][-1]
+        ordinary[-1]['events'].append(dict(mark,event_id='status',reply_to=mark['event_id'],
+                                      references=[G['COMPLETION_READBACK']+'/status',OLD,mark['event_id']]))
+        self.assertIsNotNone(check(child,ordinary,sends)[0])
+        controls=('missing note','wrong signer','wrong gate','wrong failure','wrong child','wrong model','wrong receipt',
+                  'overlapping sends','duplicate send','missing model check','unfinished','later turn','retracted','unpublished',
+                  'hold','pending reservation','duplicate turn','different host','another user input',
+                  'failed check in successful turn','other-topic withdrawal')
+        for failure in controls:
+            with self.subTest(failure=failure):
+                c,e,s=copy.deepcopy((child,entries,sends)); records=[]
+                a=e[-1]['events'][-1];t=c['turns'][-1]
+                if failure=='missing note':e[-1]['events'].pop()
+                elif failure=='wrong signer':a['actor']['session_id']=NEXT
+                elif failure=='wrong gate':t['items'][1]=self.gate_item(0,**{'--session':NEXT})
+                elif failure=='wrong failure':a['references'][3]=self.third
+                elif failure=='wrong child':s[-1]['arguments']['threadId']=NEXT
+                elif failure=='wrong model':s[-1]['arguments']['model']='gpt-6.2-astra'
+                elif failure=='wrong receipt':t['items'][-1]['aggregatedOutput']='delivery=pending'
+                elif failure=='overlapping sends':s[-1]['startedAtMs']=99000
+                elif failure=='duplicate send':s.append(copy.deepcopy(s[-1]))
+                elif failure=='missing model check':t['items'].pop(-2)
+                elif failure=='unfinished':t['completedAt']=None
+                elif failure=='later turn':c['turns'].append(self.turn(self.third,400))
+                elif failure=='retracted':e[-1]['events'].append(dict(a,event_id='stop',references=[],reply_to=a['event_id']))
+                elif failure=='unpublished':
+                    a['references'][-1]='work@'+'0'*40
+                    e[-1]['events'][-2]['references'][-1]=a['references'][-1]
+                elif failure=='hold':records=[dict(event='wrap_hold',turn=self.first)]
+                elif failure=='pending reservation':records=[dict(event='wrap_retry_reserved',turn=self.first)]
+                elif failure=='duplicate turn':c['turns'].insert(0,copy.deepcopy(c['turns'][0]))
+                elif failure=='another user input':t['items'].append(dict(type='userMessage',content='wait for my update'))
+                elif failure=='failed check in successful turn':t['items'].insert(1,self.gate_item(1))
+                elif failure=='other-topic withdrawal':
+                    e[0]['events'].append(event('note','withdrawal',self.request,PARENT,5,
+                         references=[G['COMPLETION_READBACK']+'/withdraw',OLD,a['event_id']]))
+                else:a['actor']['instance']='codex@other'
+                self.assertIsNone(check(c,e,s,records)[0])
+
+    def test_completed_wrap_requires_a_current_child_gate_and_current_confirmation(self):
+        child,entries,sends=self.completed_readback_fixture()
+        source=lambda _:dict(turns=[dict(items=sends)])
+        bound=G['verified_wrap_turns'](OLD,child,source)
+        def inspect(recheck):
+            with patch.dict(G['current_completed_wrap'].__globals__,{'recheck_child_gate':recheck}), \
+                    patch('socket.gethostname',return_value='fixture'):
+                return G['current_completed_wrap'](OLD,child,[],[self.board],bound,source)
+        self.assertIsNotNone(inspect(lambda *a,on_current: on_current(entries)))
+        for reason in ('new work assigned under the role','unpublished claim','unverified board'):
+            self.assertIsNone(inspect(lambda *a,on_current: reason))
+        # The cached local note cannot stand in for a missing or withdrawn note on the published branch.
+        fresh=copy.deepcopy(entries)
+        fresh[-1]['events'].pop()
+        self.assertIsNone(inspect(lambda *a,on_current: on_current(fresh)))
+        self.assertIsNone(inspect(lambda *a,on_current: None))
+
     def test_missing_receipt_or_gate_resolution_is_a_hold(self):
         incoming = {"type": "functionCallOutput", "namespace": "codex_app", "name": "send_message_to_thread",
                     "output": f"<codex_delegation>\n  <source_thread_id>{PARENT}</source_thread_id>\n"

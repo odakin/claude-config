@@ -395,7 +395,185 @@ def retry_receipts(turns, attempts, delegated, reservation, records):
     return receipts
 
 
-def wrap_barrier(turns, attempts, delegated, records):
+COMPLETION_READBACK = "native-wrap-completion/v1"
+
+
+def successful_command(item, script):
+    """Restrict native execution evidence to a single successful invocation of the installed script."""
+    if (item.get('type') != 'commandExecution' or type(item.get('exitCode')) is not int
+            or item['exitCode'] != 0 or item.get('status') != 'completed'):
+        return []
+    try:
+        words = shlex.split(item.get('command') or '')
+        if len(words) == 3 and Path(words[0]).name in ('bash','zsh','sh') and words[1] in ('-lc','-c'):
+            words = shlex.split(words[2])
+        if len(words) < 2 or not re.fullmatch(r'python3(?:\.\d+)?',Path(words[0]).name):
+            return []
+        words = words[1:]
+        if words[:1] == ['-B']:
+            words = words[1:]
+        if not words or Path(words[0]).expanduser().resolve() != script.resolve():
+            return []
+        if any(w in (';', '&&', '||', '|', '&', '>', '>>', '<') for w in words):
+            return []
+        return words[1:]
+    except (OSError, ValueError):
+        return []
+
+
+def verified_completed_wrap(tid, thread, records, entries, delegated, read_source):
+    """Verify a new parent's readback of already-completed native work, without writing a retry reservation."""
+    if any(r.get('event') in ('wrap_hold','wrap_retry_reserved') for r in records):
+        return None
+    turns = thread.get('turns') or []
+    attempts = wrap_attempts(turns,tid,delegated,records)
+    failed = [a for a in attempts if a['gate_status']=='failed']
+    if not failed or attempts[-1]['index'] != len(turns)-1:
+        return None
+    success = attempts[-1]
+    gate = success['gate']
+    if (not gate or success['gate_status'] != 'passed' or not success['completed']
+            or any(i.get('type')=='userMessage' for i in turns[-1].get('items',[]))
+            or any(not a['trusted'] or not a['completed'] or a['held'] or a['gate'] != gate
+                   for a in attempts if a['index'] >= failed[0]['index'])
+            or any(a['gate_status'] != 'failed' for a in attempts[:-1] if a['index'] >= failed[0]['index'])):
+        return None
+    ids = [a['turn'] for a in failed] + [success['turn']]
+    if any(not isinstance(k,str) or not re.fullmatch(NATIVE_ID,k)
+           or sum(t.get('id')==k for t in turns)!=1 for k in ids):
+        return None
+    root = Path(gate['root'])
+    scoped = [e for e in entries if Path(e['root']).resolve()==root]
+    if not scoped or any(not e.get('complete',True) for e in scoped):
+        return None
+    tag = [COMPLETION_READBACK,tid,gate['request']]
+    matches = [(entry,e) for entry in scoped for e in entry['events']
+               if e.get('kind')=='note' and (e.get('references') or [])[:3]==tag]
+    if len(matches)!=1:
+        return None
+    entry, ack = matches[0]
+    refs = ack['references']
+    if refs[:3+len(ids)] != [*tag,*ids] or len(refs)!=5+len(ids):
+        return None
+    report_id, delivery = refs[-2:]
+    if not re.fullmatch(r'[A-Za-z0-9._-]+@[0-9a-f]{40}',delivery) or ack.get('reply_to')!=report_id:
+        return None
+    try:
+        if json.loads((root/'board.json').read_text())['audience']!='owner':
+            return None
+        reducer=board_reducer()
+        if not reducer:
+            return None
+        now = _dt.datetime.fromtimestamp(now_ts(),_dt.timezone.utc)
+        operations=reducer(entry['events'],now)
+        original=[(group,e) for group in scoped for e in group['events']
+                  if e.get('kind')=='request' and e.get('event_id')==gate['request']]
+        reports=[e for e in entry['events'] if e.get('event_id')==report_id]
+        if len(original)!=1 or len(reports)!=1 or operations['errors'] or operations['status']!='accepted':
+            return None
+        group, req = original[0]
+        state=reducer(group['events'],now)
+        parent=req['actor']
+        report=reports[0]
+        host='codex@'+socket.gethostname().split('.')[0]
+        def address(e, sid):
+            a=e.get('actor') or {}
+            return (a.get('agent'),a.get('instance'),a.get('session_id'))==('codex',host,sid)
+        def readback_contested(e):
+            if set(e.get('supersedes') or []).intersection((ack['event_id'],report_id)):
+                return True
+            citations=e.get('references') or []
+            if citations[:2]==[COMPLETION_READBACK+'/withdraw',tid] and any(v in citations[2:] for v in (ack['event_id'],report_id)):
+                return True
+            if e.get('reply_to')!=ack['event_id']:
+                return False
+            return not (e.get('kind')=='note' and e.get('source_policy')=='ordinary' and address(e,parent['session_id'])
+                        and e.get('request_id')==ack.get('request_id') and e.get('thread_id')==ack.get('thread_id')
+                        and e.get('project')==ack.get('project') and not e.get('touches') and not e.get('details')
+                        and citations==[COMPLETION_READBACK+'/status',tid,ack['event_id']])
+        if (state['errors'] or state['status']!='accepted' or req.get('source_policy')!='ordinary'
+                or state['assigned_to']!={'agent':'codex','session_id':gate['role']}
+                or not state['claim'] or not address(state['claim'],gate['role'])
+                or (state['claim']['actor'].get('task') or '').split()[:1]!=[tid]
+                or not re.fullmatch(NATIVE_ID,parent.get('session_id') or '') or parent['session_id']==tid
+                or not address(req,parent['session_id']) or not address(ack,parent['session_id'])
+                or operations['request'].get('project')!=req.get('project') or operations['request'].get('source_policy')!='ordinary'
+                or not address(operations['submission'] or {},parent['session_id'])
+                or operations['review'].get('reply_to')!=operations['submission']['event_id']
+                or report.get('kind')!='note' or not address(report,tid)
+                or any(e.get('source_policy')!='ordinary' or e.get('request_id')!=operations['request']['event_id']
+                       or e.get('thread_id')!=operations['request']['thread_id'] or e.get('project')!=operations['request']['project']
+                       or e.get('touches') or e.get('details') or e.get('supersedes') for e in (report,ack))
+                or delivery not in (report.get('references') or []) or state['review']['event_id'] not in (report.get('references') or [])
+                or any(readback_contested(e) for b in scoped for e in b['events'])):
+            return None
+        turn=turns[-1]
+        completed=turn['completedAt']
+        start=turn['startedAt']
+        if not start <= _dt.datetime.fromisoformat(report['created_at'].replace('Z','+00:00')).timestamp() <= completed:
+            return None
+        if _dt.datetime.fromisoformat(ack['created_at'].replace('Z','+00:00')).timestamp() <= completed:
+            return None
+        source=read_source(parent['session_id'])
+        def send_for(a, after):
+            t=turns[a['index']]
+            received=[(i,wrap_delegation(i)) for i in t['items'] if wrap_delegation(i)]
+            if len(received)!=1:return None
+            item,(sender,prompt)=received[0]
+            if sender!=parent['session_id'] or prompt not in delegated.get(a['index'],()):
+                return None
+            received_ms=item.get('startedAtMs') or t['startedAt']*1000
+            calls=[i for t0 in source['turns'] for i in t0.get('items') or []
+                   if i.get('type')=='mcpToolCall' and i.get('server')=='codex_app' and i.get('tool')=='send_message_to_thread'
+                   and (i.get('arguments') or {}).get('threadId')==tid and (i.get('arguments') or {}).get('prompt')==prompt]
+            if len(calls)!=1 or not app_wrap_sent(calls[0],tid,prompt,received_ms) or calls[0]['startedAtMs']<=after*1000:
+                return None
+            return calls[0]['arguments']
+        previous=0
+        for a in [*failed,success]:
+            sent=send_for(a,previous)
+            if not sent:return None
+            previous=turns[a['index']]['completedAt']
+        model=sent.get('model') or ''
+        if not re.fullmatch(r'gpt-[0-9]+(?:\.[0-9]+)*-sol',model) or sent.get('thinking')!='xhigh':
+            return None
+        model_args=['check-self','--model',model,'--effort','xhigh']
+        checked=[j for j,i in enumerate(turn['items'])
+                 if successful_command(i,HERE/'codex-app-launch.py')==model_args]
+        gates=[(j,value) for j,i in enumerate(turn['items']) if (value:=wrap_gate_command(i,tid))]
+        if not gates or any(value!=('passed',gate) for _,value in gates):
+            return None
+        published=[]
+        for j,i in enumerate(turn['items']):
+            args=successful_command(i,board_engine_path())
+            if (args[:1]!=['note'] or 'posted '+report_id not in (i.get('aggregatedOutput') or '').splitlines()):
+                continue
+            exact={'--root':str(root),'--agent':'codex','--session':tid,'--request':report['request_id'],'--policy':'ordinary'}
+            if all(args.count(k)==1 and args[args.index(k)+1:args.index(k)+2]==[v] for k,v in exact.items()):
+                published.append(j)
+        if not checked or len(published)!=1 or not gates[0][0]<checked[0]<published[0]:
+            return None
+        repo_name, sha = delivery.split('@')
+        cwd=Path(thread.get('cwd') or '')
+        repo=Path(close_settlement.git(cwd,'rev-parse','--show-toplevel').strip())
+        if repo.name!=repo_name:
+            return None
+        # A checked-out verification worktree may be detached. Verify the named delivery
+        # in the live publication branch without claiming this checkout has an upstream.
+        advertised=close_settlement.git(repo,'ls-remote','--exit-code','--refs','origin','refs/heads/main').strip().split('\t')
+        if len(advertised)!=2 or not re.fullmatch(r'[0-9a-f]{40}',advertised[0]) or advertised[1]!='refs/heads/main':
+            return None
+        close_settlement.git(repo,'merge-base','--is-ancestor',sha,advertised[0])
+        trailers=close_settlement.git(repo,'show','-s','--format=%B',sha).splitlines()
+        if any(trailers.count(line)!=1 for line in ('Agent-Session: codex:'+tid,'Agent-Model: '+model,'Agent-Effort: xhigh')):
+            return None
+        return {'failed_turns':ids[:-1],'completed_turn':ids[-1],'gate':gate,'report':report_id,
+                'parent_confirmation':ack['event_id'],'delivery':delivery}
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError, TimeoutError, subprocess.SubprocessError):
+        return None
+
+
+def wrap_barrier(turns, attempts, delegated, records, completed_readback=None):
     holds = [record for record in records if record.get("event") == "wrap_hold"]
     if holds:
         return "held", next((attempt for attempt in attempts if attempt["held"]), None)
@@ -413,6 +591,9 @@ def wrap_barrier(turns, attempts, delegated, records):
         recovered.append(receipt)
 
     for attempt in attempts:
+        if (completed_readback and attempt["turn"] in completed_readback["failed_turns"]
+                and attempt["gate"] == completed_readback["gate"]):
+            continue
         if (attempt["gate_status"] == "failed"
                 and not any(later["index"] > attempt["index"] and later["gate"] == attempt["gate"]
                             for later in recovered)):
@@ -1322,7 +1503,7 @@ def judge(tid: str, thread: dict, row: dict | None, links: dict, evidence: str |
     wrap_missing = False
     delegated = app_wrap_turns or {}
     attempts = wrap_attempts(turns, tid, delegated, records)
-    barrier, original = wrap_barrier(turns, attempts, delegated, records)
+    barrier, original = wrap_barrier(turns, attempts, delegated, records, links.get('completed_wrap_readback'))
     attempt = attempts[-1] if attempts else None
     wrap_problem = None
     if barrier:
@@ -1427,8 +1608,12 @@ def evaluate(tid: str, roots, evidence=None, row=None, threads_cache=None, ids_c
                        custody=links.get("custody", []), notes=git_notes) if kind == "work" else []
     records = ledger_records(tid)
     ev = evidence or next((r.get("evidence") for r in reversed(records) if r.get("evidence")), None)
-    res = judge(tid, thread, row, links, ev, queued_count(tid), sandbox, git,
-                verified_wrap_turns(tid, thread, read_thread), records)
+    delegated = verified_wrap_turns(tid, thread, read_thread)
+    if any((e.get('references') or [])[:2]==[COMPLETION_READBACK,tid] for b in threads for e in b['events']):
+        links['completed_wrap_readback'] = current_completed_wrap(tid,thread,records,roots,delegated,read_thread)
+    res = judge(tid, thread, row, links, ev, queued_count(tid), sandbox, git, delegated, records)
+    if links.get('completed_wrap_readback'):
+        res['completed_wrap_readback'] = links['completed_wrap_readback']
     res["notes"].extend(git_notes)
     held = held_ids()
     res["held"] = None if held is None else tid in held
@@ -1574,7 +1759,7 @@ def wrap_model(model: str) -> tuple[str, str]:
     return (best, "") if best else ("", why)
 
 
-def recheck_child_gate(tid, gate, roots):
+def recheck_child_gate(tid, gate, roots, *, on_current=None):
     """Run the existing board predicate from a fresh snapshot, without claiming the child's identity."""
     path = Path(gate["root"])
     if path not in {Path(root).resolve() for root in roots}:
@@ -1613,10 +1798,41 @@ def recheck_child_gate(tid, gate, roots):
                 matches = [known for known in ids or () if known.startswith(prefix)]
                 return matches[0] if len(matches) == 1 else None
 
-            return engine.wrap_ready_error(state, others, {"agent": "codex", "session_id": gate["role"]},
-                                           tid, resolve_prefix, released=released)
+            why = engine.wrap_ready_error(state, others, {"agent": "codex", "session_id": gate["role"]},
+                                          tid, resolve_prefix, released=released)
+            if why or on_current is None:
+                return why
+            if engine.bc.load(checkout)['audience'] != 'owner':
+                return "完了照合は所有者の掲示板で確認してください。"
+            from board_local_outbox import pending_for_window
+            if pending_for_window(path, events, tid, engine.reduce_workflow):
+                return "この窓に未配送の掲示板投稿があります。"
+            return on_current([{'root':path, 'events':entry['events'], 'complete':key not in invalid}
+                               for key,entry in threads.items()])
     finally:
         sys.path.remove(directory)
+
+
+def current_completed_wrap(tid, thread, records, roots, delegated, reader):
+    """The old success and today's open work must agree in the same fresh board snapshot."""
+    turns = thread.get('turns') or []
+    if not turns or any(r.get('event') in ('wrap_hold','wrap_retry_reserved') for r in records):
+        return None
+    status, gate = wrap_gate(turns[-1],tid)
+    if status != 'passed' or not gate:
+        return None
+    confirmation = []
+    def inspect(entries):
+        proof = verified_completed_wrap(tid,thread,records,entries,delegated,reader)
+        if proof:
+            confirmation.append(proof)
+            return None
+        return "完了した締めの送受信と成果報告を照合できません。"
+    try:
+        reason = recheck_child_gate(tid,gate,roots,on_current=inspect)
+    except (ImportError, OSError, ValueError, RuntimeError, TypeError, KeyError, TimeoutError, subprocess.SubprocessError):
+        return None
+    return confirmation[0] if not reason and len(confirmation)==1 else None
 
 
 @contextmanager
