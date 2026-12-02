@@ -110,7 +110,7 @@ script では動かせず本人の操作が要る時 (保護された folder の
 - 変数の名は、 英語の 1 語にせず、 語を 2 つつないだ名 (`outText`・`topSize`・`nRemoved`) にする。 同じ app に送った別の script では `out` は通った = 語ごとに当たるかが違うので、 名の形で避ける。
 - 当たる語は app の辞書で確かめる = app の bundle の `Contents/Resources/<名前>.sdef` を読む (`sdef <app の path>` は空を返す app がある = 実測)。 bundle の path は動いている app なら `ps -o comm= -p "$(pgrep -x <process 名>)"` から取る (app 名が版で変わる)。
 - 名を言い換えて打ち直すときは、 言い換えが本当に入ったかを数えてから回す (macOS の `sed` の `\b` は何も置き換えずに通る = [`shell-env.md#bsd-sed-no-word-boundary`](shell-env.md#bsd-sed-no-word-boundary)。 実測: 置き換わらないまま回して同じ行で止まった)。
-- 文の一部を消すなら字の範囲で消す: `delete (characters i thru j of object text of <文字の箱>)` は、 残りの字の書体を変えなかった (実測: 和文と欧文の書体が混ざった 1 行で、 消す前と後の書体の組が同じ)。
+- 文の一部を消すなら字の範囲で消す: `delete (characters i thru j of object text of <文字の箱>)` は、 残りの字の書体を変えなかった (実測: 和文と欧文の書体が混ざった 1 行で、 消す前と後の書体の組が同じ)。 逆に `set object text of <文字の箱> to <文>` で全文を入れ替えると、 文全体が先頭の字の書体になった (実測: 和文の書体と欧文の書体が混ざった行で、 欧文が和文の書体に変わった)。 全文を入れ替えたら、 書体を戻す字の範囲に `set font of characters i thru j of object text of <文字の箱> to "<PostScript 名>"` を当て直し、 前後を書き出して比べる。
 
 ## <a id="implementations"></a>実装と検査
 

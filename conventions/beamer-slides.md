@@ -168,7 +168,7 @@ file としての `.key` は直せないが、 Keynote に開かせて AppleScri
 - **対象の頁は中身で選ぶ**: 頁の文字の箱を読み (`object text of text items of slide i`)、 札の文字と位置 (上端の小さな箱) で頁を決める。 足す script の中でも同じ条件で確かめ、 外れた頁は飛ばして名前を出す (頁番号の一覧だけで足すと、 本人が頁を足した後の番号のずれで別の頁に入る)。
 - **色は画像で入れる**: Keynote の AppleScript は図形・文字の箱の塗りの色を書けない (`background fill type` は読めるが、 塗りの色の property も命令も無い)。 印は PNG (頁の大きさの数倍の画素) を作り、 `make new image with properties {file:<POSIX file>}` で載せてから `width`・`height`・`position` を置き直す。
 - **新しい物は最前面に載り、 重なりの順を変える命令は無い**: 既存の箱の色だけを変えたいときは、 箱の文字ごと描いた画像を同じ位置・大きさで上に重ねる (元の箱と文字は下に隠れて残る = 消さないので戻せる)。 足す script は 2 回回すと 2 枚重なるので、 印の無い書類にだけ回す。
-- **確かめは書き出しの前後の比較**: 足す前と後に `export d to <dir> as slide images` で全頁を書き出し、 頁ごとに画素の差の範囲 (`PIL.ImageChops.difference(...).getbbox()`) を取る。 変わった頁の集合が狙いと同じで、 範囲が印の位置だけなら、 本編の頁が変わっていないことまで機械で言える。 書き出しは数十頁で数秒 (実測) で、 Keynote 自身が描いた姿を画面を読まずに比べられる。 最後に狙いの頁の縮小一覧を 1 枚にして目で見る。
+- **確かめは書き出しの前後の比較**: 足す前と後に `export d to <dir> as slide images` で全頁を書き出し、 頁ごとに画素の差の範囲 (`PIL.ImageChops.difference(...).getbbox()`) を取る。 変わった頁の集合が狙いと同じで、 範囲が印の位置だけなら、 本編の頁が変わっていないことまで機械で言える。 書き出しは数十頁で数秒 (実測) で、 Keynote 自身が描いた姿を画面を読まずに比べられる。 最後に狙いの頁の縮小一覧を 1 枚にして目で見る。 文を短くした箱では、 前は折り返していた行の分だけ、 箱の高さの外 (下) にも差が出る (実測) = 差の範囲を箱の枠で切って照らすなら、 枠の下に前の行数の分を足し、 その差が消えた行の位置かを目で確かめる。
 - **後で**: 保存して、 自分が開いた書類だけを閉じ、 前面を戻す (`open -g` で開いても、 保存・書き出し・閉じる の後に Keynote が前面に出ていた = [`macos-gui-app-automation.md#focus-handback`](macos-gui-app-automation.md#focus-handback))。
 
 ### <a id="beamer-to-pptx-generator"></a>Beamer の deck から pptx を組む script で分かったこと (実測)
