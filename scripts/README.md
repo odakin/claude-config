@@ -201,6 +201,7 @@
 - **[fold-dated-bullets.py](fold-dated-bullets.py)** — SESSION.md などの日付 bullet の連続ブロックを、要約 1 本 (+ 追記点の行) に畳み、全文を archive へ verbatim で退避する。相対 link は archive の深さに付け替え、退避の完全性を検算してから書く。
 - **[foreign-hunk-check.py](foreign-hunk-check.py)** — git commit の直前に、 commit に入る差分の hunk のうち、 この session の書き込み (Edit / Write / MultiEdit / NotebookEdit の文と Bash の command の文) のどこにも無い追加行を持つ hunk を見つける (並列の session の未 commit の変更を自分の commit に巻き込まないため)。
 - **[formcase.py](formcase.py)** — 様式の案件の入口 CLI。 規約の正本 = conventions/form-case-pipeline.md。
+- **[frozen-candidate.py](frozen-candidate.py)** — 当てる前の候補を固定する (基点からの git の形の差分と、 file ごとの基点・候補の SHA-256 と mode の一覧) と、 その一覧を基点から組み直して照らす・作業木か ref と照らす。 --selftest 内蔵。
 - **[fx-ttm-jpy.py](fx-ttm-jpy.py)** — 指定日の三菱UFJ銀行 公表相場 (TTS / TTB) を取り、 TTM = (TTS+TTB)/2 で外貨額を円に換算する。 --selftest 内蔵。
 - **[garoon-client.py](garoon-client.py)** — Cybozu Garoon (cloud) を **browser session cookie で script から読む** (画面 drive 不要)。
 - **[generate-dir-readme.py](generate-dir-readme.py)** — 任意の dir の README.md を、 各 file 冒頭の説明 1 行目から生成する (README に正本を置かないための索引生成器)
