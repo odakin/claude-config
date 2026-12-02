@@ -162,7 +162,9 @@ CSR SPA のニュース/結果ページの URL を多数検証する場面 (例:
 ### How to apply
 
 - **user が share URL を貼ったら、 内蔵 Browser pane で開いて読むのが最短** (`preview_start {url}` → `get_page_text`)。 login 不要。 会話 DOM は全文が実高さで layout される (= 中規模会話で非仮想化を実測、 超長会話は未検証)
-- pane 内で blob download を発火させると macOS では `~/Downloads` に着地する (= agent 自身が export 動作を e2e 検証できる)。 ⚠️ 同名 file の再 download は隠し temp (`.XXXX.com.anthropic.…`) のまま確定しないことがある (n=1 観測) — 検証時は既存 file を先に消す
+- pane の前に出したタブで blob download を発火させると macOS では `~/Downloads` に着地する (= agent 自身が export 動作を e2e 検証できる。 背景のタブとサイトの書き出しは下の ⚠️)。 ⚠️ 同名 file の再 download は隠し temp (`.XXXX.com.anthropic.…`) のまま確定しないことがある (n=1 観測) — 検証時は既存 file を先に消す
+  - <a id="browser-pane-download-limits"></a>⚠️ **着地しない形もある** (実測): 背景のタブ (`tabs_create` の既定 = 前に出さない) から発火した blob は着地せず、 前に出したタブからの blob は着地した (n=1)。 サイト自身の書き出しのボタンは形式によって着地しない (実測: スライドのサービスの「ダウンロード → PowerPoint」 は前に出したタブからでも何度押しても来なかった)。 2 回押して `~/Downloads` に来なければ粘らず、 user の普段のブラウザで落としてもらう ([`machine-route-first.md#route-ladder`](machine-route-first.md#route-ladder) の user 依頼の段)。 user が pane のタブで発表・閲覧しているときは、 そのタブを触らずに背景のタブで作業する = 背景のタブでは download が着地しない前提で段取りする
+  - canvas で描く editor (スライド・図の編集画面) は DOM に本文が無い = `get_page_text` は空に近い。 canvas を重ねて `toBlob` で画像に落とすことはできるが、 頁ごとに選んで送るので遅く、 文字も画像になる = サービスの書き出しの経路 (pptx など) があればそちらを先に使う
 - 構造化 (message 単位・話者付き) が要るなら `javascript_tool` で page context から `fetch('/api/chat_snapshots/<id>?rendering_mode=messages')` — JSON schema の実測 gotcha: `chat_messages[].text` は**空**で、 本文は `content[]` の `type:"text"` block 群 / web 検索を含む会話には placeholder block (「\`\`\`This block is not supported on your current device yet.\`\`\`」 literal) が混入 / 引用は `<cite index="…">` タグが本文に埋まる (タグだけ strip) / message 単位の `truncated` flag あり
 - ログイン済みの通常会話ページ (`/chat/<uuid>`) も同型: `/api/organizations` で org uuid → `/api/organizations/<org>/chat_conversations/<id>?tree=True&rendering_mode=messages` (= share 経路と違い login cookie が要る。 2026-08-28 時点で式のみ・未実測)
 - **user 側の手元 export はブックマークレットが適形** (= 自分のブラウザ・自分のクリック = bot 保護の回避ではない)。 gotcha 3 つ: ① `javascript:` URL はアドレス欄ペーストで prefix が剥がされる → ブックマーク作成後に**編集画面の URL 欄**へ貼る (スマホも同じ、 実行はページを開いた状態でアドレス欄にブックマーク名を打って候補 tap) ② 生成 Blob は **UTF-8 BOM を付ける** — Android の text viewer は charset ヒント無し UTF-8 を Shift_JIS と誤判定して文字化け表示する (中身は健全なので気付きにくい) ③ `#` を含む文字列は `\x23` に escape (= URL fragment 切断対策)
@@ -555,7 +557,7 @@ frameset の app では空文字と ref 無しが返る。 読み書きは `java
 > **Claude Code 内蔵の Browser pane は別 surface で、 script 発火の blob download が `~/Downloads` に着地する**
 > — 実測 = pane 内で `javascript_tool` から `Blob` + `<a download>.click()` を撃ち、 2 秒後に `~/Downloads/` に
 > 実体 file を確認 (26 byte、 中身一致)。 ∴ **「ブラウザからは落とせない」 と一般化して下の fallback ladder に
-> 逃げる前に、 内蔵 pane で試す**。 内蔵 pane の読み取り能力は [`#claude-share-page-access`](#claude-share-page-access) の比較表側 (= 完全レンダリング / `get_page_text` / `javascript_tool`)。
+> 逃げる前に、 内蔵 pane で試す** (前に出したタブで。 背景のタブとサイトの書き出しのボタンで着地しなかった形 = [`#browser-pane-download-limits`](#browser-pane-download-limits))。 内蔵 pane の読み取り能力は [`#claude-share-page-access`](#claude-share-page-access) の比較表側 (= 完全レンダリング / `get_page_text` / `javascript_tool`)。
 > ⚠️ **内蔵 pane は HTTP Basic 認証の入力欄を出さず、 401 のページを表示して止まる** (実測) = Basic 認証のサイトは拡張 (実ブラウザで本人がログイン) で読む。
 > 本人が URL に ID/PW を埋めて pane で開く形は勧めない (認証情報が URL・履歴に残る)。
 
