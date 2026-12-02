@@ -92,11 +92,11 @@ script では動かせず本人の操作が要る時 (保護された folder の
 
 ## <a id="cross-document-command-crash"></a>10. 書類をまたぐ命令は app を落とすことがある (Keynote の slide の duplicate)
 
-開いている書類 A の slide を、 開いている別の書類 B へ AppleScript で写す命令 (`duplicate slide N of document A to before slide M of document B`) を送ると、 Keynote が落ちた (実測)。 crash report の落ちた thread は main thread で、 AppleEvent の命令の処理 (`NSScriptingAppleEventHandler handleCommandEvent:`) から app の frame を経て `abort()` に至っていた (report の読み方 = [`macos-app-crash-triage.md#crash-report-sources`](macos-app-crash-triage.md#crash-report-sources))。 同じ書類の中の操作 (文字の箱の文を読む・範囲で slide を消す・レイアウトを指定して新しい slide を作る・題と本文に文を入れる) は、 同じ app の同じ起動の中で落ちずに動いた。
+開いている書類 A の slide を、 開いている別の書類 B へ AppleScript で写す命令 (`duplicate slide N of document A to before slide M of document B`) を送ると、 Keynote が落ちた (実測)。 crash report の落ちた thread は main thread で、 AppleEvent の命令の処理 (`NSScriptingAppleEventHandler handleCommandEvent:`) から app の frame を経て `abort()` に至っていた (report の読み方 = [`macos-app-crash-triage.md#crash-report-sources`](macos-app-crash-triage.md#crash-report-sources))。 同じ書類の中の操作 (文字の箱の文を読む・範囲で slide を消す・レイアウトを指定して新しい slide を作る・題と本文に文を入れる) は落ちずに動いた (実測)。
 
 - **落ちるのは kill と同じ**: その app で開いていた書類が全部いっしょに閉じる。 本人の書類を開いている app に、 試していない種類の命令 (とくに書類をまたぐもの) を送らない ([§1](#ask-before-quit) と同じ理由)。
 - **`try` は app を守らない**: `try … on error` で包んでも app は落ちる。 error を受けるのは script の側だけ。
-- **落ちた後の次の命令が app を起こし直す**: `tell application` の中の次の命令 (同じ script の後の行も含む) が落ちた app を起動し、 app は落ちる前に開いていた書類を開き直した。 `activate` を書いていないので前面に出ず、 本人の画面では隠れたまま起きていた (実測)。 開き直した書類は別の id になるので、 落ちる前に取った参照 (`document id "…"`) は -1728 (取り出せない) で失敗する = **同じ script の中で、 さっきまで使えた参照が -1728 を返したら、 app が途中で落ちて起き直したことを疑い、 `~/Library/Logs/DiagnosticReports/<App>-*.ips` を見る**。
+- **落ちた後の次の命令が app を起こし直す**: `tell application` の中の次の命令 (同じ script の後の行も含む) が落ちた app を起動し、 app は落ちる前に開いていた書類を開き直した。 前面に出ず、 本人の画面では隠れたまま起きていた (実測。 script に `activate` は無かった)。 開き直した書類は別の id になるので、 落ちる前に取った参照 (`document id "…"`) は -1728 (取り出せない) で失敗する = **同じ script の中で、 さっきまで使えた参照が -1728 を返したら、 app が途中で落ちて起き直したことを疑い、 `~/Library/Logs/DiagnosticReports/<App>-*.ips` を見る**。
 - **落ちた後にすること**: 落ちたことと、 隠れたまま起き直したことを本人に伝える。 落ちる前の保存していない編集が戻ったかは確かめていない = 推測で「戻った」 と言わず、 保存した file と開き直した書類を見比べてもらう。
 - **代わりの組み方**: 写したい slide は写し先の書類の中で作り直す。 写し先の書類のレイアウトを名前で取り (`slide layout "<名前>" of d`)、 `make new slide at after slide K of d with properties {base layout:L}` で作って、 `default title item` と `default body item` の `object text` に文を入れる (実測で動いた形)。 写し元の slide が持つ図や式は、 写し元の file から取り出して画像として置くなど、 書類をまたぐ命令を使わない経路で運ぶ (この経路は未実測)。
 

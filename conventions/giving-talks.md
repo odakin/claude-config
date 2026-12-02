@@ -220,7 +220,7 @@ Lessons from preparing and delivering a 2026 conference talk, kept separate from
   the optional unit instead of consuming the summary.
 - <a id="summary-slide"></a>**Every talk deck has a summary slide.** This is the one place this rule is written; other
   documents point here. Put one slide titled with the plain word "Summary" ("まとめ" in a Japanese talk) right
-  before the closing "thank you" slide, after the last message and before any backup slides. On it, list the
+  before the closing "thank you" slide, after the last message. On it, list the
   three or four messages, numbered, in the same words as their titles in the body (not new slogans), and below
   them on the same slide a few bullets of outlook: the questions still worth pursuing and where the subject is
   heading. It is the slide form of §5 and gathers the closing summaries of §4 in one place. Before calling a deck
