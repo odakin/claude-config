@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: 研究メールのスレッド記録・分類・アウトリーチ、または学内事務への事実回答・規程照会を書くとき + 成人の学生について保護者から様子や期待を尋ねられ返信を書くとき (#guardian-inquiry) + 学内の運用ルールに止められた依頼を出し直すとき (#blocking-rule-origin) + 規則が曖昧なまま窓口に許可を問い合わせるかを決める前 (#ask-before-ambiguous-rule) + 先に短い返事 (了解・あとで返事します) を送ったスレッドに続きの返信を書くとき (#follow-up-after-quick-ack) + 事務から懇親会・夕食会などを出張の用務に入れた理由を聞かれたとき (#event-duty-justification) + 出張・購入の手引きや事務の回答を当てる前に、 その財源に掛かる規則かを確かめるとき (#rules-by-funding-source) + 1 つの出張に財源が複数あるとき・補助の上限を超えたとき・取消料を誰が持つか決めるとき (#split-by-expense-item) + 事務の上部機関への照会が事実と違う前提に立っていて、 こちらの立場を文書で送り直すとき (#correcting-office-premise) + 事務から理由つきで不可の回答が来て、 了承の返事を書く前 (#office-refusal-check-each-reason) + その回答を押し返す返信を書くとき (#pushback-reply-structure) + 押し返しの後に決める立場の人と会う前に想定問答を作るとき (#meeting-prep-qa) + 出張の宿泊を証明する書類を決めるとき・施設が指定様式や領収書を断ったとき (#lodging-proof-choice) + 自分の提案に反対・懸念が返ってきて返信を書くとき (#reply-to-objections) + ビザ申請などに使う招聘状 (招待状) を書くとき (#invitation-letter-to-invitee)
+when: 研究メールのスレッド記録・分類・アウトリーチ、または学内事務への事実回答・規程照会を書くとき + 成人の学生について保護者から様子や期待を尋ねられ返信を書くとき (#guardian-inquiry) + 学内の運用ルールに止められた依頼を出し直すとき (#blocking-rule-origin) + 規則が曖昧なまま窓口に許可を問い合わせるかを決める前 (#ask-before-ambiguous-rule) + 先に短い返事 (了解・あとで返事します) を送ったスレッドに続きの返信を書くとき (#follow-up-after-quick-ack) + 事務から懇親会・夕食会などを出張の用務に入れた理由を聞かれたとき (#event-duty-justification) + 出張・購入の手引きや事務の回答を当てる前に、 その財源に掛かる規則かを確かめるとき (#rules-by-funding-source) + 1 つの出張に財源が複数あるとき・補助の上限を超えたとき・取消料を誰が持つか決めるとき (#split-by-expense-item) + 事務の上部機関への照会が事実と違う前提に立っていて、 こちらの立場を文書で送り直すとき (#correcting-office-premise) + 事務から理由つきで不可の回答が来て、 了承の返事を書く前 (#office-refusal-check-each-reason) + その回答を押し返す返信を書くとき (#pushback-reply-structure) + 押し返しの後に決める立場の人と会う前に想定問答を作るとき (#meeting-prep-qa) + 出張の宿泊を証明する書類を決めるとき・施設が指定様式や領収書を断ったとき (#lodging-proof-choice) + 自分の提案に反対・懸念が返ってきて返信を書くとき (#reply-to-objections) + ビザ申請などに使う招聘状 (招待状) を書くとき (#invitation-letter-to-invitee) + 事務が発注の前に見積書を添えて確認を求めてきたとき (#office-quote-confirmation)
 category: mail
 summary: 研究メールの分類・記録と、事実提供・規程判断・将来確約を分ける対外文面規約
 -->
@@ -420,6 +420,17 @@ origin: 大手出版社の commissioning 部門から分野違いの低 tier OA 
 - 規定の頁を引くときは冊子の頁番号で書く ([`office-automation.md#printed-page-number`](office-automation.md#printed-page-number))
 
 **Why**: 実測 = 精算書類をめぐる事務あての連絡と施設あての依頼で、 上の各点をそれぞれ本人に直された。 どれも「丁寧に・網羅的に」 書こうとして、 相手に判断材料や断る理由を渡してしまう型。
+
+## <a id="office-quote-confirmation"></a>事務が発注の前に見積の確認を求めてきたとき — 見積の中で照らし、 返す前に返し済みかを見る
+
+物品の発注を事務が代わりに行う機関では、 事務が取った見積書を添えて「内容に間違いはないか」 と聞き、 返事が来るまで発注を止める。
+
+- **見分ける**: この便は、 購入の相談のスレッドや別件のスレッドへの返信の形で来ることが多く、 件名に「見積」 が出ない ([`email-surface-pattern.md#request-in-unrelated-thread`](email-surface-pattern.md#request-in-unrelated-thread))。 本文と添付の名前で用件を読む
+- **照らすのは見積の PDF の中** (型番の末尾の地域・色・配列の記号、 構成、 数量、 単価と税込みか、 宛名、 調達先、 有効期限と納期)。 添付の file 名や便の本文の記述は、 見積の中身と食い違うことがある (実測: file 名の色と中の型番の色が逆だった)。 比べる相手は、 その物品を決めたときの本人の発言と、 前回の同じ物品の見積
+- **金額の線** (稟議・事務の発注・相見積・財産処分の制限) は財源の手引きの原文の言い回しで当てる (「以上」 と「をこえる」 が線ごとに違うことがある = 実測)。 線の値は手引きの正本を指し、 記録に写さない ([#rules-by-funding-source](#rules-by-funding-source))
+- **返す前に、 もう返していないかを見る**: 見積の便には、 案件の窓・メールの受付・本人の頼みの複数から手が伸びる。 スレッドを最後まで読み、 見積の便より後に自分の送信があれば送らずに本人に伝える (送る段の止めは [`gmail-sending.md#reply-newer-in-thread`](gmail-sending.md#reply-newer-in-thread))
+- **返事**: 合っていれば照らした点を 1 文入れて発注を頼み、 事務が求めた添えもの (理由書など) を付ける。 違っていれば違う項目を見積の書き方で挙げて直した見積を頼み、 直した版が来たら全項目を照らし直す。 1 つでも食い違えば、 本人が「OK と返して」 と頼んでいても送らずに本人に問う
+- **記録**: 見積の便が別件のスレッドに来ても、 物品の案件の記録に結ぶ (結ばないと物品の案件の現在地が見積の前のまま残る = 実測)
 
 ## <a id="pushback-logic-chain"></a>事務の追加の要求を断る・費用を求める段落は、 規則 → 満たしている → 追加は不要 → 根拠を求める → 費用、 の順に 1 本でつなぐ
 
