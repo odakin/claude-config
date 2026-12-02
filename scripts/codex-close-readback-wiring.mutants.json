@@ -1,0 +1,45 @@
+{
+  "_comment": "Codex の窓を閉じる道具 (親) が、 退役の読み戻しに、 退役の記録を持つ owner の掲示板 1 枚の event を全部 (note だけの話題も) 渡す配線を外した版で、 配線の試験が落ちるか (unittest の -v の行で読む)",
+  "target": "codex-thread-close.py",
+  "run": "env AI_COLLABORATION_DIR={spec_dir}/../../ai-collaboration python3 -B -m unittest -v test_codex_close_settlement.ParentReadbackWiring test_codex_close_settlement.DispositionReadback",
+  "fail_marker": "FAIL: ",
+  "pass_marker": "test_",
+  "mutants": [
+    {
+      "name": "追跡の依頼の event だけを渡す",
+      "pairs": [
+        [
+          "                options['board_events'] = [e for entry in local for e in entry['events']]",
+          "                options['board_events'] = [e for entry in states.values() for e in entry[0]]"
+        ]
+      ],
+      "expect_fail": [
+        "test_whole_owner_board_reaches_the_readback"
+      ],
+      "expect_pass": [
+        "test_board_wide_withdrawal_and_earlier_third_party_reply"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_workflow.py"
+      ]
+    },
+    {
+      "name": "掲示板の event を渡さない",
+      "pairs": [
+        [
+          "                options['board_events'] = [e for entry in local for e in entry['events']]",
+          "                pass"
+        ]
+      ],
+      "expect_fail": [
+        "test_whole_owner_board_reaches_the_readback"
+      ],
+      "expect_pass": [
+        "test_board_wide_withdrawal_and_earlier_third_party_reply"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_workflow.py"
+      ]
+    }
+  ]
+}

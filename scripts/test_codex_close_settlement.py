@@ -50,6 +50,112 @@ def submitted(eid, req, worker, n, claim_id, files, refs=()):
     return event('submit', eid, req, worker, n, reply_to=claim_id, deliverables=files, references=list(refs))
 
 
+class DispositionReadback(unittest.TestCase):
+    def setUp(self):
+        self.record = event('note','disposition','operations',PARENT,1)
+        self.reply = event('note','delivered','operations',PARENT,2,reply_to='disposition',references=['delivery'])
+        self.refs = [C.RETIREMENT_READBACK,OLD,'disposition']
+        self.ack = event('note','readback','operations',PARENT,4,reply_to='delivered',
+                         references=[*self.refs,'delivered'])
+
+    def confirmed(self, *other):
+        return C.disposition_still_confirmed([self.record,*other],self.record,OLD)
+
+    def test_ordinary_delivery_confirmation_retains_existing_disposition(self):
+        self.assertTrue(self.confirmed())
+        self.assertFalse(self.confirmed(self.reply))
+        correction=event('note','timestamp','operations',PARENT,3,reply_to='delivered')
+        self.assertTrue(self.confirmed(self.reply,correction,self.ack))
+        direct=dict(self.reply,references=self.refs)
+        self.assertTrue(self.confirmed(direct))
+        self.assertFalse(self.confirmed(direct,correction))
+
+    def test_another_window_or_an_unverified_confirmation_cannot_restore_disposition(self):
+        for key,value in [('actor',dict(self.ack['actor'], session_id=NEXT)),
+                          ('actor',dict(self.ack['actor'],instance='codex@other')),
+                          ('actor',dict(self.ack['actor'],agent='claude')),
+                          ('actor',dict(self.ack['actor'],task=NEXT)),
+                          ('project',{'key':'another'}),('request_id','another'),('thread_id','another'),
+                          ('created_at',self.reply['created_at']),('touches',['changed']),
+                          ('reply_to','another'),('references',[*self.refs,'another'])]:
+            with self.subTest(field=key,value=value):
+                self.assertFalse(self.confirmed(self.reply,dict(self.ack,**{key:value})))
+        self.assertFalse(self.confirmed(dict(self.reply,actor=dict(self.reply['actor'],session_id=NEXT)),self.ack))
+        self.assertFalse(self.confirmed(self.reply,self.ack,dict(self.ack,event_id='duplicate')))
+
+    def test_withdrawal_new_information_and_a_disputed_readback_keep_window(self):
+        for cited in ('disposition','delivered','readback'):
+            explicit=event('note','withdrawal','operations',PARENT,5,supersedes=[cited])
+            self.assertFalse(self.confirmed(self.reply,self.ack,explicit))
+            tagged=event('note','withdrawal','operations',PARENT,5,
+                         references=[C.ROLE_RETIREMENT+'/withdraw',OLD,cited])
+            self.assertFalse(self.confirmed(self.reply,self.ack,tagged))
+        for parent in ('disposition','delivered','readback'):
+            with self.subTest(parent=parent):
+                self.assertFalse(self.confirmed(self.reply,self.ack,event('note','new','operations',PARENT,5,reply_to=parent)))
+
+    def test_board_wide_withdrawal_and_earlier_third_party_reply(self):
+        local = [self.record,self.reply,self.ack]
+        def check(extra):
+            return C.disposition_still_confirmed(local,self.record,OLD,board_events=[*local,extra])
+        for target in ('disposition','delivered','readback'):
+            withdrawal=event('note','withdrawn','elsewhere',PARENT,3,
+                             references=[C.ROLE_RETIREMENT+'/withdraw',OLD,target])
+            self.assertFalse(check(withdrawal))
+        foreign=event('note','objection','operations',DESK,3,reply_to='delivered')
+        self.assertFalse(check(foreign))
+        self.assertTrue(check(dict(foreign,reply_to='unrelated')))
+
+
+class ParentReadbackWiring(unittest.TestCase):
+    """The closing tool (the parent) hands the retirement readback every event of the one owner board that holds the
+    retirement record, note-only topics included, and nothing from another board. Without this the readback checks
+    withdrawals and objections against a narrower history, and no other test notices (independent review, 2026-12-02)."""
+
+    def setUp(self):
+        if G['board_reducer']() is None:
+            self.skipTest('needs ai-collaboration board/board_workflow.py beside this checkout')
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.boards = []
+        for name in ('owner-board', 'other-board'):
+            root = Path(tmp.name).resolve() / name
+            root.mkdir()
+            (root / 'board.json').write_text('{"audience":"owner"}')
+            self.boards.append(root)
+
+    def thread(self, root, name, events):
+        return dict(root=root, dir=root / 'events/work' / name, events=events, complete=True)
+
+    def test_whole_owner_board_reaches_the_readback(self):
+        here, elsewhere = self.boards
+        seat = [assignment('seat', PARENT, ROLE, 0), claim('seat-claim', 'seat', ROLE, 1, OLD),
+                event('note', 'retired', 'seat', NEXT, 2, references=[C.ROLE_RETIREMENT, OLD, 'seat-claim'])]
+        tracking = [assignment('track', PARENT, NEXT, 3), claim('track-claim', 'track', NEXT, 4)]
+        loose = [dict(event('note', 'loose-withdrawal', 'loose', PARENT, 5,
+                            references=[C.ROLE_RETIREMENT + '/withdraw', OLD, 'retired']), request_id=None)]
+        other = [assignment('other', PARENT, DESK, 6),
+                 event('note', 'other-retired', 'other', NEXT, 7, references=[C.ROLE_RETIREMENT, DESK, 'x'])]
+        threads = [self.thread(here, 'seat', seat), self.thread(here, 'track', tracking),
+                   self.thread(here, 'loose', loose), self.thread(elsewhere, 'other', other)]
+        calls = []
+
+        def spy(states, native, **options):
+            calls.append((states, native, options))
+            return {}
+        with patch.object(C, 'retired_role_scopes', side_effect=spy), \
+                patch('socket.gethostname', return_value='fixture'):
+            G['board_links'](OLD, threads, True)
+        self.assertEqual(len(calls), 1, 'one call, for the one board holding a retirement record of this window')
+        states, native, options = calls[0]
+        self.assertEqual(native, OLD)
+        self.assertIn('board_events', options, 'the parent passes the board events to the readback')
+        passed = sorted(e['event_id'] for e in options['board_events'])
+        self.assertEqual(passed, sorted(e['event_id'] for e in seat + tracking + loose),
+                         'every event of that owner board, the note-only topic included, and none from another board')
+        self.assertEqual(sorted(key[2] for key in states), ['seat', 'track'])
+
+
 class Closing(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

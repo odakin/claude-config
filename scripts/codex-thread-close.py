@@ -1127,7 +1127,10 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
                 if key[:2] != ((req.get('project') or {}).get('key'),req.get('thread_id')):
                     continue
                 states[key] = bt['events'],st
-            for key,proof in close_settlement.retired_role_scopes(states,tid).items():
+            options = {}
+            if getattr(close_settlement,'RETIREMENT_BOARD_READBACK',False):
+                options['board_events'] = [e for entry in local for e in entry['events']]
+            for key,proof in close_settlement.retired_role_scopes(states,tid,**options).items():
                 retirements[(root,*key)]=proof
     out = []
     for (_, rid), v in linked.items():

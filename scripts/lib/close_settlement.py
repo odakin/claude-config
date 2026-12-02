@@ -18,9 +18,66 @@ ENTRY = re.compile(r'^- \*\*([^*\r\n]+)\*\*(?:\s|$)')
 HANDOFF_RECEIPT_VERSION = 2
 
 ROLE_RETIREMENT = 'standing-role-retirement/v1'
+RETIREMENT_READBACK = ROLE_RETIREMENT + '/readback'
+RETIREMENT_BOARD_READBACK = True
 
 
-def retired_role_scopes(states, native):
+def disposition_still_confirmed(events, record, native, *, board_events=None):
+    """A disposition signer's explicit readback carries no change of responsibility.
+
+    In an earlier unlabelled reply, only the same native signer can attest what their
+    own status report meant. Preserve both original records and all ordinary holds.
+    """
+    record_id = record['event_id']
+    signer = record['actor']
+    marker = [RETIREMENT_READBACK, native, record_id]
+    observed = events if board_events is None else board_events
+
+    def same_author_note(e):
+        author = e.get('actor') or {}
+        names = set(NATIVE.findall(str(author.get('task') or '')))
+        return (e.get('kind') == 'note' and e.get('schema_version') == 2
+                and e.get('source_policy') == 'ordinary' and NATIVE.fullmatch(signer['session_id'])
+                and (not names or names == {signer['session_id']})
+                and all(author.get(k) == signer.get(k) for k in ('agent','session_id','instance'))
+                and all(e.get(k) == record.get(k) for k in ('project','thread_id','request_id'))
+                and not any(e.get(k) for k in ('details','touches','supersedes','deliverables','target')))
+
+    def challenged(event_id):
+        return any(event_id in (e.get('supersedes') or [])
+                   or ((e.get('references') or [])[:2] == [ROLE_RETIREMENT + '/withdraw', native]
+                       and event_id in e['references'][2:]) for e in observed)
+
+    if challenged(record_id):
+        return False
+    for reply in observed:
+        if reply.get('reply_to') != record_id:
+            continue
+        if not same_author_note(reply) or reply['created_at'] <= record['created_at'] or challenged(reply['event_id']):
+            return False
+        refs = reply.get('references') or []
+        if refs == marker:
+            if any(e.get('reply_to') == reply['event_id'] for e in observed):
+                return False
+            continue
+        if any(isinstance(ref, str) and ref.startswith(ROLE_RETIREMENT) for ref in refs):
+            return False
+        attestations = [e for e in events if e.get('reply_to') == reply['event_id']
+                        and e.get('references') == [*marker, reply['event_id']]]
+        if len(attestations) != 1:
+            return False
+        attestation = attestations[0]
+        if (not same_author_note(attestation) or attestation['created_at'] <= reply['created_at']
+                or challenged(attestation['event_id'])
+                or any(e.get('reply_to') == attestation['event_id']
+                       or (e is not attestation and e.get('reply_to') == reply['event_id']
+                           and (not same_author_note(e) or e['created_at'] >= attestation['created_at']))
+                       for e in observed)):
+            return False
+    return True
+
+
+def retired_role_scopes(states, native, *, board_events=None):
     """Return individually acknowledged role-only obligations of a finished standing worker.
 
     states contains the current, valid workflows of one complete owner board. The original
@@ -229,9 +286,8 @@ def retired_role_scopes(states, native):
             if (in_scope(record, tracking_key) and agrees(record, signer(req)[1])
                     and not any(record.get(k) for k in ('touches','details','supersedes'))
                     and stamp(record) > stamp(transfer)
-                    and not any(e is not record and (e.get('reply_to') == record['event_id']
-                                or record['event_id'] in (e.get('supersedes') or []))
-                                for e in states[tracking_key][0])):
+                    and board_events is not None
+                    and disposition_still_confirmed(states[tracking_key][0], record, native, board_events=board_events)):
                 for ref in record['references'][3:]:
                     fields = ref.split('/')
                     if len(fields) != 5:
