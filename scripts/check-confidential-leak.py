@@ -27,6 +27,10 @@ pattern 一覧をここに書いたら pattern 一覧そのものが漏れる。
     2. ~/.claude/leak-pattern-sources.txt … 1 行 1 dir。 各 dir の `.leak-patterns` を読む
        (= machine-local の pointer。 どの repo にも入らない)
 
+    3. 環境変数 CLAUDE_LEAK_PUBLIC_TEXT … `:` 区切りの「公開の文」 の一覧 file (1 行 1 文)。
+       指紋照合の前に索引と commit の両方でこの文を伏せる (= 組織の住所のような公開の文だけの一致で止めない。
+       規約 = conventions/confidential-repo-boundary.md#public-text-mask)
+
   pattern file の書式 (1 行 1 件):
     <label><TAB><正規表現>     … label は違反時の表示名 (機密語を避けた呼び名にする)
     <正規表現>                 … label 省略時は「(無名)」 と表示
@@ -113,6 +117,38 @@ MIN_JA = 4              # 24 文字中の日本語 (かな + 漢字) がこれ�
 INDEX_SUFFIXES = (".tex", ".md", ".txt", ".yaml", ".yml", ".bib")
 
 
+# 公開の文 (= 大学の住所のように、 作業リポの本文にも現れるが公開されている文)。 指紋の照合では
+# 索引の側と commit の側の両方でこの文を伏せ字に置き換え、 伏せ字を含む断片を数えない
+# (= 公開の文だけの一致で止めない。 公開の文の前後に続く本文は、 伏せ字の外の 24 文字で今までどおり捕まえる)。
+# 一覧は repo の外に置く (= 何を公開とみなすかは呼び元の知識): 環境変数 CLAUDE_LEAK_PUBLIC_TEXT
+# (`:` 区切りの file path)。 file は 1 行 1 文、 `#` で始まる行と空行は無視、 空白は照合の前に除く。
+# 起源 = 実測: 書類の雛形の宛名の行 (組織の住所) が作業リポの書類の宛名と同じで、 その雛形で作った
+# 書類を remote 付きの repo に置けなかった (それまでは雛形ごと repo の外に置いて避けていた)。
+PUBLIC_MASK = "\x00"
+PUBLIC_MIN_LEN = 12     # これより短い文は伏せない (= 短い語を公開とみなして本文の照合を弱めない)
+
+
+def load_public_text(env=None):
+    """公開の文の一覧 (空白を除いた形、 長い順)。 file が無い・読めなければ [] (= 今までどおり)。"""
+    env = os.environ if env is None else env
+    out = set()
+    for p in (env.get("CLAUDE_LEAK_PUBLIC_TEXT") or "").split(":"):
+        p = p.strip()
+        if not p:
+            continue
+        try:
+            text = Path(os.path.expanduser(p)).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if line.lstrip().startswith("#"):
+                continue
+            phrase = "".join(line.split())
+            if len(phrase) >= PUBLIC_MIN_LEN:
+                out.add(phrase)
+    return sorted(out, key=len, reverse=True)
+
+
 def _ja_count(s):
     return sum(1 for c in s if "\u3040" <= c <= "\u30ff" or "\u4e00" <= c <= "\u9fff")
 
@@ -183,15 +219,32 @@ def load_patterns(env=None):
     return out
 
 
+def _unquote_path(s):
+    """git が引用符で囲んで出した path (`"b/\\347..."`) を元の文字に戻す。 囲まれていなければそのまま。"""
+    import codecs
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        raw = codecs.escape_decode(s[1:-1].encode("utf-8"))[0]
+        return raw.decode("utf-8", errors="replace")
+    return s
+
+
 def staged_added(cwd=None):
-    """[(path, lineno, text)] = staged の追加行。 -U0 の hunk header から行番号を復元。"""
-    rc, diff = _git(["diff", "--cached", "-U0", "--diff-filter=ACM"], cwd=cwd)
+    """[(path, lineno, text)] = staged の追加行。 -U0 の hunk header から行番号を復元。
+
+    path は core.quotepath=false で読み、 それでも引用符で囲まれた path (空白・引用符を含む名前) は
+    _unquote_path で戻す。 以前は `+++ b/` で始まる行しか file の区切りと読まず、 git が日本語の
+    file 名を `+++ "b/\\347..."` と出すと直前の file 名 (無ければ None) のまま行番号を数え続けて、
+    止めた file を取り違えて報告していた (実測 = 日本語の名の file の行を、 その前の file の名で報告)。
+    """
+    rc, diff = _git(["-c", "core.quotepath=false", "diff", "--cached", "-U0", "--diff-filter=ACM"],
+                    cwd=cwd)
     if rc != 0:
         return []
     out, path, lineno = [], None, 0
     for line in diff.splitlines():
-        if line.startswith("+++ b/"):
-            path = line[6:]
+        if line.startswith("+++ "):
+            rest = _unquote_path(line[4:])
+            path = rest[2:] if rest.startswith("b/") else None
         elif line.startswith("@@"):
             m = re.search(r"\+(\d+)", line)
             lineno = int(m.group(1)) if m else 0
@@ -202,8 +255,9 @@ def staged_added(cwd=None):
 
 
 def staged_paths(cwd=None):
-    rc, names = _git(["diff", "--cached", "--name-only", "--diff-filter=ACMR"], cwd=cwd)
-    return names.splitlines() if rc == 0 else []
+    rc, names = _git(["-c", "core.quotepath=false", "diff", "--cached", "--name-only",
+                      "--diff-filter=ACMR"], cwd=cwd)
+    return [_unquote_path(n) for n in names.splitlines()] if rc == 0 else []
 
 
 def has_remote(cwd=None):
@@ -222,6 +276,7 @@ def scan(cwd=None, env=None):
     fps = secret_index(env)
     if not pats and not fps:
         return []                       # 何も設定されていない環境では何もしない
+    pub = load_public_text(env)
     hits = []
     for p in staged_paths(cwd):
         for label, rx in pats:
@@ -234,7 +289,7 @@ def scan(cwd=None, env=None):
             if rx.search(text):
                 matched = ("line", path, lineno, label)
                 break
-        if matched is None and fps and _shingles(text) & fps:
+        if matched is None and fps and _shingles(text, pub) & fps:
             # 指紋一致 = 作業リポの本文がそのまま (or ほぼそのまま) 写っている
             matched = ("copy", path, lineno, "作業リポ本文との一致")
         if matched:
@@ -284,7 +339,7 @@ def _directives(env=None, name=None):
     return out
 
 
-def _shingles(text):
+def _shingles(text, public=()):
     r"""空白を除いた連続 SHINGLE_N 文字のうち、 日本語が MIN_JA 文字以上のものだけ。
 
     日本語比率で絞るのは、 誤検知の実体が **LaTeX の定型** (`\documentclass[...]`、
@@ -293,8 +348,10 @@ def _shingles(text):
     なく pattern 側で受け持つ = 役割分担。
     """
     s = "".join(text.split())
+    for phrase in public:               # 公開の文を伏せ字に (= load_public_text の注)
+        s = s.replace(phrase, PUBLIC_MASK)
     return {g for g in (s[i:i + SHINGLE_N] for i in range(max(0, len(s) - SHINGLE_N + 1)))
-            if _ja_count(g) >= MIN_JA}
+            if PUBLIC_MASK not in g and _ja_count(g) >= MIN_JA}
 
 
 def secret_index(env=None):
@@ -308,6 +365,7 @@ def secret_index(env=None):
     from fnmatch import fnmatch
 
     idx = set()
+    pub = load_public_text(env)
     for f, incs in _directives(env, INDEX_DIRECTIVE):
         if not incs:
             continue
@@ -324,7 +382,7 @@ def secret_index(env=None):
             if any(fnmatch(rel, g) for g in excs):
                 continue
             try:
-                idx |= _shingles(p.read_text(encoding="utf-8", errors="ignore"))
+                idx |= _shingles(p.read_text(encoding="utf-8", errors="ignore"), pub)
             except OSError:
                 continue
     canary = read_canary(env)
@@ -344,13 +402,14 @@ def match_paths(targets, env=None):
     hit = []
     if not idx and not pats:
         return hit
+    pub = load_public_text(env)
     for target in targets:
-        if _match_one(target, idx, pats):
+        if _match_one(target, idx, pats, pub):
             hit.append(target)
     return hit
 
 
-def _match_one(target, idx, pats):
+def _match_one(target, idx, pats, pub=()):
     p = Path(os.path.expanduser(str(target or "")))
     files = []
     if p.is_dir():
@@ -364,7 +423,7 @@ def _match_one(target, idx, pats):
             text = q.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
-        if idx and (_shingles(text) & idx):
+        if idx and (_shingles(text, pub) & idx):
             return True
         for _label, rx in pats:
             if rx.search(text):
@@ -638,6 +697,31 @@ def selftest():
         if scan(cwd=rh, env=env_f):
             fails.append("remote 無し repo で指紋が発火した")
 
+        # (18b) 日本語の file 名の file の一致は、 その file の名で報告する (直前の file の名にしない)
+        rj = td / "rj"; rj.mkdir(); mkrepo(rj, True)
+        (rj / "a.sty").write_text("ふつうの行\n", encoding="utf-8")
+        (rj / "日本語名.tex").write_text("一行目\nメモ: " + prose[:60] + "\n", encoding="utf-8")
+        _git(["add", "a.sty", "日本語名.tex"], cwd=rj)
+        hj = [h for h in scan(cwd=rj, env=env_f) if h[0] == "copy"]
+        if not hj or any(h[1] != "日本語名.tex" or h[2] != 2 for h in hj):
+            fails.append(f"日本語の file 名の一致を別の file・行で報告した ({hj})")
+        # (18c) 公開の文 (大学の住所など) だけの一致では止めない。 公開の文に続く本文は今までどおり捕まえる
+        addr = "〒999-9999 架空県 架空市 架空町 1-2-3 架空大学 架空学部 架空学科"
+        (wk / "2027年実施" / "h.tex").write_text(addr + "\\\\\n", encoding="utf-8")
+        pubf = td / "public.txt"; pubf.write_text("# 公開の文\n" + addr + "\n", encoding="utf-8")
+        env_p = dict(env_f, CLAUDE_LEAK_PUBLIC_TEXT=str(pubf))
+        rp = td / "rp"; rp.mkdir(); mkrepo(rp, True)
+        (rp / "letter.tex").write_text(addr + "\\\\\n", encoding="utf-8")
+        _git(["add", "letter.tex"], cwd=rp)
+        if not any(h[0] == "copy" for h in scan(cwd=rp, env=env_f)):
+            fails.append("公開の文の一覧が無いのに住所の一致を止めない (= 試験の前提が崩れた)")
+        if scan(cwd=rp, env=env_p):
+            fails.append("公開の文の一覧にある住所の一致で止めた")
+        (rp / "letter.tex").write_text(addr + "\n" + prose[:60] + "\n", encoding="utf-8")
+        _git(["add", "letter.tex"], cwd=rp)
+        if not any(h[0] == "copy" for h in scan(cwd=rp, env=env_p)):
+            fails.append("公開の文の一覧があると、 その後に続く本文の写しを取りこぼした")
+
         # (20) binary が staged にあっても落ちない (= 2026-09-12 の実害。 text=True で
         #      UnicodeDecodeError を出し、 その repo の commit が全部できなくなった)
         rb = td / "rb"; rb.mkdir(); mkrepo(rb, True)
@@ -700,7 +784,7 @@ def selftest():
         for f in fails:
             print("  -", f, file=sys.stderr)
         return 1
-    print("SELFTEST PASS (20 checks)")
+    print("SELFTEST PASS (22 checks)")
     return 0
 
 
