@@ -276,7 +276,8 @@ desktop app の窓 (子 session を起こし、 archive できる窓) の手順�
      ([`multi-session-coordination.md#wrap-model-before-ask`](multi-session-coordination.md#wrap-model-before-ask)。 道具の行が値つきの手を出す)。
      道具が出す文で wrap skill を頼み、 同じ turn に `--wait` の見張りを出す。 見張りが終わった turn に照らし、 通った子を `archive_session` で畳む
      (頼み方・待ち方・断られたときの動き方の正本 = [`multi-session-coordination.md#tidy-after-child-turn-ends`](multi-session-coordination.md#tidy-after-child-turn-ends))。
-   - **開いている依頼** の子: 提出なら検収する (受け取ると「wrap を頼む」 に移る)。 常駐の依頼 (窓を閉じるまで務める係) は、 子に務めの submit を頼んで受け取る。 作業中なら待つ。
+   - **開いている依頼** の子: 提出なら検収する (受け取ると「wrap を頼む」 に移る)。 常駐の依頼 (窓を閉じるまで務める係) は、 子に務めの submit を頼み、 この窓が受け取る
+     (掲示板の道具は、 常駐の依頼の締めの提出だけを依頼元の窓の自分の `--session` で受け取らせる = [`../../ai-collaboration/board/CONTRACT.md#standing-request`](../../ai-collaboration/board/CONTRACT.md#standing-request)。 受け取り方は `--close-plan` が依頼ごとに出す)。 作業中なら待つ。
    - **閉じない・親の番・待つ・残す** の子は閉じない。 何を待っているかを道具の語のまま 1 行ずつ本人に伝える (「終えた」 の線は子の締めの規則のまま = 本人を待つ子・本人と話している途中の子は残す)。 親の番の子には答えを送ってから照らし直す。
    - この窓が起こした Codex の子も `--close-plan` に出る。 掲示板を同期し、一覧に出た完全 ID ごとに [Codex の道具](multi-session-coordination.md#codex-thread-close) の `check`、モデルを指定した `wrap`、`wait`、再 `check` の順に進む。 締めの記録と書き手の解放が確認できた子だけを `archive` し、`archived=true` を読み戻す。 archive 済みでも個別照合に保留理由があれば、親の一覧に残る。
    - <a id="wrap-close-unreachable-child"></a>子が別の機械に居る・`SendMessage` が届かない: 閉じずに、 何をしている子かを 1 行で本人に伝える (一覧の「受け取っていない依頼」 に担当と機械が出る)。
@@ -284,7 +285,7 @@ desktop app の窓 (子 session を起こし、 archive できる窓) の手順�
 3. <a id="wrap-close-close"></a>**自分を閉じる**
    - 5 の [#stop-own-watches](#stop-own-watches) を「締めの後に畳まれる session」 の側で回して見張りを止め、 もう一度 `--close-plan` を回す。 ✅ (残した子・受け取っていない依頼・背景の作業・push していない commit が無い) のときだけ閉じる。
    - **子を残したまま閉じない**: app はこの窓の archive で、 同じ作業木を共有する子と動いていない子を一緒に畳む (`archive_session` の tool の説明) = 本人を待つ子が wrap なしで畳まれる。 本人が子を残して窓を閉じると決めたら、 その子を `detach_session` で切り離してから閉じる (切り離した子は一緒に畳まれない)。
-   - **受け取っていない依頼が残るなら閉じない** (閉じると検収する窓が無くなる)。
+   - **受け取っていない依頼が残るなら閉じない** (閉じると検収する窓が無くなる)。 常駐の依頼も同じ = 段 1 で受け取ってから閉じる。 窓が終わった後に道具が閉じそこねた依頼を片づける環境でも、 それは窓が受け取らずに終わったときの後始末で、 受け取らずに閉じる理由にしない。
    - 窓の登録 (指揮所・係の登録を持つ環境) の畳み方は、 個人層の同名の skill が持つ。
    - <a id="wrap-close-button"></a>**閉じる口**: この turn の最後の `wrap_up` に、 問い (`ask`、 例「この窓を閉じますか？」) と app の `archive` の action を一緒に出す (押すのは本人)。
      `ask` が無いと箱もボタンも出ない (実測: `actions` だけを渡すと、 結果は「箱には ask と actions の 1 つ以上が要る」 と言い、 ボタンは出なかった。 同じ turn に `wrap_up` は 2 回呼べない = 最初の 1 回に `ask` を入れる)。

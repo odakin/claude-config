@@ -1949,7 +1949,7 @@ CLOSE_BUCKETS = (
     ("fold", "🧺 畳む = 照合が通った (archive_session で畳む)"),
     ("ask", "📨 wrap を頼む = 仕事は終えた (頼んで --wait で待ち、 照合が通ったら畳む)"),
     ("parent", "↩ 親の番 = 子の判断の問いに答える・本人の答えを子に送る・go を出す (片づいたら照らし直す)"),
-    ("open", "📋 開いている依頼がある = 提出なら検収し、 常駐の依頼なら子に submit を頼み、 作業中なら待つ"),
+    ("open", "📋 開いている依頼がある = 提出なら検収し、 常駐の依頼なら子に submit を頼んでこの窓が受け取り、 作業中なら待つ"),
     ("wait", "⏳ 待つ = 動いている・wrap の途中・送った message が届く前 (終わるのを見張る)"),
     ("owner", "🙋 閉じない = 本人を待っている・本人がその窓で話している・確認が出たまま (何を待っているかを本人に 1 行)"),
     ("keep", "⏸ 残す = 下の理由が片づくまで"),
@@ -2008,9 +2008,12 @@ def own_open_requests(cli: str, events: list[dict], instance: str, kid_clis: set
             continue
         if any(e.get("kind") in ("accept", "abandoned") for e in es):
             continue
-        holder, state = "", "requested"
+        holder, state, sub = "", "requested", ""
+        reviewer = str((req.get("initial_reviewer") or {}).get("session_id") or a.get("session_id") or "")
         for e in sorted(es, key=lambda x: str(x.get("created_at") or "")):
             k, ea = e.get("kind"), _actor(e)
+            if k == "handover" and e.get("handover_role") == "reviewer":
+                reviewer = str((e.get("target") or {}).get("session_id") or reviewer)
             if k == "claim":
                 hm = ID8.match(str(ea.get("task") or ""))
                 who = hm.group(1) if hm else str(ea.get("task") or ea.get("session_id") or "?")
@@ -2020,16 +2023,43 @@ def own_open_requests(cli: str, events: list[dict], instance: str, kid_clis: set
             elif k == "release" or (k == "handover" and e.get("handover_role") == "assignee"):
                 holder, state = "", "requested"
             elif k == "submit":
-                state = "submitted"
+                state, sub = "submitted", str(e.get("event_id") or "")
             elif k == "revise":
                 state = "working"
-        out.append({"request": rid, "thread": str(req.get("thread_id") or ""), "project": str(((req.get("project") or {})
+        marks = str(req.get("details") or "").splitlines()
+        out.append({"request": rid, "submission": sub, "reviewer": reviewer,
+                    "standing": STANDING_MARK in marks, "separate": SEPARATE_MARK in marks, "thread": str(req.get("thread_id") or ""), "project": str(((req.get("project") or {})
                     .get("key")) or ""), "summary": str(req.get("summary") or "")[:80], "holder": holder, "state": state,
                     "to": str((req.get("assignee") or {}).get("session_id") or "")})
     return sorted(out, key=lambda r: r["request"])
 
 
 CLOSE_REQ_WORDS = {"requested": "まだ誰も引き受けていない", "working": "作業中", "submitted": "提出済み = この窓の検収待ち"}
+# The board engine's marks in a request's details (ai-collaboration board/CONTRACT.md#standing-request, #separate-reviewer).
+STANDING_MARK = "standing-request: yes"
+SEPARATE_MARK = "review-separate: yes"
+
+
+def receipt_hand(q: dict, cli: str) -> str:
+    """How a submission waiting on a request this window posted is received, '' when nothing waits: a standing request's
+    closing submission = this window's own --session (the engine posts it under the reviewer's role id with a mark); a
+    request marked for a separate reviewer = the reviewer's window; a role-id reviewer = that id with this window's native
+    in --session-name; this window as the reviewer = its own --session. Measured: a window that posted its own standing
+    request's receipt under its own id was refused, and nothing it read said which --session to use."""
+    if q.get("state") != "submitted":
+        return ""
+    ids = f"--request {q['request']} --reply-to {q.get('submission') or '<提出の id>'}"
+    rv = q.get("reviewer") or ""
+    if q.get("standing"):
+        return (f"常駐の依頼の締めの提出 = この窓が自分の --session {cli} で accept する ({ids}。 道具が検収役の id に移して"
+                " 印を残す = ai-collaboration board/CONTRACT.md#standing-request)")
+    if q.get("separate"):
+        return f"検収係 {rv} の窓が受け取る (この窓は受け取らない = ai-collaboration board/CONTRACT.md#separate-reviewer)"
+    if rv.startswith("role-"):
+        return f"この窓が受け取るなら検収役の id で: --session {rv} --session-name '{cli[:8]} (<model>)' {ids}"
+    if rv == cli:
+        return f"この窓が自分の --session {cli} で accept する ({ids})"
+    return f"検収役 {rv} の窓が受け取る" if rv else ""
 
 
 def close_plan(target: str = "", roots: list[str] | None = None) -> dict:
@@ -2116,6 +2146,9 @@ def render_close_plan(p: dict) -> str:
     for q in p["requests"]:
         lines.append(f"    - [{CLOSE_REQ_WORDS.get(q['state'], q['state'])}] {q['project']}/{q['thread']} ({q['request']})"
                      f" → {q['to']}" + (f"  担当 = {q['holder']}" if q["holder"] else "") + f"  {q['summary']}")
+        hand = receipt_hand(q, p.get("cli") or "")
+        if hand:
+            lines.append("      → " + hand)
     lines.append("■ この窓")
     lines.append("    背景の作業: " + ("数えられなかった" if p["background"] is None else
                                      (" / ".join(sbt.describe(t) for t in p["background"]) if p["background"] else "無い")))
@@ -2777,6 +2810,28 @@ def selftest() -> int:
         ok("own requests: a Codex thread on another machine holds it → named with its instance",
            reqs["r2"]["state"] == "working" and "codex" in reqs["r2"]["holder"] and "codex@other" in reqs["r2"]["holder"])
         ok("own requests: nobody claimed it → requested", reqs["r7"]["state"] == "requested" and not reqs["r7"]["holder"])
+        # how each submission is received: this window as the reviewer, a standing request (its own --session), a
+        # role-id reviewer (that id with this window's native), a request marked for a separate reviewer (not here)
+        def hand_for(rid: str, details: str = "", handover: str = "") -> str:
+            evs2 = [bev("request", rid, "2026-01-01T00:00:00Z", actor=me_a, assignee={"session_id": "role-p-x"}, details=details)]
+            if handover:
+                evs2.append(bev("handover", rid, "2026-01-01T00:00:01Z", actor=me_a, handover_role="reviewer",
+                                target={"agent": "claude", "session_id": handover}))
+            evs2 += [bev("claim", rid, "2026-01-01T00:01:00Z", actor=kid_a),
+                     bev("submit", rid, "2026-01-01T00:02:00Z", actor=kid_a, event_id="s-" + rid)]
+            q = own_open_requests(lone_c, evs2, inst, {"abcdef12-0000"})[0]
+            return receipt_hand(q, lone_c)
+        h_self, h_std = hand_for("ra"), hand_for("rb", "policy-stage: exempt\n" + STANDING_MARK, "role-p-owner-review")
+        h_role, h_sep = hand_for("rc", "", "role-p-owner-review"), hand_for("rd", SEPARATE_MARK, "role-p-reviewer")
+        ok("receipt hand: this window as the reviewer → its own --session, with the submission",
+           f"自分の --session {lone_c}" in h_self and "--reply-to s-ra" in h_self)
+        ok("receipt hand: a standing request → this window's own --session (the engine moves it to the role id)",
+           f"自分の --session {lone_c}" in h_std and "#standing-request" in h_std and "--reply-to s-rb" in h_std)
+        ok("receipt hand: a role-id reviewer → that id with this window's native in --session-name",
+           "--session role-p-owner-review" in h_role and f"'{lone_c[:8]} (<model>)'" in h_role and "#standing-request" not in h_role)
+        ok("receipt hand: a request for a separate reviewer → that window, not this one",
+           "role-p-reviewer" in h_sep and "受け取らない" in h_sep and "--session" not in h_sep)
+        ok("receipt hand: nothing submitted → no hand", receipt_hand(reqs["r7"], lone_c) == "")
         # the wrap-close skill counts as a wrap run (it runs the whole wrap procedure before closing the window)
         wc_c = "6c6c6c6c-aaaa-4000-8000-000000000000"
         transcript(wc_c, [{"type": "assistant", "timestamp": "2026-01-01T01:05:00Z", "message": {"content": [

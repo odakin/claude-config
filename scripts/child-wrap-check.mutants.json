@@ -173,6 +173,14 @@
     {"name": "設定から読んだ root も次の一手の command に写す",
      "pairs": [["    if ROOTS_FROM_CONFIG and ROOTS_FROM_CONFIG == RAW_ROOTS:\n        return \"\"", "    if False:\n        return \"\""]],
      "expect_fail": ["the suggested commands carry no copy of the roots"],
-     "expect_pass": ["the same child gets the same reasons, touch included"]}
+     "expect_pass": ["the same child gets the same reasons, touch included"]},
+    {"name": "常駐の依頼の締めの提出の受け取りを、 この窓の自分の --session と言わない",
+     "pairs": [["    if q.get(\"standing\"):\n        return (f\"常駐の依頼の締めの提出", "    if False:\n        return (f\"常駐の依頼の締めの提出"]],
+     "expect_fail": ["receipt hand: a standing request"],
+     "expect_pass": ["receipt hand: a role-id reviewer", "receipt hand: this window as the reviewer"]},
+    {"name": "検収役の役 id の受け取りに、 この窓の native を --session-name で渡す手を出さない",
+     "pairs": [["    if rv.startswith(\"role-\"):\n        return f\"この窓が受け取るなら", "    if False:\n        return f\"この窓が受け取るなら"]],
+     "expect_fail": ["receipt hand: a role-id reviewer"],
+     "expect_pass": ["receipt hand: a standing request", "receipt hand: a request for a separate reviewer"]}
   ]
 }
