@@ -529,6 +529,16 @@ for d in p.get_drawings():           # 曲線 = items が多い path; color/dash
 - 較正は目盛り読みより、 **同じ図に公開 data の等高線があればその bbox で affine を決め、 2 本目で残差を出す** (実測: 公開 68% 等高線で $10^{-4}$、 stroke 版 95% で $n_s\in[0.9604,0.9757]$, $r_{\max}=0.0411$ を再現)。 塗り領域は axes の clip で切れるので、 端が軸境界に一致したら「そこで切れている」 と読み、 その側の判定はしない。
 - 道具 = ai-collaboration [`scripts/svg-contour-extract.py`](../../ai-collaboration/scripts/svg-contour-extract.py) (`--list` → `--calib-bbox` → `--extract` / `--contains` / 固定 $y$ の隙間)。 精度の上限は線幅 ≈ 0.001 ([`paper-audit.md#box-test-vs-joint-posterior`](paper-audit.md#box-test-vs-joint-posterior) (5))、 「どれだけ外か」 は [#contour-distance-axis](#contour-distance-axis) の物理軸で。
 
+### <a id="whisker-plot-values"></a>変種: 値と誤差棒を並べた図 (whisker plot・forest plot) から測定の一覧を読む
+
+総説が測定の一覧を図にだけ載せ、 本文に表が無いとき、 図が vector なら一覧を数値で起こせる (実測: matplotlib 出力の総説の図 2 枚で、 名前の行・誤差棒・印が 1 対 1 に揃い、 本文が値を印字している行と印字の桁で一致した)。
+
+- **値と誤差**: 誤差棒 = 色つきの水平の stroke (`page.get_drawings()` の `type == "s"`、 矩形の高さ ≈ 0) の両端の x。 値 = 同じ y の塗った円 (`type == "fs"`、 items に `c`) の中心の x。 非対称の誤差は両端が別に出る。 黒の stroke は軸・目盛り・帯の区切りなので色で外す。
+- **軸**: 目盛りの数字は text の語 (`get_text("words")`) で取り、 各数字の下の短い縦の stroke (目盛りの印) の x に結んで、 数字と印の x で 1 次の最小二乗を取る。 語の箱の中心で較正するより印の x の方が正確 (実測: 残差は目盛りの間隔の 1e-6 程度)。 残差を較正の確かめとして記録する。
+- **行の名前と帯**: 名前 = 図の左の text の行 (`get_text("dict")` の line) を y で棒に結ぶ。 棒・印・名前が 1 対 1 で結べない行があれば、 推測で埋めずに止める。 図の中の区分 (帯) は、 点線の水平の区切りの y と、 帯の名前の text の y で決める。
+- **確かめ**: 本文が値を印字している行 (少なくとも数行) を拾い、 読んだ値と誤差が印字の桁で一致するかを見る (統計と系統に分けた印字は二乗和を印字の桁で)。 同じ測定で図と本文の値が食い違うことがある (実測: 誤差だけが違った) = どちらを主にするかは決めごととして書き、 もう一方の形で結果が動くかを並べる。 本文を text の写しの行番号で指すときは改頁の文字で行番号がずれる ([`shell-multibyte-truncation.md#python-splitlines-line-numbers`](shell-multibyte-truncation.md#python-splitlines-line-numbers))。
+- **記録**: 抜いた座標 (目盛り・棒・印・名前・区切り) を PDF の sha256 と一緒に file に書き、 値の一覧はその file から作る = PDF を git に入れない repo でも、 値の出どころを読み直せる。
+
 ## <a id="evolve-constraints-algebraically"></a>10. 拘束量は独立変数として積分しない — drift → 符号反転 → 反減衰爆発 (2026-09)
 
 **Pattern**: 拘束 (constraint) で決まる量 (宇宙論の H = √(ρ/3M²)、 エネルギー、 正定値であるべき量) を独立の ODE 変数として積分すると、 拘束からの数値 drift が蓄積する。 量が小さくなる regime で drift が符号を反転させると、 **散逸項が反転して反減衰**になり、 解は指数的に爆発する (= silent ではなく派手に壊れるが、 出力だけ見ると「別の物理」 に見える)。
