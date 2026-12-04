@@ -1014,9 +1014,11 @@ odakin の標準は **pdf 直接出力 (= pdftex 系)**。tex+dvi+dvipdfmx の 2
 
 刷って手で書き込む版 (赤入れ・読み合わせの版) の行間を広げるのに、 標準 class の `draft` option は使えない。 `article.cls` の `draft` は `\setlength\overfullrule{5pt}` の 1 行だけで、 はみ出した行の右に黒い棒を出す (graphicx は図を枠だけにする)。 行間は変わらない (実測: TeX Live の `article.cls`)。
 
-- **書く**: preamble に `\usepackage{setspace}` と `\doublespacing`。 倍率は本文の文字の大きさで決まる (10pt = 1.667、 11pt = 1.618、 12pt = 1.655 = `setspace.sty` の `\doublespacing` の定義)。 package を足さないなら `\linespread{1.6}`
+- **書く**: `\usepackage{setspace}` を読み、 `\doublespacing` は preamble の終わり (版面を決める package の後) に置く。 倍率は本文の文字の大きさで決まる (10pt = 1.667、 11pt = 1.618、 12pt = 1.655 = `setspace.sty` の `\doublespacing` の定義)。 package を足さないなら `\linespread{1.6}`
+- <a id="writein-spacing-after-layout"></a>**`\doublespacing` を版面を決める package より前に効かせない**: `a4wide` (中で読む `a4.sty`) は版面の高さを `\textheight 46\baselineskip` (11pt) のように、 読み込んだ時点の行送りの倍数で決める。 その前に `\doublespacing` を効かせると版面が行間の倍率だけ伸び、 文字が頁の下へはみ出す。 エラーも警告も出ず、 頁数は元の版とほとんど変わらない (実測: 本文の塊が頁の外に出て、 PDF の文字の数が元の版より大きく減った)。 確かめ = 組んだ PDF の文字の最下端が頁の高さに収まるか (PyMuPDF の `page.get_text('words', clip=…)` を頁より大きな clip で取る)、 頁数が行間の倍率に見合って増えたか
+- <a id="writein-without-editing-source"></a>**共有の原稿を変えずに組む** (共著者の区画の原稿など、 source に行間の指定を入れられないとき): latexmk の `-usepretex` で前置きの code を渡す = `latexmk -lualatex -outdir=<repo の外> -jobname=<元と別の名> -usepretex='\AddToHook{class/after}{\RequirePackage{setspace}}\AddToHook{begindocument/before}{\doublespacing}' <原稿>.tex` (setspace は class の直後、 `\doublespacing` は preamble の終わり = 上の項)。 ⚠️ **`-jobname` を元と別にする**: 出力先を分けても、 最初の回は出力先に `.aux` が無いので、 TeX は作業フォルダに残った同じ job 名の古い `.aux` を読み、 latexmk はそれを元に bibtex を作業フォルダで走らせる = 古い `.aux` の参考文献の書式で組まれ、 作業フォルダの `.bbl` を上書きする (実測)。 組みが読んだ file は出力先の `.fls` の `INPUT` の行で確かめる
 - **刷る版は用紙も書く** ([#declare-paper-size](#declare-paper-size)): 用紙の指定の無い原稿は Letter で組まれ、 A4 に刷ると縮む
-- **書き込みと照らす版を固定する**: 刷った版の commit に tag を付け、 書き込みを入れる直しの diff の起点にする (原稿が先へ進んでも、 紙の頁・行と source を対応させられる)。 行間の指定は投稿の前に外す
+- **書き込みと照らす版を固定する**: 刷った版の commit に tag を付け、 書き込みを入れる直しの diff の起点にする (原稿が先へ進んでも、 紙の頁・行と source を対応させられる)。 共有の repo で tag を足すか決められないときは、 commit の hash を PDF の file 名と記録に書く。 行間の指定は投稿の前に外す
 
 ### <a id="dvipdfmx-papersize"></a>documentclass の用紙指定は、 papersize special が出ないと PDF の用紙に届かない (dvipdfmx)
 
