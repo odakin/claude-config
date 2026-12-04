@@ -1728,6 +1728,7 @@ assert fitz.open("p1.pdf").page_count == 1
 3. **`page.find_tables()`** (PyMuPDF 1.23+): 罫線ベースの表構造を直接抽出 (= vector 罫線がある表なら最短)
 4. **`page.get_text(clip=rect)`**: 特定セル矩形に絞って読む (= [`pdf-cell-label-vs-data-disambiguation`](#pdf-cell-label-vs-data-disambiguation) の読み側適用)
 5. それでも空 → **「空欄 (未記入)」 と「抽出不能」 を区別して報告** (= merged cell の非左上は空に見える罠も [`merged-cell-text-clipping`](#merged-cell-text-clipping) 注記済)。 scan PDF (text 層なし) なら raster 画像の目視 / pixel 解析 ([`scan-pdf-pixel-anchor-overlay`](#scan-pdf-pixel-anchor-overlay)) が最後の砦
+   - <a id="scanned-volume-ocr"></a>**文字の層の無い頁が混じる走査の巻 (古い年刊の一覧・報告書) の表**: 層の有無は頁ごとに `get_text()` の字数で見て、 層のある頁は 1 段の words で、 無い頁だけを OCR にかける。 OCR の文字は値の節を探す下書きにだけ使い、 数は頁の画像の切り出し (200 dpi 以上) から写す (O と 0・S と 5・B と 8 の読み違いがあった、 実測)。 OCR の道具は字形ごとに 1 頁で比べて選ぶ = 行印字機の字の一覧では Vision が文字の列を落として tesseract が読み、 活字の 2 段組では tesseract が小数点と ± を落として Vision が保った (実測)。 ほかの session も OCR を回している機では tesseract の 1 頁が 1 分近くかかった = 1 頁 1 thread (`OMP_THREAD_LIMIT=1`) で並べて背景で回し、 頁ごとの出力が在れば飛ばす (途中から再開できる) 形にする
 
 **帰属主張の前の必須 check**: 表 PDF から「誰の行にどの値があるか」 (= 担当・金額・数量の人物/項目への帰属) を報告する時、 plain `get_text()` の線形テキストからの推測を禁止 — ladder 1 の y-band 一致を確認してからにする。 照合には [`pdf-text-match-nfkc`](#pdf-text-match-nfkc) (NFKC + dash 畳み) を併用。
 
