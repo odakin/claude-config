@@ -93,7 +93,7 @@ LorentzArena Bug 14 完全治療 (2026-05-06) の spiral で複数の fail-recov
 
 - **constant 名の言及** が複数ファイルに散在、 1 commit で改名 / 削除した後の他ファイルの言及が stale
 - **数値 (= performance characteristics、 build value、 test count 等)** が SESSION / docs / commit message で drift
-- **section 名 / numbering** の参照先が rename / renumber で broken
+- **section 名 / numbering** の参照先が rename / renumber で broken。 箇条を数と序数で引く文 (「上の 3 つ」「2 つめと 3 つめ」) も同じで、 箇条に項目を足す・抜く前に、 その箇条を数や序数で引く文を grep する。 引く文が別の file (台帳・表の欄) にあるなら、 新しい項目にせず既存の項目の末尾に続けるか、 引く文を同じ commit で直す
 - **「現状こうなっている」 系の説明** が refactor で stale 化、 「✓ 現行」 / 「✗ 撤廃済」 marker で設計史保持しつつ更新
 
 ### How to apply
