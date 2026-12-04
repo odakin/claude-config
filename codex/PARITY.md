@@ -530,6 +530,18 @@ branch remain fixed; changing only the source spelling to `HEAD` does not widen
 the publication target. Common force, delete, mirror, prune, all-branch, and
 tag-publishing forms remain `decision = "prompt"`.
 
+For an authorized delivery, set the shell tool's working directory to the
+verified repository. Check the effective push URL(s), destination ref and
+outgoing changes against the owner's workflow. On local `main` tracking the
+authorized `origin/main`, end the add/commit chain with `git push origin main`;
+use the corresponding spelling above for another supported default branch or
+a detached HEAD. Keep any absolute `git -C` required by the add/commit hooks
+on those commands. A bare `git push` or `git -C <repo> push` does not match
+this managed rule. If tool approval is required, identify the standing grant,
+verified destination and outgoing changes in the request. A denial remains
+binding under the runtime's approval process. After an authorized push,
+verify the live branch head under the [shared delivery rule](../CONVENTIONS.md#completion-git-gate).
+
 The installer also removes only the exact UI-generated `git push origin main` /
 `master` allow lines from user-layer `default.rules` after the managed rule is
 installed. Those lines are superseded derived wiring; unrelated user rules and

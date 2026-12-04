@@ -35,11 +35,10 @@ Before a Codex-origin commit, read and apply
 `Agent-Session`, `Agent-Model`, and `Agent-Effort`, preserving literal
 `unknown` when verified runtime data is unavailable.
 
-Before reporting an authorized change complete, read and apply
-`CONVENTIONS.md#completion-git-gate`. For handoff or session closure, read and
-apply `CONVENTIONS.md#auto-update-protocol` and
-`CONVENTIONS.md#session-no-durable-record`. Do not restate those procedures in
-this entry point.
+Before reporting an authorized change complete or committing it, apply
+`CONVENTIONS.md#completion-git-gate` and `codex/PARITY.md#normal-git-push-rule`.
+At handoff or closure apply `CONVENTIONS.md#auto-update-protocol` and
+`CONVENTIONS.md#session-no-durable-record`. Keep pointers only.
 
 ## Context and machine-local truth
 

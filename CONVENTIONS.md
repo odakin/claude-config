@@ -224,6 +224,8 @@ git の状態管理は 1 本の `PostToolUse` hook で機械的に支援する: 
 
 **発火点:** agent が Git リポ内の変更を実装し、対象の build / lint / test / render 等の検証を終え、user へ「完了」「実装済み」と報告する直前。変更 task では **実装 + 検証 + commit + push + remote 照合**が delivery unit であり、local 保存や build 成功だけでは完了でない。project / owner 規約が作業単位ごとの commit + push を要求する場合は、そのより厳しい粒度に従う。
 
+**通常 push の継続許可。** 本人が通常 push を継続的に許可している場合、その許可は依頼に伴って手順どおり作る記録にも適用する。変更と送信先が許可範囲に収まることを確認し、検証済みの作業単位を既定の宛先へ push する。例外 (b) を使う前に、本人またはプロジェクトの Git 運用正本で継続許可の対象を確認する。実行環境が承認の根拠を求める場合は、その規定と、照合した送信先・ブランチ・変更範囲を示す。Codex での実行形式は [通常 push の手順](codex/PARITY.md#normal-git-push-rule) に従う。
+
 完了報告の前に、今回触った各 repo について次を直接確認する:
 
 1. `git status --porcelain` で今回由来の未 commit 変更がない。
