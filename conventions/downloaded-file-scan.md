@@ -10,7 +10,7 @@ browser・メール・curl で手元に来た file を repo や作業 dir に入
 
 ## <a id="scan-before-import"></a>規則
 
-1. **ネット由来の file は、 repo・作業 dir に置く前 (cp / mv / 展開の前) に検査する。** 道具 = `python3 <base>/claude-config/scripts/downloaded-file-scan.py <file か dir>…`。 対象は browser で落とした file、 メールの添付を保存した file、 curl / wget の取得物、 それらを展開した中身。 Preview・Office・browser で開くのも検査の後にする。
+1. **ネット由来の file は、 repo・作業 dir に置く前 (cp / mv / 展開の前) に検査する。** 道具 = `python3 <base>/claude-config/scripts/downloaded-file-scan.py <file か dir>…`。 対象は browser で落とした file、 メールの添付を保存した file、 curl / wget の取得物、 それらを展開した中身。 Preview・Office・browser で開くのも検査の後にする。 script で文字を取り出す (PyMuPDF の `get_text` など) のも同じで、 検査と同じ command に並べず、 判定を読んでから回す (実測 = 1 つの command に検査と文字の取り出しを並べ、 要確認になった file の文字を判定より先に読んだ)。
 2. **結果を取り込み先に 1 行で残す。** 形は道具の「記録」 の行 (`--record` でその行だけが出る)。 置き場 = その file を使う note の来歴の欄、 書誌の台帳の notes、 取り込み先の dir の README のどれか ([#scan-record](#scan-record))。
 3. **要確認が出たら取り込まない。** 何が出たかを本人に見せ、 取り込むと本人が決めたら、 その判断と理由も記録の行に書く。
 4. **検査できなかった部分は「未検査」 と書く。** 暗号化された PDF・password つきの Office・暗号化された zip の entry・大きすぎる file は中身を見ていない。 「問題なし」 に丸めない。 署名 scan をしていない (ClamAV が無い) ことも記録の行に残る。
