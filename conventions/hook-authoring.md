@@ -1362,7 +1362,7 @@ hook の state (処理済みの記録・割り当て・既読) を「読む → 
 
 「見張りの process が動いているか」「同じ job が走っているか」 を hook や検査が `ps -axww -o command=` で確かめるとき、 command 行の部分一致 (script 名と引数の語が含まれるか) で数えない。
 
-- **shell の command 行は、 流した code の本文を含む**: Bash tool が起こす shell は `zsh -c '<command 全体>'` の形で ps に出る = heredoc の本文に script 名と引数を書いた試験や、 別の session の command が「動いている process」 に数えられる (実測 = 試験の code が watch の行を引用していたため、 検査が見張りありと判定して黙った)
+- **shell の command 行は、 流した code の本文を含む**: Bash tool が起こす shell は `zsh -c '<command 全体>'` の形で ps に出る = heredoc の本文に script 名と引数を書いた試験や、 別の session の command が「動いている process」 に数えられる (実測 = 試験の code が watch の行を引用していたため、 検査が見張りありと判定して黙った)。 hook でない見張りも同じ = Monitor・背景の `until ! pgrep -f '<pattern>'; do …` は、 見張り自身の shell の command 行が pattern を含むので終わらない (実測)。 見張りは pid (起こしたときに控えたもの) か、 下の形で interpreter の位置に anchor した照合で待つ
 - **macOS の framework python は名前が大文字**: `python3` で起こしても ps には `…/Python.framework/…/Python.app/Contents/MacOS/Python /path/board.py watch …` と出る = `python[0-9.]*` だけの anchor は本物を取りこぼす (実測)。 `[Pp]ython` で書き、 本物の process に 1 回当てて確かめる
 - **形** = 行頭の interpreter (`^\S*[Pp]ython[0-9.]*\s+`、 その option を飛ばす) → 起こした file の path (`\S*board\.py\s+`) → subcommand の位置 (`watch\s`)、 引数の一致は値の後ろの境界まで (`--request\s+<id>(\s|$)`)
 - **selftest に 3 つ置く**: 本物の形 (macOS の `Python` を含む) が数えられる / shell が引用した形が数えられない / id の前方一致 (`<id>x`) が数えられない
