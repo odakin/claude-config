@@ -50,6 +50,9 @@ sections:
   - id: svg-contour-self-calibration
     level: 3
     title: "変種 (2026-09): `pdftocairo -svg` 経由 + 同図内の公開等高線で自己較正"
+  - id: whisker-plot-values
+    level: 3
+    title: "変種: 値と誤差棒を並べた図 (whisker plot・forest plot) から測定の一覧を読む"
   - id: evolve-constraints-algebraically
     legacy: "10"
     level: 2
