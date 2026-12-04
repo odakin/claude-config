@@ -17,8 +17,17 @@ but on a real manuscript it breaks in a few recurring ways (measured):
   4. a layout change (row vector -> column vector, `\\left( ... \\right)` moved)
      is unreadable token by token: the new column shows with a few struck commas
      and the old row is not visible at all.
+  5. a footnote that continues into the next column or page loses the colour of
+     its markup in the continued part (the wavy underline stays, the text turns
+     black): TeX's colour stack does not follow a split insert.  Measured on a
+     two-column revtex manuscript (footnote 1 on page 1).
 
-`fix` repairs 1-3 in place.  `splice` handles 4: run latexdiff a second time
+`fix` repairs 1-3 in place and handles 5: it puts
+`\\ifdefined\\directlua\\usepackage{luacolor}\\fi` right before `\\begin{document}`
+(luacolor keeps colour as a node attribute, so it survives any break; LuaLaTeX
+only).  pdfTeX has no fix here: pdfcolfoot (a separate colour stack for
+footnotes) patches the output routine and breaks revtex (measured: 33 errors),
+so build the diff with LuaLaTeX.  `splice` handles 4: run latexdiff a second time
 with --math-markup=whole on the same inputs, then replace only the equations
 carrying the given labels in the fine output by the whole output's
 "old (struck) + new (underlined)" pair.  Everything else keeps the fine marks.
@@ -39,6 +48,8 @@ import sys
 
 ACCENTS = ["widehat", "hat", "bar", "tilde", "widetilde", "vec", "overline", "overrightarrow",
            "dot", "ddot", "check", "breve", "acute", "grave"]
+BEGIN_DOC = "\\begin{document}"
+LUACOLOR_LINE = "\\ifdefined\\directlua\\usepackage{luacolor}\\fi %DIF markup colour survives split footnotes and column breaks\n"
 
 
 def _group_end(t, i):
@@ -89,6 +100,12 @@ def fix(s, accents=ACCENTS):
         r"\\DIFdelend \1\\DIFdelbegin \\DIFdel{\\over \2}", s)
     s, counts["cmd-before"] = re.subn(r"%DIFDELCMD < (\\[A-Za-z]+)\s*%%%\n\\DIFdel\{", r"\\DIFdel{\1 ", s)
     s, counts["cmd-after"] = re.subn(r"\n\}%DIFDELCMD < (\\[A-Za-z]+)\s*\n%DIFDELCMD < %%%\n", r" \1}\n", s)
+    # 5. markup colour survives column / page breaks (split footnotes), LuaLaTeX only
+    counts["luacolor"] = 0
+    k = s.find(BEGIN_DOC)
+    if k >= 0 and "luacolor" not in s[:k]:
+        s = s[:k] + LUACOLOR_LINE + s[k:]
+        counts["luacolor"] = 1
     return s, counts
 
 
@@ -151,6 +168,12 @@ def selftest():
     got, done = splice(fine, whole, ["eq:q"])
     check("splice", got, "a\n" + whole[2:whole.index("\\DIFaddend") + len("\\DIFaddend")] + "\nb")
     check("splice-done", done, ["eq:q"])
+    doc = "\\documentclass{article}\n\\usepackage{color}\n\\begin{document}\nA\\begin{document}\n\\end{document}"
+    s, c = fix(doc)
+    check("luacolor", s, doc.replace("\\begin{document}", LUACOLOR_LINE + "\\begin{document}", 1))
+    check("luacolor-count", c["luacolor"], 1)
+    s2, c2 = fix(s)
+    check("luacolor-once", (s2, c2["luacolor"]), (s, 0))
     print("selftest:", "ok" if ok else "FAILED")
     return 0 if ok else 1
 
