@@ -169,3 +169,6 @@ sections:
   - id: alternative-method-option-test
     level: 2
     title: "別の手法を選ぶ option は、 fallback と違う値を返すことまで test する"
+  - id: reproduce-published-table-stats
+    level: 2
+    title: "評価機関の表から公表の統計を再現する — 括弧の丸め・書かれた相関・本文の誤植"
