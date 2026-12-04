@@ -111,7 +111,10 @@ Usage:
         話している途中・確認が出たまま) / 残す。 掲示板の状態 (finished_state) を先に、 素の照合 (check_child) を後に読む
         (2) この窓が出して、 受け取りも取り下げもされていない依頼 (担当 = 子・Codex・別の機械・まだ誰も) と状態
         (3) この窓の背景の作業・push していない commit・手放していない touch。
-        子が 1 つでも残る・受け取っていない依頼がある・背景の作業か未 push がある = 閉じない (exit 1)、 無ければ exit 0、
+        子が 1 つでも残る・閉じると受け取る窓が無くなる依頼 (常駐の依頼・この窓が検収役の依頼) がある・背景の作業か未 push が
+        ある = 閉じない (exit 1)、 無ければ exit 0 (検収役が役 id か別の窓の依頼は窓を越えて残る = 「閉じても残る」 と並べて
+        止めない。 続けるなら引き継ぎとして報告に書き、 やめるなら依頼元の取り下げの 1 行 = ai-collaboration
+        board/CONTRACT.md#requester-withdraw)、
         窓が見つからない = exit 2。 子を残したまま閉じない理由 = app は親の archive で動いていない子も一緒に畳む
         (archive_session の tool の説明) = 本人を待つ子が wrap なしで畳まれる。 掲示板の root が分からなければ (2) と touch は見ない
   child-wrap-check.py --wait-due <local_…> [...] --board-root … [--max-minutes N]
@@ -2008,7 +2011,7 @@ def own_open_requests(cli: str, events: list[dict], instance: str, kid_clis: set
             continue
         if any(e.get("kind") in ("accept", "abandoned") for e in es):
             continue
-        holder, state, sub = "", "requested", ""
+        holder, state, sub, lease = "", "requested", "", ""
         reviewer = str((req.get("initial_reviewer") or {}).get("session_id") or a.get("session_id") or "")
         for e in sorted(es, key=lambda x: str(x.get("created_at") or "")):
             k, ea = e.get("kind"), _actor(e)
@@ -2019,22 +2022,29 @@ def own_open_requests(cli: str, events: list[dict], instance: str, kid_clis: set
                 who = hm.group(1) if hm else str(ea.get("task") or ea.get("session_id") or "?")
                 where = ("" if ea.get("instance") == instance else f" @ {ea.get('instance') or '別の機械'}")
                 holder = ("子 " if hm and hm.group(1) in kid8 and not where else "") + f"{ea.get('agent') or '?'} {who}{where}"
-                state = "working"
+                state, lease = "working", str(e.get("lease_until") or "")
             elif k == "release" or (k == "handover" and e.get("handover_role") == "assignee"):
-                holder, state = "", "requested"
+                holder, state, lease = "", "requested", ""
             elif k == "submit":
                 state, sub = "submitted", str(e.get("event_id") or "")
             elif k == "revise":
                 state = "working"
+            elif k == "blocker":
+                state = "blocked"
+            elif k == "update" and state == "blocked" and e.get("reply_to"):
+                state = "working"
+        if state == "working" and lease and _epoch(lease) <= time.time():
+            state = "expired"   # the claim ran out: nothing waits on the reviewer (CONTRACT.md#requester-withdraw)
         marks = str(req.get("details") or "").splitlines()
         out.append({"request": rid, "submission": sub, "reviewer": reviewer,
                     "standing": STANDING_MARK in marks, "separate": SEPARATE_MARK in marks, "thread": str(req.get("thread_id") or ""), "project": str(((req.get("project") or {})
                     .get("key")) or ""), "summary": str(req.get("summary") or "")[:80], "holder": holder, "state": state,
-                    "to": str((req.get("assignee") or {}).get("session_id") or "")})
+                    "lease": lease, "to": str((req.get("assignee") or {}).get("session_id") or "")})
     return sorted(out, key=lambda r: r["request"])
 
 
-CLOSE_REQ_WORDS = {"requested": "まだ誰も引き受けていない", "working": "作業中", "submitted": "提出済み = この窓の検収待ち"}
+CLOSE_REQ_WORDS = {"requested": "まだ誰も引き受けていない", "working": "作業中", "submitted": "提出済み = 検収待ち",
+                   "blocked": "担当の問いが検収役に届いている", "expired": "担当の引き受けの期限切れ"}
 # The board engine's marks in a request's details (ai-collaboration board/CONTRACT.md#standing-request, #separate-reviewer).
 STANDING_MARK = "standing-request: yes"
 SEPARATE_MARK = "review-separate: yes"
@@ -2060,6 +2070,62 @@ def receipt_hand(q: dict, cli: str) -> str:
     if rv == cli:
         return f"この窓が自分の --session {cli} で accept する ({ids})"
     return f"検収役 {rv} の窓が受け取る" if rv else ""
+
+
+def request_outlives(q: dict, cli: str) -> bool:
+    """Whether a request this window posted outlives the window: its reviewer is a role id or another window, so a window
+    opened later receives or withdraws it (a role id is the address for work that must outlive a session = ai-collaboration
+    board/CONTRACT.md#request-and-receipt-workflow-v2). Not so for a standing request (this window receives its closing
+    submission, CONTRACT.md#standing-request) or a request whose reviewer is this window itself. Measured: the plan counted
+    every open request as losing its reviewer, the requests could not be withdrawn from the requesting window, and a window
+    whose requests a role id would receive could not close."""
+    rv = str(q.get("reviewer") or "")
+    if q.get("standing") or not rv or not cli:
+        return False
+    return rv != cli and rv[:8] != cli[:8]
+
+
+def withdraw_hand(q: dict, cli: str) -> str:
+    """The line by which this window withdraws its own request, '' when it cannot: a submission awaits receipt, a question
+    awaits the reviewer, a claim is live, the reviewer is another window's own id, or this window is the reviewer (then
+    the ordinary withdrawal under its own --session). ai-collaboration board/CONTRACT.md#requester-withdraw."""
+    rv = str(q.get("reviewer") or "")
+    if q.get("state") not in ("requested", "expired") or q.get("standing") or not cli:
+        return ""
+    if rv and not rv.startswith("role-") and rv != cli:
+        return f"取り下げは検収役 {rv} の窓"
+    return (f"やめるなら依頼元が取り下げる: board.py abandoned --root <掲示板> --agent claude --session {cli}"
+            f" --session-name '{cli[:8]} (<model>)' --policy ordinary --request {q['request']}"
+            " --summary '<仕事をどこへ引き継いだか・なぜやめるか>' (ai-collaboration board/CONTRACT.md#requester-withdraw)")
+
+
+def request_blockers(reqs: list[dict], cli: str) -> list[str]:
+    """The close plan's blocker for the requests this window posted: only those no window could receive or withdraw once
+    this window is closed (request_outlives is False)."""
+    stay = [q for q in reqs if not request_outlives(q, cli)]
+    if not stay:
+        return []
+    return [f"閉じると受け取る窓が無くなる依頼 {len(stay)} 件 (常駐の依頼の締めの提出・この窓が検収役の依頼 ="
+            " 先に受け取るか取り下げる): " + ", ".join(q["request"] for q in stay)]
+
+
+def desk_first(rows: list[dict], reqs: list[dict]) -> None:
+    """A resident desk child (its standing request open) is folded last: while a submission on another request of this
+    window waits for that desk's role, the child's row says to have it received first and does not offer the standing
+    submit (conventions/closing-sweep.md#wrap-close). Measured: the desk was folded before the window's own requests
+    were settled, and nobody was left who could receive or withdraw them."""
+    for q in reqs:
+        if not q.get("standing"):
+            continue
+        pending = [x["request"] for x in reqs if not x.get("standing") and x.get("state") == "submitted"
+                   and x.get("reviewer") and x.get("reviewer") == q.get("to")]
+        if not pending:
+            continue
+        for r in rows:
+            if q["request"] in (r.get("open") or []):
+                r["desk_first"] = pending
+                r["reasons"] = [f"この係の役が受け取る提出が残っている ({', '.join(pending)}) = 先に受け取らせ、"
+                                " 常駐の務めの submit と畳むのはその後"] + list(r.get("reasons") or [])
 
 
 def close_plan(target: str = "", roots: list[str] | None = None) -> dict:
@@ -2090,6 +2156,7 @@ def close_plan(target: str = "", roots: list[str] | None = None) -> dict:
     # the window's own requests and touches: from a day before its first entry (the board's file names start with the time)
     own_ev = load_board(roots, _iso(_epoch(first) - 86400) if first else "") if roots else []
     reqs = own_open_requests(prec["cli_id"], own_ev, instance, {c["cli"] for c in kids})
+    desk_first(rows, reqs)
     try:
         bg = [t for t in BG_TASKS(prec["cli_id"])]
     except Exception:
@@ -2101,8 +2168,7 @@ def close_plan(target: str = "", roots: list[str] | None = None) -> dict:
         blockers.append(f"畳んでいない子 {len(rows)} 件 (この窓の archive は動いていない子も一緒に畳む = 先に wrap と照合を済ませる)")
     if codex:
         blockers.append("Codex 子の締め・archive の読戻し、または子の照合が残っている")
-    if reqs:
-        blockers.append(f"受け取っていない依頼 {len(reqs)} 件 (閉じると検収する窓が無くなる)")
+    blockers.extend(request_blockers(reqs, prec["cli_id"]))
     if bg is None:
         blockers.append("背景の作業を数えられなかった (`python3 ~/Claude/claude-config/scripts/lib/session_background_tasks.py self` で数え直す)")
     elif bg:
@@ -2142,13 +2208,18 @@ def render_close_plan(p: dict) -> str:
     if p["codex_children"]:
         lines.append("■ 同じ親が起こした Codex 子")
         lines.extend("    " + step for child in p["codex_children"] for step in child["steps"])
-    lines.append(f"■ この窓が出して、 受け取っていない依頼 {len(p['requests'])} 件")
+    cli = p.get("cli") or ""
+    carried = [q for q in p["requests"] if request_outlives(q, cli)]
+    lines.append(f"■ この窓が出して、 受け取っていない依頼 {len(p['requests'])} 件"
+                 + (f" (うち閉じても残る {len(carried)} 件 = 検収役が役 id か別の窓)" if carried else ""))
     for q in p["requests"]:
-        lines.append(f"    - [{CLOSE_REQ_WORDS.get(q['state'], q['state'])}] {q['project']}/{q['thread']} ({q['request']})"
+        lines.append(f"    - [{CLOSE_REQ_WORDS.get(q['state'], q['state'])}]"
+                     + (" [閉じても残る]" if request_outlives(q, cli) else " [閉じる前に片づける]")
+                     + f" {q['project']}/{q['thread']} ({q['request']})"
                      f" → {q['to']}" + (f"  担当 = {q['holder']}" if q["holder"] else "") + f"  {q['summary']}")
-        hand = receipt_hand(q, p.get("cli") or "")
-        if hand:
-            lines.append("      → " + hand)
+        for hand in (receipt_hand(q, cli), withdraw_hand(q, cli)):
+            if hand:
+                lines.append("      → " + hand)
     lines.append("■ この窓")
     lines.append("    背景の作業: " + ("数えられなかった" if p["background"] is None else
                                      (" / ".join(sbt.describe(t) for t in p["background"]) if p["background"] else "無い")))
@@ -2157,7 +2228,9 @@ def render_close_plan(p: dict) -> str:
     if p["board_read"]:
         lines.append("    手放していない宣言 (touch): " + (", ".join(p["touches"]) if p["touches"] else "無い"))
     if p["closable"]:
-        lines.append("✅ この窓を閉じてよい (残した子・受け取っていない依頼・背景の作業・push していない commit が無い)")
+        lines.append("✅ この窓を閉じてよい (残した子・閉じると受け取る窓が無くなる依頼・背景の作業・push していない commit が無い)")
+        if carried:
+            lines.append(f"    閉じても残る依頼 {len(carried)} 件 = 締めの報告に引き継ぎとして書く (続けるもの) か、 依頼元が取り下げる (やめるもの)")
     else:
         lines.append("⏸ まだ閉じない:")
         lines.extend("    → " + b for b in p["blockers"])
@@ -2832,6 +2905,40 @@ def selftest() -> int:
         ok("receipt hand: a request for a separate reviewer → that window, not this one",
            "role-p-reviewer" in h_sep and "受け取らない" in h_sep and "--session" not in h_sep)
         ok("receipt hand: nothing submitted → no hand", receipt_hand(reqs["r7"], lone_c) == "")
+        # which requests outlive the window, the withdrawal line, the blocker and the desk folded last
+        # (ai-collaboration board/CONTRACT.md#requester-withdraw, conventions/closing-sweep.md#wrap-close)
+        def q_(rid: str, **kw) -> dict:
+            return dict({"request": rid, "state": "requested", "reviewer": "role-p-chore-reviewer", "standing": False,
+                         "to": "role-p-x"}, **kw)
+        q_role, q_self, q_std, q_win = q_("w1"), q_("w2", reviewer=lone_c), q_("w3", standing=True, to="role-p-desk"), \
+            q_("w4", reviewer="ffffffff-0000-4000-8000-000000000009")
+        ok("outlives: a role-id reviewer or another window → outlives; a standing request or this window as reviewer → not",
+           request_outlives(q_role, lone_c) and request_outlives(q_win, lone_c)
+           and not request_outlives(q_self, lone_c) and not request_outlives(q_std, lone_c))
+        ok("blockers: only the requests that do not outlive the window", request_blockers([q_role, q_win], lone_c) == []
+           and "w2" in request_blockers([q_role, q_self], lone_c)[0] and "w1" not in request_blockers([q_role, q_self], lone_c)[0])
+        wd = withdraw_hand(q_role, lone_c)
+        ok("withdraw hand: an unclaimed request with a role-id reviewer → the requester's own --session and the contract",
+           "abandoned" in wd and f"--session {lone_c}" in wd and "#requester-withdraw" in wd and "--request w1" in wd)
+        ok("withdraw hand: an expired claim → withdrawable; submitted / blocked / working / standing → no line",
+           "abandoned" in withdraw_hand(q_("w5", state="expired"), lone_c)
+           and all(withdraw_hand(q_("w6", state=s), lone_c) == "" for s in ("submitted", "blocked", "working"))
+           and withdraw_hand(q_std, lone_c) == "")
+        ok("withdraw hand: another window's own id as reviewer → that window withdraws",
+           "ffffffff" in withdraw_hand(q_win, lone_c) and "abandoned" not in withdraw_hand(q_win, lone_c))
+        evs3 = [bev("request", "x1", "2026-01-01T00:00:00Z", actor=me_a, assignee={"session_id": "role-p-x"}),
+                bev("claim", "x1", "2026-01-01T00:01:00Z", actor=kid_a, lease_until="2026-01-01T01:00:00Z"),
+                bev("request", "x2", "2026-01-01T00:00:00Z", actor=me_a, assignee={"session_id": "role-p-x"}),
+                bev("claim", "x2", "2026-01-01T00:01:00Z", actor=kid_a, lease_until="2999-01-01T00:00:00Z"),
+                bev("blocker", "x2", "2026-01-01T00:02:00Z", actor=kid_a)]
+        r3 = {q["request"]: q for q in own_open_requests(lone_c, evs3, inst, {"abcdef12-0000"})}
+        ok("own requests: a claim past its lease → expired; a question to the reviewer → blocked",
+           r3["x1"]["state"] == "expired" and r3["x2"]["state"] == "blocked")
+        rows_d = [{"local": "local_desk", "open": ["w3"], "reasons": []}, {"local": "local_other", "open": [], "reasons": []}]
+        desk_first(rows_d, [q_std, q_("w7", state="submitted", reviewer="role-p-desk"), q_("w8", state="submitted")])
+        ok("desk first: the desk child whose role receives a pending submission says so first; other rows untouched",
+           rows_d[0].get("desk_first") == ["w7"] and "先に受け取らせ" in rows_d[0]["reasons"][0]
+           and not rows_d[1].get("desk_first"))
         # the wrap-close skill counts as a wrap run (it runs the whole wrap procedure before closing the window)
         wc_c = "6c6c6c6c-aaaa-4000-8000-000000000000"
         transcript(wc_c, [{"type": "assistant", "timestamp": "2026-01-01T01:05:00Z", "message": {"content": [

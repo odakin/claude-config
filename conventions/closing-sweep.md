@@ -271,12 +271,12 @@ desktop app の窓 (子 session を起こし、 archive できる窓) の手順�
 1. <a id="wrap-close-children"></a>**子を締める**
    - 一覧は道具で出す (記憶で子を数えない): `python3 scripts/child-wrap-check.py --close-plan` (既定 = この窓)。
      子 (畳んでいない・切り離していない) を次の一手ごとに分け (畳む / wrap を頼む / 親の番 / 開いている依頼 / 待つ / 閉じない / 残す)、
-     この窓が出して受け取っていない依頼と、 この窓の背景の作業・push していない commit・手放していない宣言を並べる。
+     この窓が出して受け取っていない依頼 (閉じても残るか、 閉じる前に片づけるか) と、 この窓の背景の作業・push していない commit・手放していない宣言を並べる。
    - **wrap を頼む** 子: 頼む前に子の model を読み、 wrap の model・effort を規則が決めていれば切り替える
      ([`multi-session-coordination.md#wrap-model-before-ask`](multi-session-coordination.md#wrap-model-before-ask)。 道具の行が値つきの手を出す)。
      道具が出す文で wrap skill を頼み、 同じ turn に `--wait` の見張りを出す。 見張りが終わった turn に照らし、 通った子を `archive_session` で畳む
      (頼み方・待ち方・断られたときの動き方の正本 = [`multi-session-coordination.md#tidy-after-child-turn-ends`](multi-session-coordination.md#tidy-after-child-turn-ends))。
-   - **開いている依頼** の子: 提出なら検収する (受け取ると「wrap を頼む」 に移る)。 常駐の依頼 (窓を閉じるまで務める係) は、 子に務めの submit を頼み、 この窓が受け取る
+   - **開いている依頼** の子: 提出なら検収する (受け取ると「wrap を頼む」 に移る)。 <a id="wrap-close-desk-last"></a>常駐の依頼 (窓を閉じるまで務める係 = 検収係・書記係) の子は**最後に畳む**: その前に、 この窓が出した依頼で提出の来たものをその係に受け取らせ、 やめる依頼はこの窓が取り下げる (段 3 の [#wrap-close-requests](#wrap-close-requests)。 係を先に畳むと、 受け取る手も取り下げる手も無くなる = 実測)。 `--close-plan` は、 係の役が受け取る提出が残る間、 その子の行に「先に受け取らせる」 を出す。 それから子に務めの submit を頼み、 この窓が受け取る
      (掲示板の道具は、 常駐の依頼の締めの提出だけを依頼元の窓の自分の `--session` で受け取らせる = [`../../ai-collaboration/board/CONTRACT.md#standing-request`](../../ai-collaboration/board/CONTRACT.md#standing-request)。 受け取り方は `--close-plan` が依頼ごとに出す)。 作業中なら待つ。
    - **閉じない・親の番・待つ・残す** の子は閉じない。 何を待っているかを道具の語のまま 1 行ずつ本人に伝える (「終えた」 の線は子の締めの規則のまま = 本人を待つ子・本人と話している途中の子は残す)。 親の番の子には答えを送ってから照らし直す。
    - この窓が起こした Codex の子も `--close-plan` に出る。 掲示板を同期し、一覧に出た完全 ID ごとに [Codex の道具](multi-session-coordination.md#codex-thread-close) の `check`、モデルを指定した `wrap`、`wait`、再 `check` の順に進む。 締めの記録と書き手の解放が確認できた子だけを `archive` し、`archived=true` を読み戻す。 archive 済みでも個別照合に保留理由があれば、親の一覧に残る。
@@ -284,9 +284,9 @@ desktop app の窓 (子 session を起こし、 archive できる窓) の手順�
    - <a id="wrap-close-window-not-in-app"></a>desktop app の記録に無い窓 (Remote Control の窓など) では、 `--close-plan` が「この窓が見つからない」 と返す (道具は app の記録から窓と子を引く。 実測)。 そのときは段 1 と段 3 の確かめを手で回す = 子と依頼はその窓の会話で数え、 背景の作業は `scripts/lib/session_background_tasks.py self`、 push していない commit は触った repo ごとに `git rev-list --count @{u}..HEAD`、 掲示板で宣言した file は掲示板の `touching` で見る。 閉じる口の `wrap_up` が無い窓は、 段 3 の「使えなければ」 の口 (本人の「閉じて」 の後に `archive_session`) を使う。
 2. <a id="wrap-close-self"></a>**自分を締める** — 子の締めが済んでから、 この doc の 0〜5 をそのまま回す (`/wrap` と同じ手順)。 段 1 で残した子があっても締めは回す (締めの記録が残り、 閉じるかは段 3 が決める)。
 3. <a id="wrap-close-close"></a>**自分を閉じる**
-   - 5 の [#stop-own-watches](#stop-own-watches) を「締めの後に畳まれる session」 の側で回して見張りを止め、 もう一度 `--close-plan` を回す。 ✅ (残した子・受け取っていない依頼・背景の作業・push していない commit が無い) のときだけ閉じる。
+   - 5 の [#stop-own-watches](#stop-own-watches) を「締めの後に畳まれる session」 の側で回して見張りを止め、 もう一度 `--close-plan` を回す。 ✅ (残した子・閉じると受け取る窓が無くなる依頼・背景の作業・push していない commit が無い) のときだけ閉じる。
    - **子を残したまま閉じない**: app はこの窓の archive で、 同じ作業木を共有する子と動いていない子を一緒に畳む (`archive_session` の tool の説明) = 本人を待つ子が wrap なしで畳まれる。 本人が子を残して窓を閉じると決めたら、 その子を `detach_session` で切り離してから閉じる (切り離した子は一緒に畳まれない)。
-   - **受け取っていない依頼が残るなら閉じない** (閉じると検収する窓が無くなる)。 常駐の依頼も同じ = 段 1 で受け取ってから閉じる。 窓が終わった後に道具が閉じそこねた依頼を片づける環境でも、 それは窓が受け取らずに終わったときの後始末で、 受け取らずに閉じる理由にしない。
+   - <a id="wrap-close-requests"></a>**閉じた後に受け取る窓・取り下げる窓が無くなる依頼が残るなら閉じない** (検収役がこの窓そのものの依頼と、 この窓が受け取る常駐の依頼の締めの提出)。 常駐の依頼は段 1 で受け取ってから閉じる。 検収役が役 id か別の窓の依頼は窓を越えて残る (役 id は窓より長く残る宛先 = [`../../ai-collaboration/board/CONTRACT.md#request-and-receipt-workflow-v2`](../../ai-collaboration/board/CONTRACT.md#request-and-receipt-workflow-v2)) = 続けるものは引き継ぎとして締めの報告に書き、 やめるものは依頼元のこの窓が取り下げる (提出・問い・生きた引き受けの無い依頼だけ、 理由つき = [`../../ai-collaboration/board/CONTRACT.md#requester-withdraw`](../../ai-collaboration/board/CONTRACT.md#requester-withdraw)。 打ち方は `--close-plan` が依頼ごとに出す)。 窓が終わった後に道具が閉じそこねた依頼を片づける環境でも、 それは窓が受け取らずに終わったときの後始末で、 受け取らずに閉じる理由にしない。
    - 窓の登録 (指揮所・係の登録を持つ環境) の畳み方は、 個人層の同名の skill が持つ。
    - <a id="wrap-close-button"></a>**閉じる口**: この turn の最後の `wrap_up` に、 問い (`ask`、 例「この窓を閉じますか？」) と app の `archive` の action を一緒に出す (押すのは本人)。
      `ask` が無いと箱もボタンも出ない (実測: `actions` だけを渡すと、 結果は「箱には ask と actions の 1 つ以上が要る」 と言い、 ボタンは出なかった。 同じ turn に `wrap_up` は 2 回呼べない = 最初の 1 回に `ask` を入れる)。
