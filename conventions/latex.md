@@ -166,6 +166,13 @@ latexdiff --type=UNDERLINE --math-markup=off --disable-citation-markup \
 >
 > <a id="math-guard-is-a-pair"></a>⚠️ **上の症状表 3 行 (wrapper 展開 / safe-command / 無印検査) は engine の既定に入っている** (2026-09-12)。 それ以前は**表に対策が書いてあるだけで engine は適用しておらず**、 engine を呼ぶ repo は「compile 0 error・式の変更だけ無色」 の PDF を共著者に渡し得た (= 規約に書いた対策が道具に入っていない型の drift。 合成 repo の実測: 旧挙動は新式を `\DIFadd` 無しで挿入し旧式を comment out、 既定では両式が着色される)。 **展開と検査は対でしか効かない** — 展開前の本文には display-math 環境が無いので、 検査だけ回すと同じ silent miss に対して 0 を返す (= 検査の 0 は「安全」 ではなく「展開していない」 でもあり得る)。 無印が残ったときは deploy 前に停止する: preamble に新しい構造 macro があるなら `LATEXDIFF_BENIGN_EXTRA=名前,名前` で宣言し、 意図して無視するなら `--allow-unmarked-math`、 guard 自体を切るなら `--no-math-guard` (= 旧挙動)。
 
+### <a id="strip-author-colour-marks"></a>共著者が手で入れた色の印を外した写しを作るとき — 数で確かめ、 外した文を地の文として読み直す
+
+共著者が原稿に手で入れた色の印 (文を色で示す macro、 注釈の macro、 抹消線) を外した写し (色なしの版・差分の新の側) を作るとき。 外す道具は上の [#one-markup-stripper](#one-markup-stripper) の 1 本を使う (文の印は `--macro` で中身を残し、 注釈と抹消線は `--comment-macro` で印字しない)。
+
+- <a id="strip-marks-word-and-label-check"></a>**確かめは数で言う**: 色つきと色なしの版を両方組み、 PDF の本文の語 (pdftotext) を多重集合として比べ、 `.aux` の `\newlabel` (式・図・節の番号と頁) を並べて比べる。 違いが無ければ「本文の語と番号は変わらない」 と数で言える。 語の順を見ない比べ方は、 脚注・図の移動を変更と数えない。 注釈の印は組版で「[XX: …]」 の形の文字になるので、 色つきの側から除いてから比べる。 色の group が自作の macro の空き (頭に `\!` を置く関数の括弧の macro など) の効き方を変え、 語の区切りだけが違うことがある (実測) = 空白を除いた文字の列でも比べ、 文字が同じなら組版の空きの違いと書く。
+- <a id="strip-marks-reread-revision-notes"></a>**外した文を地の文として読み直す**: 印を付けていた文には、 改訂の注記 (共著者に向けて「ここで〜を加えた」 と変更を説明する文) が混じっていることがある。 印を外すと、 その注記が論文の地の文として残る (実測)。 印の付いていた文を 1 本ずつ、 論文の読者に向けた文として読み直し、 注記なら言い換えるか消す案を著者に出す (書き換えは著者の判断)。
+
 ### <a id="latexdiff-japanese-line-breaks"></a>和文の差分に下線を付けても行を折り返せるようにする
 
 `latexdiff --type=UNDERLINE` の `ulem` は、長い和文の変更箇所を空白のない一つの語として組むことがある。pLaTeX でコンパイルが通っても、差分の右端が `Overfull \hbox` で切れる。旧版と新版の比較用コピーを同じ設定で [LuaLaTeX 向け](#lualatex-compat) に組める形にし、生成した差分のプリアンブルで和文の下線と取り消し線を [lua-ul](https://ctan.org/pkg/lua-ul) に任せる。元原稿の組版エンジンはそのまま使える。
