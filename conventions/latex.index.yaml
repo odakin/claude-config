@@ -28,6 +28,9 @@ sections:
   - id: latexdiff-review-snapshot
     level: 2
     title: "latexdiff で差分レビュー PDF を作る"
+  - id: strip-author-colour-marks
+    level: 3
+    title: "共著者が手で入れた色の印を外した写しを作るとき — 数で確かめ、 外した文を地の文として読み直す"
   - id: latexdiff-japanese-line-breaks
     level: 3
     title: "和文の差分に下線を付けても行を折り返せるようにする"
