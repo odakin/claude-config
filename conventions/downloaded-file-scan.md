@@ -70,7 +70,7 @@ browser・メール・curl で手元に来た file を repo や作業 dir に入
 
 ClamAV は既知の検体を署名で探す。 入れるかは本人が決める (定義は 100 MB 余り、 定義の更新を定期に回す)。 道具 = `bash <base>/claude-config/scripts/install-clamav.sh` (足りないものだけ揃える。 `--check` = 確かめるだけ = 定義が無い・古い 〔daily が 4 日より前 = 更新が止まっている〕 も足りないに数える、 `--update` = 定義の更新)。 やること = `brew install clamav`、 `freshclam.conf.sample` の `Example` の行を外して `freshclam.conf` に、 `freshclam` で定義の取得 (Homebrew の案内 = `brew info clamav` の caveats と同じ)。 `brew install` の前に [`install-failures.md`](install-failures.md) を読む。
 
-入れた後は、 検査の道具が `clamscan` を見つけて自動で回す (PATH に無ければ `/opt/homebrew/bin` と `/usr/local/bin` も探す)。 file ごとに `clamscan` が定義を読むので、 1 file に数秒かかる (実測)。 常駐の `clamd` は使わない。
+入れた後は、 検査の道具が `clamscan` を見つけて自動で回す (PATH に無ければ `/opt/homebrew/bin` と `/usr/local/bin` も探す)。 file ごとに `clamscan` が定義を読むので、 1 file に数秒かかる (実測)。 頁の多い PDF では 1 file に 20 秒を超える (実測)。 数百の file を取りながら 1 つずつ記録の行を作るときは、 取得と並べて道具の呼び出しを数本並列に回す (thread を 6 本で実測)。 取り終えた dir の木をまとめて検査する形なら下の [#bulk-tree-scan](#bulk-tree-scan)。 常駐の `clamd` は使わない。
 
 - **定義の更新**: 定義が古いままだと新しい検体を拾わない。 `install-clamav.sh --update` を呼ぶ shim を定期 job に載せる ([`install-launchd-cron.sh`](../scripts/install-launchd-cron.sh) の cmd routine。 label と時刻は呼び出し側の層が決める)。 Agent の登録は常駐の仕組みの追加なので、 本人が決めてから入れる ([`scheduled-tasks.md#launchd-install-classifier`](scheduled-tasks.md#launchd-install-classifier))。
 - **効いているかの確かめ方**: 無害な検査用の文字列 EICAR の file を scratch に作って検査の道具に渡すと、 `Eicar-Test-Signature` が出て要確認になる (zip の中でも出る、 実測)。 定義の署名は `sigtool --info=<定義の dir>/daily.cvd` の `Verification OK`。

@@ -16,7 +16,7 @@ summary: repo の Python の版は `.python-version` に 1 行で宣言し、 ve
 
 ## <a id="python-env-failure-modes"></a>壊れ方
 
-1〜5 は実測。 6 の Store の alias は [`windows-msys.md#python3-missing-store-stub`](windows-msys.md#python3-missing-store-stub) の実測、 6 の venv の形・7・8 は各 OS と Python の仕様から書いた (実機では起こしていない。 入口の対処は test で模して確かめた)。
+1〜5 と 9 は実測。 6 の Store の alias は [`windows-msys.md#python3-missing-store-stub`](windows-msys.md#python3-missing-store-stub) の実測、 6 の venv の形・7・8 は各 OS と Python の仕様から書いた (実機では起こしていない。 入口の対処は test で模して確かめた)。
 
 1. **黙って全滅** — 検算の script が `.venv/bin/python` を直書きしていて、 venv の無い clone では全項目が FAIL になる。 原因は 1 つなのに N 件の FAIL に見え、 読む人は 1 件ずつ原因を探しに行く
 2. **手で回避して食い違う** — 手順どおりに `python3 -m venv .venv` を打つと、 その機械の `python3` (OS 付属の古い版) で venv が作られ、 固定した依存が requires_python で入らない。 その場で版を外して入れると検算は通るが、 requirements と違う venv が残り、 以後の PASS が何の環境での結果か誰も知らない
@@ -26,6 +26,7 @@ summary: repo の Python の版は `.python-version` に 1 行で宣言し、 ve
 6. **Windows の venv と `python3` の形が違う** — Windows の python が作る venv の python は `Scripts/python.exe` で、 `bin/python` は無い。 `.venv/bin/python` を直書きした script は Windows では起動しない。 `python3` (と何も入っていない機械の `python`) は Microsoft Store の alias で、 起動すると「Python」 とだけ出して成功で終わる = 版を聞く道具は版の無い答えを受け取る。 native の出力は CRLF で、 path は `C:\…`
 7. **venv が作れないのに、 依存の失敗に見える** — Debian・Ubuntu の python は venv の部品 (ensurepip) が別の package (`python3.X-venv`) で、 入れていないと `python3.X -m venv` が `ensurepip is not available` で失敗する。 入口がこれを依存の失敗と同じ文で言うと、 読む人は版の問題を探しに行く
 8. **2 つの OS で同じ checkout を使う** — Windows の checkout (`C:\…`) を WSL から `/mnt/c/…` で開くと、 `.venv` は片方の OS の python のもの。 作り直す道具は相手の venv を消して自分の venv を作り、 相手も同じことをする (毎回作り直し合う)。 WSL では Windows の python も interop で起動できてしまうので、 そのまま使うと Linux の側で Windows の python が走る。 同期フォルダ (Dropbox など) に置いた venv も同じ形で壊れる
+9. <a id="sum-changed-in-3-12"></a>**版の違う Python で、 出力の作り直しが最後の桁で食い違う** — Python 3.12 から組み込みの `sum()` は浮動小数の和を補償つき (Neumaier) で足す。 3.11 以前で回すと、 打ち消し合う和や 0 に近い数の最後の桁 (1e-15 の桁) が違い、 commit した出力と作り直しを比べる検査が落ちる (3.9 と 3.13 で実測)。 出力を commit して作り直しの一致で守る script は、 宣言した版で回す (入口を通す = [#python-env-verify](#python-env-verify))。 別の版で回して食い違ったら、 原因を探す前に宣言の版で回し直す。 版に依らない部分 (PDF の読み取りだけの段など) は、 その旨を script の冒頭に書いておく
 
 ## <a id="python-env-declare"></a>宣言 — `.python-version` に 1 行
 
