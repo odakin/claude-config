@@ -281,6 +281,7 @@ desktop app の窓 (子 session を起こし、 archive できる窓) の手順�
    - **閉じない・親の番・待つ・残す** の子は閉じない。 何を待っているかを道具の語のまま 1 行ずつ本人に伝える (「終えた」 の線は子の締めの規則のまま = 本人を待つ子・本人と話している途中の子は残す)。 親の番の子には答えを送ってから照らし直す。
    - この窓が起こした Codex の子も `--close-plan` に出る。 掲示板を同期し、一覧に出た完全 ID ごとに [Codex の道具](multi-session-coordination.md#codex-thread-close) の `check`、モデルを指定した `wrap`、`wait`、再 `check` の順に進む。 締めの記録と書き手の解放が確認できた子だけを `archive` し、`archived=true` を読み戻す。 archive 済みでも個別照合に保留理由があれば、親の一覧に残る。
    - <a id="wrap-close-unreachable-child"></a>子が別の機械に居る・`SendMessage` が届かない: 閉じずに、 何をしている子かを 1 行で本人に伝える (一覧の「受け取っていない依頼」 に担当と機械が出る)。
+   - <a id="wrap-close-window-not-in-app"></a>desktop app の記録に無い窓 (Remote Control の窓など) では、 `--close-plan` が「この窓が見つからない」 と返す (道具は app の記録から窓と子を引く。 実測)。 そのときは段 1 と段 3 の確かめを手で回す = 子と依頼はその窓の会話で数え、 背景の作業は `scripts/lib/session_background_tasks.py self`、 push していない commit は触った repo ごとに `git rev-list --count @{u}..HEAD`、 掲示板で宣言した file は掲示板の `touching` で見る。 閉じる口の `wrap_up` が無い窓は、 段 3 の「使えなければ」 の口 (本人の「閉じて」 の後に `archive_session`) を使う。
 2. <a id="wrap-close-self"></a>**自分を締める** — 子の締めが済んでから、 この doc の 0〜5 をそのまま回す (`/wrap` と同じ手順)。 段 1 で残した子があっても締めは回す (締めの記録が残り、 閉じるかは段 3 が決める)。
 3. <a id="wrap-close-close"></a>**自分を閉じる**
    - 5 の [#stop-own-watches](#stop-own-watches) を「締めの後に畳まれる session」 の側で回して見張りを止め、 もう一度 `--close-plan` を回す。 ✅ (残した子・受け取っていない依頼・背景の作業・push していない commit が無い) のときだけ閉じる。
