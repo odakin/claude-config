@@ -4,7 +4,7 @@
 
 # conventions/ — カテゴリ別 index
 
-layer 1 (public) のドメイン固有規約 156 file をカテゴリ別に列挙する。全 file の名前順 1 行列挙は [CONVENTIONS.md](../CONVENTIONS.md) 冒頭、リポ全体の構造 tree は [CLAUDE.md](../CLAUDE.md) を参照。
+layer 1 (public) のドメイン固有規約 157 file をカテゴリ別に列挙する。全 file の名前順 1 行列挙は [CONVENTIONS.md](../CONVENTIONS.md) 冒頭、リポ全体の構造 tree は [CLAUDE.md](../CLAUDE.md) を参照。
 
 ## Claude Code / harness 運用 (`harness-core`)
 
@@ -180,6 +180,8 @@ layer 1 (public) のドメイン固有規約 156 file をカテゴリ別に列�
   - macOS アプリの crash を、 .ips report・Chromium の Crashpad crash key・unified log の 3 つの証拠で型 (更新中の bundle 差し替えと再起動の競合 / window server に登録できない起動 / 起動直後 / 稼働中) に分け、 原因を誰かに帰属する前に環境側の要因を除外台帳で潰す。 道具 = scripts/macos-crash-triage.py (読むだけ)
 - **[macos-calendar-write.md](macos-calendar-write.md)** — macOS Calendar.app 上の iCloud (または CalDAV / local) 所有 calendar に AppleScript / osascript で event を書き込もうとする前 + Google Calendar API から見て read-only (webcal 購読) な calendar に write する経路を探しているとき + API で Google Calendar に書いた予定が Mac の Calendar.app に出ない時 (#google-to-calendar-app-sync-check) + 予定にゲスト (参加者) を足す・繰り返し予定を消す時 (#eventkit-add-attendees / #applescript-recurring-delete) + Android (DAVx5) で作った予定が Mac で消えない・Mac にだけ出ない時 (#android-davx5-organizer-invitation) + 繰り返し予定の 1 回だけをずらす・飛ばす時 / 重なった繰り返しの写しを消す時 (#recurring-one-occurrence)
   - macOS Calendar.app の calendar に AppleScript (osascript) で event を作る universal recipe。 `tell application "Calendar" ... make new event with properties {summary, location, description, start date, end date}` で書ける。 property 名は英語 literal (日本語は syntax error)、 calendar name は Calendar.app が list する literal string (全角括弧 / 空白 込み)、 iCloud 側の write は数分〜数十分で iCloud sync 経由で Google Calendar の webcal 購読 view (`@import.calendar.google.com`) に反映、 他 iCloud 端末には即時反映。 TCC = Terminal.app / iTerm 側に Calendar 権限を付与、 osascript 経由も同 grant で通る。 verify は `every event whose summary contains "..."` で件数 + start date 確認。 「MCP から write 不可能な calendar (= webcal import は Google 側 read-only)」 の唯一の Claude-executable 経路
+- **[macos-claude-app-context-window.md](macos-claude-app-context-window.md)** — Claude for Mac (desktop / Code タブ) の窓が 1M のはずなのに 40万付近で圧縮される・「コンテキスト」 の欄の上限が 40万と出るとき + 欄で 1M にしたのに勝手に「自動 (40万)」 に戻るとき + model の選択肢に [1m] の行が無いのを見て「1M の版に変えられない」 と判断する前 + すべての窓・worker・subagent を 1M で動かす設定を組む前
+  - Opus 5.5・Fable 5.2 などは id のままで 1M の model (engine の一覧の max_input_tokens = 1e6、 CLI の contextWindow = 1M) なので選択肢に [1m] の行は無い。 窓の「コンテキスト」 の上限 40万は model の上限でなく desktop の「自動」 の自動圧縮の窓。 欄の 1M は保存されず engine を起こし直すと戻る。 保存される口 = settings.json の modelSettings.<model>.autoCompactWindow (/autocompact が書く、 model ごと) と最上位の autoCompactWindow。 settings は機械ごとなので、 全 model を 1M に保つには session の開始で両方を宣言し直す
 - **[macos-claude-app-notifications.md](macos-claude-app-notifications.md)** — Claude for Mac (desktop / Code タブ) の通知音が鳴らない・通知が来ないとき + macOS の通知が全般に鳴らない原因を調べるとき + 集中モード (おやすみモード) の設定画面を user に案内する前
   - Claude for Mac の通知が鳴らない原因を 5 層で切り分ける (アプリ仕様 = 完了通知は常に無音・表示中の session は通知なし / アプリ設定 notificationSound / macOS 通知許可 / 音量 / 集中モード)。 集中モードの実状態は unified log で読める (設定 DB は TCC で読めない、 zsh では /usr/bin/log と書く)。 「デバイス間で共有」 + 使わなくなった iPhone でおやすみモードが終わらない罠と、 macOS 26 の集中モード設定画面の読み方。 一発診断 = scripts/claude-app-notify-diagnose.py、 完了時にも鳴らすなら opt-in の Stop hook = hooks/turn-complete-sound-nudge.sh
 - **[macos-claude-app-pty-leak.md](macos-claude-app-pty-leak.md)** — macOS で forkpty: Device not configured が出たとき
