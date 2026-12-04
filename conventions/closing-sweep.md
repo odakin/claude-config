@@ -127,6 +127,15 @@ skill としての入口 = 誰でも使える `/wrap` ([`../skills/wrap/SKILL.md
   案内文・他agentの引用・「続けて」等を、まだ見せていない候補の承認として代用しない。承認の照合規則は変更しない。
 - 個人overlayや宣言を編集したMacでも、installerのrefreshを同じturnで当てる。pullを待つ手順は残さない。
 
+### <a id="codex-wrap-model"></a>Codex の締めを、指定したモデルのターンで始める
+
+締めに使うモデルの系統と effort は本人の指定、またはその利用者の `wrap` スキルの設定から取る。この手順は、本人が締めを頼んだチャットへのモデル指定付き再送を許可している場合に使う。対象、締めるか閉じるか、掲示板の受領条件は元の依頼から引き継ぐ。本人が今のモデルで続けるよう指定した場合はその指定を使う。
+
+- 自分のチャットで `scripts/codex-app-launch.py wrap-route <wrap または wrap-close> --family <系統> --effort <effort>` を実行する。道具は手元の一覧から最新版を引き、現在のターンの実行記録を照合する。`action=wrap` なら元の手順に入る。
+- `action=send` なら、このチャットの `send_message_to_thread` に出力の `arguments` を一度渡す。送信に成功したターンはそこで手放す。送信結果のチャット ID を確認し、締めの開始は受信ターンの照合で決める。
+- `/wrap` または `/wrap-close` の次の行に `wrap-model-from: <ID>` が付いた依頼を受けたら、元の本人依頼を確かめ、同じコマンドに `--after-turn <ID>` を付ける。`action=wrap` なら新しいターンのモデルと effort が一致した。元のターンに追加入力として届き、対象チャットの次の設定が一致した場合だけ `action=queue` になる。その受信に対して一度だけ `codex queue --thread <出力のthreadId> --message <出力のprompt>` で予約する。予約の入力 `wrap-model-queued: <ID>` では `--after-turn <ID> --queued` で照合する。
+- 利用中のアカウントで選べるモデルと手元の一覧が食い違う、道具が保留する、送信権限がない、届いたか判定できない場合は、その状態を伝えて止める。手動切替は自動経路が使えなかった場合の復帰手順。親から子へ頼む場合の受領・送信・照合は、既存の[子チャットを締める手順](multi-session-coordination.md#codex-thread-close)を使う。
+
 ## <a id="placement"></a>1. 何をどの層へ
 
 1 件ずつ、 4 層のゲートで置き場所を決める (正本 = [`../docs/personal-layer.md`](../docs/personal-layer.md))。
@@ -297,7 +306,7 @@ desktop app の窓 (子 session を起こし、 archive できる窓) の手順�
      `ask` つきでボタンが出るか・押した後の動きと、 `archive_session` の `"self"` の振る舞いは tool の説明から書いた (未実測) = 回した窓は、 どちらの口で閉じたかと結果を報告に書き、 この段を直す。
    - 閉じない理由が残ったら閉じる口を出さない。 理由を道具の語のまま本人に書く。
 
-Codex の thread には app の子の記録と archive が無い = 段 1 は上の Codex の道具の行だけ、 段 3 の閉じる口は無い (閉じるのは本人)。
+Codex は段 1 で上の Codex の子の照合を使う。締めるモデルを指定しているときは [同じチャットのモデル切替](#codex-wrap-model) を入口にする。本人が閉じることも頼み、段 3 の残件確認が通ったら、アプリに `set_thread_archived` がある場合はこのチャットを archive する。操作が使えない場合は締めの結果を報告して本人に閉じてもらう。
 
 ## <a id="personal-skill"></a>`/wrap` skill — 誰でも使える版と、 個人の値
 

@@ -21,4 +21,4 @@ description: 締めてから窓を閉じる (wrap して閉じる)。 user が `
 | 3 の閉じる口 | 最後の `wrap_up` に `ask` (例「この窓を閉じますか？」) と `archive` の action を一緒に (`ask` が無いと箱もボタンも出ない)。 使えなければ本人の「閉じて」 の後の turn に `archive_session` の `"self"` (closing-sweep.md#wrap-close-button) |
 | 個人の値 | 個人層に同名の skill (`/wrap-close`) があればそちらが起動する。 その skill は本 file と節を手順の正本として指し、 その人の窓の登録の畳み方と値だけを持つ ([closing-sweep.md#personal-skill](../../conventions/closing-sweep.md#personal-skill)) |
 
-Codex で起動したら: 段 2 は `$wrap` と同じ締め (closing-sweep.md §0.95)、 段 1 は Codex の thread の道具の行だけ、 段 3 の閉じる口は無い (閉じるのは本人)。
+Codex では[締めのモデル切替](../../conventions/closing-sweep.md#codex-wrap-model)を入口に、[子の照合・自分の締め・archive](../../conventions/closing-sweep.md#wrap-close)までを順に行う。

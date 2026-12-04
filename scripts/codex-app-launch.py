@@ -57,6 +57,8 @@ subcommand:
       系統が違う (Astra と Sol の取り違え)・古い版・記録が読めない・effort が違う、 のときは exit 1。 M が系統の語だけ
       (`astra`) なら、 その系統のどの版でも通す。 版つきの id の形 (`gpt-<版>-<系統>`) でない model は完全一致だけ。
       判断 = 同じ系統の新しい版は止めずに使う (実測: 起動の後にアプリの既定が新しい版に上がり、 後の turn で完全一致の検査が止めた)。
+  wrap-route {wrap,wrap-close} --family F --effort E [--after-turn ID [--queued]]
+      実行中のターンと締めのモデルを照合し、開始・モデル付き引継ぎ・予約・保留の経路を JSON で返す。
   best-model --family F [--json]
       この機械の Codex の model の一覧 ($CODEX_HOME/models_cache.json、 アプリが更新する) で一覧に出るもの
       (visibility = list) から、 系統 F (`astra` / `sol` / …) の版が最大の id を出す (掲示板が系統の語の依頼を起こす時に引く)。
@@ -894,7 +896,7 @@ def worker_selection(record):
     return chosen_model(mode, target, effort), effort, mode == "exact"
 
 
-def active_worker_runtime(tid):
+def active_turn_context(tid):
     """Read the active turn, independently of the thread's mutable settings row."""
     home = models_cache_path().parent
     paths = list((home / "sessions").glob(f"*/*/*/rollout-*-{tid}.jsonl"))
@@ -925,7 +927,11 @@ def active_worker_runtime(tid):
         raise ValueError("この窓の実行中ターンの記録を読めない") from ex
     if not runtime or not all(runtime):
         raise ValueError("この窓の実行中ターンのモデル・effort を確認できない")
-    return runtime
+    return turn, *runtime
+
+
+def active_worker_runtime(tid):
+    return active_turn_context(tid)[1:]
 
 
 def check_board_resume(tid, root=None, effort_override=None, active_model=None):
@@ -961,13 +967,63 @@ def queue_checked(a):
     return 0 if ok else 5
 
 
+WRAP_ID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+
+
+def wrap_handoff_prompt(operation, origin, *, queued=False):
+    delivery = "queued" if queued else "from"
+    return f"/{operation}\nwrap-model-{delivery}: {origin}"
+
+
+def is_wrap_handoff(text):
+    return re.fullmatch(rf"/(?:wrap|wrap-close)\nwrap-model-(?:from|queued): {WRAP_ID}", text) is not None
+
+
+def wrap_route(a):
+    tid = os.environ.get("CODEX_THREAD_ID", "")
+    try:
+        if not re.fullmatch(WRAP_ID, tid):
+            raise ValueError("このチャットの完全な ID を確認できない")
+        if a.after_turn and not re.fullmatch(WRAP_ID, a.after_turn):
+            raise ValueError("引継ぎ元ターンの ID が不正")
+        if a.queued and not a.after_turn:
+            raise ValueError("--queued には引継ぎ元ターンの ID が必要")
+        target = chosen_model("latest", a.family, a.effort)
+        turn, model, effort = active_turn_context(tid)
+        if not re.fullmatch(WRAP_ID, turn):
+            raise ValueError("実行中のターンの完全な ID を確認できない")
+        result = {"threadId": tid, "turnId": turn, "model": model, "effort": effort,
+                  "targetModel": target, "targetEffort": a.effort}
+        if a.after_turn == turn:
+            # A Desktop follow-up can steer the running turn after setting its successor's model.
+            rows = ct.thread_rows(ids=[tid]) if ct is not None else []
+            if a.queued or len(rows) != 1 or (rows[0].get("model"), rows[0].get("reasoning_effort")) != (target, a.effort):
+                raise ValueError("同じターンに届き、次のターンへの予約条件を確認できない")
+            result.update(action="queue", prompt=wrap_handoff_prompt(a.operation, turn, queued=True))
+        elif (model, effort) == (target, a.effort):
+            result.update(action="wrap")
+        elif a.after_turn:
+            raise ValueError(f"引継ぎ先は {model} / {effort} で実行中。指定した {target} / {a.effort} と異なる")
+        else:
+            result.update(action="send", arguments={
+                "threadId": tid, "model": target, "thinking": a.effort,
+                "prompt": wrap_handoff_prompt(a.operation, turn),
+            })
+    except (OSError, ValueError) as ex:
+        print(f"締めを保留: {ex}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
 def check_prompt():
     """Native UserPromptSubmit gate for board worker turns entered directly in the app."""
     event = json.load(sys.stdin)
     if event.get("hook_event_name") != "UserPromptSubmit":
         return 0
     # The wrap skill and the board's accepted-receipt check govern a standalone wrap command.
-    if event.get("prompt", "").strip() in {"/wrap", "/wrap-close", "仕上げ", "いつもの整備", "締めて閉じて"}:
+    prompt = event.get("prompt", "").strip()
+    if prompt in {"/wrap", "/wrap-close", "仕上げ", "いつもの整備", "締めて閉じて"} or is_wrap_handoff(prompt):
         return 0
     try:
         check_board_resume(event.get("session_id"), active_model=event.get("model") or "?")
@@ -1425,7 +1481,38 @@ def _selftest_worker_policy(tmp):
                   {"type": "event_msg", "payload": {"type": "thread_settings_applied", "thread_settings": {"model": "gpt-6.2-sol"}}}]
         rollout.write_text("\n".join(map(json.dumps, events)) + "\n", encoding="utf-8")
         active = active_worker_runtime(tid) == ("gpt-6-astra", "xhigh")
-    return [("legacy worker: no prompt before reconciliation", legacy), ("standalone wrap retains its own gate", wrap),
+        from argparse import Namespace
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        source_turn = "00000000-0000-4000-8000-000000000001"
+        next_turn = "00000000-0000-4000-8000-000000000002"
+
+        def route(turn, model, *, origin=None, queued=False, stored="gpt-6.2-sol"):
+            args = Namespace(operation="wrap-close", family="sol", effort="xhigh",
+                             after_turn=origin, queued=queued)
+            with patch.dict(os.environ, {"CODEX_THREAD_ID": tid}), \
+                 patch(__name__ + ".active_turn_context", return_value=(turn, model, "xhigh")), \
+                 patch.object(ct, "thread_rows", return_value=[{"model": stored, "reasoning_effort": "xhigh"}]), \
+                 redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()):
+                return {"action": "hold"} if wrap_route(args) else json.loads(output.getvalue())
+
+        send = route(source_turn, "gpt-6-astra")
+        handoff = wrap_handoff_prompt("wrap-close", source_turn)
+        correct_send = send.get("arguments") == {"threadId": tid, "model": "gpt-6.2-sol", "thinking": "xhigh", "prompt": handoff}
+        ready = route(next_turn, "gpt-6.2-sol", origin=source_turn)["action"] == "wrap"
+        steer = route(source_turn, "gpt-6-astra", origin=source_turn)
+        stops = all(result["action"] == "hold" for result in (
+            route(next_turn, "gpt-6-astra", origin=source_turn),
+            route(source_turn, "gpt-6-astra", origin=source_turn, queued=True),
+            route(source_turn, "gpt-6-astra", origin=source_turn, stored="gpt-6-astra")))
+        prompt_scope = (is_wrap_handoff(handoff) and is_wrap_handoff(wrap_handoff_prompt("wrap", source_turn, queued=True))
+                        and not is_wrap_handoff(handoff + "\nother work") and not is_wrap_handoff("/wrap\nwrap-model-from: unknown"))
+    return [("wrap-route: preserve operation and resolve model, effort and thread", correct_send),
+            ("wrap-route: verify the new turn before wrap", ready),
+            ("wrap-route: distinguish same-turn steering and stop repeated or wrong-model handoffs",
+             steer.get("action") == "queue" and steer.get("prompt") == wrap_handoff_prompt("wrap-close", source_turn, queued=True) and stops),
+            ("wrap-route: only exact receipt syntax selects the wrap entry", prompt_scope),
+            ("legacy worker: no prompt before reconciliation", legacy), ("standalone wrap retains its own gate", wrap),
             ("latest worker: separate family, version, effort and hook-model checks", latest),
             ("owner pin: preserve the exact version on resume", pinned),
             ("assignment turn uses actual context after mutable settings changed", active)]
@@ -1486,6 +1573,12 @@ def main(argv=None) -> int:
     policy = c.add_mutually_exclusive_group()
     policy.add_argument("--latest-family")
     policy.add_argument("--exact-model", action="store_true")
+    wr = sub.add_parser("wrap-route")
+    wr.add_argument("operation", choices=("wrap", "wrap-close"))
+    wr.add_argument("--family", required=True)
+    wr.add_argument("--effort", choices=EFFORTS, required=True)
+    wr.add_argument("--after-turn")
+    wr.add_argument("--queued", action="store_true")
     bm = sub.add_parser("best-model")
     bm.add_argument("--family", required=True, help="系統の語 (astra / sol / …)")
     bm.add_argument("--json", action="store_true")
@@ -1506,6 +1599,8 @@ def main(argv=None) -> int:
         return rpc(a)
     if a.cmd == "check-self":
         return check_self(a)
+    if a.cmd == "wrap-route":
+        return wrap_route(a)
     if a.cmd == "best-model":
         return best_model_cmd(a)
     print(compose_url(os.path.realpath(os.path.expanduser(a.cwd)), Path(a.prompt_file).read_text(encoding="utf-8")))

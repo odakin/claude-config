@@ -176,6 +176,11 @@ paths are reported. The integration audit checks the declaration and derived lin
 Enabled skills appear in the app's slash selector; `$wrap` and the selected
 personal entry-point's natural-language trigger reach the same source.
 
+When the selected closing workflow specifies a model family and effort, both
+wrap entry points use the [same-chat model handoff](../conventions/closing-sweep.md#codex-wrap-model).
+`codex-app-launch.py wrap-route` checks the executing turn separately from the
+thread's saved settings. Desktop supplies the model override on the follow-up.
+
 `codex-wrap-inventory.py` reads only the addressed thread and verified descendants
 through app-server `thread/read`. It collects visible messages, tool inputs/results,
 recorded file changes and native/hosted subagent links. Worker observations bind
