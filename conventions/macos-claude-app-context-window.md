@@ -16,7 +16,7 @@ desktop の窓が 1M のはずなのに 40万付近で圧縮されるのは、 �
 
 ## <a id="auto-compact-window"></a>40万は自動圧縮の窓: desktop の「自動」 は 40万付近で圧縮する
 
-- 窓の「コンテキスト」 の欄の「◯万 / 40万」 の分母と「自動圧縮のしきい値 = 自動 (40万)」 は、 model の上限でなく**自動圧縮の窓**。 desktop の窓は「自動」 のとき 40万付近で圧縮する (engine の知らせ「This session is on auto, which now autocompacts near 400k tokens instead of 1m to lower the cost of long sessions」 = 長い session の費用を下げるため)。 それより前の版の desktop は同じ model で約 96.7万で圧縮していた (実測)。
+- 窓の「コンテキスト」 の欄の「◯万 / 40万」 の分母と「自動圧縮のしきい値 = 自動 (40万)」 は、 model の上限でなく**自動圧縮の窓**。 desktop の窓は「自動」 のとき 40万付近で圧縮する (engine の知らせ「This session is on auto, which now autocompacts near 400k tokens instead of 1m to lower the cost of long sessions」 = 長い session の費用を下げるため)。 それより前の版の desktop は同じ model で 1M 近くで圧縮していた (実測)。
 - この 40万は desktop の surface の値で、 端末の CLI と headless (`-p`) の `/context` は同じ model で「/ 1m」 を出す (実測) = **CLI の `/context` で 1m と出ても、 desktop の窓が 1M で圧縮するとは限らない**。
 - 確かめ方: 会話記録 (`~/.claude/projects/<dir>/<session>.jsonl`) の `"subtype": "compact_boundary"` の行の `compactMetadata.preTokens` = 圧縮した時点の token 数。 36〜37万が並べば 40万の自動、 96万台なら 1M。
 
@@ -24,7 +24,7 @@ desktop の窓が 1M のはずなのに 40万付近で圧縮されるのは、 �
 
 - 「コンテキスト」 の欄の自動圧縮のしきい値で 1M を選ぶと、 その窓の engine には効くが **settings.json に書かれない**。 engine が起こし直されると (止まっていた窓の再開など) 「自動 (40万)」 に戻る (実測)。
 - 保存される口は settings.json の 2 つ:
-  - `modelSettings.<正規の model 名>.autoCompactWindow` (整数 ≥ 100000 か `"auto"`) — `/autocompact 1m` (または `/autocompact 1000000`) が書く所。 **model ごと** なので、 Opus の窓で打っても Fable の窓には効かない (実測: Opus の窓で打った後、 Fable の窓が 36.8万で圧縮した)。 key は正規名 (`claude-opus-5-5`) で、 日付つき・`[1m]` つきの書き方にも当たる。
+  - `modelSettings.<正規の model 名>.autoCompactWindow` (整数 ≥ 100000 か `"auto"`) — `/autocompact 1m` (または `/autocompact 1000000`) が書く所。 **model ごと** なので、 Opus の窓で打っても Fable の窓には効かない (実測)。 key は正規名 (`claude-opus-5-5`) で、 日付つき・`[1m]` つきの書き方にも当たる。
   - 最上位の `autoCompactWindow` (整数 ≥ 100000)。 同じ settings file の中に model ごとの値があれば、 その model にはそちらが使われる。
 - settings.json を書き換えると、 動いている窓の欄もそのまま 1M に変わった (実測、 窓の起こし直しは要らなかった)。 app の ⌘Q も要らない。
 
