@@ -57,6 +57,9 @@ sections:
   - id: session-message-quota
     level: 3
     title: "本人が書くまで、 別 session への送信は 10 通で止まる (desktop)"
+  - id: send-failure-not-undelivered
+    level: 3
+    title: "「送れなかった」 の結果は、 届かなかったの証明ではない (desktop)"
   - id: worktree-vs-shared-checkout
     legacy: "8"
     level: 2
