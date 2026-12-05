@@ -622,8 +622,9 @@ def _self_fit_path(sid: str, rid: str, call: str) -> str:
 
 def _self_fit_consume(path: str) -> str:
     """Check for the record of a stop and take it, in one step. 'ok' = this call took it (the one pass). 'gone' = there
-    is none (the call was never stopped, or another repeat took the pass first). 'failed' = it is there and cannot be
-    taken, so a single pass cannot be guaranteed. The gate is a rename: of two repeats at the same time exactly one
+    is none (the call was never stopped, or another repeat took the pass first). 'failed' = it cannot be told whether
+    it is there (the directory cannot be searched), or it is there and cannot be taken, so a single pass cannot be
+    guaranteed; an unknown state is never read as 'gone'. The gate is a rename: of two repeats at the same time exactly one
     renames the record away (measured on macOS: two simultaneous unlink calls on one path can both report success; a
     rename, a hard link and an exclusive create let exactly one caller win). Nothing is read before the rename, so no
     other call's record can come in between the check and the take."""
@@ -633,7 +634,7 @@ def _self_fit_consume(path: str) -> str:
     except FileNotFoundError:
         return "gone"
     except OSError:
-        return "failed" if os.path.lexists(path) else "gone"
+        return "failed"   # the state cannot be told (e.g. the directory cannot be searched): not "gone"
     try:
         os.unlink(used)
     except OSError:
@@ -678,8 +679,8 @@ def relay_self_fit(inp: dict, rid: str, rec: dict | None) -> str:
     if used == "ok":
         return ""   # the one pass of this call's record
     if used == "failed":
-        return (f"🛑 session-launch-check: 同じ start_session の再送だが、 1 回目に止めた控え ({path}) を消せない。"
-                " 控え 1 つで通す起動を 1 件に限れないので通さない。 本人に伝え、 控えを消せる状態に直してから出し直す"
+        return (f"🛑 session-launch-check: 止めた控え ({path}) が在るかを確かめられないか、 在るのに取れない (権限など)。"
+                " 控え 1 つで通す起動を 1 件に限れないので通さない。 本人に伝え、 控えの置き場所を読み書きできる状態に直してから出し直す"
                 f" (検査を切る = env SESSION_LAUNCH_SELF_FIT=0)。 規約 = {SELF_FIT_RULE}")
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -2362,9 +2363,21 @@ def selftest() -> int:
         rc2, err2 = sf_call(sf)
         os.rename = real_rename
         check("pre-start self-fit: the record cannot be taken → the repeat is stopped, and the next repeat too (no pass twice)",
-              rc1 == 2 and rc2 == 2 and "消せない" in err1 and "消せない" in err2)
+              rc1 == 2 and rc2 == 2 and "取れない" in err1 and "取れない" in err2)
         check("pre-start self-fit: taking a record reports ok, then gone",
               real_consume(sf_tok(sf)) == "ok" and real_consume(sf_tok(sf)) == "gone")
+        if os.geteuid() != 0:   # root searches any directory
+            sf_call(sf)   # stopped → a record
+            sdir = os.path.dirname(sf_tok(sf))
+            os.chmod(sdir, 0o000)
+            try:
+                rc1, err1 = sf_call(sf)
+                rc2, err2 = sf_call(sf)
+            finally:
+                os.chmod(sdir, 0o700)
+            check("pre-start self-fit: the record's directory cannot be searched → both repeats are stopped, the record stays",
+                  rc1 == 2 and rc2 == 2 and "取れない" in err1 and "取れない" in err2 and os.path.exists(sf_tok(sf)))
+            real_consume(sf_tok(sf))
         os.environ["SESSION_LAUNCH_SELF_FIT"] = "0"
         check("pre-start self-fit: switched off by env → pass", sf_call(sf)[0] == 0 and not os.path.exists(sf_tok(sf)))
         os.environ.pop("SESSION_LAUNCH_SELF_FIT")
