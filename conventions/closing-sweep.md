@@ -308,6 +308,8 @@ desktop app の窓 (子 session を起こし、 archive できる窓) の手順�
 
 Codex は段 1 で上の Codex の子の照合を使う。締めるモデルを指定しているときは [同じチャットのモデル切替](#codex-wrap-model) を入口にする。本人が閉じることも頼み、段 3 の残件確認が通ったら、アプリに `set_thread_archived` がある場合はこのチャットを archive する。操作が使えない場合は締めの結果を報告して本人に閉じてもらう。
 
+掲示板が割り当てた Codex の作業窓を締める前の相談待ち・検収待ちと、次に動く検収役は、[掲示板の締めの照合](../../ai-collaboration/board/CONTRACT.md#codex-worker-wrap-readiness)で確認する。
+
 ## <a id="personal-skill"></a>`/wrap` skill — 誰でも使える版と、 個人の値
 
 - claude-config は誰でも使える `/wrap` を [`../skills/wrap/SKILL.md`](../skills/wrap/SKILL.md) に持つ (本文 = 「この doc を 0 から 5 まで順に」 + 誰にでも同じ値 + [#upstream-pr](#upstream-pr))。
