@@ -204,6 +204,10 @@ declared_cap_case above-declared 6145 6144 reject
 declared_cap_case declared-above-hard-cap 5000 9000 reject
 declared_cap_case declared-not-integer 100 6k reject
 declared_cap_case declared-lower-than-default 3000 2048 reject
+declared_cap_case declared-overflow 9000 1000000000000000000000000000000000000000 reject
+declared_cap_case declared-zero 100 0 reject
+declared_cap_case declared-at-hard-cap 8192 8192 accept
+declared_cap_case above-hard-cap-by-one 8193 8193 reject
 
 HOME="$TEST_HOME" \
 CODEX_USER_DIR="$TEST_CODEX_DIR" \
