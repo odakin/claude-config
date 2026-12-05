@@ -17,8 +17,9 @@ mode (hook の入力の hook_event_name + tool_name で選ぶ = `auto`):
                               `<request id>.launch.json`、 board.py request --surface desktop が書く) があれば、 model・effort が
                               記録と違う start_session を止める (= 起こし方は掲示板の request が決める)。
                               起動の記録の依頼元が別の session で、 頼まれた model・effort がこの session と同じ、 かつ
-                              この session の最初の本人の発言の turn なら、 1 回止めて「この窓で引き受けるか、 別の窓か」 を
-                              本人に確かめさせる (同じ start_session の 2 回目は通る。 切る = env SESSION_LAUNCH_SELF_FIT=0)。
+                              この session の最初の本人の発言の turn なら、 1 回止めて「この窓で引き受けるか、 別の窓かを
+                              本人に確かめる」 の 1 行を出す (引数が同じ start_session の 2 回目は通る。 本人の答えは見ない。
+                              依頼元は完全な id で比べる。 切る = env SESSION_LAUNCH_SELF_FIT=0)。
   PostToolUse(start_session)  返りの `local_…` の app の記録を読み、 頼んだ model・effort (prompt の「This window must run on
                               <model> at <effort> effort」、 無ければ start_session の引数) と比べる。 違えば additionalContext で
                               直し方を出す: effort だけが違う = まず同じ turn に set_session_effort (最初の turn の前に記録が
@@ -109,6 +110,7 @@ self-test: python3 scripts/session-launch-check.py --selftest
 from __future__ import annotations
 
 import calendar
+import hashlib
 import json
 import os
 import re
@@ -617,13 +619,16 @@ def relay_self_fit(inp: dict, rid: str, rec: dict | None) -> str:
     as the requester, the model and effort it asks for are this session's own, and this is the session's first owner
     turn (so it holds no other role yet). Measured: a launch instruction pasted by hand into such a window started a
     second window on the same model and effort, and the work ran in the child while the pasted window idled. Stops the
-    start once and asks for one line to the owner; the same start_session sent again passes. A session that posted the
-    request itself, or one past its first owner turn (a conductor starting workers), is never stopped here."""
+    start once and prints the line to ask the owner; the identical start_session sent again passes (a start whose
+    arguments changed is a new call and is stopped once as well). The stop does not check that the owner was asked or
+    what the owner answered. A session that posted the request itself, or one past its first owner turn (a conductor
+    starting workers), is never stopped here. The requester is compared by its full id; only a record that holds a
+    short id (8 characters) is compared by that prefix."""
     if not rec or not rid or os.environ.get("SESSION_LAUNCH_SELF_FIT") == "0":
         return ""
     sid = inp.get("session_id") or ""
     requester = str(rec.get("requester") or "")
-    if not sid or not requester or requester == sid or requester[:8] == sid[:8]:
+    if not sid or not requester or requester == sid or (len(requester) == 8 and sid.startswith(requester)):
         return ""
     own = ds.find(sid)
     want_m, want_e = (rec.get("model") or ""), (rec.get("effort") or "").lower()
@@ -638,20 +643,25 @@ def relay_self_fit(inp: dict, rid: str, rec: dict | None) -> str:
     if turns > 1:
         return ""
     path = _self_fit_path(sid, rid)
-    if os.path.exists(path):
-        return ""
+    call = hashlib.sha256(json.dumps(inp.get("tool_input") or {}, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            if (json.load(fh) or {}).get("call") == call:
+                return ""   # the identical call again = the stop was read
+    except (OSError, ValueError, AttributeError):
+        pass
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
-            json.dump({"request": rid, "at": time.time()}, fh)
+            json.dump({"request": rid, "call": call, "at": time.time()}, fh)
     except OSError:
         return ""   # the stop cannot be remembered = do not stop (a stop that repeats on every retry is worse)
     handoff = os.path.join(os.path.dirname(rec.get("_path") or ""), rid + ".handoff.txt")
     return (f"🛑 session-launch-check: この窓は依頼 {rid} の依頼元ではなく (依頼元 = {requester[:8]})、 起動先の条件"
             f" (model {want_m}・effort {want_e}) はこの窓と同じ。 開かれたばかりの窓に貼られた指示なら、 別の窓を起こさず、"
             f" この窓がそのまま worker として引き受けられる (hand-off 文 = {handoff})。\n"
-            "  起こす前に本人に 1 行で確かめる: この窓で引き受けるか、 別の窓を起こすか。 別の窓でよければ同じ start_session を"
-            f" もう一度出す (2 回目は通る)。 規約 = {SELF_FIT_RULE}")
+            "  起こす前に本人に 1 行で確かめる: この窓で引き受けるか、 別の窓を起こすか。 別の窓でよければ、 引数を変えずに同じ"
+            f" start_session をもう一度出す (同じ呼び出しの 2 回目は通る。 この検査は本人の答えを見ない)。 規約 = {SELF_FIT_RULE}")
 
 
 def pre_start(inp: dict) -> tuple[int, str]:
@@ -2252,6 +2262,12 @@ def selftest() -> int:
               rc == 2 and "この窓がそのまま worker" in err and sf_rid + ".handoff.txt" in err)
         rc, _, _ = call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)
         check("pre-start self-fit: the same start sent again → pass", rc == 0)
+        sf_changed = dict(sf, title="t2")
+        rc, _, err = call("PreToolUse", "mcp__ccd_session__start_session", sf_changed, sid=own_sid)
+        check("pre-start self-fit: the same request id with changed arguments is a new call → stopped once",
+              rc == 2 and "この窓がそのまま worker" in err)
+        rc, _, _ = call("PreToolUse", "mcp__ccd_session__start_session", sf_changed, sid=own_sid)
+        check("pre-start self-fit: the changed call sent again unchanged → pass", rc == 0)
         os.remove(_self_fit_path(own_sid, sf_rid))
         os.environ["SESSION_LAUNCH_SELF_FIT"] = "0"
         rc, _, _ = call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)
@@ -2261,6 +2277,16 @@ def selftest() -> int:
         rc, _, _ = call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)
         check("pre-start self-fit: this window runs on another effort than the record asks → pass", rc == 0)
         app_rec("claude-opus-5-5", "xhigh")
+        sf_record(own_sid[:8] + "-ffff-4fff-8fff-ffffffffffff")
+        rc, _, err = call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)
+        check("pre-start self-fit: another full id sharing this session's first 8 characters is another requester → stopped",
+              rc == 2 and "この窓がそのまま worker" in err)
+        os.remove(_self_fit_path(own_sid, sf_rid))
+        sf_record(own_sid[:8])
+        rc, _, _ = call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)
+        check("pre-start self-fit: a record that holds this session's short id is the requester itself → pass",
+              rc == 0 and not os.path.exists(_self_fit_path(own_sid, sf_rid)))
+        sf_record("cccccccc-0000-4000-8000-000000000003")
         tp = os.path.join(td, "two-turns.jsonl")
         with open(tp, "w", encoding="utf-8") as fh:
             for i in (1, 2):
