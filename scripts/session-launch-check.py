@@ -16,6 +16,9 @@ mode (hook の入力の hook_event_name + tool_name で選ぶ = `auto`):
                               prompt に掲示板の request id があり、 その request の起動の記録 (掲示板の outbox の
                               `<request id>.launch.json`、 board.py request --surface desktop が書く) があれば、 model・effort が
                               記録と違う start_session を止める (= 起こし方は掲示板の request が決める)。
+                              起動の記録の依頼元が別の session で、 頼まれた model・effort がこの session と同じ、 かつ
+                              この session の最初の本人の発言の turn なら、 1 回止めて「この窓で引き受けるか、 別の窓か」 を
+                              本人に確かめさせる (同じ start_session の 2 回目は通る。 切る = env SESSION_LAUNCH_SELF_FIT=0)。
   PostToolUse(start_session)  返りの `local_…` の app の記録を読み、 頼んだ model・effort (prompt の「This window must run on
                               <model> at <effort> effort」、 無ければ start_session の引数) と比べる。 違えば additionalContext で
                               直し方を出す: effort だけが違う = まず同じ turn に set_session_effort (最初の turn の前に記録が
@@ -124,6 +127,7 @@ except Exception:  # pragma: no cover
     sm = None
 
 RULE = "claude-config/conventions/multi-session-coordination.md#desktop-start-model-cap"
+SELF_FIT_RULE = "claude-config/conventions/multi-session-coordination.md#relay-window-self-fit"
 DETACH_RULE = "claude-config/conventions/multi-session-coordination.md#worker-surface-visibility"
 OK_TOKEN = "[model-ok]"
 NO_BOARD = "[no-board]"
@@ -604,6 +608,52 @@ def not_worker_launch(prompt: str) -> bool:
     return False
 
 
+def _self_fit_path(sid: str, rid: str) -> str:
+    return os.path.join(state_dir(), re.sub(r"[^A-Za-z0-9_.-]", "_", f"{sid or 'unknown'}.{rid}") + ".self-fit.json")
+
+
+def relay_self_fit(inp: dict, rid: str, rec: dict | None) -> str:
+    """A fresh window told to start a worker that it could be itself: the board's launch record names another session
+    as the requester, the model and effort it asks for are this session's own, and this is the session's first owner
+    turn (so it holds no other role yet). Measured: a launch instruction pasted by hand into such a window started a
+    second window on the same model and effort, and the work ran in the child while the pasted window idled. Stops the
+    start once and asks for one line to the owner; the same start_session sent again passes. A session that posted the
+    request itself, or one past its first owner turn (a conductor starting workers), is never stopped here."""
+    if not rec or not rid or os.environ.get("SESSION_LAUNCH_SELF_FIT") == "0":
+        return ""
+    sid = inp.get("session_id") or ""
+    requester = str(rec.get("requester") or "")
+    if not sid or not requester or requester == sid or requester[:8] == sid[:8]:
+        return ""
+    own = ds.find(sid)
+    want_m, want_e = (rec.get("model") or ""), (rec.get("effort") or "").lower()
+    if not own or not want_m or not want_e:
+        return ""
+    if not model_matches(want_m, own.get("model") or "") or want_e != (own.get("effort") or "").lower():
+        return ""
+    try:
+        turns = len(owner_turn.owner_entries(inp.get("transcript_path") or ""))
+    except Exception:
+        turns = 0
+    if turns > 1:
+        return ""
+    path = _self_fit_path(sid, rid)
+    if os.path.exists(path):
+        return ""
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"request": rid, "at": time.time()}, fh)
+    except OSError:
+        return ""   # the stop cannot be remembered = do not stop (a stop that repeats on every retry is worse)
+    handoff = os.path.join(os.path.dirname(rec.get("_path") or ""), rid + ".handoff.txt")
+    return (f"🛑 session-launch-check: この窓は依頼 {rid} の依頼元ではなく (依頼元 = {requester[:8]})、 起動先の条件"
+            f" (model {want_m}・effort {want_e}) はこの窓と同じ。 開かれたばかりの窓に貼られた指示なら、 別の窓を起こさず、"
+            f" この窓がそのまま worker として引き受けられる (hand-off 文 = {handoff})。\n"
+            "  起こす前に本人に 1 行で確かめる: この窓で引き受けるか、 別の窓を起こすか。 別の窓でよければ同じ start_session を"
+            f" もう一度出す (2 回目は通る)。 規約 = {SELF_FIT_RULE}")
+
+
 def pre_start(inp: dict) -> tuple[int, str]:
     ti = inp.get("tool_input") or {}
     if ti.get("proposal_id") and not ti.get("prompt"):
@@ -639,6 +689,9 @@ def pre_start(inp: dict) -> tuple[int, str]:
             return 2, ("🛑 session-launch-check: 起こし方は掲示板の request が決める。 start_session の引数が request の記録と違う: "
                        + " / ".join(diffs) + "。\n  request の出力の start_session の引数で出し直す。 model を変えるなら request を出し直す"
                        f" (記録 = {rec.get('_path', 'outbox の launch.json')})。 規約 = {RULE}")
+    stop = relay_self_fit(inp, rid, rec)
+    if stop:
+        return 2, stop
     if premium_gate_on():
         top, mx, where = premium_asked(ti)
         if rec and tier(rec.get("model") or "") == "fable":
@@ -2176,6 +2229,48 @@ def selftest() -> int:
         check("parse_when: an offset and a local time", parse_when("2026-10-23T18:00+09:00") == parse_when("2026-10-23T09:00Z")
               and parse_when("2026-10-23 18:00") is not None and parse_when("tomorrow") is None)
         os.environ.pop("SESSION_LAUNCH_PREMIUM_GATE", None)
+
+        # relay self-fit: a fresh window told to start a worker it could be itself is stopped once
+        own_sid = "bbbbbbbb-0000-4000-8000-000000000002"   # app_rec's cliSessionId = the launcher's own record
+        sf_rid = "20260101T000000Z-claude-0000f1"
+        sf_prompt = (f"You are the board worker for role `role-x-w`, request `{sf_rid}`, spec `plans/s.md`; execute it yourself."
+                     f" This window must run on claude-opus-5-5 at xhigh effort.\n1. `python3 /e/board.py inbox --root {board}"
+                     " --agent claude --session role-x-w --sync`")
+        sf = {"initiation": "user_asked", "title": "t", "prompt": sf_prompt, "model": "claude-opus-5-5", "effort": "xhigh"}
+
+        def sf_record(requester: str, effort: str = "xhigh") -> None:
+            with open(os.path.join(board, ".local", "outbox", sf_rid + ".launch.json"), "w", encoding="utf-8") as fh:
+                json.dump({"model": "claude-opus-5-5", "effort": effort, "surface": "desktop", "requester": requester}, fh)
+
+        app_rec("claude-opus-5-5", "xhigh")
+        sf_record(own_sid)
+        rc, _, _ = call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)
+        check("pre-start self-fit: the session that posted the request starts its worker → pass", rc == 0)
+        sf_record("cccccccc-0000-4000-8000-000000000003")
+        rc, _, err = call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)
+        check("pre-start self-fit: another session's request asking for this window's own model and effort → stopped once",
+              rc == 2 and "この窓がそのまま worker" in err and sf_rid + ".handoff.txt" in err)
+        rc, _, _ = call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)
+        check("pre-start self-fit: the same start sent again → pass", rc == 0)
+        os.remove(_self_fit_path(own_sid, sf_rid))
+        os.environ["SESSION_LAUNCH_SELF_FIT"] = "0"
+        rc, _, _ = call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)
+        check("pre-start self-fit: switched off by env → pass", rc == 0)
+        os.environ.pop("SESSION_LAUNCH_SELF_FIT")
+        app_rec("claude-opus-5-5", "high")
+        rc, _, _ = call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)
+        check("pre-start self-fit: this window runs on another effort than the record asks → pass", rc == 0)
+        app_rec("claude-opus-5-5", "xhigh")
+        tp = os.path.join(td, "two-turns.jsonl")
+        with open(tp, "w", encoding="utf-8") as fh:
+            for i in (1, 2):
+                fh.write(json.dumps({"type": "user", "uuid": f"u{i}", "timestamp": f"2026-01-01T00:00:0{i}Z",
+                                     "message": {"role": "user", "content": f"owner prompt {i}"}}) + "\n")
+        inp2 = {"hook_event_name": "PreToolUse", "tool_name": "mcp__ccd_session__start_session", "tool_input": sf,
+                "session_id": own_sid, "transcript_path": tp}
+        n_turns = len(owner_turn.owner_entries(tp))
+        check("pre-start self-fit: past the first owner turn (a window that already has a role) → pass",
+              n_turns == 2 and relay_self_fit(inp2, sf_rid, board_launch_record(sf_prompt)) == "")
 
         for k in ("SESSION_LAUNCH_PREMIUM_GATE_MARKER",):
             os.environ.pop(k, None)
