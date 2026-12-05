@@ -249,7 +249,10 @@ configure_personal_layer() {
         echo "personal Codex overlay cap is not an integer: $PERSONAL_LAYER/codex/overlay-max-bytes" >&2
         exit 2 ;;
     esac
-    if [ "$declared_max" -lt 1 ] || [ "$declared_max" -gt "$PERSONAL_AGENTS_HARD_MAX_BYTES" ]; then
+    # Count the digits first: the shell's integer test fails on a number too large for it and then reads as false,
+    # which would let an oversized cap through.
+    if [ "${#declared_max}" -gt "${#PERSONAL_AGENTS_HARD_MAX_BYTES}" ] \
+      || [ "$declared_max" -lt 1 ] || [ "$declared_max" -gt "$PERSONAL_AGENTS_HARD_MAX_BYTES" ]; then
       echo "personal Codex overlay cap must be 1..${PERSONAL_AGENTS_HARD_MAX_BYTES} bytes: $PERSONAL_LAYER/codex/overlay-max-bytes" >&2
       exit 2
     fi
