@@ -31,6 +31,7 @@ CONFIGURE_SAFE_LOCAL=0
 PERSONAL_LAYER=""
 PERSONAL_AGENTS=""
 PERSONAL_AGENTS_MAX_BYTES=4096
+PERSONAL_AGENTS_HARD_MAX_BYTES=8192
 REFRESH_PERSONAL_LAYER=0
 REQUESTED_REPOS=()
 REPO_ROOTS=()
@@ -57,7 +58,9 @@ composite; its contents never enter this repository.
                                 external or out-of-scope actions.
   --personal-layer <path>       Explicitly bind one marked layer-3 directory.
                                 Requires <path>/codex/AGENTS.md, a concise
-                                Codex-specific private overlay (maximum 4 KiB).
+                                Codex-specific private overlay (maximum 4 KiB; the
+                                layer may declare its own cap, up to 8 KiB, as an
+                                integer in <path>/codex/overlay-max-bytes).
                                 A local
                                 post-merge refresh is installed when safe.
   --repo <path>                 Install the Agent-Session Git trailer hook in
@@ -221,7 +224,7 @@ personal_skills() {
 }
 
 configure_personal_layer() {
-  local personal_agents_bytes
+  local personal_agents_bytes declared_max
   [ -n "$PERSONAL_LAYER" ] || return 0
   if [ ! -d "$PERSONAL_LAYER" ]; then
     echo "personal layer is not a directory: $PERSONAL_LAYER" >&2
@@ -236,6 +239,21 @@ configure_personal_layer() {
   if [ ! -s "$PERSONAL_AGENTS" ]; then
     echo "personal Codex overlay is missing or empty: $PERSONAL_AGENTS" >&2
     exit 2
+  fi
+  # The layer may declare its own cap. It stays a regrowth backstop: the overlay enters every Codex task, so the
+  # declared value is bounded by a hard cap.
+  if [ -f "$PERSONAL_LAYER/codex/overlay-max-bytes" ]; then
+    declared_max="$(LC_ALL=C tr -d '[:space:]' < "$PERSONAL_LAYER/codex/overlay-max-bytes")"
+    case "$declared_max" in
+      ''|*[!0-9]*)
+        echo "personal Codex overlay cap is not an integer: $PERSONAL_LAYER/codex/overlay-max-bytes" >&2
+        exit 2 ;;
+    esac
+    if [ "$declared_max" -lt 1 ] || [ "$declared_max" -gt "$PERSONAL_AGENTS_HARD_MAX_BYTES" ]; then
+      echo "personal Codex overlay cap must be 1..${PERSONAL_AGENTS_HARD_MAX_BYTES} bytes: $PERSONAL_LAYER/codex/overlay-max-bytes" >&2
+      exit 2
+    fi
+    PERSONAL_AGENTS_MAX_BYTES="$declared_max"
   fi
   personal_agents_bytes="$(LC_ALL=C wc -c < "$PERSONAL_AGENTS")"
   if [ "$personal_agents_bytes" -gt "$PERSONAL_AGENTS_MAX_BYTES" ]; then

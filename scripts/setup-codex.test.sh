@@ -178,6 +178,33 @@ if run_setup_for "$OVERSIZED_HOME" "$OVERSIZED_HOME/.codex" \
 fi
 [ ! -e "$OVERSIZED_HOME/.codex/AGENTS.md" ]
 
+# The layer may declare its own cap in codex/overlay-max-bytes, bounded by the hard cap.
+declared_cap_case() {
+  # $1 = name, $2 = overlay bytes, $3 = declared cap (text), $4 = expect (accept|reject)
+  local layer="$TEMP_ROOT/cap-$1-layer" home="$TEMP_ROOT/cap-$1-home"
+  mkdir -p "$layer/codex" "$home/.codex"
+  : > "$layer/.claude-personal-layer"
+  python3 - "$layer/codex/AGENTS.md" "$2" <<'PY'
+from pathlib import Path
+import sys
+
+Path(sys.argv[1]).write_text("x" * int(sys.argv[2]), encoding="utf-8")
+PY
+  printf '%s\n' "$3" > "$layer/codex/overlay-max-bytes"
+  if run_setup_for "$home" "$home/.codex" "$home/Documents/Codex" --personal-layer "$layer" >/dev/null 2>&1; then
+    [ "$4" = accept ] || { echo "expected setup to reject: $1" >&2; exit 1; }
+    [ -e "$home/.codex/AGENTS.md" ]
+  else
+    [ "$4" = reject ] || { echo "expected setup to accept: $1" >&2; exit 1; }
+    [ ! -e "$home/.codex/AGENTS.md" ]
+  fi
+}
+declared_cap_case within-declared 5000 6144 accept
+declared_cap_case above-declared 6145 6144 reject
+declared_cap_case declared-above-hard-cap 5000 9000 reject
+declared_cap_case declared-not-integer 100 6k reject
+declared_cap_case declared-lower-than-default 3000 2048 reject
+
 HOME="$TEST_HOME" \
 CODEX_USER_DIR="$TEST_CODEX_DIR" \
 CODEX_WORKSPACE_ROOT="$TEST_WORKSPACE" \

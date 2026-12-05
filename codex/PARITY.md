@@ -126,7 +126,7 @@ public global entry points at 4 KiB, and the workspace, shared-project template,
 and personal-overlay template entry points at 2 KiB.
 `scripts/audit-codex-integration.sh --repo` applies the 4 KiB repository limit
 to any inspected project, while `scripts/setup-codex.sh` independently rejects
-a selected private overlay above 4 KiB. These are regrowth backstops, not
+a selected private overlay above 4 KiB, or above the cap the layer itself declares as an integer in `codex/overlay-max-bytes` (at most 8 KiB; the overlay enters every Codex task, so the declared cap is bounded). These are regrowth backstops, not
 targets: a smaller trigger-and-pointer entry point is preferred.
 
 ### <a id="session-handoff-contract"></a>Session handoff contract
