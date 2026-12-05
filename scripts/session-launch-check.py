@@ -18,7 +18,7 @@ mode (hook の入力の hook_event_name + tool_name で選ぶ = `auto`):
                               記録と違う start_session を止める (= 起こし方は掲示板の request が決める)。
                               起動の記録の依頼元が別の session で、 頼まれた model・effort がこの session と同じ、 かつ
                               この session の最初の本人の発言の turn なら、 1 回止めて「この窓で引き受けるか、 別の窓かを
-                              本人に確かめる」 の 1 行を出す (引数が同じ start_session の 2 回目は通る。 本人の答えは見ない。
+                              本人に確かめる」 の 1 行を出す (引数が同じ start_session は 2 回目だけ通り、 3 回目はまた止まる。 本人の答えは見ない。
                               依頼元は完全な id で比べる。 切る = env SESSION_LAUNCH_SELF_FIT=0)。
   PostToolUse(start_session)  返りの `local_…` の app の記録を読み、 頼んだ model・effort (prompt の「This window must run on
                               <model> at <effort> effort」、 無ければ start_session の引数) と比べる。 違えば additionalContext で
@@ -619,8 +619,9 @@ def relay_self_fit(inp: dict, rid: str, rec: dict | None) -> str:
     as the requester, the model and effort it asks for are this session's own, and this is the session's first owner
     turn (so it holds no other role yet). Measured: a launch instruction pasted by hand into such a window started a
     second window on the same model and effort, and the work ran in the child while the pasted window idled. Stops the
-    start once and prints the line to ask the owner; the identical start_session sent again passes (a start whose
-    arguments changed is a new call and is stopped once as well). The stop does not check that the owner was asked or
+    start once and prints the line to ask the owner; the identical start_session sent again passes, once: the pass is
+    used up, so a third identical call is a new start and is stopped again (a start whose arguments changed is a new
+    call and is stopped once as well). The stop does not check that the owner was asked or
     what the owner answered. A session that posted the request itself, or one past its first owner turn (a conductor
     starting workers), is never stopped here. The requester is compared by its full id; only a record that holds a
     short id (8 characters) is compared by that prefix."""
@@ -646,10 +647,15 @@ def relay_self_fit(inp: dict, rid: str, rec: dict | None) -> str:
     call = hashlib.sha256(json.dumps(inp.get("tool_input") or {}, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     try:
         with open(path, encoding="utf-8") as fh:
-            if (json.load(fh) or {}).get("call") == call:
-                return ""   # the identical call again = the stop was read
+            seen = (json.load(fh) or {}).get("call") == call
     except (OSError, ValueError, AttributeError):
-        pass
+        seen = False
+    if seen:
+        try:
+            os.remove(path)   # the pass is used up: the same call a third time is a new start
+        except OSError:
+            pass
+        return ""
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
@@ -661,7 +667,8 @@ def relay_self_fit(inp: dict, rid: str, rec: dict | None) -> str:
             f" (model {want_m}・effort {want_e}) はこの窓と同じ。 開かれたばかりの窓に貼られた指示なら、 別の窓を起こさず、"
             f" この窓がそのまま worker として引き受けられる (hand-off 文 = {handoff})。\n"
             "  起こす前に本人に 1 行で確かめる: この窓で引き受けるか、 別の窓を起こすか。 別の窓でよければ、 引数を変えずに同じ"
-            f" start_session をもう一度出す (同じ呼び出しの 2 回目は通る。 この検査は本人の答えを見ない)。 規約 = {SELF_FIT_RULE}")
+            f" start_session をもう一度出す (同じ引数の 2 回目だけ通る。 3 回目は新しい起動としてまた止まる。"
+            f" この検査は本人の答えを見ない)。 規約 = {SELF_FIT_RULE}")
 
 
 def pre_start(inp: dict) -> tuple[int, str]:
@@ -2262,13 +2269,18 @@ def selftest() -> int:
               rc == 2 and "この窓がそのまま worker" in err and sf_rid + ".handoff.txt" in err)
         rc, _, _ = call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)
         check("pre-start self-fit: the same start sent again → pass", rc == 0)
+        rc, _, err = call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)
+        check("pre-start self-fit: the same start a third time is a new start → stopped again",
+              rc == 2 and "この窓がそのまま worker" in err)
+        rc, _, _ = call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)
+        check("pre-start self-fit: and its repeat passes once more", rc == 0)
         sf_changed = dict(sf, title="t2")
         rc, _, err = call("PreToolUse", "mcp__ccd_session__start_session", sf_changed, sid=own_sid)
         check("pre-start self-fit: the same request id with changed arguments is a new call → stopped once",
               rc == 2 and "この窓がそのまま worker" in err)
         rc, _, _ = call("PreToolUse", "mcp__ccd_session__start_session", sf_changed, sid=own_sid)
-        check("pre-start self-fit: the changed call sent again unchanged → pass", rc == 0)
-        os.remove(_self_fit_path(own_sid, sf_rid))
+        check("pre-start self-fit: the changed call sent again unchanged → pass, and the pass leaves no record",
+              rc == 0 and not os.path.exists(_self_fit_path(own_sid, sf_rid)))
         os.environ["SESSION_LAUNCH_SELF_FIT"] = "0"
         rc, _, _ = call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)
         check("pre-start self-fit: switched off by env → pass", rc == 0)
