@@ -9,11 +9,12 @@ summary: 論文投稿ポータル (ScholarOne / Editorial Manager / EJP / arXiv)
 
 **Sibling docs** (= 論文 lifecycle を分担): 自分 paper の internal audit = [`paper-audit.md`](paper-audit.md) / 投稿後の referee report への返信 = [`rebuttal-letter.md`](rebuttal-letter.md) / 自分が referee として外部評価 = [`peer-review-workflow.md`](peer-review-workflow.md) / grant 申請 = [`erad-submission.md`](erad-submission.md)。 本書 (= paper submission) はこれら 4 の方向違いで、 完成した論文を journal / arXiv に **出す**側。
 
-## <a id="tldr"></a>TL;DR — 詰まりやすい 6 点と第一選択の対処
+## <a id="tldr"></a>TL;DR — 詰まりやすい 7 点と第一選択の対処
 
 | # | 症状 | 第一選択の対処 |
 |---|---|---|
 | 1 | 投稿ポータルで generic upload error (Editorial Manager 系) | **別ブラウザで retry** (§[browser-fallback](#browser-fallback))。 font/PDF/ファイル名の技術問題より先にブラウザを疑う |
+| 1b | ブラウザを替えても generic upload error、 PDF 1 つでも落ちる (進捗に package の `.tex` の変換が出る) | **一覧の「Remove All Files」 で、 zip を展開して上げた残骸を全部消す** (一覧が「No files uploaded」 でも残っていることがある、 §[extracted-residue-blocks-uploads](#extracted-residue-blocks-uploads)) |
 | 2 | "Missing resources referenced by the TeX document" (revtex4-2 / tikz-feynman 等が Missing 判定) | ローカル TeX 環境から `.cls`/`.sty`/`.rtx`/`.tex`/`.lua` を **source zip に同梱** (§[package-bundling](#package-bundling)) |
 | 3 | Cover page の author affiliation が LaTeX 修正で追随しない | **Authors & Institutions form を別途更新** (§[form-vs-source-independence](#form-vs-source-independence)) |
 | 4 | "PDF should embed only Type1 fonts" 警告 | figure PDF に TrueType Courier 混入 が典型。 soft 要求のため実運用では通ることが多い、 blocker になったら figure 再生成 (§[type1-fonts](#type1-fonts)) |
@@ -48,6 +49,24 @@ Editorial Manager 系ポータル (ScholarOne / Elsevier EM / EJP) のファイ�
 
 - **論文投稿ポータルは「初期から Safari or vanilla Chrome で試す」を default** に (= 最初から Chromium fork の広告 blocker 系を回避)
 - 個人環境で「Chromium fork = 自動化用 / Safari = 外部発信用」の役割分離を持っているなら、 投稿は Safari 側
+
+### <a id="agent-guides-owner-browser-first"></a>本人に投稿の操作を案内するとき: ブラウザは最初の 1 行、 generic error の最初の問いもブラウザ
+
+agent が本人 (人) にポータルの操作を案内するときは、 次の 2 つを守る。
+
+1. **ブラウザの指定を案内の最初の行に、 単独の 1 行で書く** (「Safari で開いてください。 Brave だと upload が通らないことがあります」)。 ログインの URL の行に括弧で添えるだけでは読まれない
+2. **generic error が出たら、 最初の返事は「どのブラウザで開いていますか」 にする**。 ブラウザを替えても同じなら、 次は下の [#extracted-residue-blocks-uploads](#extracted-residue-blocks-uploads) の残骸を疑う。 upload の進捗の表示に特定の file 名 (「Converting X.tex to PDF」 など) が出てから error になっても、 その file が今上げた file の中にあるかは分からない (残骸の file のことがある)
+
+実測: 案内の中でブラウザの指定をログインの行に添えただけで、 本人は前に通らなかった Chromium 系のブラウザで upload を始めた。
+
+### <a id="extracted-residue-blocks-uploads"></a>zip を展開して上げた残骸が一覧に残ると、 何を上げても generic error になる
+
+ScholarOne の upload の画面で「Extract files on upload」 に印が付いたまま source の zip を上げると、 zip の中の file が 1 つずつ一覧に登録される (package の `.tex` が Main Document の扱いになることがある、 同じ名前の file が「Excluded: Already Exists」 で何十も重なる)。 ScholarOne は upload のたびに一覧の全部を proof に組み直すので、 その後は PDF 1 つを上げても、 残骸の `.tex` の変換で generic error になる。
+
+- **画面の一覧が「No files uploaded」 と表示していても、 残骸があることがある** (実測: 残骸は、 別の file の upload が通った後の一覧で初めて見えた)
+- 直し方 = 一覧の「Remove All Files」 で全部消し、 一覧が本当に空になったのを確かめてから上げ直す。 PDF と source の zip は別の回に分けて上げる (1 回の upload で 1 つが落ちると全部が上がらない)
+- zip を選んだ後に出る「Extract files on upload」 の印は毎回外す (既定で付いていることがある)。 誌の指示が「Suppl File not for Review、 Extract は外す」 なら、 印が付いたままの zip は一覧を壊す
+- サブフォルダ入りの zip かどうかは関係しなかった (実測: 平らにした zip・tar.gz・zip を zip で包んだ形でも、 残骸がある間は同じ error だった)
 
 ### 実例
 
@@ -143,6 +162,7 @@ EPJC (と他の一部 journal) は **"The PDF file should embed only Type1 fonts
 
 - **figure PDF に埋め込まれた TrueType Courier** (macOS で作られた figure は Courier を default fallback として TrueType 埋め込みしがち、 `MacRomanEncoding` が signature)
 - `hyperref` の url/eprint monospace 描画で Courier がフォールバック
+- <a id="lualatex-main-not-type1"></a>**LuaLaTeX で組んだ PDF** = 本文の font が Type 1C (CFF)・CID Type 0C・Type 3 になる (pdfLaTeX なら Type 1)。 Type 1 だけを求める誌の Main Document は、 source が pdfLaTeX でも組めるなら pdfLaTeX で組んで出す (LuaLaTeX 用の互換の行 〔`\ifdefined\pdfoutput\else\let\pdfoutput\outputmode\fi` など〕 は投稿用の写しでだけ外し、 原稿は変えない)。 上げる前に `pdffonts <pdf>` の type の列を数える。 ⚠️ この違いが upload の generic error の原因だったかは確かめられていない (実測: [#extracted-residue-blocks-uploads](#extracted-residue-blocks-uploads) の残骸がある状態で試した。 Main Document でない返答書の LuaLaTeX の PDF は通った)
 
 ### 診断
 
@@ -395,6 +415,7 @@ Editorial Manager 系は呼称が違う (Handling Editor / Editor / Journal Mana
    - **非標準パッケージを事前同梱** (revtex4-2, tikz-feynman 等、 §[package-bundling](#package-bundling))
    - **arXiv は `scripts/arxiv-package.py build`** で作る (コメント除去・`.bbl`+`.bib`+`.bst`・gate、 §[arxiv-package-tool](#arxiv-package-tool))。 Submit の直前に原稿の remote が動いていないか見る (§[arxiv-freeze-race](#arxiv-freeze-race))
    - aux ファイル削除
+   - <a id="files-on-upload-machine"></a>**上げる file が、 本人が upload する機械に全部あるかを、 file ごとに確かめる**。 git に入れない file (重複を避けて ignore した source の zip など) は、 作った機械にしか無い。 束の README に作り直しの手順を書き、 別の機械で出す日は、 その機械で作り直してから中身だけで組めることを確かめる (実測: 作った機械と別の機械から出す日に、 zip だけが無かった)
 3. **PDF 版**
    - journal 用は最終 PDF 同梱 (Main Document)、 arXiv 用は PDF 含めない (v1/v2 共通、§[arxiv-source-only](#arxiv-source-only))
    - Type1 font 状況を確認 (§[type1-fonts](#type1-fonts))
@@ -402,6 +423,8 @@ Editorial Manager 系は呼称が違う (Handling Editor / Editor / Journal Mana
 4. **Authors & Institutions form**
    - LaTeX の `\author{}` と form 入力を **両方** update (§[form-vs-source-independence](#form-vs-source-independence))
    - 特に Department 名の変更 / diacritics / ORCID
+4b. <a id="details-form-preselected"></a>**改訂の詳細の欄 (ScholarOne の Step 5 など) は、 既定で入っている選択を 1 つずつ読む** — データの有無の欄に、 事実と違う選択 (「data repository にある」) が最初から入っていた (実測)。 助成の番号は原稿の謝辞と照らす。 生成 AI の使用を本文に書くよう求める欄があれば、 本文に書いてあるかを著者に確かめる (書くかは著者が決める)
+4c. <a id="proof-check"></a>**提出前の proof (Step 6 の PDF) を、 上げた PDF と頁ごとに照らす** — proof = 表紙 + 上げた PDF を順に繋いだもの。 頁ごとに `pdftotext` の単語の多重集合を比べると、 増えるのは透かし (「For Peer Review」 の分割された語)・行番号・頁の見出しだけで、 抜けは数式の記号の区切り方の差 (`να` が `ν` と `α`) だけになる。 図は proof と元の PDF の同じ頁を並べて画像で見る。 Response・Cover Letter の欄の file は proof に入らない (入っていないのは異常ではない)。 表紙の著者と所属は Step 4 の登録から作られる = 原稿の `\affiliation` と照らす (実測: 学科名の語順が逆の登録が表紙に出ていた)
 5. **Cover letter draft**
    - Novelty 1 段落 + arXiv reference + 事前 feedback record + statement of not published elsewhere + 責任著者 sign-off
 6. **Referee suggestion**

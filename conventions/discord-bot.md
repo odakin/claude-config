@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: Discord Bot を運用・実装するとき + 第三者の bot・連携 service が侵害されたと報じられ、 自分の server・bot への影響を確かめるとき (#third-party-bot-breach-triage) + bot が 403 Missing Access で channel に入れないとき・招待リンクで bot を入れようとしたとき (#missing-access-triage) + 外の新着を定期 job で channel に中継するとき (#channel-as-ledger) + 人が保つ出どころ (担当表・予定表・世話役のメール) から bot が定期の案内を出すとき (#scheduled-reminder-from-sources) + bot に人へ DM を送らせる前・bot の持ち主にもやりとりを見せたいとき (#owner-visible-bot-conversation)
+when: Discord Bot を運用・実装するとき + 第三者の bot・連携 service が侵害されたと報じられ、 自分の server・bot への影響を確かめるとき (#third-party-bot-breach-triage) + bot が 403 Missing Access で channel に入れないとき・招待リンクで bot を入れようとしたとき (#missing-access-triage) + 外の新着を定期 job で channel に中継するとき (#channel-as-ledger) + 人が保つ出どころ (担当表・予定表・世話役のメール) から bot が定期の案内を出すとき (#scheduled-reminder-from-sources) + bot に人へ DM を送らせる前・bot の持ち主にもやりとりを見せたいとき (#owner-visible-bot-conversation) + Discord に投稿・送信する前 (= 送る全文を本人に見えた返事に出してから、 #send-text-shown-before-send)
 category: infra
 summary: Discord Bot 運用 (権限ポリシー・private channel 加入・持ち主に見せたいやりとりは 1:1 DM でなく bot が作る非公開 channel で・per-channel error non-fatal な fetcher・Token 取扱・組織 NW での API ブロック・グループへの呼びかけの個別 mention と user ID の根拠つき引き方・第三者の bot の侵害時の点検と token 漏洩時の @everyone の絞り方・人が保つ出どころからの定期の案内の止める線と二重送りの防ぎ方)
 -->
@@ -212,6 +212,17 @@ python3 ~/Claude/claude-config/scripts/discord-post.py \
 - **多ファイル同時添付でも各ファイル単位で判定される** (合計サイズ cap は別 concern、 通常 100 MB 前後)
 
 ⚠️ **本節を書く前は `discord-post.py` に `--attach` が無く**、 送信 session は raw curl / Python `requests` の multipart を毎回手書きしていた (2026-07-16 実測)。 canonical script に焼き込んだ (= §「User-Agent header 必須」 で hoist した design-out 原則を「添付」 領域にも適用)。 test = `scripts/discord-post.py --selftest` に multipart body 構築 + Content-Type header + boundary 閉じ + attachment bytes 含有 の 5 case を追加。
+
+## <a id="send-text-shown-before-send"></a>送る全文を、 本人に見えた返事に出してから送る (依頼は文面の承認ではない)
+
+本人が「報告して」「送って終わろう」 のように送ることを頼んでも、 それは Claude がこれから書く文の承認ではない。 送る本文の全文 (宛先のサーバーとチャンネルの名前・メンションする人・添付の file の名前も) を、 turn の最後の返事に出して turn を終え、 本人がそれを見て答えた後にだけ送る。
+
+- **途中の text は数えない**: turn の途中に書いた文は表示されないことがある ([`mid-turn-text-visibility.md`](mid-turn-text-visibility.md))。 見えたと言えるのは、 本人の発言の前にある返事だけ
+- **確認の dialog に頼らない**: 送信の hook が確認 (ask) を出しても、 dialog に出るのは command の文字だけで、 宛先は数字の channel id、 本文は file の中にある = 本人は何をどこへ送るかを dialog から読めない ([`claude-code-permissions.md#ask-only-owner-judgeable`](claude-code-permissions.md#ask-only-owner-judgeable) の「宛先と件名が見える」 に当たらない)。 hook の説明文 (stderr) も desktop の dialog には出ない
+- **機械で確かめる**: [`scripts/send-text-shown-check.py`](../scripts/send-text-shown-check.py) が会話記録を読み、 送る本文 (`discord-post.py` の `--content` か `--content-file` の中身、 mention の印を除き空白を詰めて照らす) と添付の名前が、 本人の最後の発言より前の返事に出ていたかを返す (0 = 出ていた / 1 = 出ていない / 3 = 判定できない)。 送信の門の hook はこれを呼び、 1 なら止めて (exit 2) 見せ直させ、 0 なら確認の dialog に宛先と本文の頭を添える (表示されない build もある = 補助)。 3 は従来の確認に倒す (送信を止めっぱなしにしない)
+- 見せる版は送る file そのもの (下の [#shown-draft-is-sent-file](#shown-draft-is-sent-file))
+
+実測: 本人の「報告して終わろう」 の後、 Claude は自分で書いた報告を返事に出さずに共同研究者のチャンネルへ送り、 確認の dialog は送信の command しか出していなかった。 本人「投稿前に投稿する文面が表示されてなかったのが問題。」
 
 ## <a id="shown-draft-is-sent-file"></a>承認を取る下書きは、 送る file そのものを道具に出させる
 
