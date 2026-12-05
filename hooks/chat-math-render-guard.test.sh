@@ -3,8 +3,10 @@
 #
 # §A incident replay (Code タブで生表示になった実測の形): 読点の直後の `\(` / 記号の無い `\(g\)` /
 #     `\(-i\,d/dx\)` (CLI flag 形) / `$P_D$` / `$ x $` / `\[…\]` / `\|` / 60 文字超の `$…$` / 表のセルの `|`。
+#     KaTeX に無い command (`\op` `\dd` `\abs` `\fnl` `\mathds`、 `$$` block の中も = UNKNOWN_CMD)。
 # §B 誤検出の regression: 空白の後の `\(…\)` (`\,` 入りを含む) / `$t$` / `$x-y$` / `$1/N^2$` / 1 行と複数行の `$$` /
-#     inline code と fenced block の中 / 強調で包んだ式 / `{-}i` / 通貨の `$5` / CLI の session。
+#     inline code と fenced block の中 / 強調で包んだ式 / `{-}i` / 通貨の `$5` / CLI の session /
+#     KaTeX にある command (`\hat` `\lVert` `\coloneqq` `\ket` `\braket` `\mathscr` `\bm` `\operatorname`)・`\text{…}` の中身・`\def` した名前。
 # §C fail-open: stop_hook_active で続きの形が分からない / transcript 不在 / 空入力 = 沈黙。
 #    (差し戻しの後の判定・追記の文・数式でない `$`・表示の hook は chat-math-display-fix.test.sh)
 
@@ -81,6 +83,15 @@ case_ "A13 \$…\$ だけで記号の無い返事は KaTeX が読まれない" $
 case_ "A14 数字始まりで記号の無い \$1/|p|\$" $D 1 "DL_DIGIT" '発散は $1/|p|$ の形。'
 case_ "A15 規則の例を backtick ごと写した式 (\` \\( … \\)\`)" $D 1 "CODE_SPAN" '分散は ` \( \sigma^{2}=\langle x^{2}\rangle-\langle x\rangle^{2} \)` です。'
 case_ "A16 backtick に丸ごと入れた \\(…\\) (空白なし)" $D 1 "CODE_SPAN" '値は `\( x^{2} \)` です。'
+case_ "A17 原稿のマクロ \\op は KaTeX に無い (UNKNOWN_CMD)" $D 1 'UNKNOWN_CMD' '条件付き \(\op T = \op I^{1/2}\,\op T_{\mathrm{AB}}\,\op I^{1/2}\) を取る。'
+case_ "A18 UNKNOWN_CMD は名前と直し方を添える (JSON の中は \\\\)" $D 1 '`\\op` → `\\hat X`' '条件付き \(\op T = \op I^{1/2}\,\op T_{\mathrm{AB}}\,\op I^{1/2}\) を取る。'
+case_ "A19 \$…\$ の中の \\op も" $D 1 "UNKNOWN_CMD" '時間演算子 $\op T$ を取る。'
+case_ "A20 physics の \\dd \\abs" $D 1 "UNKNOWN_CMD" '微分 \(\dd x\) と絶対値 \(\abs{x}\) を取る。'
+case_ "A21 \$\$ block の中の未知の command も見る" $D 1 "UNKNOWN_CMD" $'次を示す。\n$$\n\\begin{aligned} \\fnl{\\rho} &= \\op T \\\\ a &= b \\end{aligned}\n$$\n以上。'
+case_ "A22 行の途中の \$\$…\$\$ の中も" $D 1 "UNKNOWN_CMD" '式 $$\mathds{1}_d = \sum_s |s\rangle\langle s|$$ を使う。'
+case_ "A22b 1 行だけの \$\$…\$\$ の中も" $D 1 "UNKNOWN_CMD" $'式:\n$$\\mathds{1}_d = \\sum_s |s\\rangle\\langle s|$$\n以上。'
+case_ "B29 行の途中の \$\$…\$\$ で KaTeX にある command は通る" $D 0 "" '式 $$\mathbb{1}_d = \sum_s |s\rangle\langle s|$$ を使う。'
+case_ "A23 gate に落ちる式の未知の command も挙げる (BS_PREV と両方)" $D 1 "UNKNOWN_CMD" '条件付き、\(\op T=\op I\) を取る。'
 
 # ---- §B silent ------------------------------------------------------------------------------------
 case_ "B1 空白の後の \\(…\\)" $D 0 "" '開集合 \( x_{0}\in U \) とする。'
@@ -102,6 +113,13 @@ case_ "B16 \$\\hat T\$ と \$T_{D}\$" $D 0 "" '演算子 $\hat T$ と $T_{D}$ �
 case_ "B19 書き方の言及 \` \\( … \\)\` は止めない" $D 0 "" '式は直前に半角空白を置いた ` \( … \)` で書く。'
 case_ "B20 code の中の \$…\$ (TeX の source の引用) は見ない" $D 0 "" '原稿の `$\varphi$` を `$\phi$` に直す。'
 case_ "B21 式を含む command (code の一部だけが \\(…\\)) は見ない" $D 0 "" 'command `grep -F "\( x^{2} \)" a.md` を打つ。'
+case_ "B22 \\hat で書いた同じ式は通る" $D 0 "" '条件付き \(\hat T = \hat I^{1/2}\,\hat T_{\mathrm{AB}}\,\hat I^{1/2}\) を取る。'
+case_ "B23 \\lVert \\rVert \\coloneqq は KaTeX にある" $D 0 "" 'ノルム \(\lVert v\rVert\) と定義 \(\coloneqq\) を使う。'
+case_ "B24 \\ket \\bra \\braket \\mathscr \\bm \\operatorname も" $D 0 "" '記法 \(\ket{\psi}\bra{\phi}\braket{a|b}\in\mathscr{H}\) と \(\bm{x}\operatorname{Tr}A\) を使う。'
+case_ "B25 \\text{…} \\mathrm{…} の中身は見ない" $D 0 "" '条件 \(x\in\text{dom \op}\) と \(\mathrm{Ran}\,A\) を取る。'
+case_ "B26 返事の中で \\def した名前は未知でない" $D 0 "" '定義 \(\def\foo{x}\foo+1\) を使う。'
+case_ "B27 \\\\ の後の英字は command でない" $D 0 "" $'行列\n$$\n\\begin{pmatrix} a \\\\ b \\end{pmatrix}\n$$\n以上。'
+case_ "B28 code の中の \\op は見ない" $D 0 "" '原稿では `\op T` と書く (`$\op T$` は生表示)。'
 
 # ---- §C fail-open ---------------------------------------------------------------------------------
 t="$TMP/c1.jsonl"; mktranscript "$t" $D '関数 \( g \) に対して'
