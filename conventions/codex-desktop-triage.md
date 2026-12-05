@@ -86,6 +86,8 @@ daemon が読み込んでいる thread = `codex-app-launch.py rpc thread/loaded/
 
 Git の通信とメタデータの書き込みは別々に検査する。たとえば `git ls-remote …` と `git -C <絶対パス> ls-remote …` は argv が異なる。読み取りの到達を確認できた場合も、実際に使う argv を有効な規則に対して `codex execpolicy check` で照合し、同じ実行経路の結果を見る。掲示板の `show --sync`・`claim` と、`retry`・`accept` も別の許可範囲を持つ。投稿は `posted` と同期後の状態で照合する。 [通常 Git の規則](../codex/PARITY.md#normal-git-push-rule)・[掲示板の起動契約](../../ai-collaboration/board/CONTRACT.md#codex-worker-launch)
 
+複数のリポジトリを書く依頼では、起動時に宣言した作業先と、受け取り直した依頼で実際に書ける作業先を全件照合する。追加の作業木・Git ディレクトリ・通信に不足があれば、その対象を編集する前に依頼元が正規の配送を手配する。[対象ごとのGit配送の契約](../../ai-collaboration/board/CONTRACT.md#codex-git-delivery)
+
 ## <a id="managed-worktree-git-crypt"></a>管理 worktree の Git フィルタと片付け
 
 管理 worktree で対象パスだけを指定した `git status` が通っても、`git add` が index の更新中に別の追跡ファイルを検査し、`git-crypt: Error: Unable to open key file` で止まることがある。git-dir と common git-dir を確かめ、既存の [git-crypt 対応の worktree 手順](multi-session-coordination.md#foreign-wip-scratch-worktree) に従って worktree の Git メタデータから既存フィルタの参照を確立する。対象パスと staged 差分を検査してから commit する。
