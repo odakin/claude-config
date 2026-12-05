@@ -1294,6 +1294,7 @@ hook の state (処理済みの記録・割り当て・既読) を「読む → 
 - 型の壊れた欄は読まずに上書きして直す (読むところで落ちると、 その hook は以後ずっと書けない)。
 - tmp の file 名は process ごとに分け (`<name>.<pid>.tmp`)、 書きかけは `finally` で消す。
 - selftest に「古い読みで書いても、 間に別の session が書いた分が残る」 と「付け替えを戻さない」 を入れる (並列の fork で数える)。
+- <a id="one-shot-token-by-rename"></a>**1 回だけ通す控え (止めた記録を消したら 1 件だけ通す形) の「使った」 は、 `unlink` でなく `rename` か排他の作成で判定する**: 同じ path への同時の `unlink` は、 macOS で両方が成功を返すことがある (実測: 2 つの thread で 200 回のうち数回)。 `os.rename(控え, 控え + 一意な接尾辞)`・`os.link`・`os.open(…, O_CREAT|O_EXCL)` は、 同時の 2 つのうち 1 つだけが成功する (実測: 各 400 回)。 取れた呼び出しだけを通し、 取れなかった (`FileNotFoundError`) 呼び出しは新しい呼び出しとして扱う。 権限などで控えを取れないときは、 通さない側に倒すか通す側に倒すかを決めて、 その結果を selftest に入れる。 selftest には「2 つの呼び出しが両方とも控えを読んでから取りに行く」 形 (読む関数の後に `threading.Barrier` を挟む) を入れる (直列の試験では出ない)。
 
 ## <a id="command-flag-normalization"></a>§19. command の option を当てる hook は、 略形と同じ効果の別経路まで正規化してから当てる
 

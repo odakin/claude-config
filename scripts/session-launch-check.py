@@ -614,14 +614,43 @@ def _self_fit_path(sid: str, rid: str) -> str:
     return os.path.join(state_dir(), re.sub(r"[^A-Za-z0-9_.-]", "_", f"{sid or 'unknown'}.{rid}") + ".self-fit.json")
 
 
+def _self_fit_seen(path: str, call: str) -> bool:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return (json.load(fh) or {}).get("call") == call
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _self_fit_consume(path: str) -> str:
+    """Use up the record of a stop. 'ok' = this call took it (the one pass). 'gone' = another call took it first.
+    'failed' = it cannot be taken, so a single pass cannot be guaranteed. The gate is a rename: of two repeats that both
+    read the record, exactly one renames it away (measured on macOS: two simultaneous unlink calls on one path can both
+    report success; a rename, a hard link and an exclusive create let exactly one caller win)."""
+    used = f"{path}.used.{os.getpid()}.{os.urandom(6).hex()}"
+    try:
+        os.rename(path, used)
+    except FileNotFoundError:
+        return "gone"
+    except OSError:
+        return "failed"
+    try:
+        os.unlink(used)
+    except OSError:
+        pass
+    return "ok"
+
+
 def relay_self_fit(inp: dict, rid: str, rec: dict | None) -> str:
     """A fresh window told to start a worker that it could be itself: the board's launch record names another session
     as the requester, the model and effort it asks for are this session's own, and this is the session's first owner
     turn (so it holds no other role yet). Measured: a launch instruction pasted by hand into such a window started a
     second window on the same model and effort, and the work ran in the child while the pasted window idled. Stops the
     start once and prints the line to ask the owner; the identical start_session sent again passes, once: the pass is
-    used up, so a third identical call is a new start and is stopped again (a start whose arguments changed is a new
-    call and is stopped once as well). The stop does not check that the owner was asked or
+    used up by taking the record away, so a third identical call is a new start and is stopped again (a start whose
+    arguments changed is a new call and is stopped once as well). One record lets one repeat through: of two repeats
+    that read it at the same time, the one that takes it passes and the other is stopped as a new start; if the record
+    cannot be taken, the repeat is stopped rather than let through twice. The stop does not check that the owner was asked or
     what the owner answered. A session that posted the request itself, or one past its first owner turn (a conductor
     starting workers), is never stopped here. The requester is compared by its full id; only a record that holds a
     short id (8 characters) is compared by that prefix."""
@@ -645,17 +674,15 @@ def relay_self_fit(inp: dict, rid: str, rec: dict | None) -> str:
         return ""
     path = _self_fit_path(sid, rid)
     call = hashlib.sha256(json.dumps(inp.get("tool_input") or {}, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
-    try:
-        with open(path, encoding="utf-8") as fh:
-            seen = (json.load(fh) or {}).get("call") == call
-    except (OSError, ValueError, AttributeError):
-        seen = False
-    if seen:
-        try:
-            os.remove(path)   # the pass is used up: the same call a third time is a new start
-        except OSError:
-            pass
-        return ""
+    if _self_fit_seen(path, call):
+        used = _self_fit_consume(path)
+        if used == "ok":
+            return ""   # the one pass of this record
+        if used == "failed":
+            return (f"🛑 session-launch-check: 同じ start_session の再送だが、 1 回目に止めた控え ({path}) を消せない。"
+                    " 控え 1 つで通す起動を 1 件に限れないので通さない。 本人に伝え、 控えを消せる状態に直してから出し直す"
+                    f" (検査を切る = env SESSION_LAUNCH_SELF_FIT=0)。 規約 = {SELF_FIT_RULE}")
+        # "gone": another repeat used the pass first = this one is a new start, stopped below
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
@@ -2274,6 +2301,51 @@ def selftest() -> int:
               rc == 2 and "この窓がそのまま worker" in err)
         rc, _, _ = call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)
         check("pre-start self-fit: and its repeat passes once more", rc == 0)
+        # one record lets one repeat through, also when two repeats read it before either removes it
+        import threading
+        sf_path = _self_fit_path(own_sid, sf_rid)
+        call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)   # stopped → a record
+        gate = threading.Barrier(2)
+        real_seen = _self_fit_seen
+
+        def slow_seen(p: str, c: str) -> bool:
+            got = real_seen(p, c)
+            try:
+                gate.wait(timeout=5)
+            except threading.BrokenBarrierError:
+                pass
+            return got
+
+        globals()["_self_fit_seen"] = slow_seen
+        outs = []
+        inp_r = {"hook_event_name": "PreToolUse", "tool_name": "mcp__ccd_session__start_session", "tool_input": sf,
+                 "session_id": own_sid}
+        racers = [threading.Thread(target=lambda: outs.append(relay_self_fit(dict(inp_r), sf_rid, board_launch_record(sf_prompt))))
+                  for _ in range(2)]
+        for th in racers:
+            th.start()
+        for th in racers:
+            th.join()
+        globals()["_self_fit_seen"] = real_seen
+        check("pre-start self-fit: two repeats that both read the record before either removes it → exactly one passes",
+              sorted(bool(o) for o in outs) == [False, True])
+        _self_fit_consume(sf_path)
+        call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)   # stopped → a record
+        real_rename = os.rename
+
+        def deny_rename(p, *a, **k):
+            if p == sf_path:
+                raise PermissionError(13, "denied")
+            return real_rename(p, *a, **k)
+
+        os.rename = deny_rename
+        rc1, _, err1 = call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)
+        rc2, _, err2 = call("PreToolUse", "mcp__ccd_session__start_session", sf, sid=own_sid)
+        os.rename = real_rename
+        check("pre-start self-fit: the record cannot be removed → the repeat is stopped, and the next repeat too (no pass twice)",
+              rc1 == 2 and rc2 == 2 and "消せない" in err1 and "消せない" in err2)
+        check("pre-start self-fit: using up a record reports ok, then gone",
+              _self_fit_consume(sf_path) == "ok" and _self_fit_consume(sf_path) == "gone")
         sf_changed = dict(sf, title="t2")
         rc, _, err = call("PreToolUse", "mcp__ccd_session__start_session", sf_changed, sid=own_sid)
         check("pre-start self-fit: the same request id with changed arguments is a new call → stopped once",
