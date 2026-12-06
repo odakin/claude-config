@@ -29,6 +29,9 @@
 #                                           A 行 (= 持ち主の commit 待ち、 試走の結果と道具が解かなかった理由を添える)
 #   ff が upstream と同じ名前の untracked の写しで止まる → 写しが upstream と同じ中身・30 分以上書かれていない時だけ
 #                                           道具が消して ff → P 行 (中身が違えば A 行)。 止める = CLAUDE_SYNC_SWEEP_AUTO_INTERSECT=0
+#   ff が index.lock で止まる             → 同じ道具に渡す。 落ちた git の残りと確かめられる lock (空・1 時間より古い・開いている
+#                                           process なし・その repo で git が動いていない) だけを repo の外へ移して ff → P 行。
+#                                           確かめられない lock は A 行 (理由を添える)。 判定は道具の側 (lib/intersect_sync.dead_index_lock)
 #   behind>0 ∧ ahead>0 (diverged)       → 履歴が書き換えられた (force-push) repo なら層1 lib/git_rewrite_follow.py で
 #                                           中身で揃える (対応表 / tree の一致だけで判定、 reset --keep = 未 commit は保つ、
 #                                           pull / merge / rebase はしない) → P 行。 揃えられない (手元にしか無い中身) なら
@@ -377,6 +380,13 @@ _untracked_collide() {
     "$n" "$(printf '%s\n' "$hit" | head -3 | tr '\n' ' ' | sed 's/ $//')" "$([ "$n" -gt 3 ] && printf ' 他 %s 件' "$((n - 3))")"
 }
 
+# index.lock が在るか。 落ちた git の残りかどうかは道具 (intersect-sync.py --auto) が確かめる = ここでは在るかだけを見る
+_has_index_lock() {
+  local gd
+  gd="$(git rev-parse --git-dir 2>/dev/null)" || return 1
+  [ -n "$gd" ] && [ -e "$gd/index.lock" ]
+}
+
 # lock の内側。 重なった未 commit / upstream と同じ中身の untracked の写しを道具で解く (2026-12-01 の owner の裁定 =
 # 試走は止まって 1 時間後から 3 日間「upstream が全部含む = 安全に解ける」 と記録し続けたが、 誰も解かなかった)。
 # 0 = 揃えた。 道具の 1 行 (理由) を _AUTO_WHY に置く。 lock は自分が持っている = owner の文字列を渡して取り直させない
@@ -447,7 +457,7 @@ _pull_locked() {
     # .git/FETCH_HEAD 経由で読み、 並列の fetch と重なると書き換えられうる (#pull-fetch-head-race)。
     if _t 20 git merge --ff-only -q '@{u}' >/dev/null 2>&1; then
       printf 'P\t%s (was behind %s)\n' "$name" "$behind"
-    elif [ -n "$(_untracked_collide)" ] && _auto_intersect; then
+    elif { [ -n "$(_untracked_collide)" ] || _has_index_lock; } && _auto_intersect; then
       printf 'P\t%s (was behind %s、 %s = 道具で揃えた)\n' "$name" "$behind" "$_AUTO_WHY"
     else
       printf 'A\t%s: behind=%s、 ff-merge 失敗 (= 作業前に手動 pull)%s%s\n' "$name" "$behind" "$(_untracked_collide)" \
@@ -502,7 +512,7 @@ _pull_locked() {
       return 0
     fi
     # ff を止めているのが upstream と同じ中身の untracked の写しなら、 道具が消して揃える (stash の経路に落とさない)
-    if [ -n "$(_untracked_collide)" ] && _auto_intersect; then
+    if { [ -n "$(_untracked_collide)" ] || _has_index_lock; } && _auto_intersect; then
       printf 'P\t%s (was behind %s、 %s = 道具で揃えた。 未 commit の変更には触れていない)\n' "$name" "$behind" "$_AUTO_WHY"
       return 0
     fi

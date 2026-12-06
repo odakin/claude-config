@@ -257,13 +257,24 @@ LOG_MARKERS = [
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\[[0-9]+[A-Z]")
 
 
+def run_stop_first(cmd, timeout, **kw):
+    """subprocess.run(cmd, timeout=timeout, **kw) と同じ。 違いは時間切れの止め方 = 終了の合図 (SIGTERM) を先に送り、 数秒待って
+    残っていれば殺す (lib/intersect_sync.run_term。 部品が無い古い checkout では従来どおり)。
+    なぜ (実測): 作業 tree を書いている途中の git を即座に殺すと、 空の index.lock と書きかけの file が残り、 以後その clone の index を
+    書く操作が全部止まる。 合図で止まった git は lock を自分で消す。"""
+    run = getattr(_is, "run_term", None) if _is is not None else None
+    if run is None:
+        return subprocess.run(cmd, timeout=timeout, **kw)
+    return run(cmd, timeout, **kw)
+
+
 def sh(cmd, timeout=20):
     try:
         # errors="replace": 子プロセスの出力が現在の locale encoding で decode できない
         # ことがある (= Windows の cp932 出力を UTF-8 で読む等)。 既定の "strict" だと
         # decode が capture 用の reader thread 内で例外になり、 その thread は本 try/except
         # の外なので握り潰せず、 traceback を撒いたうえで出力が失われる。
-        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout)
+        r = run_stop_first(cmd, timeout, capture_output=True, text=True, errors="replace")
         return r.returncode, r.stdout
     except Exception:
         return 1, ""
@@ -843,7 +854,8 @@ def sync_facts(root: Path, names, auto=False):
     reader は「手元にだけ在る commit がいつから在るか」 「最新化を止めている未 commit がいつから在るか」 を見分けられなかった。
     auto=True (2026-12-01 の owner の裁定) = 重なりか untracked の写しが在り手元にだけ在る commit が無い repo で、
     lib/intersect_sync.auto を呼ぶ (重なった file を upstream が全部含み 30 分以上書かれていない・untracked の写しが upstream と
-    同じ中身の時だけ、 写しを消して fast-forward する)。 揃えた repo は auto_applied (時刻) だけを返し、 揃えなかった repo は
+    同じ中身の時だけ、 写しを消して fast-forward する。 1 時間より古く開いている process の無い index.lock だけが在る repo も渡す =
+    落ちた git の残りと確かめられる lock は道具が repo の外へ移して揃える)。 揃えた repo は auto_applied (時刻) だけを返し、 揃えなかった repo は
     理由の code を auto に載せる。 なぜ (実測): 試走は止まって 1 時間後から 3 日間「道具なら安全に解ける」 と記録し続けたが、
     同期に繋がれておらず誰も解かなかった。"""
     out = {}
@@ -880,7 +892,9 @@ def sync_facts(root: Path, names, auto=False):
                 ub = {x for x in unt.split("\0") if x} & {x for x in add.split("\0") if x}
                 if ub:
                     e["untracked_block"] = len(ub)
-                if auto and not ahead and (ov or ub) and _is is not None and hasattr(_is, "auto"):
+                # 落ちた git の残りの index.lock だけで止まっている repo も道具に渡す (確かめるのは道具 = dead_index_lock)
+                il = stale_index_lock(repo / ".git") if auto and not ahead else 0
+                if auto and not ahead and (ov or ub or il) and _is is not None and hasattr(_is, "auto"):
                     try:   # 自動の解き方の失敗で beat を止めない
                         ar = _is.auto(repo)
                         _is.record(ar, mode="auto", source="heartbeat")
@@ -909,7 +923,8 @@ INDEX_LOCK_STALE_S = 3600   # これより古い index.lock を、 開いてい�
 
 def stale_index_lock(gd: Path, now=None) -> int:
     """gd (main worktree の git dir = common dir) の index.lock が古く、 開いている process が無ければ lock の時刻、 違えば 0。
-    lsof が無い・失敗した時は古さだけで判定する (出さないより出す側に倒す = 消すのは人)。"""
+    lsof が無い・失敗した時は古さだけで判定する (出さないより出す側に倒す。 lock を外すのは、 落ちた跡と確かめられる
+    lock だけを同期の道具 = lib/intersect_sync.auto、 それ以外は人)。"""
     now = time.time() if now is None else now
     lk = gd / "index.lock"
     try:
@@ -936,8 +951,10 @@ def gc_facts(root: Path, names, now=None):
     git を叩くたびに前景で走る reflog の整理が ref の lock を取り、 fast-forward の HEAD の更新とぶつかった
     (conventions/multi-session-coordination.md#interrupted-fast-forward)。
     index_lock_since (2026-12-01) = `.git/index.lock` が INDEX_LOCK_STALE_S より古く、 開いている process が無い時の lock の時刻
-    (落ちた git の残り = その clone の index を書く操作が全部止まる。 lsof が無い機械では古さだけで載せる)。 消すのは人 (動いている
-    git の lock を消すと index が壊れる) = 直し方 = conventions/multi-session-coordination.md#stale-index-lock-blocks-clone。
+    (落ちた git の残り = その clone の index を書く操作が全部止まる。 lsof が無い機械では古さだけで載せる)。 遅れた clone では
+    sync_facts(auto=True) が先に同期の道具に渡し、 道具は落ちた跡と確かめられる lock だけを repo の外へ移す (2026-12-06)。 ここに
+    残る lock = 道具が確かめられなかった・遅れていない clone の lock = 人が見る (動いている git の lock を外すと index が壊れる)
+    = 直し方 = conventions/multi-session-coordination.md#stale-index-lock-blocks-clone。
     なぜ (実測): 落ちた git の lock が 20 時間・3 日と残り、 その間 commit を試みる無人の書き手が理由を捨てて失敗し続けた。"""
     now = time.time() if now is None else now
     out = {}
@@ -1074,8 +1091,8 @@ def ff_and_recommit(repo: Path, own: str, rel: str, target: str, msg: str, wip: 
     if not undone.startswith("beat commit undone"):
         return f"{head}; {undone}; retry next beat)"
     try:
-        r = subprocess.run(["git", "-C", str(repo), "merge", "--ff-only", "-q", target],
-                           capture_output=True, text=True, errors="replace", timeout=60)
+        r = run_stop_first(["git", "-C", str(repo), "merge", "--ff-only", "-q", target], 60,
+                           capture_output=True, text=True, errors="replace")
         rc, err = r.returncode, r.stderr + r.stdout
     except Exception as exc:
         rc, err = 1, f"error: {type(exc).__name__}"
@@ -1110,8 +1127,8 @@ def sync_after_commit(repo: Path, pre: dict, own: str = "", rel: str = "", msg: 
                 return note
         else:
             try:
-                r = subprocess.run(["git", "-C", str(repo), "rebase", "-q", after],
-                                   capture_output=True, text=True, errors="replace", timeout=60)
+                r = run_stop_first(["git", "-C", str(repo), "rebase", "-q", after], 60,
+                                   capture_output=True, text=True, errors="replace")
                 rc, err = r.returncode, r.stderr + r.stdout
             except Exception as exc:
                 rc, err = 1, f"error: {type(exc).__name__}"
@@ -1752,6 +1769,37 @@ def _selftest_transport(td: Path):
             assert set(f1["dup"]) == {"auto_applied"} and g1(root / "dup", "rev-parse", "HEAD") == g1(root / "dup", "rev-parse", "@{u}"), f1
             assert f1["own"].get("auto") == "not-subsumed" and f1["own"].get("wip_overlap") == 1 \
                 and g1(root / "own", "rev-list", "--count", "HEAD..@{u}") == "1", f1
+            n += 1
+            # 9b. 落ちた git が残した空の古い index.lock だけで止まっている repo = 道具が lock を repo の外へ移して揃える。
+            #     新しい lock は触らず、 理由の code (locked) を載せる
+            (seed / "more.txt").write_text("more\n")
+            g1(seed, "add", "-A")
+            g1(seed, "commit", "-q", "-m", "more")
+            g1(seed, "push", "-q", "origin", "HEAD:main")
+            g1(root / "dup", "fetch", "-q")
+            lk9 = root / "dup" / ".git" / "index.lock"
+            lk9.write_bytes(b"")
+            os.utime(lk9, (old_t, old_t))
+            keep9 = os.environ.get("CLAUDE_STALE_LOCK_DIR")
+            os.environ["CLAUDE_STALE_LOCK_DIR"] = str(td / "tr-stale-locks")
+            try:
+                f2 = sync_facts(root, ["dup"], auto=True)
+                assert set(f2["dup"]) == {"auto_applied"} and not lk9.exists() and list((td / "tr-stale-locks").iterdir()) \
+                    and g1(root / "dup", "rev-parse", "HEAD") == g1(root / "dup", "rev-parse", "@{u}"), f2
+                (seed / "more2.txt").write_text("more\n")
+                g1(seed, "add", "-A")
+                g1(seed, "commit", "-q", "-m", "more2")
+                g1(seed, "push", "-q", "origin", "HEAD:main")
+                g1(root / "dup", "fetch", "-q")
+                lk9.write_bytes(b"")
+                f3 = sync_facts(root, ["dup"], auto=True)
+                assert "dup" not in f3 and lk9.exists(), f3     # 新しい lock = 点呼の閾値より若い = 道具に渡さない・触らない
+                lk9.unlink()
+            finally:
+                if keep9 is None:
+                    os.environ.pop("CLAUDE_STALE_LOCK_DIR", None)
+                else:
+                    os.environ["CLAUDE_STALE_LOCK_DIR"] = keep9
             n += 1
     finally:
         for k, v in saved.items():

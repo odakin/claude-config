@@ -485,6 +485,23 @@ out="$(run)"
 line_of "$out" A repoZ | grep -q "中身の違う untracked" && grep -q "^local$" "$ROOT/repoZ/month.yaml" \
   && ok "中身の違う写しは触らない (A 行に理由)" || ng "expected A repoZ (got: $out)"
 
+echo "=== T27: 落ちた git が残した空の index.lock (2 時間前・開いている process なし) → 道具が repo の外へ移して揃える / 新しい lock は触らない ==="
+export CLAUDE_STALE_LOCK_DIR="$TMP/stale-locks"
+RL="$(mk_remote lk1)"; git_quiet clone -q "$RL" "$ROOT/repoLK1"
+advance_remote "$RL" lk1
+: > "$ROOT/repoLK1/.git/index.lock"; age_file "$ROOT/repoLK1/.git/index.lock"
+out="$(run)"
+line_of "$out" P repoLK1 | grep -q "index.lock" && [ "$(cd "$ROOT/repoLK1" && git rev-list --count HEAD..@{u})" = "0" ] \
+  && [ ! -e "$ROOT/repoLK1/.git/index.lock" ] && [ -n "$(ls "$TMP/stale-locks" 2>/dev/null)" ] \
+  && ok "落ちた git の残りの lock は repo の外へ移して揃える" || ng "expected P repoLK1 (got: $out)"
+RM="$(mk_remote lk2)"; git_quiet clone -q "$RM" "$ROOT/repoLK2"
+advance_remote "$RM" lk2
+: > "$ROOT/repoLK2/.git/index.lock"
+out="$(run)"
+line_of "$out" A repoLK2 | grep -q "lock が新しい" && [ -e "$ROOT/repoLK2/.git/index.lock" ] \
+  && ok "新しい lock は触らない (A 行に理由)" || ng "expected A repoLK2 (got: $out)"
+rm -f "$ROOT/repoLK2/.git/index.lock"
+
 echo
 echo "==== RESULT: PASS=$PASS FAIL=$FAIL ===="
 [ "$FAIL" -eq 0 ]

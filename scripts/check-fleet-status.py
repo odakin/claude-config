@@ -517,7 +517,8 @@ def gc_findings(host, d, now, age_h=0.0):
     - 🟠 1 日より古い .git/gc.log.lock = 裏の gc が異常終了した跡 (以後の裏の gc は毎回この lock で死に、 repack が走らない)
     - 🟠 15 日より古い loose object が git の閾値を超える = gc が repack と prune を終えていない
     - 🟠 macOS で gc.autoDetach が false でない = 裏の gc が異常終了する設定のまま
-    - 🟠 1 時間より古く開いている process の無い .git/index.lock (index_lock_since、 2026-12-01) = 落ちた git の残り。 消すのは人
+    - 🟠 1 時間より古く開いている process の無い .git/index.lock (index_lock_since、 2026-12-01) = 落ちた git の残り。 遅れた clone の
+      落ちた跡と確かめられる lock は同期の道具が先に外す (2026-12-06) = ここに出るのは道具が確かめられなかった lock (人が見る)
     直し方の正本 = conventions/multi-session-coordination.md#interrupted-fast-forward (index.lock = #stale-index-lock-blocks-clone)。
     なぜ (実測): 掃除の印は毎時の記録の外にあり、 裏の gc がいくつもの repo で死んだまま何週間も誰も気づかなかった。"""
     note = f" [beat {age_h:.0f}h 前]" if age_h >= 1 else ""
@@ -535,7 +536,7 @@ def gc_findings(host, d, now, age_h=0.0):
         if isinstance(il, (int, float)):
             out.append(f"🟠 {host}: {name} の .git/index.lock が {_ago(now - il)}前から残り、 開いている process が無い (落ちた git の残り"
                        f" = その clone の index を書く操作が全部止まる) = そのマシンで git が動いていないことを確かめて lock を退避する"
-                       f" (自動では消さない。 multi-session-coordination.md#stale-index-lock-blocks-clone){note}")
+                       f" (同期の道具が確かめられなかった lock。 multi-session-coordination.md#stale-index-lock-blocks-clone){note}")
         if v.get("stale_loose"):
             out.append(f"🟠 {host}: {name} の git の掃除が終わっていない (15 日より古い loose object が標本で {v['stale_loose']} 個、"
                        f" 閾値 {v.get('stale_limit')}) = そのマシンで git gc を前景で最後まで ({ref}){note}")

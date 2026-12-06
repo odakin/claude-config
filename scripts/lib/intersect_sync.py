@@ -27,6 +27,13 @@
   全部含み (subsumed)・30 分以上書かれておらず、 untracked の写しが upstream と同じ中身の時だけ、 写しを消して fast-forward する
   (手元だけの行が残る clean は書き戻しが要るので自動では解かず、 手の apply に残す)。 根拠 = 試走の記録で、 止まった詰まりが
   止まって 1 時間後から 3 日間すべての回で subsumed の clean だった (RCA = 個人層の 2026-12-01 の記録)。
+落ちた git の残りの index.lock: auto は、 空で・INDEX_LOCK_DEAD_S より古く・開いている process が無く・その repo で git が動いていない
+  lock だけを repo の外の退避の dir (stale_lock_dir) へ移してから続ける (dead_index_lock が確かめ、 どれかを調べられない時は触らない)。
+  stage 済みの変更か、 upstream が含まない未 commit の変更が在る repo の lock には触らない。 実測: 作業 tree を書いている途中で殺された
+  fast-forward が空の lock と書きかけの file (upstream と同じ中身、 path の順で先頭から) を残し、 lock が在る間は同期の道具が全部
+  手を引くので、 人が気づくまで止まり続けた。 規約 = conventions/multi-session-coordination.md#stale-index-lock-blocks-clone。
+git の止め方: 本 module が呼ぶ git は run_term で走らせる = 時間切れのときは終了の合図 (SIGTERM) が先、 TERM_GRACE_S 秒待って残って
+  いれば殺す。 合図で止まった git は lock を自分で消す (実測: 即座に殺すと空の index.lock が残る)。
 """
 from __future__ import annotations
 
@@ -47,6 +54,10 @@ LOCK_STALE_S = int(os.environ.get("CLAUDE_SYNC_SWEEP_LOCK_STALE", "300") or 300)
 MIN_AGE_MIN = 30                       # apply: 交差した file がこれより最近書かれていたら触らない (持ち主が作業中かもしれない)
 DEFAULT_LOG = Path.home() / ".claude" / "state" / "intersect-sync-trial.jsonl"
 GIT_TIMEOUT = 30
+FF_TIMEOUT = 120                       # 作業 tree を書く fast-forward の制限 (読むだけの git より長く。 途中で止めると全部やり直しになる)
+TERM_GRACE_S = 5                       # 時間切れの git に終了の合図を送ってから、 殺すまで待つ秒数
+INDEX_LOCK_DEAD_S = 3600               # これより古い空の index.lock だけを「落ちた git の残り」 の候補にする (fleet heartbeat の点呼と同じ)
+DEFAULT_STALE_LOCK_DIR = Path.home() / ".claude" / "state" / "stale-locks"
 
 
 def log_path() -> Path:
@@ -64,8 +75,35 @@ def _env() -> dict:
     return e
 
 
-def git(repo, *args, check=False, binary=False, stdin=None):
-    p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, env=_env(), timeout=GIT_TIMEOUT, input=stdin)
+def run_term(cmd, timeout, **kw):
+    """subprocess.run と同じ結果を返す。 違いは時間切れの止め方だけ = 先に終了の合図 (SIGTERM) を送り、 TERM_GRACE_S 秒待っても
+    終わらなければ殺す。 時間切れは subprocess.run と同じく TimeoutExpired を上げる。 capture_output・input・env・text ほかは同じ意味。
+    なぜ (実測): 作業 tree を書いている途中の git を即座に殺す (SIGKILL) と、 空の index.lock と書きかけの file が残り、 以後その clone の
+    index を書く操作が全部止まる。 終了の合図で止まった git は lock を自分で消す (書きかけの file は残る = auto が同じ中身と確かめて消す)。"""
+    data = kw.pop("input", None)
+    if data is not None:
+        kw["stdin"] = subprocess.PIPE
+    if kw.pop("capture_output", False):
+        kw["stdout"], kw["stderr"] = subprocess.PIPE, subprocess.PIPE
+    with subprocess.Popen(cmd, **kw) as p:
+        try:
+            out, err = p.communicate(input=data, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            p.terminate()
+            try:
+                p.wait(timeout=TERM_GRACE_S)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+            raise
+        except BaseException:
+            p.kill()
+            raise
+        return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
+def git(repo, *args, check=False, binary=False, stdin=None, timeout=None):
+    p = run_term(["git", "-C", str(repo), *args], timeout or GIT_TIMEOUT, capture_output=True, env=_env(), input=stdin)
     out = p.stdout if binary else p.stdout.decode("utf-8", "replace")
     if check and p.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)}: {p.stderr.decode('utf-8', 'replace').strip()[:200]}")
@@ -285,8 +323,10 @@ def public(res: dict) -> dict:
 
 
 def record(res: dict, mode: str = "trial", source: str = "", path: Path | None = None) -> None:
-    """machine-local の記録に 1 行足す (path・中身は書かない)。 失敗しても黙る。"""
-    if res.get("verdict") == "none":
+    """machine-local の記録に 1 行足す (path・中身は書かない)。 失敗しても黙る。 重なる未 commit の無い回 (verdict = none) は書かないが、
+    auto が止まった回・揃えた回は書く (遅れていないだけの回は除く)。 なぜ (実測): untracked の写しと index の lock だけで止まった
+    repo は verdict が none のままで、 何日止まっても記録が 1 行も無かった。"""
+    if res.get("verdict") == "none" and not (mode == "auto" and res.get("code") not in (None, "not-behind")):
         return
     path = path or log_path()
     try:
@@ -463,6 +503,115 @@ def apply(repo, min_age_min: int = MIN_AGE_MIN) -> dict:
         _unlock(lk, owner)
 
 
+# ---------------- 落ちた git の残りの index.lock (auto が退避する) ----------------
+
+def stale_lock_dir() -> Path:
+    v = os.environ.get("CLAUDE_STALE_LOCK_DIR")
+    return Path(os.path.expanduser(v)) if v else DEFAULT_STALE_LOCK_DIR
+
+
+def _lock_holders(lk: Path):
+    """lk を開いている process の pid の list。 調べられない (lsof が無い・失敗) ときは None。"""
+    try:
+        p = subprocess.run(["lsof", "-t", "--", str(lk)], capture_output=True, text=True, errors="replace", timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if p.returncode not in (0, 1):     # lsof の 1 = 開いている process が無い
+        return None
+    return [x for x in p.stdout.split() if x.isdigit()]
+
+
+def _git_running_in(root: Path, gd: Path):
+    """root の repo で動いている git の pid の list。 調べられないときは None。 見るのは、 名前が git の process のうち、 command 行に
+    repo か git dir の path を持つものと、 作業 dir が repo か git dir の中のもの。"""
+    try:
+        p = subprocess.run(["pgrep", "-x", "git"], capture_output=True, text=True, errors="replace", timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if p.returncode not in (0, 1):     # pgrep の 1 = 該当なし
+        return None
+    marks = {os.path.realpath(str(root)), os.path.realpath(str(gd)), str(root), str(gd)}
+
+    def inside(path: str) -> bool:
+        rp = os.path.realpath(path)
+        return any(rp == m or rp.startswith(m.rstrip("/") + "/") for m in marks)
+
+    found = []
+    for pid in [x for x in p.stdout.split() if x.isdigit()]:
+        try:
+            a = subprocess.run(["ps", "-o", "args=", "-p", pid], capture_output=True, text=True, errors="replace", timeout=15)
+            c = subprocess.run(["lsof", "-a", "-p", pid, "-d", "cwd", "-Fn"], capture_output=True, text=True,
+                               errors="replace", timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if a.returncode != 0 or not a.stdout.strip():
+            continue                   # 調べる間に終わった process
+        if c.returncode not in (0, 1):
+            return None
+        cwd = next((ln[1:] for ln in c.stdout.splitlines() if ln.startswith("n")), "")
+        toks = a.stdout.split()
+        paths = [tk.split("=", 1)[-1] for tk in toks if tk.startswith("/") or tk.startswith("--git-dir=") or tk.startswith("--work-tree=")]
+        paths += [toks[i + 1] for i, tk in enumerate(toks[:-1]) if tk == "-C"]     # 相対の -C は作業 dir から解く
+        paths = [pp if os.path.isabs(pp) else os.path.join(cwd, pp) for pp in paths if os.path.isabs(pp) or cwd]
+        if any(m in a.stdout for m in marks) or (cwd and inside(cwd)) or any(inside(pp) for pp in paths):
+            found.append(pid)
+    return found
+
+
+def dead_index_lock(root: Path, gd: Path, now: float | None = None) -> tuple[int, str]:
+    """index.lock が「落ちた git の残り」 と確かめられれば (lock の時刻, "")、 違えば (0, 理由)。 確かめる 4 つ = 空 (index を書き始める
+    前に落ちた形。 書き終えた lock は空でない)・INDEX_LOCK_DEAD_S より古い・開いている process が無い・この repo で git が動いていない。
+    どれかを調べられない (lsof・pgrep が無い) ときは違う側に倒す = 触らない。"""
+    lk = gd / "index.lock"
+    try:
+        st = lk.lstat()
+    except OSError:
+        return 0, "lock を読めない"
+    if not stat.S_ISREG(st.st_mode) or st.st_size != 0:
+        return 0, "lock が空でない = index を書いている途中かもしれない"
+    now = time.time() if now is None else now
+    if now - st.st_mtime <= INDEX_LOCK_DEAD_S:
+        return 0, "lock が新しい"
+    holders = _lock_holders(lk)
+    if holders is None:
+        return 0, "lock を開いている process を調べられない"
+    if holders:
+        return 0, "lock を開いている process が在る"
+    running = _git_running_in(root, gd)
+    if running is None:
+        return 0, "動いている git を調べられない"
+    if running:
+        return 0, "この repo で git が動いている"
+    return int(st.st_mtime), ""
+
+
+def _move_dead_lock(root: Path, gd: Path, mtime: int) -> str:
+    """落ちた git の残りと確かめた index.lock を repo の外の退避の dir へ移す (消さない)。 移した先の file 名、 移せなければ ""。
+    直前にもう一度、 同じ lock (空・同じ時刻) で、 開いている process も動いている git も無いことを確かめる。"""
+    again, _ = dead_index_lock(root, gd)
+    if again != mtime:
+        return ""
+    lk = gd / "index.lock"
+    try:
+        d = stale_lock_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        base = f"{root.name}-index.lock.{time.strftime('%Y%m%dT%H%M%S', time.localtime(mtime))}"
+        dest, n = d / base, 1
+        while dest.exists():
+            n += 1
+            dest = d / f"{base}.{n}"
+        try:
+            os.rename(lk, dest)
+        except OSError:
+            # 別の volume には名前を付け替えられない。 空の file なので、 同じ時刻の空の file を退避の dir に作ってから元を外す
+            dest.write_bytes(b"")
+            os.utime(dest, (mtime, mtime))
+            os.unlink(lk)
+        return dest.name
+    except OSError:
+        return ""
+
+
 # ---------------- auto (同期が呼ぶ。 2026-12-01 の owner の裁定) ----------------
 
 def untracked_copies(root) -> tuple[list, list]:
@@ -491,7 +640,10 @@ def auto(repo, min_age_min: int = MIN_AGE_MIN, held_owner: str | None = None) ->
     形だけなので、 書き戻しで失うものは無い (手元だけの行が残る clean は自動では解かず、 手の --apply に残す)。
     held_owner = 呼び元 (sweep) が既に持っている lock の owner の文字列。 渡すと lock を取り直さず、 owner が一致する時だけ進む。
     戻り値 = public な結果 + applied + code (applied / not-behind / not-clean / not-subsumed / untracked-differs / young /
-    locked / ff-failed / verify-failed / error) + reason。
+    locked / ff-failed / verify-failed / error) + reason。 落ちた git の残りと確かめた index.lock を退避した回は lock_moved (lock の時刻)。
+    index.lock が在るとき: dead_index_lock が「落ちた git の残り」 と確かめた lock だけ、 上の ①〜③ を全部みたし、 stage 済みの変更も
+    upstream が含まない未 commit の変更も無い時に、 書く直前に repo の外へ移す (遅れているだけで ①② に当たる file が無い repo も
+    lock を移して fast-forward する)。 それ以外の lock は locked で止まる (人が見る)。
     なぜ (実測): 無人の書き手の取り残しと別の機械の同じ記録が重なり、 同期・持ち主・人の 3 者が互いを待って 70 時間止まった。
     試走は止まって 1 時間後から全部の回で「upstream が全部含む = 安全に解ける」 と記録していたが、 書き換えはしなかった。"""
     root = repo_root(repo)
@@ -540,17 +692,31 @@ def _auto_locked(root: Path, min_age_min: int) -> dict:
     if _busy(root):
         return stop("not-clean", "merge / rebase の途中")
     gd = _git_dir(root)
-    if gd is None or (gd / "index.lock").exists():
-        return stop("locked", "index の lock がある = 別の git が動いている (触らない)")
+    if gd is None:
+        return stop("locked", "git dir を解決できない = 触らない")
+    lock_at = 0
+    if (gd / "index.lock").exists():
+        lock_at, why = dead_index_lock(root, gd, now)
+        if not lock_at:
+            return stop("locked", f"index の lock がある = 別の git が動いているかもしれない (触らない。 {why})")
+        out["index_lock_since"] = lock_at
     files = res.get("_files") or []
     if res["verdict"] not in ("clean", "none"):
         return stop("not-clean", one_line(res) or f"道具では解けない ({res['verdict']})")
     if not all(f.get("subsumed") for _, f in files):
         return stop("not-subsumed", "手元にだけ在る変更が残る file がある = 自動では解かない (持ち主に commit させるか手で --apply)")
     same, differ = untracked_copies(root)
+    out["untracked_same"], out["untracked_differ"] = len(same), len(differ)
     if differ:
         return stop("untracked-differs", f"upstream と中身の違う untracked の写しが {len(differ)} 件ある = 人が見る")
-    if not files and not same:
+    if lock_at:
+        # 落ちた git の残りに見える lock でも、 誰かの作業 (stage 済み・upstream が含まない未 commit) が在る repo では触らない
+        if git(root, "diff", "--cached", "--quiet")[0] != 0:
+            return stop("locked", "index の lock は落ちた git の残りに見えるが、 stage 済みの変更が在る = 人が見る")
+        _, wt = git(root, "diff", "--name-only", "-z")
+        if set(_z(wt)) - {rel for rel, _ in files}:
+            return stop("locked", "index の lock は落ちた git の残りに見えるが、 upstream が含まない未 commit の変更が在る = 人が見る")
+    if not files and not same and not lock_at:
         return stop("not-clean", "重なる未 commit も同じ中身の写しも無い")
     young = [rel for rel, f in files if f.get("tree_age_min", 0) < min_age_min]
     for rel in same:
@@ -579,20 +745,33 @@ def _auto_locked(root: Path, min_age_min: int) -> dict:
             p.write_bytes(data)
             os.chmod(p, mode)
 
+    moved = ""
+    if lock_at:
+        moved = _move_dead_lock(root, gd, lock_at)
+        if not moved:
+            return stop("locked", "落ちた git の残りに見える index.lock を退避できなかった = 触らない")
+        out["lock_moved"] = lock_at
+        moved = (f"落ちた git が残した空の index.lock ({time.strftime('%m/%d %H:%M', time.localtime(lock_at))}) を repo の外へ移した"
+                 f" ({stale_lock_dir()}/{moved})")
     rels = [rel for rel, _ in files]
     if rels and git(root, "checkout", "--", *rels)[0] != 0:
         restore()
-        return stop("ff-failed", "交差した file を HEAD に戻せなかった = 控えから戻した (何も変わっていない)")
+        return stop("ff-failed", "交差した file を HEAD に戻せなかった = 控えから戻した (何も変わっていない)" + (f"。 {moved}" if moved else ""))
     for rel in same:
         (root / rel).unlink()
-    if git(root, "merge", "--ff-only", "-q", "@{u}")[0] != 0:
+    try:
+        ff_ok = git(root, "merge", "--ff-only", "-q", "@{u}", timeout=FF_TIMEOUT)[0] == 0
+    except subprocess.TimeoutExpired:
+        ff_ok = False                  # 終了の合図で止めた = lock は残らない。 書きかけの file は次の回が同じ中身と確かめて消す
+    if not ff_ok:
         restore()
-        return stop("ff-failed", "fast-forward が通らなかった = 控えから戻した (何も変わっていない)")
+        return stop("ff-failed", "fast-forward が通らなかった = 控えから戻した (何も変わっていない)" + (f"。 {moved}" if moved else ""))
     bad = [rel for rel, f in files if (root / rel).read_bytes() != f["_merged"]]
     bad += [rel for rel in same if (root / rel).read_bytes() != backup[rel][0]]
     if bad:
         return stop("verify-failed", f"最新化したが、 {len(bad)} つの file が控えと合わない = 手で確かめる")
-    parts = ([f"重なった未 commit {len(files)} file は upstream が全部含んでいた"] if files else []) + \
+    parts = ([moved] if moved else []) + \
+            ([f"重なった未 commit {len(files)} file は upstream が全部含んでいた"] if files else []) + \
             ([f"upstream と同じ中身の untracked の写し {len(same)} 件を消した"] if same else [])
     out.update(applied=True, code="applied", reason="最新化した: " + "、 ".join(parts))
     return out
@@ -620,8 +799,11 @@ def report(days: int = 7, path: Path | None = None, now: float | None = None) ->
         return f"直近 {days} 日の記録は 0 行 ({path})"
     sit: dict[tuple, dict] = {}
     for r in rows:
-        key = (r.get("host", "?"), r.get("repo", "?"), r.get("state") or r.get("verdict"))
-        s = sit.setdefault(key, {"first": r["at"], "last": r["at"], "n": 0, "verdict": r.get("verdict"),
+        label = r.get("verdict")
+        if label == "none" and r.get("code"):
+            label = f"none/{r['code']}"   # 重なりの無い回の auto の結果 (locked・young・applied ほか)
+        key = (r.get("host", "?"), r.get("repo", "?"), r.get("state") or label)
+        s = sit.setdefault(key, {"first": r["at"], "last": r["at"], "n": 0, "verdict": label,
                                  "files": len(r.get("files") or []), "sub": 0, "applied": 0, "sources": set()})
         s["first"], s["last"], s["n"] = min(s["first"], r["at"]), max(s["last"], r["at"]), s["n"] + 1
         s["sub"] = max(s["sub"], sum(1 for f in r.get("files") or [] if f.get("subsumed")))

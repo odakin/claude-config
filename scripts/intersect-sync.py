@@ -12,6 +12,8 @@
   intersect-sync.py --auto <repo> [--held-lock-owner OWNER] [--min-age-min N] [--source NAME]
       同期 (scripts/repo-sync-sweep.sh / scripts/fleet-heartbeat.py) が呼ぶ自動の解き方 (lib/intersect_sync.auto)。 交差した file を
       upstream が全部含み・N 分以上書かれておらず、 untracked の写しが upstream と同じ中身の時だけ、 写しを消して fast-forward する。
+      落ちた git の残りと確かめた index.lock (空・1 時間より古い・開いている process なし・その repo で git が動いていない) は、
+      その条件のまま repo の外の退避の dir (CLAUDE_STALE_LOCK_DIR、 既定 ~/.claude/state/stale-locks) へ移してから続ける。
       終了値 0 = 最新化した / 3 = しなかった (理由を 1 行)。 --held-lock-owner = 呼び元が既に持つ同期の lock の owner の文字列
       (sweep は lock の内側から呼ぶ = 取り直すと自分の lock に阻まれる)
   intersect-sync.py --report [--days N]   試走の記録を集計 (既定 7 日)
@@ -94,7 +96,8 @@ def selftest() -> int:
 
     td = Path(tempfile.mkdtemp(prefix="intersect-sync-test-"))
     saved = {k: os.environ.get(k) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL",
-                                            "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "CLAUDE_INTERSECT_SYNC_LOG", "HOME")}
+                                            "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "CLAUDE_INTERSECT_SYNC_LOG", "HOME",
+                                            "CLAUDE_STALE_LOCK_DIR")}
     try:
         (td / "home").mkdir()
         os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
@@ -393,6 +396,145 @@ def selftest() -> int:
               f"A7 owner が合えば進み、 呼び元の lock は消さない ({x3.get('reason')})")
         rc = main(["--auto", str(a), "--source", "selftest"])
         check(rc == 3, "A7 CLI: 別の者が lock を持つ (持ち主の process が生きている) = 終了値 3")
+
+        # A8〜A16 落ちた git の残りの index.lock (空・古い・開いている process なし・動いている git なし) だけを退避して続ける
+        os.environ["CLAUDE_STALE_LOCK_DIR"] = str(td / "stale-locks")
+
+        def killed_ff_world(name, copies=("e1.json", "e2.json"), lock_age=120, lock_bytes=b""):
+            """upstream が e1〜e3 を足した後、 途中で殺された fast-forward の跡 (空の index.lock + 書き終えた分の file) を置く。"""
+            w, a, b = world(name)
+
+            def add3(r):
+                for i in (1, 2, 3):
+                    (r / f"e{i}.json").write_text(f"event {i}\n")
+            push_b(b, add3)
+            g(a, "fetch", "-q")
+            for n in copies:
+                (a / n).write_text(f"event {n[1]}\n")
+                age(a / n, lock_age)
+            lk = a / ".git" / "index.lock"
+            lk.write_bytes(lock_bytes)
+            age(lk, lock_age)
+            return a, lk
+
+        def synced(a):
+            return g(a, "rev-parse", "HEAD") == g(a, "rev-parse", "@{u}") and not g(a, "status", "--porcelain").strip()
+
+        a, lk = killed_ff_world("a8")               # A8 事故の形 = 空の古い lock + 同じ中身の書きかけ → lock を移して揃える
+        x = isync.auto(a)
+        kept = list((td / "stale-locks").glob("a-index.lock.*"))
+        check(x.get("applied") and x.get("lock_moved") and synced(a) and not lk.exists() and len(kept) == 1
+              and kept[0].stat().st_size == 0, f"A8 落ちた fast-forward の跡 = lock を repo の外へ移して揃える ({x.get('reason')})")
+        rows = [json.loads(ln) for ln in (td / "trial.jsonl").read_text().splitlines()] if (td / "trial.jsonl").exists() else []
+        isync.record(x, mode="auto", source="selftest")
+        rows2 = [json.loads(ln) for ln in (td / "trial.jsonl").read_text().splitlines()]
+        check(len(rows2) == len(rows) + 1 and rows2[-1].get("verdict") == "none" and rows2[-1].get("code") == "applied"
+              and rows2[-1].get("lock_moved"), "A8 重なりの無い回でも auto の結果は記録に残る")
+        a, lk = killed_ff_world("a9", lock_age=10)   # A9 新しい lock → 触らない
+        x = isync.auto(a)
+        check(not x.get("applied") and x.get("code") == "locked" and lk.exists() and (a / "e1.json").exists(),
+              f"A9 1 時間より新しい lock = locked、 触らない ({x.get('reason')})")
+        n0 = len((td / "trial.jsonl").read_text().splitlines())
+        isync.record(x, mode="auto", source="selftest")
+        check(len((td / "trial.jsonl").read_text().splitlines()) == n0 + 1, "A9 止まった回 (locked) も記録に残る")
+        a, lk = killed_ff_world("a10", lock_bytes=b"DIRC")   # A10 中身の在る lock → 触らない
+        x = isync.auto(a)
+        check(not x.get("applied") and x.get("code") == "locked" and lk.exists() and lk.read_bytes() == b"DIRC",
+              f"A10 空でない lock = locked、 触らない ({x.get('reason')})")
+        a, lk = killed_ff_world("a11")              # A11 lock を開いている process が在る → 触らない
+        holder = subprocess.Popen([sys.executable, "-c", "import sys, time; f = open(sys.argv[1]); print('up', flush=True); time.sleep(60)",
+                                   str(lk)], stdout=subprocess.PIPE)
+        try:
+            holder.stdout.readline()
+            x = isync.auto(a)
+        finally:
+            holder.kill()
+            holder.wait()
+        check(not x.get("applied") and x.get("code") == "locked" and lk.exists(),
+              f"A11 lock を開いている process が在る = locked、 触らない ({x.get('reason')})")
+        a, lk = killed_ff_world("a12")              # A12 この repo で git が動いている → 触らない
+        runner = subprocess.Popen(["git", "-C", str(a), "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            time.sleep(0.3)
+            x = isync.auto(a)
+        finally:
+            runner.kill()
+            runner.wait()
+        check(not x.get("applied") and x.get("code") == "locked" and lk.exists(),
+              f"A12 この repo で git が動いている = locked、 触らない ({x.get('reason')})")
+        a, lk = killed_ff_world("a13")              # A13 中身の違う file が 1 つ → 触らない
+        (a / "e2.json").write_text("something else\n")
+        age(a / "e2.json", 120)
+        x = isync.auto(a)
+        check(not x.get("applied") and x.get("code") == "untracked-differs" and lk.exists()
+              and (a / "e2.json").read_text() == "something else\n", f"A13 中身の違う写しが在る = lock にも触らない ({x.get('reason')})")
+        a, lk = killed_ff_world("a14")              # A14 stage 済みの変更が在る → 触らない
+        (a / "notes.md").write_text("# notes\nline 1\nstaged by someone\n")
+        idx = a / ".git" / "index.lock"
+        idx.rename(a / ".git" / "index.lock.aside")
+        g(a, "add", "notes.md")
+        (a / ".git" / "index.lock.aside").rename(idx)
+        age(idx, 120)
+        x = isync.auto(a)
+        check(not x.get("applied") and x.get("code") == "locked" and lk.exists() and "stage" in (x.get("reason") or ""),
+              f"A14 stage 済みの変更が在る = lock に触らない ({x.get('reason')})")
+        a, lk = killed_ff_world("a15")              # A15 upstream が含まない未 commit の変更が在る → 触らない
+        (a / "notes.md").write_text("# notes\nline 1\nsomeone is writing\n")
+        age(a / "notes.md", 120)
+        x = isync.auto(a)
+        check(not x.get("applied") and x.get("code") == "locked" and lk.exists()
+              and (a / "notes.md").read_text().endswith("someone is writing\n"),
+              f"A15 upstream が含まない未 commit の変更が在る = lock に触らない ({x.get('reason')})")
+        a, lk = killed_ff_world("a16", copies=())   # A16 file を書く前に落ちた (lock だけ) → lock を移して fast-forward
+        x = isync.auto(a)
+        check(x.get("applied") and x.get("lock_moved") and synced(a) and not lk.exists(),
+              f"A16 lock だけが残った形 = lock を移して fast-forward ({x.get('reason')})")
+        saved_which = isync._lock_holders           # A16b 開いている process を調べられない機械 (lsof が無い) → 触らない
+        isync._lock_holders = lambda lk_: None
+        try:
+            a, lk = killed_ff_world("a16b")
+            x = isync.auto(a)
+        finally:
+            isync._lock_holders = saved_which
+        check(not x.get("applied") and x.get("code") == "locked" and lk.exists(),
+              f"A16b lock を開いている process を調べられない = 触らない ({x.get('reason')})")
+
+        # T1〜T2 時間切れの止め方: 終了の合図が先。 合図で止まった git は index.lock を残さない
+        marker = td / "term-marker"
+        t0 = time.time()
+        try:
+            isync.run_term([sys.executable, "-c",
+                            "import signal, sys, time, pathlib\n"
+                            "signal.signal(signal.SIGTERM, lambda *a: (pathlib.Path(sys.argv[1]).write_text('term'), sys.exit(0)))\n"
+                            "time.sleep(60)\n", str(marker)], 1, capture_output=True)
+            raised = False
+        except subprocess.TimeoutExpired:
+            raised = True
+        check(raised and marker.exists() and time.time() - t0 < 10, "T1 時間切れ = 終了の合図 (SIGTERM) が届き、 TimeoutExpired が上がる")
+        # T2 遅い復号の filter を持つ repo で、 時間切れにした fast-forward の後に lock が残らない
+        w, a, b = world("t2", setup_extra=lambda r: (r / ".gitattributes").write_text("slow/** filter=slow\n"))
+        g(a, "config", "filter.slow.smudge", 'sh -c "sleep 0.05; cat"')
+        g(a, "config", "filter.slow.clean", "cat")
+
+        def add_slow(r):
+            (r / "slow").mkdir()
+            for i in range(120):
+                (r / "slow" / f"f{i:03d}.txt").write_text(f"{i}\n")
+        push_b(b, add_slow)
+        g(a, "fetch", "-q")
+        try:
+            isync.git(a, "merge", "--ff-only", "-q", "@{u}", timeout=2)
+            timed_out = False
+        except subprocess.TimeoutExpired:
+            timed_out = True
+        time.sleep(0.5)
+        written = len(list((a / "slow").glob("*.txt"))) if (a / "slow").exists() else 0
+        check(timed_out and not (a / ".git" / "index.lock").exists() and 0 < written < 120,
+              f"T2 時間切れで止めた fast-forward = index.lock が残らない (書きかけ {written}/120)")
+        for f in (a / "slow").glob("*.txt"):
+            age(f, 60)
+        x = isync.auto(a)
+        check(x.get("applied") and synced(a), f"T2 書きかけの file は次の auto が同じ中身と確かめて消し、 揃える ({x.get('reason')})")
         # S12 git-crypt の file (鍵のある clone) = 平文で 3-way し、 index には暗号文のまま入る
         if shutil.which("git-crypt"):
             w = td / "s12"
