@@ -92,11 +92,28 @@ def _default_ref(repo: str) -> str:
     return "origin/main"
 
 
+def _load_stop_first():
+    """git の止め方の部品 (claude-config の scripts/lib/stop_first.run = subprocess.run と同じ呼び方で、 時間切れは終了の合図
+    SIGTERM が先 = 作業 tree・index・ref を書いている途中で殺された git が lock を残さない)。 読めなければ subprocess.run。"""
+    import os as os_
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_stop_first", os_.path.join(os_.path.dirname(os_.path.realpath(__file__)), "lib", "stop_first.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.run
+    except Exception:
+        return subprocess.run
+
+
+_run_stop_first = _load_stop_first()
+
+
 def read_ledger(repo: str, relpath: str) -> dict | None:
     """Latest committed ledger (best-effort fetch) -> working tree fallback -> None."""
     txt: str | None = None
     try:
-        subprocess.run(
+        _run_stop_first(
             ["git", "-C", repo, "fetch", "-q", "origin"],
             timeout=20, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )

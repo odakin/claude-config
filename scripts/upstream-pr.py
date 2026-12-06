@@ -432,7 +432,7 @@ def git_push_probe(repo: Repo) -> str:
     """git の認証で base の remote に push できるか (yes / no / unknown)。 dry-run で無い名の ref に打つ = 何も書かない。
     gh が別の account で login している所有者の機械でも、 git の push は本人の鍵で通る (= gh の account に依らない判定)。"""
     try:
-        r = subprocess.run(["git", "-C", str(repo.root), "push", "--dry-run", "--porcelain", "--no-verify",
+        r = _run_stop_first(["git", "-C", str(repo.root), "push", "--dry-run", "--porcelain", "--no-verify",
                             repo.base_remote, f"HEAD:{PROBE_REF}"], capture_output=True, text=True,
                            env=clean_env(), stdin=subprocess.DEVNULL, timeout=NET_TIMEOUT[0])
     except (OSError, subprocess.SubprocessError):

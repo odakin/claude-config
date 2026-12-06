@@ -1060,8 +1060,8 @@ def foreign_wip(repo: Path, rel: str) -> list[str]:
     (rebase も早送りも untracked を退避しない。 同じ名前の file を upstream が足した時は git が止める = 下の理由の行)。
     status が読めなければ「在る」 と見る (= 退避しうる操作に進まない側に倒す)。"""
     try:
-        r = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "-z", "--untracked-files=no"],
-                           capture_output=True, text=True, errors="replace", timeout=30)
+        r = run_stop_first(["git", "-C", str(repo), "status", "--porcelain", "-z", "--untracked-files=no"], 30,
+                           capture_output=True, text=True, errors="replace")
     except Exception:
         return ["(git status failed)"]
     if r.returncode != 0:

@@ -1,0 +1,109 @@
+{
+  "_comment": "check-timed-git-kill.py の selftest の foil に歯があることを、 述語・試験の除外・足した行への絞り込み・escape hatch を 1 つずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。",
+  "target": "check-timed-git-kill.py",
+  "run": "python3 {} --selftest",
+  "fail_marker": "  FAIL ",
+  "pass_marker": "  PASS ",
+  "mutants": [
+    {
+      "name": "--no-optional-locks を見ない (status を lock を取る操作と数える)",
+      "pairs": [
+        [
+          "    if verb in (\"status\", \"diff\") and no_opt:\n",
+          "    if False:\n"
+        ]
+      ],
+      "expect_fail": [
+        "述語: status_no_optional_locks"
+      ],
+      "expect_pass": [
+        "述語: status_plain"
+      ]
+    },
+    {
+      "name": "diff --cached を lock を取る操作と数える",
+      "pairs": [
+        [
+          "    if verb == \"diff\" and any(w in (\"--cached\", \"--staged\", \"--no-index\") for w in words):\n",
+          "    if False:\n"
+        ]
+      ],
+      "expect_fail": [
+        "述語: diff_cached"
+      ],
+      "expect_pass": [
+        "述語: diff_worktree"
+      ]
+    },
+    {
+      "name": "包む関数の呼び元を見ない",
+      "pairs": [
+        [
+          "            v = _lock_verb(_call_words(site), lits)\n",
+          "            v = \"\"\n"
+        ]
+      ],
+      "expect_fail": [
+        "述語: wrapper_reset",
+        "述語: wrapper_list_arg"
+      ],
+      "expect_pass": [
+        "述語: direct_merge"
+      ]
+    },
+    {
+      "name": "試験の関数の中の時間切れの呼び出しも見る",
+      "pairs": [
+        [
+          "        if not _is_timed_subprocess(c) or in_test(c.lineno):\n",
+          "        if not _is_timed_subprocess(c):\n"
+        ]
+      ],
+      "expect_fail": [
+        "述語: in_selftest"
+      ]
+    },
+    {
+      "name": "試験の関数の中の呼び元も見る",
+      "pairs": [
+        [
+          "            if name != fn.name or in_test(site.lineno):\n",
+          "            if name != fn.name:\n"
+        ]
+      ],
+      "expect_fail": [
+        "述語: site_in_test"
+      ],
+      "expect_pass": [
+        "述語: wrapper_reset"
+      ]
+    },
+    {
+      "name": "--staged が足した行に絞らない (触っていない既存の当たりまで出す)",
+      "pairs": [
+        [
+          "            lines += [_fmt(p, f) for f in fs if f[\"line\"] in added or f[\"timed_line\"] in added]\n",
+          "            lines += [_fmt(p, f) for f in fs]\n"
+        ]
+      ],
+      "expect_fail": [
+        "--staged: 既存の当たりは"
+      ],
+      "expect_pass": [
+        "--staged: 足した呼び元が"
+      ]
+    },
+    {
+      "name": "escape hatch を効かせない",
+      "pairs": [
+        [
+          "    if os.environ.get(ENV_SKIP) == \"0\":\n        return 0\n",
+          ""
+        ]
+      ],
+      "expect_fail": [
+        "--staged: escape hatch"
+      ]
+    }
+  ]
+}

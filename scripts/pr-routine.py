@@ -487,6 +487,23 @@ def read_json(path: str):
         return None
 
 
+def _load_stop_first():
+    """git の止め方の部品 (claude-config の scripts/lib/stop_first.run = subprocess.run と同じ呼び方で、 時間切れは終了の合図
+    SIGTERM が先 = 作業 tree・index・ref を書いている途中で殺された git が lock を残さない)。 読めなければ subprocess.run。"""
+    import os as os_
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_stop_first", os_.path.join(os_.path.dirname(os_.path.realpath(__file__)), "lib", "stop_first.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.run
+    except Exception:
+        return subprocess.run
+
+
+_run_stop_first = _load_stop_first()
+
+
 def published_state(cfg: dict):
     """publish.repo の origin の state (fetch してから読む)。 読めなければ None。"""
     pub = cfg.get("publish") or {}
@@ -494,7 +511,7 @@ def published_state(cfg: dict):
     if not repo or not path or not os.path.isdir(repo):
         return None
     branch = pub.get("branch") or "main"
-    subprocess.run(["git", "-C", repo, "fetch", "-q", "origin", branch], capture_output=True, timeout=120)
+    _run_stop_first(["git", "-C", repo, "fetch", "-q", "origin", branch], capture_output=True, timeout=120)
     p = subprocess.run(["git", "-C", repo, "show", f"origin/{branch}:{path}"], capture_output=True, text=True)
     if p.returncode != 0:
         return None
