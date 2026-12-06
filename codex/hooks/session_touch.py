@@ -116,11 +116,14 @@ def command_paths(command: str, cwd: Path) -> set[Path]:
     return paths
 
 
-def target_repositories(event: dict[str, Any]) -> set[Path]:
-    cwd = Path(str(event.get("cwd", "."))).resolve()
+def command_directory(event: dict[str, Any]) -> Path:
     tool_input = event.get("tool_input")
-    if isinstance(tool_input, dict) and isinstance(tool_input.get("workdir"), str):
-        cwd = Path(tool_input["workdir"]).resolve()
+    workdir = tool_input.get("workdir") if isinstance(tool_input, dict) else None
+    return Path(workdir if isinstance(workdir, str) else str(event.get("cwd", "."))).resolve()
+
+
+def target_repositories(event: dict[str, Any]) -> set[Path]:
+    cwd = command_directory(event)
     command = command_text(event)
     paths: set[Path] = {cwd}
     if event.get("tool_name") == "apply_patch":
@@ -130,6 +133,49 @@ def target_repositories(event: dict[str, Any]) -> set[Path]:
     elif event.get("tool_name") == "Bash":
         paths.update(command_paths(command, cwd))
     return {root for path in paths if (root := git_root(path.resolve())) is not None}
+
+
+def literal_git_inspection(verb: str, args: list[str]) -> bool:
+    if verb == "status":
+        return all(arg in {"--short", "--branch", "-sb", "-s", "-b", "--porcelain", "--porcelain=v1",
+                           "--porcelain=v2", "--untracked-files=all"} for arg in args)
+    if verb == "rev-parse":
+        return args in (["HEAD"], ["--verify", "HEAD"], ["--abbrev-ref", "HEAD"], ["--show-toplevel"],
+                        ["--absolute-git-dir"], ["--is-inside-work-tree"])
+    if verb == "ls-remote":
+        args = args[1:] if args[:1] == ["--exit-code"] else args
+        return (len(args) == 2 and args[0] == "origin"
+                and re.fullmatch(r"refs/heads/[A-Za-z0-9_./-]+", args[1]) is not None)
+    return False
+
+
+def secondary_git_inspection(event: dict[str, Any], roots: set[Path], primary: Path) -> Path | None:
+    """Recognize literal Git inspections confined to one provably secondary worktree."""
+    if event.get("tool_name") != "Bash":
+        return None
+    try:
+        cwd = command_directory(event)
+        target = None
+        for component in command_text(event).split("&&"):
+            if SHELL_SPECIAL.search(component):
+                return None
+            words = shlex.split(component)
+            if words[:1] != ["git"]:
+                return None
+            directory = cwd
+            args = words[1:]
+            if len(args) >= 3 and args[0] == "-C":
+                directory = (cwd / args[1]).resolve()
+                args = args[2:]
+            if not args or not literal_git_inspection(args[0], args[1:]):
+                return None
+            root = git_root(directory)
+            if root not in roots or root == primary or (target is not None and target != root):
+                return None
+            target = root
+        return target
+    except (OSError, RuntimeError, ValueError):
+        return None
 
 
 def digest(value: Any) -> str:
@@ -184,7 +230,7 @@ def file_snapshot(root: Path, rel: str, remaining: int) -> tuple[list[Any], tupl
         os.close(parent)
 
 
-def status_output(root: Path) -> str | None:
+def status_output(root: Path, *, require_quiet: bool = False) -> str | None:
     try:
         result = subprocess.run(
             ["git", "-C", str(root), "--no-optional-locks", "status", "--porcelain=v2",
@@ -193,7 +239,9 @@ def status_output(root: Path) -> str | None:
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return os.fsdecode(result.stdout) if result.returncode == 0 else None
+    if result.returncode or (require_quiet and result.stderr):
+        return None
+    return os.fsdecode(result.stdout)
 
 
 def clean_gitlink_head(root: Path, rel: str) -> str:
@@ -293,6 +341,38 @@ def worktree_identity(root: Path) -> list[Any] | None:
                 git_stat.st_dev, git_stat.st_ino, branch.stdout.strip()]
     except (OSError, RuntimeError):
         return None
+
+
+def forget_secondary_inspection(entry: dict[str, Any]) -> None:
+    entry.pop("secondary_inspection", None)
+    entry.pop("secondary_behind_notice", None)
+
+
+def inspection_context(
+    event: dict[str, Any], repos: dict[str, Any], roots: set[Path] | None = None,
+) -> tuple[Path | None, list[Any] | None]:
+    tracked = [entry for entry in repos.values()
+               if isinstance(entry, dict) and "secondary_inspection" in entry]
+    if roots is None and not tracked:
+        return None, None
+    primary = None
+    cwd = event.get("cwd")
+    if isinstance(cwd, str):
+        try:
+            directory = Path(cwd)
+            if directory.is_absolute() and directory.is_dir():
+                primary = git_root(directory.resolve())
+        except (OSError, RuntimeError, ValueError):
+            pass
+    inspected = secondary_git_inspection(event, roots, primary) if primary and roots else None
+    anchor = worktree_identity(primary) if primary and (tracked or inspected) else None
+    for entry in tracked:
+        scope = entry["secondary_inspection"]
+        # Losing the anchor ends this inspection period even if a later Stop
+        # comes from the old working directory again.
+        if not isinstance(scope, dict) or anchor is None or scope.get("anchor") != anchor:
+            forget_secondary_inspection(entry)
+    return inspected, anchor
 
 
 def git_paths_from_tool(event: dict[str, Any], roots: set[Path]) -> dict[str, set[str]] | None:
@@ -475,6 +555,7 @@ def track(event: dict[str, Any]) -> int:
                 return 0
             repos = state["repos"]
             writes = git_paths_from_tool(event, roots) if locked else None
+            inspected, anchor = inspection_context(event, repos, roots if writes == {} else None)
             for root in roots:
                 key = str(root)
                 entry = repos.get(key)
@@ -488,15 +569,24 @@ def track(event: dict[str, Any]) -> int:
                         "unknown_write": not before,
                         "own_paths": [],
                     }
+                    if (before and anchor and root == inspected and signature is not None
+                        and signature["paths"] == {} and status_output(root, require_quiet=True) == ""
+                        and (identity := worktree_identity(root))):
+                        entry["secondary_inspection"] = {"anchor": anchor, "target": identity}
                     repos[key] = entry
                 if split_commit:
                     entry["commit_without_push"] = True
-            if writes is None:
-                # An unresolved tool can write outside its reported cwd.
-                for entry in repos.values():
+            if inspected is None:
+                # Work in this repository ends inspection-only tracking. An
+                # unresolved command could do that outside its reported cwd.
+                affected = repos if writes is None else map(str, roots)
+                for key in affected:
+                    entry = repos[key]
                     if isinstance(entry, dict):
-                        entry["unknown_write"] = True
-            else:
+                        forget_secondary_inspection(entry)
+                        if writes is None:
+                            entry["unknown_write"] = True
+            if writes is not None:
                 for key, names in writes.items():
                     entry = repos[key]
                     own_paths = entry.setdefault("own_paths", [])
@@ -601,8 +691,8 @@ def live_remote_head(root: Path, remote: str, merge_ref: str) -> tuple[str | Non
     return fields[0], None
 
 
-def tracking_counts(root: Path) -> tuple[int, int] | None:
-    result = run_git(root, "rev-list", "--left-right", "--count", "HEAD...@{u}", timeout=3)
+def tracking_counts(root: Path, revision_range: str = "HEAD...@{u}") -> tuple[int, int] | None:
+    result = run_git(root, "rev-list", "--left-right", "--count", revision_range, timeout=3)
     if result is None or result.returncode != 0:
         return None
     try:
@@ -610,6 +700,38 @@ def tracking_counts(root: Path) -> tuple[int, int] | None:
     except (TypeError, ValueError):
         return None
     return ahead, behind
+
+
+def fetch_url_digest(root: Path, remote: str) -> str | None:
+    result = run_git(root, "remote", "get-url", remote, timeout=3)
+    if result is None or result.returncode or result.stderr or not result.stdout.strip():
+        return None
+    return digest(result.stdout.strip())
+
+
+def secondary_behind_notice(
+    root: Path, entry: dict[str, Any], current: dict[str, Any], upstream: tuple[str, str, str],
+    remote_head: str, counts: tuple[int, int], remote_url: str,
+) -> str | None:
+    """Fingerprint a clean secondary worktree and a verified behind-only relation."""
+    local_head = current["head"]
+    if counts[0] != 0 or counts[1] <= 0:
+        return None
+    upstream_head = run_git(root, "rev-parse", "--verify", "@{upstream}", timeout=3)
+    if (upstream_head is None or upstream_head.returncode or upstream_head.stderr
+        or upstream_head.stdout.strip() != remote_head
+        or tracking_counts(root, f"{local_head}...{remote_head}") != counts):
+        return None
+    scope = entry["secondary_inspection"]
+    identity = scope.get("target")
+    if not isinstance(identity, list):
+        return None
+    head = run_git(root, "rev-parse", "--verify", "HEAD", timeout=1)
+    if (head is None or head.returncode or head.stderr or head.stdout.strip() != local_head
+        or status_output(root, require_quiet=True) != "" or worktree_identity(root) != identity
+        or upstream_info(root) != upstream or fetch_url_digest(root, upstream[1]) != remote_url):
+        return None
+    return digest([scope, upstream, remote_url, local_head, remote_head, counts])
 
 
 def remote_count(root: Path) -> int | None:
@@ -729,6 +851,13 @@ def repo_issues(root: Path, entry: dict[str, Any], session: str = "",
     branch, remote, merge_ref = upstream
     if push_refused_by_checkout(root, remote, merge_ref):
         return finish()
+    remote_url = None
+    if (observation is not None and entry.get("secondary_inspection")
+        and entry.get("own_paths") == [] and entry.get("unknown_write") is False
+        and entry.get("post_only_fallback") is False and entry.get("commit_without_push") is False
+        and not had_receipt and not issues and initial_paths == paths == {}
+        and notice_baseline_valid(baseline)):
+        remote_url = fetch_url_digest(root, remote)
     remote_head, remote_error = live_remote_head(root, remote, merge_ref)
     if remote_error:
         issues.append(f"{root}: live remote head could not be verified ({remote_error})")
@@ -748,6 +877,10 @@ def repo_issues(root: Path, entry: dict[str, Any], session: str = "",
         f"{root}: local HEAD {local_head[:12]} != {remote}/{branch} {str(remote_head)[:12]};"
         f"{split} {relation}"
     )
+    if remote_url and remote_head and counts is not None and observation is not None:
+        observation["secondary_behind_notice"] = secondary_behind_notice(
+            root, entry, current, upstream, remote_head, counts, remote_url,
+        )
     return issues
 
 
@@ -873,6 +1006,7 @@ def nudge(event: dict[str, Any]) -> int:
     # The remote query can take time. Never hold the tracker lock while
     # probing it; if a tracker changed the state meanwhile, leave it intact.
     before = digest(state)
+    inspection_context(event, state["repos"])
     for root_value, entry in state["repos"].items():
         if isinstance(root_value, str) and isinstance(entry, dict):
             root = Path(root_value)
@@ -896,6 +1030,14 @@ def nudge(event: dict[str, Any]) -> int:
                     issues.append("Git gate state changed during verification; retry the check")
                 elif locked:
                     if notice is not None:
+                        for _, entry, observation, found in observations:
+                            current = observation.get("secondary_behind_notice")
+                            if current is None:
+                                entry.pop("secondary_behind_notice", None)
+                            elif current == entry.get("secondary_behind_notice"):
+                                duplicates.add(found[0])
+                            else:
+                                entry["secondary_behind_notice"] = current
                         previous = last_notice.get("repos") if keep_notice and last_notice.get("version") == 1 else None
                         if not isinstance(previous, dict):
                             previous = {}

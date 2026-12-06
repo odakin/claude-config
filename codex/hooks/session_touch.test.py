@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -96,6 +97,36 @@ class ReceiptTests(unittest.TestCase):
         self.git("init", "--bare", "-q", "-b", "main", str(self.remote))
         self.git("remote", "add", "origin", str(self.remote))
         self.git("push", "-qu", "origin", "main")
+
+    def secondary_checkout(self):
+        self.bare_remote()
+        work = self.root / "work"
+        publisher = self.root / "publisher"
+        self.git("init", "-q", "-b", "main", str(work))
+        self.git("commit", "-qm", "work", "--allow-empty", cwd=work)
+        self.git("clone", "-q", str(self.remote), str(publisher))
+        middle = self.advance_checkout(publisher, "middle")
+        self.advance_checkout(publisher, "tip")
+        self.git("push", "-q", cwd=publisher)
+        self.git("fetch", "-q")
+        self.event["cwd"] = str(work)
+        return publisher, middle
+
+    def advance_checkout(self, checkout, title):
+        (checkout / "ours").write_text(title + "\n")
+        self.git("commit", "-qm", title, "--", "ours", cwd=checkout)
+        return self.git("rev-parse", "HEAD", cwd=checkout).strip()
+
+    def cli_hook(self, action, **event):
+        result = subprocess.run(
+            [sys.executable, "-B", str(Path(gate.__file__)), action],
+            input=json.dumps({**self.event, **event}),
+            capture_output=True, text=True, check=True,
+        )
+        return json.loads(result.stdout) if result.stdout else {}
+
+    def inspect_secondary(self):
+        self.track(f"git -C {self.repo} status --short --branch")
 
     def test_exact_ack_repeats_read_only_with_no_remote(self):
         self.fixture()
@@ -817,6 +848,190 @@ class ReceiptTests(unittest.TestCase):
         with patch.object(gate, "fcntl", None):
             for _ in range(2):
                 self.blocked("dirty")
+
+    def test_secondary_clean_behind_notifies_once_through_separate_hook_processes(self):
+        _, middle = self.secondary_checkout()
+        command = f"git -C {self.repo} status --short --branch"
+        self.cli_hook("track", hook_event_name="PreToolUse", tool_name="Bash",
+                      tool_input={"command": command})
+        self.git("status", "--short", "--branch")
+        self.assertIn(str(self.repo), gate.load_state(self.state)["repos"])
+        self.assertEqual(self.cli_hook("nudge", hook_event_name="Stop"), {})
+        # A separate actor moves the secondary checkout while it stays behind.
+        self.cli_hook("track", hook_event_name="PreToolUse", tool_name="Bash",
+                      tool_input={"command": command})
+        self.git("status", "--short", "--branch")
+        self.git("reset", "--hard", middle)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        first = self.cli_hook("nudge", hook_event_name="Stop", stop_hook_active=False)
+        self.assertEqual(first.get("decision"), "block", first)
+        self.assertIn("ahead=0, behind=1", first["reason"])
+        self.assertEqual(self.cli_hook("nudge", hook_event_name="Stop", stop_hook_active=True), {})
+        self.inspect_secondary()
+        self.assertEqual(self.cli_hook("nudge", hook_event_name="Stop", stop_hook_active=False), {})
+
+    def test_secondary_clean_behind_does_not_suppress_primary_or_post_only(self):
+        _, middle = self.secondary_checkout()
+        initial = self.git("rev-parse", "HEAD").strip()
+        for label, event, action in (
+            ("primary", {"cwd": str(self.repo)}, "PreToolUse"),
+            ("post-only", {}, "PostToolUse"),
+        ):
+            with self.subTest(label=label):
+                self.git("reset", "--hard", initial)
+                self.state.unlink(missing_ok=True)
+                self.call(gate.track, **event, tool_name="Bash", hook_event_name=action,
+                          tool_input={"command": f"git -C {self.repo} rev-parse HEAD"})
+                self.git("reset", "--hard", middle)
+                for _ in range(2):
+                    self.blocked("ahead=0, behind=1")
+
+    def test_unresolved_primary_checkout_keeps_repeated_behind_notices(self):
+        _, middle = self.secondary_checkout()
+        initial = self.git("rev-parse", "HEAD").strip()
+        self.event["cwd"] = str(self.root)
+        self.assertIsNone(gate.git_root(self.root))
+        for tool_input in (
+            {"command": f"git -C {self.repo} status --short --branch"},
+            {"command": "git status --short --branch", "workdir": str(self.repo)},
+        ):
+            with self.subTest(tool_input=tool_input):
+                self.git("reset", "--hard", initial)
+                self.state.unlink(missing_ok=True)
+                self.call(gate.track, tool_name="Bash", hook_event_name="PreToolUse",
+                          tool_input=tool_input)
+                self.git("reset", "--hard", middle)
+                for _ in range(2):
+                    self.blocked("ahead=0, behind=1")
+
+    def test_secondary_workdir_inspections_preserve_exact_notice_across_calls(self):
+        _, middle = self.secondary_checkout()
+        commands = (["status", "--short", "--branch"], ["rev-parse", "HEAD"],
+                    ["ls-remote", "--exit-code", "origin", "refs/heads/main"])
+        for args in commands:
+            self.cli_hook("track", hook_event_name="PreToolUse", tool_name="Bash",
+                          tool_input={"command": "git " + " ".join(args), "workdir": str(self.repo)})
+            self.git(*args)
+        self.git("reset", "--hard", middle)
+        self.blocked("ahead=0, behind=1")
+        chain = " && ".join("git " + " ".join(args) for args in commands)
+        self.cli_hook("track", hook_event_name="PreToolUse", tool_name="Bash",
+                      tool_input={"command": chain, "workdir": str(self.repo)})
+        for args in commands:
+            self.git(*args)
+        self.assertEqual(self.nudge(), {})
+        self.cli_hook("track", hook_event_name="PreToolUse", tool_name="Bash",
+                      tool_input={"command": "git status && git fetch origin", "workdir": str(self.repo)})
+        for _ in range(2):
+            self.blocked("ahead=0, behind=1")
+
+    def test_secondary_stop_rechecks_the_worktree_of_the_event_cwd(self):
+        _, middle = self.secondary_checkout()
+        initial = self.git("rev-parse", "HEAD").strip()
+        for cwd in (str(self.repo), str(self.root), None):
+            with self.subTest(cwd=cwd):
+                self.git("reset", "--hard", initial)
+                self.state.unlink(missing_ok=True)
+                self.inspect_secondary()
+                self.git("reset", "--hard", middle)
+                self.blocked("ahead=0, behind=1")
+                self.assertEqual(self.nudge(), {})
+                result = self.cli_hook("nudge", cwd=cwd, hook_event_name="Stop", stop_hook_active=False)
+                self.assertEqual(result.get("decision"), "block", result)
+                self.assertIn("ahead=0, behind=1", result["reason"])
+                # Returning to the old cwd cannot resurrect that notice.
+                self.blocked("ahead=0, behind=1")
+
+    def test_new_tool_event_cwd_also_ends_secondary_inspection(self):
+        _, middle = self.secondary_checkout()
+        third = self.root / "third"
+        self.git("init", "-q", "-b", "main", str(third))
+        self.git("commit", "-qm", "third", "--allow-empty", cwd=third)
+        self.inspect_secondary()
+        self.git("reset", "--hard", middle)
+        self.blocked("ahead=0, behind=1")
+        self.assertEqual(self.nudge(), {})
+        self.call(gate.track, cwd=str(self.repo), tool_name="Bash", hook_event_name="PreToolUse",
+                  tool_input={"command": f"git -C {third} status"})
+        self.blocked("ahead=0, behind=1")
+
+    def test_secondary_write_after_inspection_invalidates_notice(self):
+        _, middle = self.secondary_checkout()
+        self.inspect_secondary()
+        self.git("reset", "--hard", middle)
+        self.blocked("ahead=0, behind=1")
+        self.assertEqual(self.nudge(), {})
+        self.track(f"git -C {self.repo} add -- ours")
+        (self.repo / "ours").write_text("ours\n")
+        self.git("add", "--", "ours")
+        self.blocked("1 unacknowledged current path(s); tracked write attempts: 1")
+        self.git("restore", "--staged", "--worktree", "--", "ours")
+        for _ in range(2):
+            self.blocked("ahead=0, behind=1")
+
+    def test_secondary_unclassified_command_invalidates_inspection_even_outside_it(self):
+        _, middle = self.secondary_checkout()
+        self.inspect_secondary()
+        self.git("reset", "--hard", middle)
+        self.blocked("ahead=0, behind=1")
+        self.assertEqual(self.nudge(), {})
+        self.track("python3 unknown.py")
+        self.inspect_secondary()
+        for _ in range(2):
+            self.blocked("ahead=0, behind=1")
+
+    def test_secondary_new_live_head_warns_and_stale_tracking_never_deduplicates(self):
+        publisher, middle = self.secondary_checkout()
+        self.inspect_secondary()
+        self.git("reset", "--hard", middle)
+        self.blocked("ahead=0, behind=1")
+        self.assertEqual(self.nudge(), {})
+        self.advance_checkout(publisher, "new tip")
+        self.git("push", "-q", cwd=publisher)
+        for _ in range(2):
+            self.blocked("local HEAD")
+        self.git("fetch", "-q")
+        self.blocked("ahead=0, behind=2")
+        self.assertEqual(self.nudge(), {})
+        self.advance_checkout(self.repo, "unpublished")
+        for _ in range(2):
+            self.blocked("ahead=1, behind=2")
+
+    def test_secondary_live_failure_and_unconfigured_upstream_stay_loud(self):
+        _, middle = self.secondary_checkout()
+        self.inspect_secondary()
+        self.git("reset", "--hard", middle)
+        self.blocked("ahead=0, behind=1")
+        self.assertEqual(self.nudge(), {})
+        self.git("remote", "set-url", "origin", str(self.root / "missing"))
+        for _ in range(2):
+            self.blocked("live remote head could not be verified")
+        self.git("remote", "set-url", "origin", str(self.remote))
+        self.blocked("ahead=0, behind=1")
+        self.assertEqual(self.nudge(), {})
+        self.git("branch", "--unset-upstream")
+        for _ in range(2):
+            self.blocked("no configured upstream")
+
+    def test_secondary_uncertain_status_and_notice_storage_stay_loud(self):
+        _, middle = self.secondary_checkout()
+        self.inspect_secondary()
+        self.git("reset", "--hard", middle)
+        self.blocked("ahead=0, behind=1")
+        self.assertEqual(self.nudge(), {})
+        original = gate.status_output
+        def noisy(root, *, require_quiet=False):
+            return None if require_quiet else original(root)
+        with patch.object(gate, "status_output", side_effect=noisy):
+            for _ in range(2):
+                self.blocked("ahead=0, behind=1")
+        with patch.object(gate, "save_state", side_effect=OSError("read-only state")):
+            for _ in range(2):
+                self.blocked("Git gate state could not be verified")
+        self.blocked("ahead=0, behind=1")
+        with patch.object(gate, "fcntl", None):
+            for _ in range(2):
+                self.blocked("ahead=0, behind=1")
 
 
 if __name__ == "__main__":

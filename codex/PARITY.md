@@ -263,11 +263,24 @@ agent could set, so it is not a way to switch the gate off.
 An unresolved state returns the [official Codex Hook](https://learn.chatgpt.com/docs/hooks) Stop output
 `{"decision":"block","reason":"..."}`. Codex then receives one automatic
 continuation prompt to commit/push/verify or to report a legitimate exception.
-`stop_hook_active` prevents an infinite continuation loop; if state is still
-unresolved on that second Stop, issues other than an exact repeated dirty-state
-notification remain loud but cannot force a second continuation in the same
-turn. This is the product contract, not a claim of
-absolute enforcement.
+`stop_hook_active` limits each turn to one forced continuation. Exact repeated
+dirty-state notices and repeat notices for a verified clean, behind-only
+secondary worktree can be omitted.
+
+The secondary-worktree case requires an observed `PreToolUse` for literal
+Git status, revision, or branch-head inspections. A command's explicit
+`workdir` or `git -C` must resolve those inspections to one worktree that
+differs from the worktree containing the event's cwd. If the event's cwd is
+outside a Git worktree, a read alone does not establish that its target is
+secondary. The gate verifies the original cwd worktree on later tool events
+and at each Stop. If it changes or cannot be identified, inspection-only
+tracking ends. At each Stop, the gate also verifies the inspected worktree,
+local HEAD, configured upstream, live branch head, and behind-only
+relation against the fetched upstream. The first notice is retained. A later
+Stop omits the notice only when those observations still match. An observed
+write or other unclassified command that may touch the worktree ends that
+inspection-only tracking. Missing or stale evidence, new divergence, and
+failed live checks retain their usual diagnostics.
 
 Coverage has five honest limits. Tool hooks can miss specialized execution
 paths; a user must trust the current hook definition in the client; arbitrary
