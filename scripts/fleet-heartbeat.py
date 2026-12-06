@@ -1411,8 +1411,8 @@ def _beat_worktree(repo: Path, rel: str, data: dict, pre, min_interval_h: float)
     msg = f"fleet-heartbeat: {data['host']}"
     # path を付けて自分の file だけを commit する (付けないと、 他の session が git add した file を index ごと beat の commit に吸う = 実測)
     try:
-        r = subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", msg, "--", rel], capture_output=True, text=True,
-                           errors="replace", timeout=60)
+        r = run_stop_first(["git", "-C", str(repo), "commit", "-q", "-m", msg, "--", rel], 60, capture_output=True, text=True,
+                           errors="replace")
         rc, why = r.returncode, (r.stderr + r.stdout)
     except Exception as exc:
         rc, why = 1, f"{type(exc).__name__}: {str(exc)[:120]}"

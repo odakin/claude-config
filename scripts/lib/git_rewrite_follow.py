@@ -152,10 +152,32 @@ def _env():
     return e
 
 
+def _stop_first_runner():
+    """同じ dir の intersect_sync.run_term (時間切れは終了の合図 = SIGTERM が先、 数秒待って残っていれば殺す)。 読めなければ None
+    (= subprocess.run のまま)。 なぜ (実測): 作業 tree を書いている途中の git (reset --keep・checkout) を即座に殺すと、 空の
+    index.lock と書きかけの file が残り、 以後その clone の index を書く操作が全部止まる。 合図で止まった git は lock を自分で消す。"""
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.append(here)
+        from intersect_sync import run_term
+        return run_term
+    except Exception:
+        return None
+
+
+_RUN_TERM = _stop_first_runner()
+
+
+def _run(cmd, timeout, **kw):
+    if _RUN_TERM is None:
+        return subprocess.run(cmd, timeout=timeout, **kw)
+    return _RUN_TERM(cmd, timeout, **kw)
+
+
 def git(repo, *args, check=True, timeout=60, input=None):
-    """stdout (str, rstrip)。 check=True で失敗なら RuntimeError (stderr の 1 行目)。"""
-    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=_env(),
-                       timeout=timeout, input=input)
+    """stdout (str, rstrip)。 check=True で失敗なら RuntimeError (stderr の 1 行目)。 時間切れの止め方 = _run (合図が先)。"""
+    r = _run(["git", "-C", str(repo), *args], timeout, capture_output=True, text=True, env=_env(), input=input)
     if check and r.returncode != 0:
         raise RuntimeError((r.stderr or r.stdout).strip().splitlines()[0][:200] if (r.stderr or r.stdout).strip()
                            else f"git {' '.join(args)} failed rc={r.returncode}")
@@ -163,8 +185,7 @@ def git(repo, *args, check=True, timeout=60, input=None):
 
 
 def git_ok(repo, *args, timeout=60):
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, env=_env(),
-                          timeout=timeout).returncode == 0
+    return _run(["git", "-C", str(repo), *args], timeout, capture_output=True, env=_env()).returncode == 0
 
 
 def is_ancestor(repo, a, b):
