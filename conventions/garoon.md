@@ -79,6 +79,8 @@ Garoon 固有の実測:
 - **select は値を入れたら `change` を発火する**: 年・月を変えると日の選択肢 (曜日つき) が作り直される。年 → 月 → 日の順に入れ、最後に表示文字列を読み戻す。
 - **browser MCP の JS 実行結果は、cookie や query string らしい文字列を含むと丸ごと伏せられる** (同一 origin への fetch の結果を返す等)。一覧や結果は page text の取得で読み、JS は「name と値だけ」 を返す形にする。
 - 「実施日」 のような radio (指定あり / 指定なし) は、前回承認された申請の選択をそのまま引き継いで、隣の日付欄の値も通ることがある。どちらを選ぶかは値の SoT 側で決め、画面の既定に任せない。
+- <a id="garoon-parallel-reuse-tabs"></a>**同じフォームの申請を何件も出すときは、 件ごとに別の tab で「再利用して申請する」 の画面を開き、 全件を確認画面まで進めてから本人にまとめて見せられる** (実測)。 再利用の flow は tab ごとに別の一時 key (URL の `tmp_key`) を持ち、 後の tab が前の tab の入力を上書きしない。 key が別かは JS で key の hash だけを返して比べる (key そのものは上の行のとおり伏せられる)。 送信は 1 件ずつ、 tab ごとに確認画面の値 (場所・日時) を読み直してから押し、 全件の後に送信一覧で件数と中身を確かめる。
+- **自動伸長の textarea の隣に、 name の無い `dummy_textarea_*` が並ぶ** (実測)。 再利用の元の申請の文が残って見えるが、 name が無いので送信されない。 読み戻しは name のある欄と確認画面で照合し、 dummy の中身で入力の失敗と判断しない。
 
 <a id="garoon-workflow-status-read"></a>**申請後の状態を script で追う (read、 実測)**: 承認 / 差し戻し / コメントは全文検索に出ず (下の「App 別 URL」 の ⚠️)、 通知メールも来るとは限らない。 `garoon-client.py get` で読む:
 
@@ -86,7 +88,7 @@ Garoon 固有の実測:
 2. 送信一覧 `get "/g/workflow/index.csp?fid=<送信一覧>"` の HTML には申請ごとに `view.csp?fid=<N>&pid=<内部 id>` の link が 2 本 (フォーム名と標題) 出る。 **`pid` は内部 id で、 画面に出る申請番号 No. とは別の数**。 申請直後に手順 6 で両方を回収しておくと、 後で一覧を引かずに済む。
 3. `get --text "/g/workflow/view.csp?fid=<N>&pid=<内部 id>"` が申請内容と進行状況 (経路 step ごとに 結果 / 日時 / 処理者 / コメント) を読める行で出す (`--text` = `<script>` / `<style>` を落として tag を剥がす。 使い捨ての剥がし code を書かない)。 **`fid` が無い view.csp はエラー画面** (「フォルダーIDが不正です」) が HTTP 200 で返る = 道具はエラー画面の code を出して exit 65 で止まる (実測)。 path は画面から写した同じ組織の URL でも通る (別 host の URL は道具が止める)。 **未処理の判定** = 担当 step に結果と日時が無く、 画面に「申請を取り戻す」 が出ている。 担当課の「貸出は N 週間まで」 のような条件は承認のコメント欄に書かれるので、 結果だけでなくコメントまで読む。 ⚠️ **一覧の状況「進行中」 は未承認の意味ではない** (実測): 担当課の step が承認済み (コメントに「予約済み」 等) でも、 後段の決裁者や回覧が残っている間は一覧に「進行中」 と出続け、 それが数日続く。 用件が成立したかは一覧の状況語でなく、 担当課の step の結果とコメントで判断する。
 
-**接続の実務**: 自動選択が未 login の in-app browser を開く一方、同じマシンの external Chromium に SSO session が残っていることがある。その場合は再 login の前に接続済み browser 一覧を取り、最新のログイン済み tab を claim する。画面 title/URL の一時的な「ログイン」表示で判定せず、DOM 内の user 名 / portal / workflow を読んで session 実状態を判定する。
+**接続の実務**: 自動選択が未 login の in-app browser を開く一方、同じマシンの external Chromium に SSO session が残っていることがある。その場合は再 login の前に接続済み browser 一覧を取り、最新のログイン済み tab を claim する。画面 title/URL の一時的な「ログイン」表示で判定せず、DOM 内の user 名 / portal / workflow を読んで session 実状態を判定する。 逆に external browser の拡張につながらないときは、 in-app browser で本人に SSO のログインをしてもらえば、 同じ再利用・3 段照合・送信一覧の手順で申請まで進められる (実測)。
 
 ## App 別 URL (= browser MCP で読むときの入口。 script 経路が使えない環境向け)
 
