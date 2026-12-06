@@ -168,6 +168,21 @@ if [[ -f "$PGQ_ENGINE" ]] && command -v python3 >/dev/null 2>&1; then
     fi
 fi
 
+# 時間切れの git を即座に殺す形の警告 (check-timed-git-kill.py): Python の道具が、 lock を取る git (index・作業 tree・ref を書く
+# 操作と git status・作業 tree との git diff) を時間切れつきの subprocess.run で呼ぶ所を、 この commit で足した行について出す
+# (殺された git が index.lock を残す)。 commit は止めない = 警告だけ。 述語・escape hatch (CLAUDE_TIMED_GIT_KILL_GUARD=0) の
+# SoT = scripts/check-timed-git-kill.py docstring、 規約 = conventions/multi-session-coordination.md#stale-index-lock-blocks-clone。
+TGK_ENGINE="$SCRIPTS_DIR/check-timed-git-kill.py"
+[[ -f "$TGK_ENGINE" ]] || TGK_ENGINE="$HOME/Claude/claude-config/scripts/check-timed-git-kill.py"
+if [[ -f "$TGK_ENGINE" ]] && command -v python3 >/dev/null 2>&1; then
+    tgk_rc=0
+    tgk_out="$(python3 "$TGK_ENGINE" --staged 2>&1)" || tgk_rc=$?
+    [[ -n "$tgk_out" ]] && printf '%s\n' "$tgk_out" >&2
+    if [[ $tgk_rc -ne 0 ]] && ! grep -q 'check-timed-git-kill:' <<< "$tgk_out"; then
+        echo "⚠️ pre-commit: 時間切れの git の検査が異常終了した (rc=${tgk_rc}) — この commit では走っていない (commit は止めない)。 確認: python3 ${TGK_ENGINE} --selftest" >&2
+    fi
+fi
+
 # 学生の識別子 (学籍番号の形・氏名・path の姓) を平文で新しく入れる commit の gate。 新しく入る path と、 平文の file の
 # 足した行を見る (git-crypt で暗号化される file は index の blob が暗号文なので見ない)。 値の一覧は machine-local
 # (~/.claude/student-identity.json + ~/.claude/pii-filename-patterns.txt)、 無い機械では何もしない。

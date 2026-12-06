@@ -507,6 +507,20 @@ if [ -f "$PGQ_ENGINE" ] && command -v python3 >/dev/null 2>&1; then
   fi
 fi
 
+# 時間切れの git を即座に殺す形の警告 (check-timed-git-kill.py): Python の道具が、 lock を取る git (index・作業 tree・ref を書く
+# 操作と git status・作業 tree との git diff) を時間切れつきの subprocess.run で呼ぶ所を、 この commit で足した行について出す
+# (殺された git が index.lock を残す)。 commit は止めない = 警告だけ。 述語・escape hatch (CLAUDE_TIMED_GIT_KILL_GUARD=0) の
+# SoT = check-timed-git-kill.py docstring、 規約 = conventions/multi-session-coordination.md#stale-index-lock-blocks-clone。
+TGK_ENGINE="$(dirname "$0")/check-timed-git-kill.py"
+if [ -f "$TGK_ENGINE" ] && command -v python3 >/dev/null 2>&1; then
+  tgk_rc=0
+  tgk_out="$(python3 "$TGK_ENGINE" --staged 2>&1)" || tgk_rc=$?
+  [ -n "$tgk_out" ] && printf '%s\n' "$tgk_out" >&2
+  if [ "$tgk_rc" -ne 0 ] && ! grep -q 'check-timed-git-kill:' <<< "$tgk_out"; then
+    echo "⚠️ pre-commit: 時間切れの git の検査が異常終了した (rc=${tgk_rc}) — この commit では走っていない (commit は止めない)。 確認: python3 ${TGK_ENGINE} --selftest" >&2
+  fi
+fi
+
 # SESSION.md の形の gate (= 案件ごとの現在地 + 正本への link。 日付を見出しにした節・commit hash・messageId・経緯を詰めた
 # 1 行・200 行を超えて育つ commit を止める。 README の自称正本 = 公開 repo では warn / CLAUDE.md の「SESSION・README に書け」 = warn)。
 # 述語・閾値・escape hatch (CLAUDE_SESSION_SHAPE_GUARD=0) の SoT = check-session-shape.py docstring、 規約 = CONVENTIONS.md#session-no-durable-record。

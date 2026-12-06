@@ -323,6 +323,20 @@ expect_named "pass-pipefail-grep-q-here-string" 0 "run.sh" "$PGQ_OK"
 CLAUDE_PIPEFAIL_GREP_Q_GUARD=0 expect_named "pass-pipefail-grep-q-escape-hatch-proves-which-gate" 0 "run.sh" "$PGQ_BAD"
 
 # --------------------------------------------------------------------
+# 時間切れの git の警告 (check-timed-git-kill.py): lock を取る git を時間切れつきの subprocess.run で呼ぶ Python を足すと、
+# 警告の見出しを出して通る (exit 0 = 止めない)。 述語の SoT = check-timed-git-kill.py docstring。
+# --------------------------------------------------------------------
+TGK_PY="$(printf '%s\n' 'import subprocess' 'subprocess.run(["git", "merge", "--ff-only", "@{u}"], capture_output=True, timeout=10)')"
+printf '%s' "$TGK_PY" > "$MOCK_REPO/tool.py"
+tgk_rc="$(cd "$MOCK_REPO" && git add tool.py 2>/dev/null && "$RUNNER" >/dev/null 2>"$TMPDIR_TEST/_tgk.err"; echo "$?")"
+(cd "$MOCK_REPO" && git reset HEAD tool.py >/dev/null 2>&1; rm -f tool.py)
+if [ "$tgk_rc" = "0" ] && grep -q 'check-timed-git-kill: 警告' "$TMPDIR_TEST/_tgk.err"; then
+  PASS=$((PASS+1))
+else
+  FAIL=$((FAIL+1)); FAILED_CASES="${FAILED_CASES}  warn-timed-git-kill (exit=$tgk_rc)\n"
+fi
+
+# --------------------------------------------------------------------
 # 学生の識別子の gate (check-student-identifiers.py): この test だけの架空の一覧を env で渡し、 学生の姓を含む新しい path と、
 # 氏名・学籍番号を足した行を止める / 識別子の無い file は通る / escape hatch で通る (= 止めたのがこの gate だという証拠)。
 # 述語の SoT = check-student-identifiers.py docstring。 学籍番号の形の値は実行時に組み立てる (この file 自体が gate に当たらないように)。

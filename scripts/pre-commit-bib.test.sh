@@ -143,6 +143,17 @@ else
   ng "コマンドの出力の形で commit が止まった: $(printf '%s' "$OUT" | head -3)"
 fi
 
+# 時間切れの git の警告 (check-timed-git-kill.py): lock を取る git を時間切れつきの subprocess.run で呼ぶ Python を足す commit は、
+# 警告の見出しを出して通る (止めない)。 述語の SoT = engine の docstring。
+TGK_PY="$(printf '%s\n' 'import subprocess' 'subprocess.run(["git", "merge", "--ff-only", "@{u}"], capture_output=True, timeout=10)')"
+printf '%s' "$TGK_PY" > "$REPO/tool.py"
+if (cd "$REPO" && git add tool.py && env HOME="$FAKE_HOME" git commit -q -m t 2>"$TMP/err" >/dev/null); then
+  case "$(cat "$TMP/err")" in *"check-timed-git-kill: 警告"*) ok "時間切れつきで lock を取る git を呼ぶ Python は、 警告を出して commit が通る";; *) ng "時間切れの git の警告が出ない";; esac
+else
+  ng "時間切れの git の形で commit が止まった: $(head -3 "$TMP/err")"
+fi
+(cd "$REPO" && git reset -q --hard "$UMV_BASE" && git clean -qfd) >/dev/null 2>&1
+
 # 学生の識別子の gate (check-student-identifiers.py): この test だけの架空の一覧を env で渡し、 学生の姓を含む新しい path /
 # 氏名と学籍番号を足した行を止める / 識別子の無い commit は通る / CLAUDE_STUDENT_ID_GUARD=0 で通る (= 止めたのがこの gate) /
 # engine が見出しなしで落ちても commit は止めず 1 行出す / 壊れた一覧 (exit 3 + 見出し) では止めない。 述語の SoT = engine の docstring。
