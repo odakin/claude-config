@@ -148,8 +148,25 @@ def clean_env(extra=None, drop=()):
     return env
 
 
+def _load_stop_first():
+    """git の止め方の部品 (claude-config の scripts/lib/stop_first.run = subprocess.run と同じ呼び方で、 時間切れは終了の合図
+    SIGTERM が先 = 作業 tree・index を書いている途中で殺された git が index.lock を残さない)。 読めなければ subprocess.run。"""
+    import os as os_
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_stop_first", os_.path.join(os_.path.dirname(os_.path.realpath(__file__)), "lib", "stop_first.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.run
+    except Exception:
+        return subprocess.run
+
+
+_run_stop_first = _load_stop_first()
+
+
 def git(repo, *args, check=True, env=None, input=None, timeout=300):
-    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=env or clean_env(),
+    r = _run_stop_first(["git", "-C", str(repo), *args], capture_output=True, text=True, env=env or clean_env(),
                        input=input, timeout=timeout)
     if check and r.returncode != 0:
         raise Fail(EXIT_USAGE, f"git {' '.join(args[:3])}: {(r.stderr or r.stdout).strip()[:400]}")

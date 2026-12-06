@@ -34,9 +34,26 @@ PUSH_TIMEOUT = 90
 HOOK_TIMEOUT = 300
 
 
+def _load_stop_first():
+    """git の止め方の部品 (claude-config の scripts/lib/stop_first.run = subprocess.run と同じ呼び方で、 時間切れは終了の合図
+    SIGTERM が先 = 作業 tree・index を書いている途中で殺された git が index.lock を残さない)。 読めなければ subprocess.run。"""
+    import os as os_
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_stop_first", os_.path.join(os_.path.dirname(os_.path.realpath(__file__)), "stop_first.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.run
+    except Exception:
+        return subprocess.run
+
+
+_run_stop_first = _load_stop_first()
+
+
 def _run(repo, args, env=None, stdin: bytes | None = None, timeout=60, binary=False):
     try:
-        p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, input=stdin, env=env, timeout=timeout)
+        p = _run_stop_first(["git", "-C", str(repo), *args], capture_output=True, input=stdin, env=env, timeout=timeout)
     except subprocess.TimeoutExpired:
         return 124, b"" if binary else "", "timeout"
     except OSError as exc:

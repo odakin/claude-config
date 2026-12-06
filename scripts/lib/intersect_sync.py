@@ -32,8 +32,8 @@
   stage 済みの変更か、 upstream が含まない未 commit の変更が在る repo の lock には触らない。 実測: 作業 tree を書いている途中で殺された
   fast-forward が空の lock と書きかけの file (upstream と同じ中身、 path の順で先頭から) を残し、 lock が在る間は同期の道具が全部
   手を引くので、 人が気づくまで止まり続けた。 規約 = conventions/multi-session-coordination.md#stale-index-lock-blocks-clone。
-git の止め方: 本 module が呼ぶ git は run_term で走らせる = 時間切れのときは終了の合図 (SIGTERM) が先、 TERM_GRACE_S 秒待って残って
-  いれば殺す。 合図で止まった git は lock を自分で消す (実測: 即座に殺すと空の index.lock が残る)。
+git の止め方: 本 module が呼ぶ git は run_term で走らせる = 時間切れのときは終了の合図 (SIGTERM) が先、 数秒待って残って
+  いれば殺す (部品 = stop_first.py)。 合図で止まった git は lock を自分で消す (実測: 即座に殺すと空の index.lock が残る)。
 """
 from __future__ import annotations
 
@@ -55,7 +55,6 @@ MIN_AGE_MIN = 30                       # apply: 交差した file がこれよ�
 DEFAULT_LOG = Path.home() / ".claude" / "state" / "intersect-sync-trial.jsonl"
 GIT_TIMEOUT = 30
 FF_TIMEOUT = 120                       # 作業 tree を書く fast-forward の制限 (読むだけの git より長く。 途中で止めると全部やり直しになる)
-TERM_GRACE_S = 5                       # 時間切れの git に終了の合図を送ってから、 殺すまで待つ秒数
 INDEX_LOCK_DEAD_S = 3600               # これより古い空の index.lock だけを「落ちた git の残り」 の候補にする (fleet heartbeat の点呼と同じ)
 DEFAULT_STALE_LOCK_DIR = Path.home() / ".claude" / "state" / "stale-locks"
 
@@ -75,31 +74,31 @@ def _env() -> dict:
     return e
 
 
+def _load_stop_first():
+    """同じ dir の stop_first.run (subprocess.run と同じ呼び方で、 時間切れは終了の合図 SIGTERM が先)。 読めなければ None。"""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "_stop_first", os.path.join(os.path.dirname(os.path.realpath(__file__)), "stop_first.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.run
+    except Exception:
+        return None
+
+
+_STOP_FIRST_RUN = _load_stop_first()
+
+
 def run_term(cmd, timeout, **kw):
-    """subprocess.run と同じ結果を返す。 違いは時間切れの止め方だけ = 先に終了の合図 (SIGTERM) を送り、 TERM_GRACE_S 秒待っても
-    終わらなければ殺す。 時間切れは subprocess.run と同じく TimeoutExpired を上げる。 capture_output・input・env・text ほかは同じ意味。
+    """stop_first.run (同じ dir) を timeout を 2 つ目の引数に取る形で呼ぶ。 時間切れは先に終了の合図 (SIGTERM) を送り、
+    stop_first.GRACE_S 秒待っても終わらなければ殺し、 subprocess.run と同じく TimeoutExpired を上げる。 呼び元 = 本 module の git()・
+    git_rewrite_follow・fleet-heartbeat・個人層の digest。 部品を読めない古い checkout では subprocess.run (従来の止め方)。
     なぜ (実測): 作業 tree を書いている途中の git を即座に殺す (SIGKILL) と、 空の index.lock と書きかけの file が残り、 以後その clone の
     index を書く操作が全部止まる。 終了の合図で止まった git は lock を自分で消す (書きかけの file は残る = auto が同じ中身と確かめて消す)。"""
-    data = kw.pop("input", None)
-    if data is not None:
-        kw["stdin"] = subprocess.PIPE
-    if kw.pop("capture_output", False):
-        kw["stdout"], kw["stderr"] = subprocess.PIPE, subprocess.PIPE
-    with subprocess.Popen(cmd, **kw) as p:
-        try:
-            out, err = p.communicate(input=data, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            p.terminate()
-            try:
-                p.wait(timeout=TERM_GRACE_S)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                p.wait()
-            raise
-        except BaseException:
-            p.kill()
-            raise
-        return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+    if _STOP_FIRST_RUN is None:
+        return subprocess.run(cmd, timeout=timeout, **kw)
+    return _STOP_FIRST_RUN(cmd, timeout=timeout, **kw)
 
 
 def git(repo, *args, check=False, binary=False, stdin=None, timeout=None):
