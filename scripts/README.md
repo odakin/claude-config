@@ -327,6 +327,7 @@
 - **[pack-pii-dirs.sh](pack-pii-dirs.sh)** — 個人情報が file 名に出る dir を、1 個の暗号化 tar に畳む (汎用)。
 - **[page-screenshot.py](page-screenshot.py)** — web ページ全体を、 スマホや PC の画面幅で 1 枚 (か縦に分けた数枚) の PNG に撮る。 --selftest 内蔵。
 - **[page-text.py](page-text.py)** — 公式の頁・PDF の原文を、 要約を通さずに見える文だけの text にして出す (HTML の comment を除く・frameset の中身の頁まで読む・PDF は PyMuPDF で頁ごと。 標準ライブラリだけで動き、 PDF のときだけ PyMuPDF が要る)
+- **[pdf-2up-stack.py](pdf-2up-stack.py)** — 横長の頁 (スライド) を縦置きの紙 1 枚に上下 2 枚ずつ並べた印刷用 PDF を作る (2 in 1)。
 - **[pdf-cleaner.html](pdf-cleaner.html)** — clipboard-cleaner.py のブラウザ版 fallback（非 macOS / pbcopy なし環境用、整形ロジックの正本は clipboard-cleaner.py で両実装を同期）
 - **[pdf-contact-sheet.py](pdf-contact-sheet.py)** — PDF の頁 (スライド・図) を縮小して 1 枚の一覧 PNG に並べる。 --selftest 内蔵。
 - **[pdf-cvd-render.py](pdf-cvd-render.py)** — PDF の各頁を PNG にし、 色覚 3 型 (P・D・T) と grayscale の見え方を並べて作る。 --selftest 内蔵。
