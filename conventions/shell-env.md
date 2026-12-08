@@ -432,3 +432,9 @@ You must agree to the Xcode license agreements...
 ⚠️ <a id="job-python-vs-repo-venv"></a>**repo の計算の Python は別の問題**: 本節は無人ジョブが既存の interpreter を依存で選ぶ話。 計算・検算を回す repo は、 宣言 (`.python-version`) の版で作った venv を入口 (`tools/py`) が用意する = [`python-env.md`](python-env.md)。 repo の venv のために Python を入れるときは `python3` の向き先を変えない入れ方を選ぶ (変わると、 本節の壊れ方がジョブの側に起きる)。
 
 ⚠️ <a id="job-python-switch-moves-tcc"></a>**interpreter を替えると、 ジョブが起動する CLI の macOS の権限 (TCC) の帰属先も変わる**: Homebrew の python から起動していた頃は python に付いていた許可が、 Apple 純正の python に替えると子の CLI 自身に求められるようになり、 それまで出なかった許可ダイアログが定期ジョブのたびに出始める (実測)。 替えた後は子の CLI の許可を 1 回取り直す。 押しても出直すなら、 CLI の署名を疑う = [`macos-claude-code-tcc-recurring-prompt.md#half-signed-universal-binary`](macos-claude-code-tcc-recurring-prompt.md#half-signed-universal-binary)。
+
+## <a id="macos-trash-from-agent"></a>file を消さずに片づける (macOS のゴミ箱へ移す)
+
+- 「消さずにゴミ箱へ」 と頼まれた片づけは、 `/usr/bin/trash <path>` で移す (Finder の「戻す」 が効く形。 この command の有無は `command -v trash` で確かめる)。 `rm` で消さない。
+- 写しの dir を片づける前に、 残す側の写しと全 file の sha256 を突き合わせ (`find . -type f` の一覧を両方で作って `diff`)、 片づける側にしか無い file・中身の違う file が無いことを確かめる。 file でも dir でもないもの (link など) が無いかも `find <dir> ! -type f ! -type d` で見る。 違いがあれば移さずに頼み元へ返す。
+- ⚠️ agent の Bash からは `~/.Trash` の中を読めないことがある (実測: `ls ~/.Trash` が macOS の権限のエラーで止まり、 `mdfind -onlyin ~/.Trash` も 0 件) = 移したかの確かめは、 `trash` の終了値と、 元の場所から消えたことまで。 報告には、 ゴミ箱の中を見ていないことを書く。
