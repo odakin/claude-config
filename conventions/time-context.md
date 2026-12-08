@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: multi-day session で「今日・明日・今夜」等の時刻 deictic を解釈するとき
+when: multi-day session で「今日・明日・今夜」等の時刻 deictic を解釈するとき + 見せた下書きを日付が変わってから送るとき (#draft-relative-dates-at-send)
 category: harness-core
 summary: multi-turn / multi-day session で「今日・明日・今夜」等の時刻 deictic を旧 frame (= 前ターンの仮想 today) で解釈する reflex failure 防止 — 必ず currentDate を起算点に再翻訳
 -->
@@ -7,7 +7,7 @@ summary: multi-turn / multi-day session で「今日・明日・今夜」等の�
 
 Claude は session 開始時に `# currentDate` context を持っているが、 multi-turn / multi-day session で user 発話の「今日 / 明日 / 今夜 / 明朝」 等の時刻 deictic 表現を、 **会話の流れで暗黙に旧 frame (= 「前ターンの仮想 today」) で解釈する reflex failure** を起こすことがある。
 
-> 本 file は時刻 **frame** に関する 2 つの規律を扱う: **(1) currentDate anchor**（以下、 user 発話の deictic を currentDate で再翻訳）と **(2) タイムゾーン跨ぎの日付照合**（末尾、 別 TZ で記録/表示された date を変換せず比較しない）。 両者は「時刻の frame を expose せずに結論へ飛ぶ」 同族の失敗。
+> 本 file は時刻 **frame** に関する 3 つの規律を扱う: **(1) currentDate anchor**（以下、 user 発話の deictic を currentDate で再翻訳）と **(2) 下書きの相対日付の読み直し**（[#draft-relative-dates-at-send](#draft-relative-dates-at-send)、 自分が書いた下書きの「明日・本日」 を送る時点の currentDate で読み直す）と **(3) タイムゾーン跨ぎの日付照合**（末尾、 別 TZ で記録/表示された date を変換せず比較しない）。 3 つとも「時刻の frame を expose せずに結論へ飛ぶ」 同族の失敗。
 
 ## 規律
 
@@ -55,6 +55,15 @@ SessionStart hook は session 起動時 1 回だけ fire、 user UI 汚染は許
 
 - 機械的 enforcement layer は cost 分布を確認しないと user 側に押し付けが発生する。 「false positive 許容 = 実害低い」 と評価する前に、 inject 内容が user の chat UI / context window に乗ることを意識する
 - 同じ hook でも fire 頻度が違えば cost-benefit が大きく変わる (= UserPromptSubmit vs SessionStart の差)。 fire 頻度を含めた設計判断が必要
+
+## <a id="draft-relative-dates-at-send"></a>下書きの「明日・本日」 は送る時点の日付で読み直す
+
+本人に見せた下書き (メール・投稿) を送るまでに日付が変わることがある (夜に見せた下書きに、 日付が変わってから「送って」 が来る。 別の session が引き継いで送る)。 本文の「明日 / 本日 / 今週 / 先日」 は書いた日の frame のままなので、 送る時点では 1 日ずれる。 日付を添えた形 (「明日 (X 日)」) では、 相対の語と日付が食い違い、 相手に誤りが見える。
+
+- 送る直前に、 本文の相対の日付の語を 1 つずつ currentDate で読み直す (冒頭の (1) の再翻訳を、 user の発話でなく自分の下書きに当てる)。
+- ずれていたら直す。 直した文面は本人が見た文面と違うので、 承認の扱いは [`gmail-sending.md#draft-approval-single-source`](gmail-sending.md#draft-approval-single-source) の 2 (承認後に文面を変えたら再提示) に従う。
+
+実測: 夜に見せた下書きの「明日 (X 日)」 が、 日付が変わった後の送信の時点では当日の予定を指していた (送る側の session が気づいて「本日」 に直した)。
 
 ## 日付の照合: タイムゾーンを跨ぐ前に必ず変換する (= 別 frame の date を変換せず比較しない)
 

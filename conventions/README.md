@@ -64,7 +64,7 @@ layer 1 (public) のドメイン固有規約 157 file をカテゴリ別に列�
   - script は現在の置き場所でなく audience と依存で配置する。汎用 predicate・変換・selftest は上層 engine、owner/project 固有の値・credential・対象一覧・scheduler wiring は下層 config / shim。下層入口を保つ場合も実装は複製せず exec/import で上層正本を呼ぶ
 - **[slack-mcp.md](slack-mcp.md)** — Slack workspace を MCP で wire するとき
   - Slack workspace を user session token (xoxc/xoxd) で wire する規約（= admin 承認不要で一般 member として read+post、korotovsky/slack-mcp-server + wrapper で secret を config 外に逃がす + token 抽出手順〔Console `copy()` で xoxc / Application タブで xoxd cookie〕+ self-XSS「allow pasting」gate + clipboard 上書き/file名取り違え trap + post は SLACK_MCP_ADD_MESSAGE_TOOL=true で有効化・file upload tool は無く画像は user 手動 + reauth ~30日 + registration 介さず wrapper 直接 JSON-RPC invoke で当 session 使用。generic 機構のみ、workspace 固有値は個人層側）
-- **[time-context.md](time-context.md)** — multi-day session で「今日・明日・今夜」等の時刻 deictic を解釈するとき
+- **[time-context.md](time-context.md)** — multi-day session で「今日・明日・今夜」等の時刻 deictic を解釈するとき + 見せた下書きを日付が変わってから送るとき (#draft-relative-dates-at-send)
   - multi-turn / multi-day session で「今日・明日・今夜」等の時刻 deictic を旧 frame (= 前ターンの仮想 today) で解釈する reflex failure 防止 — 必ず currentDate を起算点に再翻訳
 - **[tool-call-malformed-paste.md](tool-call-malformed-paste.md)** — malformed tool call バグを別 session に説明するとき (貼り付け用短縮版)
   - 別 session 貼り付け用 malformed バグ概要 (= 正本 tool-call-robustness.md の短縮版、 現象 + 真因 + 報告先 issue 一覧 + 緩和策 6 + poisoned 時の対処を 1 file に凝縮、 別 session が初対面で即理解できる self-contained memo)
