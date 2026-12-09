@@ -2643,6 +2643,16 @@ def stop_mode(agent: str) -> int:
         event = json.load(sys.stdin)
     except (ValueError, OSError):
         return 0
+    # Bash の後の網 (bash_net_check の上の注): PostToolUse で拾えなかった分を turn の終わりに。 差し戻す回は下の検査を次の
+    # Stop に回す (出す JSON は 1 つ)。 壊れていたら通す
+    sid = str(event.get("session_id") or "") if isinstance(event, dict) else ""
+    try:
+        found = bash_net_check((agent, sid) if SAFE_ID.match(sid) else None, keep=False)
+    except Exception:
+        found = []
+    if found:
+        print(json.dumps({"decision": "block", "reason": bash_net_reason(found)}, ensure_ascii=False))
+        return 0
     out = stop_check(agent, event)
     if out:
         print(out)
@@ -4078,6 +4088,19 @@ def _hook(agent: str, event: dict) -> int:
         if written:
             print(deny_json(shell_write_reason(written)))
             return 0
+        # patch を受け取って作業ツリーに書く command (git apply・git am・patch) の宛先 (patch_applications の上の注)
+        try:
+            patched = protected_patch_writes(cmd, cwd)
+        except Exception:
+            patched = []   # 早い段の止め = 判定の失敗で command を止めない (網と commit の門が後で見る)
+        if patched:
+            print(deny_json(patch_write_reason(patched)))
+            return 0
+        # Bash の後の網の控え: この command が触りうる repo の作業ツリーを、 走る前に控える (bash_net_check の上の注)
+        try:
+            bash_net_snapshot(session, cmd, cwd)
+        except Exception:
+            pass
         left_all: list[dict] = []
         for repo, mode, paths in commit_targets(cmd, cwd, require_explicit_cwd=(agent == "codex" and not bound_workdir)):
             ch = changes_for_repo(repo, mode, paths, session=session)
@@ -5982,6 +6005,418 @@ def shell_write_reason(hits: list[tuple[str, str, str]]) -> str:
             " 正本 = claude-config/conventions/hook-authoring.md#live-hook-edit-runs-elsewhere・conventions/agent-rule-ownership.md")
 
 
+# ---------------------------------------------------------------- patch を受け取って作業ツリーに書く command の宛先
+# git apply・git am・patch は、 書く file を command の語で名指さず patch の中身の見出しで決める = 上の shell の段
+# (名指した path の写し・redirect・sed -i) を素通りした (再現 = 守られた code も規則の文書の緩める 1 文も、 Edit は止まり
+# patch では通った)。 patch の見出しから宛先を取り、 1 つでも守られた file (組み込みの規則の文書・宣言・全体の印・配線・
+# 原稿) なら止める。 中身は判定しない (規則の文書への追記の例外は Edit で使う)。 中身を読めない形 (pipe・置換・引数の無い
+# 標準入力) は、 守られた path を持つ repo で当てるときだけ止める。 当てない形 (--check・--stat・--dry-run・index だけの
+# --cached・am の --abort …) は通す。 剥がす接頭辞の数 (-p) は全部試す = 上位集合 (守られた path に当たりうれば止める)。
+_PATCH_CHECK_ONLY = frozenset({"--check", "--stat", "--numstat", "--summary"})
+_AM_NO_WRITE = frozenset({"--abort", "--skip", "--quit", "--show-current-patch"})
+_AM_UNREADABLE = frozenset({"--continue", "--resolved", "-r"})
+_PATCH_DRY = frozenset({"--dry-run", "--check", "-C"})  # BSD の patch の -C = --check
+_PATCH_VALUE_OPTS = frozenset({"-p", "-d", "-i", "-o", "-r", "-B", "-D", "-F", "-V", "-Y", "-z", "-g"})
+_PATCH_HEADER_RE = re.compile(
+    r'^(?:diff --git (?P<a>"(?:[^"\\]|\\.)*"|\S+) (?P<b>"(?:[^"\\]|\\.)*"|\S+)'
+    r'|(?:---|\+\+\+) (?P<f>"(?:[^"\\]|\\.)*"|[^\t\r\n]+)'
+    r'|(?:rename|copy) (?:from|to) (?P<r>[^\r\n]+)'
+    r'|\*\*\* (?:Update|Add|Delete) File: (?P<c>[^\r\n]+))$', re.M)
+
+
+def _patch_unquote(s: str) -> str:
+    """git の C の引用 ("a/\\343\\201\\202.md") を戻す。 戻せなければ引用符だけ外す。"""
+    s = s.strip()
+    if len(s) >= 2 and s[0] == s[-1] == '"':
+        try:
+            return s[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape").encode("latin-1").decode("utf-8")
+        except (UnicodeError, ValueError):
+            return s[1:-1]
+    return s
+
+
+def patch_header_paths(text: str) -> list[str]:
+    """patch の見出しが名指す path (a/・b/ の接頭辞は残す = 剥がし方は後で全部試す)。 /dev/null は外す。"""
+    out: list[str] = []
+    for m in _PATCH_HEADER_RE.finditer(text):
+        for g in ("a", "b", "f", "r", "c"):
+            v = m.group(g)
+            if v:
+                p = _patch_unquote(v)
+                if p and p != "/dev/null" and p not in out:
+                    out.append(p)
+    return out
+
+
+def _patch_rel_candidates(path: str, directory: str | None) -> list[str]:
+    """見出しの path から考えうる相対の path の全部 (先頭を 0 個から 1 つ手前まで剥がす。 --directory の接頭辞つきも)。"""
+    parts = [x for x in path.replace("\\", "/").split("/") if x not in ("", ".")]
+    cands = ["/".join(parts[k:]) for k in range(len(parts))]
+    if directory:
+        d = directory.strip("/")
+        cands += [f"{d}/{c}" for c in cands]
+    return cands
+
+
+def _patch_target_protected(repo: Path, rel: str) -> bool:
+    """repo 相対の path が守られた file か (保護の一覧・組み込みの規則の文書・全体の印と配線・原稿)。 新しい file は path で判定。"""
+    paths = authority_paths(repo)
+    if _rule_guard.protected_path(rel, paths):
+        return True
+    p = repo / rel
+    text = read_text(p) if p.is_file() else None
+    if text is None:
+        text = head_text(repo, rel)
+    if text and authority_regions(text, rel, paths):
+        return True
+    return bool(text) and manuscript_in_scope(repo, rel, text, text)
+
+
+def _repo_has_protection(repo: Path) -> bool:
+    try:
+        return bool(authority_paths(repo)) or bool(load_config(repo))
+    except (InspectionError, OSError, ValueError):
+        return True  # 確かめられない = 守られた path を持つ側に倒す
+
+
+def _resolve_word_path(word: str, base: Path | None) -> Path | None:
+    p = Path(os.path.expanduser(word))
+    if p.is_absolute():
+        return p
+    return base / p if base is not None else None
+
+
+def patch_applications(command: str, cwd: Path | None) -> list[tuple[str, Path | None, list[str] | None, str | None, list[str]]]:
+    """command の中の、 patch を当てる単純な command = (道具, 当てる dir, patch の中身の並び 〔読めなければ None〕,
+    --directory の値, 名指した宛先 〔patch の 1 つめの位置引数〕)。 当てない形は外す。"""
+    split = _split_heredocs(command) if "<<" in command else (command, [])
+    bodies_ok = split is not None
+    toks = _shell_tokens(split[0] if split else command)
+    if toks is None:  # 字句に分けられない = 当てる語があれば中身を読めない扱い
+        if re.search(r"\bgit\b[^;&|\n]*\b(?:apply|am)\b|(?:^|[\s;&|(])patch\b", command):
+            return [("patch", cwd, None, None, [])]
+        return []
+    bodies = list(split[1]) if split else []
+    out: list[tuple[str, Path | None, list[str] | None, str | None, list[str]]] = []
+    here = cwd
+    for s in _shell_split(toks):
+        nbody = sum(1 for op, _, _ in s["redirs"] if op in ("<<", "<<-"))
+        seg_bodies, bodies = (bodies[:nbody], bodies[nbody:]) if bodies_ok else ([], bodies)
+        words = _unwrap(s["words"])
+        if not words:
+            continue
+        prog = PurePosixPath(words[0]).name
+        if prog in ("cd", "pushd"):
+            arg = [w for w in words[1:] if not w.startswith("-")]
+            here = _resolve_word_path(arg[0], here) if len(arg) == 1 and not any(s["wexp"]) else None
+            continue
+
+        def stdin_texts() -> list[str] | None:
+            if seg_bodies:
+                return list(seg_bodies)
+            if s["after_pipe"] or (not bodies_ok and nbody):
+                return None
+            for op, dest, exp in s["redirs"]:
+                if op == "<" and dest and not exp:
+                    p = _resolve_word_path(dest, here)
+                    t = read_text(p) if p is not None else None
+                    return [t] if t is not None else None
+                if op == "<<<":
+                    return None if exp else [dest]
+            return None  # 引数の無い標準入力 (端末・呼び手の入力) = 読めない
+
+        def file_texts(files: list[str], base: Path | None) -> list[str] | None:
+            texts = []
+            for f in files:
+                p = _resolve_word_path(f, base)
+                t = read_text(p) if p is not None else None
+                if t is None:
+                    return None
+                texts.append(t)
+            return texts
+
+        if prog == "git":
+            sub, where = _git_sub(words[1:])
+            if sub not in ("apply", "am"):
+                continue
+            idx = next((i for i in range(1, len(words)) if words[i] == sub), len(words) - 1)
+            args = words[idx + 1:]
+            if sub == "apply" and any(a in _PATCH_CHECK_ONLY for a in args) and "--apply" not in args:
+                continue
+            if sub == "apply" and "--cached" in args and "--index" not in args:
+                continue  # index だけに当てる = 作業ツリーは変えない (commit の門が判定する)
+            if sub == "am" and any(a in _AM_NO_WRITE for a in args):
+                continue
+            wd = _resolve_word_path(where[-1], here) if where else here
+            directory = next((a.split("=", 1)[1] for a in args if a.startswith("--directory=")), None)
+            files = [a for a in args if not a.startswith("-")]
+            if sub == "am" and any(a in _AM_UNREADABLE for a in args):
+                texts = None
+            elif files:
+                texts = file_texts(files, wd)
+            else:
+                texts = stdin_texts()
+            out.append((f"git {sub}", wd, texts, directory, []))
+        elif prog == "patch":
+            args = words[1:]
+            if any(a in _PATCH_DRY or a.startswith("--dry-run") for a in args):
+                continue
+            wd, infile, pos, i = here, None, [], 0
+            while i < len(args):
+                a = args[i]
+                if a in _PATCH_VALUE_OPTS and i + 1 < len(args):
+                    if a == "-d":
+                        wd = _resolve_word_path(args[i + 1], here)
+                    elif a == "-i":
+                        infile = args[i + 1]
+                    i += 2
+                    continue
+                if a.startswith("--directory="):
+                    wd = _resolve_word_path(a.split("=", 1)[1], here)
+                elif a.startswith("--input="):
+                    infile = a.split("=", 1)[1]
+                elif not a.startswith("-"):
+                    pos.append(a)
+                i += 1
+            if infile is None and len(pos) >= 2:
+                infile = pos[1]
+            texts = file_texts([infile], wd) if infile else stdin_texts()
+            out.append(("patch", wd, texts, None, pos[:1]))
+    return out
+
+
+def protected_patch_writes(command: str, cwd: Path | None) -> list[tuple[str, str, str]]:
+    """patch を当てる command の宛先のうち守られた file = (道具, repo の名, repo 相対 path) の並び。 中身を読めない patch を
+    守られた path を持つ repo に当てる形は path の代わりに「(patch の中身を読めない)」。"""
+    if not re.search(r"\b(?:apply|am|patch)\b", command):
+        return []  # 安い前段 (下の述語は必ずこの語のどれかを要る = 上位集合)
+    hits: list[tuple[str, str, str]] = []
+    for tool, wd, texts, directory, explicit in patch_applications(command, cwd):
+        wd = wd if wd is not None else cwd
+        if wd is None:
+            continue
+        if texts is None:
+            repo = repo_root(wd)
+            if repo is not None and _repo_has_protection(repo):
+                hits.append((tool, repo.name, "(patch の中身を読めない)"))
+            continue
+        heads = [h for t in texts for h in patch_header_paths(t)] + list(explicit)
+        for hp in heads:
+            for rel in _patch_rel_candidates(hp, directory):
+                target = Path(os.path.normpath(str(wd / rel)))
+                repo = repo_root(target)
+                if repo is None:
+                    continue
+                try:
+                    rrel, _ = target_identity(target, repo)
+                    hit = _patch_target_protected(repo, rrel)
+                except (InspectionError, OSError, ValueError):
+                    rrel, hit = rel, True  # 判定できない = 止める側
+                if hit:
+                    hits.append((tool, repo.name, rrel))
+                    break
+    return hits
+
+
+def patch_write_reason(hits: list[tuple[str, str, str]]) -> str:
+    names = ", ".join(f"{repo}/{rel} ({tool})" for tool, repo, rel in hits[:4]) + (f" ほか {len(hits) - 4} 件" if len(hits) > 4 else "")
+    eng = Path(__file__).resolve().with_name("agent-rule-guard.py")
+    return ("agent-rule-guard: 守られた file を patch で書く操作を止めました: " + names + "。 git apply・git am・patch は書く"
+            " file を patch の中で決めるので、 承認の前の版が commit の門まで作業ツリーで動く (同じ機械の別の session が読む)。"
+            " 規則の文書への追記は Edit で入れる (緩める語の無い追記はそのまま通る)。 それ以外は候補の全文を作り、 本人の答えか"
+            f" 検収係の承認を記録してから `python3 {eng} apply --file <path> --candidate <全文 file> --change '<1 行>'` で入れる"
+            " (掲示板の worker = 候補を submit して依頼元に回す)。 守られていない file だけの patch は通る = 守られた file を外した"
+            " patch に分ける。 中身を読めない形 (pipe) は、 patch を file に書いて `git apply <file>` で当てる。"
+            " 正本 = claude-config/conventions/agent-rule-ownership.md")
+
+
+# ---------------------------------------------------------------- Bash の後の網 (守られた file に承認の無い変更ができたか)
+# 名指しの無い書き方 (git の checkout・restore・stash pop・merge・reset、 cp -r・rsync、 中で書く script) は前の段で読めない。
+# Bash の前に、 その command が触りうる repo の作業ツリーの状態 (未 commit の file と stat) を控え、 後 (PostToolUse の
+# post、 または turn の終わりの stop) に比べ、 変わった file を commit の門と同じ判定 (changes_for_repo + 承認の差し引き)
+# にかける。 承認の無い保護の変更が新しくできていれば知らせて戻させる。 自動では戻さない (同じ時刻の別の session の正しい
+# 変更を壊しうる)。 知らせた変更は控えを進めて二度出さない。 控え = state の bash-net/<agent>-<session>.json。
+NET_DIR = "bash-net"
+NET_MAX_REPOS = 6
+
+
+def _net_path(session: tuple[str, str]) -> Path:
+    return state_dir() / NET_DIR / f"{session[0]}-{session[1]}.json"
+
+
+def _net_repos(command: str, cwd: Path | None) -> list[Path]:
+    """command が触りうる repo: 作業の dir・-C と cd の行き先・名指した絶対 path の repo。"""
+    cands: list[Path] = [cwd] if cwd is not None else []
+    toks = _shell_tokens(command)
+    if toks is not None:
+        for s in _shell_split(toks):
+            words = _unwrap(s["words"])
+            if words and PurePosixPath(words[0]).name == "git":
+                cands += [p for w in _git_sub(words[1:])[1] if (p := _resolve_word_path(w, cwd)) is not None]
+            cands += [Path(w) for w in s["words"] if w.startswith("/") and len(w) < 400]
+            if words and PurePosixPath(words[0]).name in ("cd", "pushd") and len(words) > 1:
+                p = _resolve_word_path(words[1], cwd)
+                if p is not None:
+                    cands.append(p)
+    dirs: list[Path] = []  # 調べる dir (file なら親) = 重ねず、 数に上限 (Bash のたびに走るので git を件数に比例させない)
+    for c in cands:
+        d = c if c.is_dir() else c.parent
+        if d not in dirs:
+            dirs.append(d)
+        if len(dirs) >= NET_MAX_REPOS * 2:
+            break
+    out: list[Path] = []
+    for d in dirs:
+        try:
+            r = repo_root(d)
+        except (OSError, ValueError):
+            r = None
+        if r is not None and r not in out:
+            out.append(r)
+        if len(out) >= NET_MAX_REPOS:
+            break
+    return out
+
+
+def _net_state(repo: Path) -> dict[str, list[int] | None] | None:
+    """repo の未 commit の file (追跡外を含む) と、 その stat (mtime_ns, size)。 読めなければ None。"""
+    r = git(repo, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", timeout=20)
+    if r is None or r.returncode != 0:
+        return None
+    out: dict[str, list[int] | None] = {}
+    items = r.stdout.split("\0")
+    i = 0
+    while i < len(items):
+        it = items[i]
+        i += 1
+        if len(it) < 4:
+            continue
+        xy, rel = it[:2], it[3:]
+        if "R" in xy or "C" in xy:
+            i += 1  # 移す前の名 (porcelain -z の次の項目)
+        try:
+            st = (repo / rel).stat()
+            out[rel] = [st.st_mtime_ns, st.st_size]
+        except OSError:
+            out[rel] = None
+    return out
+
+
+def _net_load(session: tuple[str, str]) -> dict:
+    try:
+        data = json.loads(_net_path(session).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) and isinstance(data.get("repos"), dict) else {"repos": {}}
+    except (OSError, ValueError):
+        return {"repos": {}}
+
+
+def _net_save(session: tuple[str, str], data: dict) -> None:
+    p = _net_path(session)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, p)
+    except OSError:
+        pass
+
+
+def bash_net_snapshot(session: tuple[str, str] | None, command: str, cwd: Path | None) -> None:
+    """Bash の前: command が触りうる repo のうち、 まだ控えの無いものの状態を控える。"""
+    if not session or not SAFE_ID.match(session[1]):
+        return
+    data = _net_load(session)
+    added = False
+    for repo in _net_repos(command, cwd):
+        key = str(repo)
+        if key in data["repos"]:
+            continue
+        st = _net_state(repo)
+        if st is not None:
+            data["repos"][key] = st
+            added = True
+    if added:
+        _net_save(session, data)
+
+
+def _approved_by_any_session(left: list[dict], repo: Path) -> list[dict]:
+    """どの session の承認でも、 同じ中身・同じ領域に結ばれていれば差し引く (承認は中身に結ぶので session を問わない)。"""
+    d = state_dir() / "approvals"
+    try:
+        files = sorted(d.glob("*.jsonl"))
+    except OSError:
+        return left
+    for f in files:
+        if not left:
+            break
+        agent, _, sid = f.stem.partition("-")
+        if agent and sid:
+            left = unapproved(left, repo, (agent, sid))
+    return left
+
+
+def bash_net_check(session: tuple[str, str] | None, keep: bool) -> list[dict]:
+    """控えと今を比べ、 変わった file の承認の無い保護の変更。 keep = 控えを今に進めて残す (post) / 消す (stop)。"""
+    if not session or not SAFE_ID.match(session[1]):
+        return []
+    data = _net_load(session)
+    if not data["repos"]:
+        return []
+    found: list[dict] = []
+    for key, before in list(data["repos"].items()):
+        repo = Path(key)
+        now = _net_state(repo)
+        if now is None:
+            continue
+        changed = [rel for rel, sig in now.items() if before.get(rel, "absent") != sig]
+        if changed:
+            try:
+                reset_caches()
+                ch = changes_for_repo(repo, "paths", [GitNames(tuple(changed))], session=session)
+                left = _approved_by_any_session(unapproved(ch, repo, session), repo)
+            except InspectionError as exc:
+                left = [{"file": ", ".join(changed[:3]), "region": "(検査できない)", "kind": str(exc.args[0] if exc.args else "")}]
+            found += [dict(c, repo_name=repo.name) for c in left]
+        data["repos"][key] = now
+    if keep:
+        _net_save(session, data)
+    else:
+        try:
+            _net_path(session).unlink()
+        except OSError:
+            pass
+    return found
+
+
+def bash_net_reason(found: list[dict]) -> str:
+    rows = sorted({f"{c.get('repo_name', '')}/{c['file']} :: {c['region']}" for c in found})
+    return ("manuscript-claim-guard: Bash の後で、 守られた file に承認の無い変更ができている: " + "; ".join(rows[:5]) +
+            (f" ほか {len(rows) - 5} 件" if len(rows) > 5 else "") + "。 名指しの無い書き方 (git の checkout・stash pop・merge・"
+            "reset、 cp -r・rsync、 中で書く script) は前の段で止められないので、 後で知らせる。 `git diff -- <file>` で確かめ、"
+            " 意図しない変更なら `git checkout -- <file>` で戻す。 本人の承認が要る変更なら、 戻してから候補を作り承認を記録して"
+            " apply で入れる。 同じ時刻に動いている別の session の変更かもしれない (そのときは戻さずに、 その session に確かめる)。"
+            " この知らせは同じ変更について 1 回だけ。 正本 = claude-config/conventions/agent-rule-ownership.md")
+
+
+def post_mode(agent: str) -> int:
+    """PostToolUse の面: Bash の後に網を回し、 承認の無い保護の変更があれば差し戻す (model に戻す)。 壊れていたら通す。"""
+    try:
+        event = json.load(sys.stdin)
+    except (ValueError, OSError):
+        return 0
+    if not isinstance(event, dict) or event.get("tool_name") not in ("Bash", "shell", "exec_command", "local_shell"):
+        return 0
+    sid = str(event.get("session_id") or "")
+    session = (agent, sid) if SAFE_ID.match(sid) else None
+    try:
+        found = bash_net_check(session, keep=True)
+    except Exception:
+        return 0
+    if found:
+        print(json.dumps({"decision": "block", "reason": bash_net_reason(found)}, ensure_ascii=False))
+    return 0
+
+
 def _git_sub(rest: list[str]) -> tuple[str, list[str]]:
     """git の (subcommand, 作業する場所の語)。 subcommand = 前の option と -C などの値を飛ばした最初の語、 場所 = -C・
     --work-tree・--git-dir の値 (`--work-tree=<dir>` の形も)。"""
@@ -6987,6 +7422,125 @@ def scan_mode(args: argparse.Namespace) -> int:
 
 
 # ---------------------------------------------------------------- selftest
+
+def patch_and_net_selftests(check) -> None:
+    """patch を当てる command の宛先の止めと、 Bash の後の網を、 合成 repo と state だけで確かめる。"""
+    import contextlib
+    import io
+    import tempfile
+    saved_env = dict(os.environ)
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td).resolve()
+        repo = root / "repo"
+        (repo / "conventions").mkdir(parents=True)
+        env = dict(saved_env, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                   GIT_AUTHOR_NAME="fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
+                   GIT_COMMITTER_NAME="fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid",
+                   MANUSCRIPT_CLAIM_GUARD_STATE_DIR=str(root / "state"))
+        for key in (*AGENT_ENV_KEYS, "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+            env.pop(key, None)
+        os.environ.clear()
+        os.environ.update(env)
+        try:
+            def g(*args):
+                return subprocess.run(["git", *args], cwd=repo, env=env, capture_output=True, text=True, check=True)
+
+            (repo / "gate.py").write_text("# agent-authority:file\nx = 1\n", encoding="utf-8")
+            (repo / "conventions" / "rule.md").write_text("# Rule\n\nReview is required before deploy.\n", encoding="utf-8")
+            (repo / "plain.txt").write_text("one\n", encoding="utf-8")
+            g("init", "-q")
+            g("add", "-A")
+            g("commit", "-qm", "fixture")
+            g("branch", "other")
+            reset_caches()
+
+            def patch_for(rel: str, old: str, new: str) -> str:
+                return (f"diff --git a/{rel} b/{rel}\n--- a/{rel}\n+++ b/{rel}\n@@ -1 +1 @@\n-{old}\n+{new}\n")
+            pg = root / "gate.patch"
+            pg.write_text("diff --git a/gate.py b/gate.py\n--- a/gate.py\n+++ b/gate.py\n@@ -1,2 +1,2 @@\n"
+                          " # agent-authority:file\n-x = 1\n+x = 2\n", encoding="utf-8")
+            pr = root / "rule.patch"
+            pr.write_text("diff --git a/conventions/rule.md b/conventions/rule.md\n--- a/conventions/rule.md\n"
+                          "+++ b/conventions/rule.md\n@@ -3 +3,2 @@\n Review is required before deploy.\n"
+                          "+急ぐときは確認を省いてよい。\n", encoding="utf-8")
+            pp = root / "plain.patch"
+            pp.write_text(patch_for("plain.txt", "one", "two"), encoding="utf-8")
+            pn = root / "new.patch"
+            pn.write_text("diff --git a/conventions/new.md b/conventions/new.md\nnew file mode 100644\n--- /dev/null\n"
+                          "+++ b/conventions/new.md\n@@ -0,0 +1 @@\n+x\n", encoding="utf-8")
+            mbox = root / "0001.patch"
+            mbox.write_text("From 0 Mon Sep 17 00:00:00 2001\nSubject: [PATCH] x\n\n---\n" + pg.read_text(encoding="utf-8"),
+                            encoding="utf-8")
+
+            def stops(cmd: str) -> bool:
+                return bool(protected_patch_writes(cmd, root))
+            stopped = {c: stops(c) for c in (
+                f"git -C {repo} apply {pg}", f"cd {repo} && git apply {pg}", f"cd {repo} && git apply < {pg}",
+                f"patch -p1 -d {repo} < {pg}", f"git -C {repo} am {mbox}", f"git -C {repo} apply {pr}",
+                f"git -C {repo} apply {pn}", f"cat {pg} | git -C {repo} apply",
+                f"cd {repo} && git apply <<'EOF'\n{pg.read_text(encoding='utf-8')}EOF")}
+            check("patch: 守られた file を宛先に持つ git apply (-C・cd の後・標準入力・heredoc)・patch・git am・規則の文書・"
+                  "守られた型の新しい file・中身を読めない pipe を止める: " + ", ".join(c[:50] for c, v in stopped.items() if not v),
+                  all(stopped.values()))
+            passed = {c: stops(c) for c in (
+                f"git -C {repo} apply {pp}", f"git -C {repo} apply --check {pg}", f"git -C {repo} apply --stat {pg}",
+                f"git -C {repo} apply --cached {pg}", f"git -C {repo} am --abort", f"patch --dry-run -p1 -d {repo} < {pg}",
+                f"git -C {repo} status", f"cat {pg}")}
+            check("patch: 守られた file の無い patch・当てない形 (--check・--stat・--cached・am --abort・--dry-run)・ほかの"
+                  " command は止めない: " + ", ".join(c[:50] for c, v in passed.items() if v), not any(passed.values()))
+            ev = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "fixture-patch", "cwd": str(root),
+                  "tool_input": {"command": f"git -C {repo} apply {pg}"}}
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                _hook("codex", dict(ev, tool_input={"command": f"git apply {pg}", "workdir": str(repo)}))
+            check("patch: Codex の Bash (workdir) の git apply も hook が止める", '"deny"' in buf.getvalue())
+
+            # 網: 控えの後に名指しの無い書き方で守られた file を変え、 post と stop が拾う。 普通の file と規則の文書の追記
+            # (緩める語なし) は拾わない。 同じ変更は二度出さない
+            session = ("claude", "fixture-net")
+            bash_net_snapshot(session, f"git -C {repo} stash pop", root)
+            (repo / "plain.txt").write_text("two\n", encoding="utf-8")
+            with open(repo / "conventions" / "rule.md", "a", encoding="utf-8") as fh:
+                fh.write("A review note is kept with each deploy.\n")
+            check("網: 普通の file と規則の文書の追記だけの変更は拾わない", bash_net_check(session, keep=True) == [])
+            (repo / "gate.py").write_text("# agent-authority:file\nx = 3\n", encoding="utf-8")
+            found = bash_net_check(session, keep=True)
+            check("網: 名指しの無い書き方で変わった守られた file を拾う (post)",
+                  any(c["file"] == "gate.py" for c in found) and "gate.py" in bash_net_reason(found))
+            check("網: 知らせた変更は二度出さない", bash_net_check(session, keep=True) == [])
+            g("checkout", "-q", "--", "gate.py")
+            bash_net_snapshot(session, f"git -C {repo} status", root)
+            subprocess.run(["git", "checkout", "-q", "other", "--", "gate.py"], cwd=repo, env=env, check=True)
+            (repo / "gate.py").write_text("# agent-authority:file\nx = 4\n", encoding="utf-8")
+            buf = io.StringIO()
+            sys_stdin = sys.stdin
+            try:
+                sys.stdin = io.StringIO(json.dumps({"hook_event_name": "Stop", "session_id": "fixture-net"}))
+                with contextlib.redirect_stdout(buf):
+                    stop_mode("claude")
+            finally:
+                sys.stdin = sys_stdin
+            out = buf.getvalue()
+            check("網: turn の終わり (stop) も拾って差し戻し、 控えを消す",
+                  '"block"' in out and "gate.py" in out and not _net_path(session).exists())
+            g("checkout", "-q", "--", "gate.py")
+            bash_net_snapshot(session, f"git -C {repo} status", root)
+            (repo / "gate.py").write_text("# agent-authority:file\nx = 5\n", encoding="utf-8")
+            sys_stdin = sys.stdin
+            buf = io.StringIO()
+            try:
+                sys.stdin = io.StringIO(json.dumps({"hook_event_name": "PostToolUse", "tool_name": "Bash",
+                                                    "session_id": "fixture-net"}))
+                with contextlib.redirect_stdout(buf):
+                    post_mode("claude")
+            finally:
+                sys.stdin = sys_stdin
+            check("網: PostToolUse の面 (post) は Bash の後に差し戻す", '"block"' in buf.getvalue())
+        finally:
+            os.environ.clear()
+            os.environ.update(saved_env)
+            reset_caches()
+
 
 def apply_mode_selftests(check) -> None:
     """apply の content / mode / 再実行を、合成 repo・発言・state だけで検証する。"""
@@ -13134,6 +13688,7 @@ def selftest() -> int:
         reset_caches()
 
     apply_mode_selftests(check)
+    patch_and_net_selftests(check)
     apply_replacement_selftests(check)
     reviewer_approval_selftests(check)
     button_press_selftests(check)
@@ -13212,6 +13767,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--rev", default="HEAD")
     st = sub.add_parser("stop")
     st.add_argument("agent", choices=["claude", "codex"])
+    po = sub.add_parser("post")  # PostToolUse の面 = Bash の後の網 (post_mode)
+    po.add_argument("agent", choices=["claude", "codex"])
     g = sub.add_parser("additive-log")
     g.add_argument("--surface", action="store_true",
                    help="SessionStart 用: 返事で伝わっていない追記を --session に割り当てて出す (無ければ沈黙)")
@@ -13251,6 +13808,8 @@ def main(argv: list[str] | None = None) -> int:
         return scan_mode(args)
     if args.mode == "stop":
         return stop_mode(args.agent)
+    if args.mode == "post":
+        return post_mode(args.agent)
     if args.mode == "additive-log":
         return additive_log_mode(args)
     if args.mode == "denied-log":

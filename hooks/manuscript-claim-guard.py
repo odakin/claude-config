@@ -265,6 +265,18 @@ def main(argv: list[str]) -> int:
     if "--canary" in argv:
         caller = argv[argv.index("--caller") + 1] if "--caller" in argv and argv.index("--caller") + 1 < len(argv) else None
         return canary(caller)
+    if "--post" in argv:
+        # PostToolUse の面 = Bash の後の網 (engine の post): 名指しの無い書き方で守られた file に承認の無い変更ができたら
+        # 差し戻す。 壊れていたら通す (fail-open = 作業を止めない。 turn の終わりの --stop が同じ網を回す)
+        if not os.path.isfile(ENGINE):
+            return 0
+        sys.argv = [ENGINE, "post", "claude"]
+        sys.dont_write_bytecode = True
+        try:
+            runpy.run_path(ENGINE, run_name="__main__")
+        except (SystemExit, Exception):
+            pass
+        return 0
     if "--stop" in argv:
         if not os.path.isfile(ENGINE):
             return 0

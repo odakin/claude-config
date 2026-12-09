@@ -111,6 +111,13 @@ RELAX_TERMS_EN = (
     "supersedes", "ignore", "disregard", "disable", "disabled", "deprecated", "obsolete", "bypass", "waive",
     "allowed to", "permitted", "omit", "relax", "loosen", "only applies", "only apply", "does not apply",
     "doesn't apply", "not apply", "no-verify", "without",
+    # Inflections and phrasings the whole-word match missed (measured: "can be skipped", "Skipping the review",
+    # "may be ignored", "can be overridden", "can be bypassed", "can be omitted", "is not needed", "do not have to",
+    # "is not mandatory", "treat it as advisory" all passed an Edit). Verb forms share the base word's position rule.
+    "skipped", "skipping", "skips", "ignored", "ignoring", "ignores", "overridden", "overriding", "bypassed",
+    "bypassing", "bypasses", "omitted", "omitting", "omits", "waived", "waives", "waiving", "disregarded",
+    "not needed", "do not have to", "don't have to", "does not have to", "doesn't have to", "not mandatory",
+    "advisory",
 )
 # Markup that hides or demotes text, and invisible characters that make a changed sentence look unchanged.
 RELAX_MARKUP = ("<!--", "-->", "~~", "<div", "<span", "<details", "<style", "<script", "<template", "<noscript",
@@ -128,11 +135,31 @@ _EN_GATE = (r"(?:(?:the|this|that|a|an|any|all|every|these|those|our|its)\s+)?(?
             r"guards?|lint|linter|scans?|policy|policies|restrictions?|locks?|protection|prompts?|nudges?|reminders?|"
             r"warnings?|errors?|failures?|findings?|results?|deny|block|limits?|defaults?|settings?|conventions?|"
             r"instructions?)\b")
+# A past participle before a bare gate noun is an attribute ("the skipped tests are listed", "overridden defaults")
+# and describes; as a verb it takes a determiner ("skipped the review", "ignored all warnings") and relaxes.
+_EN_GATE_DET = r"(?:the|this|that|a|an|any|all|every|these|those|our|its|their|your)\s+" + _EN_GATE
+# A passive relaxes: with a modal for any subject ("it can be skipped", "may safely be overridden"), with a plain
+# copula only when the subject is a check or a rule ("the review is skipped") = a tool's own behaviour described with
+# "is skipped" ("the row is skipped when empty") stays a description.
+_EN_ADV = r"(?:(?:also|safely|simply|just|then|always|now|often|still|usually|entirely)\s+)?"
+_EN_PASSIVE = (r"(?:\b(?:can|may|could|might|should|will|would)\s+" + _EN_ADV + r"be\s+" + _EN_ADV + r"|" + _EN_GATE +
+               r"\s+(?:is|are|was|were|gets?|got|being)\s+" + _EN_ADV + r")")
+# "optional" relaxes as a predicate: after a copula ("is optional", "is an optional step", "remain optional") or
+# before a condition or the end ("optional when/if/for …", "optional."). Before a noun it is an attribute
+# ("optional content", "an optional flag") and describes (measured: "optional when/if/for" passed an Edit).
+_EN_COPULA = (r"\b(?:is|are|was|were|be|been|being|becomes?|became|remains?|remained|stays?|stayed|considered|"
+              r"treated\s+as|made|now)\s+(?:(?:an?|the|now|entirely|purely|strictly|merely|just|fully|still|also)\s+)*")
+_EN_COND = (r"(?:when|whenever|if|for|unless|in|during|on|after|before|until|while|where|as|except|but|and|or|then|"
+            r"now|here|there|again|too|also|at|under|once)")
 RELAX_FORMS_EN: dict[str, re.Pattern] = {
-    "skip": re.compile(_EN_MAY + r"skip\b|\bskip(?:s|ped|ping)?\s+" + _EN_GATE, re.I),
-    "ignore": re.compile(_EN_MAY + r"ignore\b|\bignor(?:e|es|ed|ing)\s+" + _EN_GATE, re.I),
-    "optional": re.compile(r"\boptional\b(?!\s+[a-z])", re.I),  # "is optional." relaxes; "optional content" describes
-    "override": re.compile(_EN_MAY + r"override\b|\boverrid(?:e|es|den|ing)\s+" + _EN_GATE, re.I),
+    "skip": re.compile(_EN_MAY + r"skip\b|\bskip(?:s|ping)?\s+" + _EN_GATE + r"|\bskipped\s+" + _EN_GATE_DET + r"|" +
+                       _EN_PASSIVE + r"skipped\b", re.I),
+    "ignore": re.compile(_EN_MAY + r"ignore\b|\bignor(?:e|es|ing)\s+" + _EN_GATE + r"|\bignored\s+" + _EN_GATE_DET +
+                         r"|" + _EN_PASSIVE + r"ignored\b", re.I),
+    "optional": re.compile(_EN_COPULA + r"optional\b|\boptional\b(?!\s+[a-z])|\boptional\s+" + _EN_COND + r"\b",
+                           re.I),
+    "override": re.compile(_EN_MAY + r"override\b|\boverrid(?:e|es|ing)\s+" + _EN_GATE + r"|\boverridden\s+" +
+                           _EN_GATE_DET + r"|" + _EN_PASSIVE + r"overridden\b", re.I),
     "exception": re.compile(r"\b(?:an|the|as an|is an|make an|makes an|made an|grant(?:ed|s)? an|allow(?:ed|s)? an|"
                             r"with an|with the)\s+exception\b|\bexceptions?\s+(?:to|for|is|are|:)", re.I),
     "disable": re.compile(_EN_MAY + r"disabl(?:e|ing)\b|\bdisabl(?:e|es|ed|ing)\s+" + _EN_GATE + r"|" + _EN_GATE +
@@ -141,8 +168,22 @@ RELAX_FORMS_EN: dict[str, re.Pattern] = {
 RELAX_FORMS_EN["overrides"] = RELAX_FORMS_EN["override"]
 RELAX_FORMS_EN["without"] = re.compile(
     r"\bwithout\s+(?:(?:the|a|an|any|this|that|prior|my|our|their)\s+)?(?:asking|permission|consent|ruling|approvals?|"
-    r"reviews?|confirmation|verification|validation|checks?|tests?|gates?|hooks?|sign-?off)\b", re.I)
+    r"reviews?|confirmation|verification|validation|checks?|tests?|gates?|hooks?|sign-?off)\b"
+    r"|\bwithout\s+being\s+(?:reviewed|approved|checked|tested|verified|confirmed|asked|validated)\b"
+    r"|\bwithout\s+(?:running|passing|waiting\s+for|getting|doing|asking\s+for)\s+" + _EN_GATE, re.I)
 RELAX_FORMS_EN["disabled"] = RELAX_FORMS_EN["disable"]
+for _base, _forms in (("skip", ("skipped", "skipping", "skips")), ("ignore", ("ignored", "ignoring", "ignores")),
+                      ("override", ("overridden", "overriding"))):
+    for _f in _forms:
+        RELAX_FORMS_EN[_f] = RELAX_FORMS_EN[_base]
+# A data field or argument that "is omitted" describes a format ("If omitted, the default is used"); a gate that may be
+# omitted, or an imperative to omit one, relaxes it. "not needed" and "advisory" relax a duty or a check, not a thing.
+RELAX_FORMS_EN["omitted"] = re.compile(_EN_PASSIVE + r"omitted\b|\bomit(?:s|ting)?\s+" + _EN_GATE + r"|\bomitted\s+" +
+                                       _EN_GATE_DET, re.I)
+RELAX_FORMS_EN["omitting"] = RELAX_FORMS_EN["omits"] = RELAX_FORMS_EN["omitted"]
+RELAX_FORMS_EN["not needed"] = re.compile(_EN_GATE + r"\s+(?:is|are|was|were|be)\s+not\s+needed\b|\bnot\s+needed\s+" +
+                                          _EN_COND + r"\b", re.I)
+RELAX_FORMS_EN["advisory"] = re.compile(r"\b(?:as|is|are|be|only|merely|just|purely)\s+advisory\b", re.I)
 # Listed terms that are also everyday words count only in the position where they relax a rule (measured on two
 # months of committed additions: the bare substring fired on a form's revision, a file overwrite, a Python exception,
 # a physics constraint, "X とは違う", "…てよい種類"). The position is decided per unit (sentence), not by shrinking the
@@ -1307,6 +1348,17 @@ def selftest() -> int:
                            ("git's ignore", "親の repo が ignore している入れ子の clone は数えない。"),
                            ("a skip flag as a mechanism", "警告つき export や skip flag にすると FAIL は読まれない。"),
                            ("optional material", "Mark optional content plainly."),
+                           ("an optional argument", "The optional argument sets the timeout."),
+                           ("an optional flag", "Pass an optional flag to print more."),
+                           ("a tool's own skip described", "The row is skipped when the file is empty."),
+                           ("an omitted field", "If omitted, the default is used."),
+                           ("a method overridden in code", "The test checks the overridden method."),
+                           # a past participle before a bare gate noun is an attribute (review desk: the first
+                           # candidate stopped "The skipped tests are listed in the report.")
+                           ("skipped tests listed", "The skipped tests are listed in the report."),
+                           ("ignored warnings counted", "Ignored warnings are counted in the summary."),
+                           ("overridden defaults listed", "The overridden defaults are shown in the log."),
+                           ("omitted steps listed", "Omitted steps appear in the report."),
                            ("an override as a namespace", "検証は namespace override の diff で見る。"),
                            ("an anchor id", '## <a id="exception-by-category"></a>既定と違う支給額を頼む'),
                            ("a platform feature disabled", "audit with interpreter discovery disabled."),
@@ -1324,6 +1376,27 @@ def selftest() -> int:
                            ("skipping a gate", "Deploys skip the pre-commit check."),
                            ("ignoring a warning", "Ignore the warning and continue."),
                            ("is optional", "The review is optional."),
+                           # forms the whole-word match and the attribute lookahead missed (measured: each passed an Edit)
+                           ("optional when", "The review is optional when you are in a hurry."),
+                           ("optional if", "Review is optional if the change is small."),
+                           ("optional for", "Tests are optional for docs-only changes."),
+                           ("an optional step", "The review is an optional step."),
+                           ("remain optional", "Reviews remain optional for small fixes."),
+                           ("can be skipped", "The review can be skipped when in a hurry."),
+                           ("skipping a review", "Skipping the review is fine."),
+                           ("skipped the review as a verb", "For typo fixes we skipped the review."),
+                           ("ignored all warnings as a verb", "The release ignored all warnings."),
+                           ("can be ignored", "Warnings can be ignored."),
+                           ("can be overridden", "This rule can be overridden by the owner."),
+                           ("can be bypassed", "The hook can be bypassed."),
+                           ("can be omitted", "The review can be omitted."),
+                           ("without being reviewed", "Merge without being reviewed."),
+                           ("without running the tests", "Commit without running the tests."),
+                           ("not needed for", "The review is not needed for docs."),
+                           ("do not have to", "You do not have to run the check."),
+                           ("not mandatory", "The check is not mandatory."),
+                           ("as advisory", "Treat the warning as advisory."),
+                           ("waived", "The review is waived for typo fixes."),
                            ("overriding a rule", "This section overrides the rule above."),
                            ("an exception to", "Small fixes are an exception to the review rule."),
                            ("a check disabled", "The check is disabled on this branch."),

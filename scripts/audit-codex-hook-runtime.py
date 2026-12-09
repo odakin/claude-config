@@ -197,7 +197,17 @@ def assess(data: dict, needle: str, worker_records=False) -> tuple[dict, int]:
             aliases = (name, "Edit", "Write") if name == "apply_patch" else (name,)
             if matcher in ("", "*") or any(re.search(matcher, alias) for alias in aliases):
                 active.add(name)
-    missing = sorted(expected - active)
+    after = set()
+    if not worker_records:
+        # a configured PostToolUse entry of this bundle (the Bash-after net, `--post`) is required once it is in the
+        # configuration: left untrusted it neither counts as missing nor as pending_trust above, so the audit read
+        # clean while the net did not run. Not required on a machine whose configuration has no such entry.
+        for hook in hooks:
+            if hook.get("eventName") != "postToolUse":
+                continue
+            if hook.get("enabled") is not True or hook.get("trustStatus") not in ("trusted", "managed"):
+                after.add("postToolUse:" + str(hook.get("matcher") or "*"))
+    missing = sorted((expected - active) | after)
     ready = not missing
     result = {"configuration": "ready_for_live_probe" if ready else "not_armed",
               "hooks": states, "missing": missing, "live_dispatch": "not_tested"}
@@ -339,6 +349,19 @@ def selftest() -> int:
         result, rc = assess(mixed, "manuscript_claim_guard.py")
         checks.append((kind + " handler does not satisfy the reporting Stop requirement",
                        rc == 1 and result["missing"] == ["stop"]))
+    post = fixture()
+    post["data"][0]["hooks"].append({"eventName": "postToolUse", "matcher": "Bash", "enabled": True,
+                                     "trustStatus": "untrusted", "source": "user",
+                                     "command": 'python3 "$HOME/.codex/claude-config-hooks/manuscript_claim_guard.py" --post'})
+    result, rc = assess(post, "manuscript_claim_guard.py")
+    checks.append(("an untrusted Bash-after net is missing, not silently clean",
+                   rc == 1 and result.get("missing") == ["postToolUse:Bash"] and "pending_trust" not in result))
+    for state in ("trusted", "managed"):
+        post["data"][0]["hooks"][-1]["trustStatus"] = state
+        checks.append(("a " + state + " Bash-after net is ready", assess(post, "manuscript_claim_guard.py")[1] == 0))
+    post["data"][0]["hooks"][-1]["enabled"] = False
+    checks.append(("a disabled Bash-after net is missing", assess(post, "manuscript_claim_guard.py")[0].get("missing") == ["postToolUse:Bash"]))
+    checks.append(("a configuration without the Bash-after net does not require it", assess(fixture(), "manuscript_claim_guard.py")[1] == 0))
     malformed = [None, {"data": [None]}, {"data": [{"hooks": [None]}]}]
     bad_regex = fixture(); bad_regex["data"][0]["hooks"][0]["matcher"] = "["
     malformed.append(bad_regex)

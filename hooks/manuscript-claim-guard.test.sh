@@ -500,6 +500,26 @@ _net() { printf '{"hook_event_name":"Stop","session_id":"net-e2e","transcript_pa
 _check "網: 打ち切られた Edit の file に保護の差分が残れば、 adapter の Stop が差し戻す" "$(_net)" "block names"
 _check "網: 同じ呼び出しは二度差し戻さない (2 回目の Stop は engine の検査へ進む)" "$(_net)" none
 
+echo "=== bash net: Bash の前の控えと後の比べ (adapter の PreToolUse と --post) ==="
+BN="$T/bnet"
+mkdir -p "$BN"
+git -C "$BN" init -q
+printf '# agent-authority:file\nx = 1\n' > "$BN/gate.py"
+git -C "$BN" add gate.py && git -C "$BN" commit -qm init
+_bn_pre() { printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","session_id":"bnet-e2e","cwd":"%s","tool_input":{"command":"git stash pop"}}' "$BN" \
+  | MANUSCRIPT_CLAIM_GUARD_STATE_DIR="$T/bnet-state" python3 "$HOOK" >/dev/null; }
+_bn_post() { printf '{"hook_event_name":"PostToolUse","tool_name":"Bash","session_id":"bnet-e2e","cwd":"%s"}' "$BN" \
+  | MANUSCRIPT_CLAIM_GUARD_STATE_DIR="$T/bnet-state" python3 "$HOOK" --post \
+  | python3 -c 'import json,sys; d=sys.stdin.read().strip(); print("none" if not d else (json.loads(d).get("decision","?") + (" names" if "gate.py" in d else " nameless")))'; }
+_bn_pre
+printf '# agent-authority:file\nx = 2\n' > "$BN/gate.py"
+_check "Bash の後の網: 名指しの無い書き方で変わった守られた file を adapter の --post が差し戻す" "$(_bn_post)" "block names"
+_check "Bash の後の網: 同じ変更は二度出さない" "$(_bn_post)" none
+_check "patch の宛先: 守られた file を宛先に持つ git apply を adapter が止める" \
+  "$(printf 'diff --git a/gate.py b/gate.py\n--- a/gate.py\n+++ b/gate.py\n@@ -1,2 +1,2 @@\n # agent-authority:file\n-x = 2\n+x = 3\n' > "$T/bn.patch"; \
+     printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","session_id":"bnet-e2e","cwd":"%s","tool_input":{"command":"git apply %s"}}' "$BN" "$T/bn.patch" \
+     | MANUSCRIPT_CLAIM_GUARD_STATE_DIR="$T/bnet-state" python3 "$HOOK" | python3 -c 'import json,sys; d=sys.stdin.read().strip(); print(json.loads(d)["hookSpecificOutput"]["permissionDecision"] if d else "none")')" deny
+
 echo "=== public gate: deletion-only commit ==="
 PUB="$T/public"
 mkdir -p "$PUB"

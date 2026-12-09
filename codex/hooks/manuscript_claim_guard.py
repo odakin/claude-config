@@ -39,6 +39,15 @@ def load_deadline():
         return None
 
 if __name__ == "__main__":
+    if "--post" in sys.argv[1:]:  # PostToolUse の面 = Bash の後の網 (engine の post)。 壊れていたら通す (fail-open)
+        if os.path.isfile(ENGINE):
+            sys.argv = [ENGINE, "post", "codex"]
+            sys.dont_write_bytecode = True
+            try:
+                runpy.run_path(ENGINE, run_name="__main__")
+            except (SystemExit, Exception):
+                pass
+        sys.exit(0)
     if "--stop" in sys.argv[1:]:  # Stop の面: 記録した承認を最後の返事に書かせる。 壊れていたら通す (fail-open)
         if os.path.isfile(ENGINE):
             sys.argv = [ENGINE, "stop", "codex"]
