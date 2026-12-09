@@ -89,7 +89,7 @@
           {
             "type": "command",
             "command": "python3 \"$HOME/.codex/claude-config-hooks/manuscript_claim_guard.py\"",
-            "timeout": 20,
+            "timeout": 30,
             "statusMessage": "Checking manuscript claims and authority rules"
           }
         ]
@@ -106,7 +106,7 @@
           {
             "type": "command",
             "command": "python3 \"$HOME/.codex/claude-config-hooks/manuscript_claim_guard.py\"",
-            "timeout": 20,
+            "timeout": 30,
             "statusMessage": "Checking manuscript claims and authority rules"
           },
           {
