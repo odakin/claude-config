@@ -233,6 +233,11 @@
       "match": "untracked working tree files would be overwritten",
       "doc": "conventions/multi-session-coordination.md#origin-worktree-untracked-copy",
       "hint": "upstream が足す file と同じ名前の untracked の file が最新化を止めている。 `git cat-file --filters @{u}:<path> | cmp - <path>` で同じ中身なら、 消して同じ command で `git merge --ff-only @{u}` (遅れた clone なら同期の道具が 30 分後に自動で外す)"
+    },
+    {
+      "match": "Session open refused by peer",
+      "doc": "conventions/repo-history-growth.md#stalled-control-master",
+      "hint": "GitHub の 1 本の接続あたり同時 10 session の上限に当たっただけ (11 本目から出る)。 ssh は直の接続に落ちて通る = 使い回す接続が悪くなる兆しではない。 fetch・push が返らないときだけ、 同じ節の見分け方 (`ssh -v` が auto-mux の行で止まるか) を回す"
     }
   ]
 }
