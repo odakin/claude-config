@@ -294,6 +294,26 @@ Keynote で仕上げた deck (LaTeX 頁の貼り込み混成を含む) を web �
 残す。異なる時刻のスクリーンショットを左右比較に置く場合は「表示モードの例」であり同時刻の定量比較では
 ないと notes に書く。主張の根拠として必要な差を、撮影時刻の差で作らない。
 
+### <a id="splice-existing-pdf-pages"></a>前に作ったデッキの頁を、 そのまま Beamer の deck に差し込む
+
+別の道具 (PowerPoint・Keynote・Web のスライド作成) で作った PDF の頁を、 新しく Beamer で書いた頁の間に挟んで 1 本にするとき (前の回に使わなかったデッキを次の回に回す、 など)。 頁を作り直さずに全面の画像として入れる。
+
+```latex
+\newcommand{\prevpage}[2]{% #1 = PDF, #2 = 頁
+  {\setbeamertemplate{background}{}%
+   \begin{frame}[plain]
+     \vspace*{-\topskip}\vspace*{-\headheight}%
+     \makebox[\textwidth][l]{\hspace*{-<左の text margin>}%
+       \includegraphics[width=\paperwidth,height=\paperheight,page=#2]{#1}}
+   \end{frame}}}
+```
+
+- **自分の background を外す**: 頁番号・帯を background の template で描いていると、 差し込んだ頁の上にも重なる。 `[plain]` は headline と footline しか外さない。
+- **`\makebox` で包む**: 左の余白を `\hspace*` で戻すだけだと、 差し込んだ頁ごとに余白の幅の `Overfull \hbox` が出て、 本当の溢れの数え上げ (§9) に混ざる (実測)。
+- **縦横の比を先に確かめる**: 元の PDF の頁の寸法 (PyMuPDF の `page.rect`) が deck の `aspectratio` と同じ比か。 違うなら `width` と `height` を両方渡すと伸びる = `keepaspectratio` にする。
+- **元の PDF は build の script が写して頁数を照合する**: 共有の置き場から作業の dir に写し、 頁数が想定と違えば止める (元が差し替わったら組みが止まって分かる)。 macOS の Dropbox の file 名は濁点を分けた形 (NFD) のことがある = 名前は NFC にそろえてから探す ([`shell-multibyte-truncation.md#nfd-file-names`](shell-multibyte-truncation.md#nfd-file-names))。
+- 頁の番号 (`\insertframenumber`) は差し込んだ頁も数えるので、 自分の頁の「N / 全体」 は通しの番号になる。
+
 ## <a id="artifact-tool-editable-pptx"></a>15. Artifact Tool で編集可能な PPTX を作る共通部
 
 `@oai/artifact-tool` が使える環境では、共通の runtime load、editable text / image、speaker notes、
