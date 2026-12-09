@@ -49,6 +49,8 @@ printf '%s' "$out" | grep -q "揃えた" && printf '%s' "$out" | grep -q "repo-r
 [ "$(cd "$ROOT/repo-rw" && git rev-parse HEAD)" = "$want" ] && ok || ng "HEAD = 新しい先頭" "$(cd "$ROOT/repo-rw" && git rev-parse HEAD)"
 [ -f "$ROOT/repo-rw/untracked.txt" ] && ok || ng "未追跡 file が残る" "missing"
 printf '%s' "$out" | grep -q "<system-reminder>" && ok || ng "system-reminder 包装" "$out"
+# 見出しに走った日時 (session 開始の出力は後の turn に届くことがある = 古い状態を今と読まないため)
+printf '%s' "$out" | grep -qE "$(date '+%Y-%m-%d') [0-9]{2}:[0-9]{2} 時点" && ok || ng "見出しに走った日時" "$out"
 grep -q "followed" "$TMP/follow.log" 2>/dev/null && ok || ng "追従の記録" "$(cat "$TMP/follow.log" 2>/dev/null)"
 
 # --- 3. 2 回目は沈黙 (既に最新)

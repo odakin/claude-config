@@ -62,7 +62,9 @@ stubs="$(printf '%s\n'    "$out" | awk -F'\t' '$1=="P"{print "  - "$2}')"
 [ -z "$followed" ] && [ -z "$stopped" ] && [ -z "$stubs" ] && exit 0
 
 printf '<system-reminder>\n'
-printf '🔀 履歴を書き換えられた repo への追従 (層1 session-start-rewrite-follow、 判定 = scripts/lib/git_rewrite_follow.py、 記録 = ~/.claude/state/rewrite-follow.log)\n'
+# 見出しに走った日時を書く: session 開始の出力は、 走った時刻のまま後の turn に届くことがある (実測: 開始の 30 分後に別の session の
+# message の turn で届き、 その間に直した状態を「まだ戻っている」 と読ませた) = 古い照合を今の状態と読ませない
+printf '🔀 履歴を書き換えられた repo への追従 (%s 時点の照合。 後で読むなら今の状態は判定の再実行で見る。 層1 session-start-rewrite-follow、 判定 = scripts/lib/git_rewrite_follow.py、 記録 = ~/.claude/state/rewrite-follow.log)\n' "$(date '+%Y-%m-%d %H:%M')"
 if [ -n "$followed" ]; then
   printf '\n✅ 新しい履歴に揃えた (reset --keep、 未 commit の変更は保った):\n%s\n' "$followed"
 fi
