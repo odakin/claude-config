@@ -285,11 +285,16 @@ def scan(cfg: dict, now: float | None = None, min_interval: float = 0) -> dict:
             seen.add(_key(repo, rel))
             _observe(led, repo, rel, xy, now)
     scanned = {os.path.realpath(r) for r in repos}
+    rroots = [os.path.realpath(os.path.expanduser(r)) for r in roots]
     for k in list(entries):
         repo = k.split("\t", 1)[0]
-        if k not in seen and repo in scanned and repo not in unreadable:
-            del entries[k]
+        inside = any(repo == r or repo.startswith(r + os.sep) for r in rroots)
+        if (k not in seen and repo in scanned and repo not in unreadable) or not inside or not os.path.isdir(repo):
+            del entries[k]  # resolved, or a repo outside the roots / gone (a test repo, a moved checkout)
             led["dispositions"].pop(k, None)
+    for k in list(led["dispositions"]):
+        if k not in entries:
+            del led["dispositions"][k]
     led["last_scan"] = now
     save_ledger(cfg, led)
     return led
@@ -436,18 +441,20 @@ def board_request_exists(cfg: dict, rid: str) -> bool:
 
 
 def dispositions(cfg: dict, repo: str, rels: list[str], now: float | None = None) -> dict[str, dict | None]:
-    """{rel: live disposition or None} for the given paths as they are now (gates call this; reads, no ledger write
-    unless a path was not yet in the ledger)."""
+    """{rel: live disposition or None} for the given paths as they are now. Gates call this, so it only reads: the
+    stored record is compared with the path's content now, and nothing is written (a gate's own test repo must not
+    land in the machine's ledger = measured: test repos of a close check filled the listing)."""
     now = time.time() if now is None else now
-    led, before = load_ledger(cfg), None
-    before = json.dumps(led.get("entries"), sort_keys=True)
+    led, out = load_ledger(cfg), {}
     for rel in rels:
-        xy = path_status(repo, rel)
-        if xy:
-            _observe(led, repo, rel, xy, now)
-    if json.dumps(led.get("entries"), sort_keys=True) != before:
-        save_ledger(cfg, led)
-    return {rel: live_disposition(led, _key(repo, rel), now) for rel in rels}
+        k = _key(repo, rel)
+        d = led["dispositions"].get(k)
+        if not d:
+            out[rel] = None
+            continue
+        h, _ = content_state(repo, rel)
+        out[rel] = live_disposition({"dispositions": {k: d}, "entries": {k: {"hash": h}}}, k, now)
+    return out
 
 
 # ---------------------------------------------------------------- rows for a listing
@@ -601,6 +608,21 @@ def _selftest() -> int:
               and any(x.startswith("✍️ 本人の手") for x in rows), "一覧に 2 つの段が出る")
         ds = dispositions(cfg, repo, ["tool_a.py", "tool_b.py"], t0 + 49 * H + 1 * H)
         check(ds["tool_a.py"] and ds["tool_a.py"]["type"] == "keep" and ds["tool_b.py"] is None, "dispositions が今の内容で引く")
+
+        # 門の読みは台帳を書かない / 走査は root の外・消えた repo の行を落とす
+        before = Path(cfg["ledger"]).read_bytes()
+        other = os.path.join(tmp, "elsewhere")
+        os.makedirs(other)
+        git(other, "init", "-q")
+        write(os.path.join(other, "x.txt"), "x\n", t0)
+        dispositions(cfg, other, ["x.txt"], t0 + 49 * H)
+        check(Path(cfg["ledger"]).read_bytes() == before, "門の読み (dispositions) は台帳を書かない")
+        led = load_ledger(cfg)
+        led["entries"][_key(other, "x.txt")] = {"hash": "h", "status": "??", "kind": "untracked", "first_seen": t0,
+                                                "last_seen": t0, "sig": None}
+        save_ledger(cfg, led)
+        led = scan(cfg, t0 + 50 * H)
+        check(_key(other, "x.txt") not in led["entries"], "走査は root の外の repo の行を落とす")
 
         # Codex の書き手: session id の sha256 の file 名と会話記録の file 名を突き合わせる
         sdir, sess = os.path.join(tmp, "codex-state"), os.path.join(tmp, "codex-sessions")
