@@ -10,6 +10,8 @@
     urgency_signals(text)                                    # 急ぎ・締切の語 (日付が取れなくても「期限なし」 と扱わないための印)
     strip_quoted(body)                                       # 返信の引用部を落とす (転送本文は残す)
     drop_reply_headers(body)                                 # 引用の中身は残し、 引用ヘッダ行 (日時つき) だけ落とす
+    split_reply(body, subject="")                            # (本文 = 引用の外, 最初の引用の見出し)。 Outlook 型・2 行の見出しも見分け、 転送は残す
+    split_reply_html(html, subject="")                       # HTML だけの便の同じ分け方 (gmail_quote・blockquote・Outlook の印)
     predicate_version(*extra)                                # 抽出述語の指紋 (cache の鮮度判定用)
 
 2 つを分けている理由: 散文は「〆」 単独・「申請」「応募」 が期限の印になり、 済/完了 の記号で終わった項目を除く必要がある。
@@ -364,6 +366,65 @@ def drop_reply_headers(body: str) -> str:
                      if not REPLY_HEADER_RE.match(ln.lstrip().lstrip(">").lstrip(" >")))
 
 
+# 返信を「本文 (引用の外)」 と「最初の引用の見出し」 に分けるための形 (split_reply / split_reply_html)。
+# Outlook 型の見出しの塊・2 行に折れた英語の見出し・「名前 <addr> のメッセージ:」 型・HTML だけの便の引用の印。
+# 区切り線だけ (----- / _____) では切らない (本文の区切り線で本文を失う = 外す側に倒さない)。
+OUTLOOK_ORIG_RE = re.compile(r"^\s*-{2,}\s*(?:Original Message|元のメッセージ)\s*-{2,}\s*$", re.I)
+OUTLOOK_FROM_RE = re.compile(r"^\s*(?:差出人|送信者|From)\s*[:：]", re.I)
+OUTLOOK_SENT_RE = re.compile(r"^\s*(?:送信日時|送信日|日付|Sent|Date)\s*[:：]", re.I)
+FORWARD_MARK_RE = re.compile(r"^\s*-{3,}\s*(?:Forwarded message|転送されたメッセージ|転送メッセージ)", re.I)
+FORWARD_SUBJECT_RE = re.compile(r"^\s*(?:(?:re|返信)\s*[:：]\s*)*(?:fwd?|転送)\s*[:：]", re.I)
+ADDR_HEAD_RE = re.compile(r"^.{0,80}<[^<>\s]+@[^<>\s]+>\s*(?:のメッセージ|wrote)\s*[:：]?\s*$")
+HTML_QUOTE_RE = re.compile(r'<div[^>]*class="[^"]*\bgmail_quote\b|<blockquote\b|<div[^>]*id="(?:divRplyFwdMsg|appendonsend)"',
+                           re.I)
+
+
+def split_reply(body: str, subject: str = "") -> tuple[str, str]:
+    """返信を (本文 = 引用の外, 最初の引用の見出し) に分ける純関数。 見出しが無ければ "" (行頭の > だけの引用もこれ)。
+
+    引用 = 行頭の >、 返信の見出しの行 (REPLY_HEADER_RE の 2 形・「On …」 の次の行が「wrote:」 の 2 行・「名前 <addr> の
+    メッセージ:」) より後、 Outlook 型の見出しの塊 (「-----Original Message-----」、 または「差出人:/From:」 の 3 行以内に
+    「送信日時:/Sent:/Date:」) より後。 転送は残す = 「---------- Forwarded message」 より後と、 件名が Fwd:/FW:/転送: の
+    便では Outlook 型の塊で切らない (転送の日時・期限は本物)。 見出しは 1 行に連ねて返す (差出人の address を含む)。
+    strip_quoted との違い = Outlook 型と 2 行の見出しも見分け、 見出しを返す (予定の抽出が「誰の便の引用か」 を見る)。"""
+    lines = (body or "").splitlines()
+    own: list[str] = []
+    fwd = bool(FORWARD_SUBJECT_RE.match(subject or ""))
+    for i, ln in enumerate(lines):
+        s = ln.strip()
+        if s.startswith(">"):
+            continue
+        if FORWARD_MARK_RE.match(ln):
+            fwd = True
+        if REPLY_HEADER_RE.match(ln) or ADDR_HEAD_RE.match(s):
+            return "\n".join(own), s
+        if s.startswith("On ") and i + 1 < len(lines) and lines[i + 1].strip().startswith("wrote:"):
+            return "\n".join(own), f"{s} {lines[i + 1].strip()}"
+        if not fwd and OUTLOOK_ORIG_RE.match(ln):
+            return "\n".join(own), " ".join(x.strip() for x in lines[i + 1:i + 4] if x.strip())
+        if not fwd and OUTLOOK_FROM_RE.match(ln) and any(OUTLOOK_SENT_RE.match(x) for x in lines[i + 1:i + 4]):
+            return "\n".join(own), " ".join(x.strip() for x in lines[i:i + 3] if x.strip())
+        own.append(ln)
+    return "\n".join(own), ""
+
+
+def split_reply_html(html: str, subject: str = "") -> tuple[str, str]:
+    """HTML だけの便 (text/plain の part が無い便) を (本文の文字, 最初の引用の見出しの文字) に分ける純関数。
+
+    引用の印 (Gmail の gmail_quote・blockquote・Outlook の divRplyFwdMsg / appendonsend) の前を本文とし、 印の後の
+    最初の 300 字を見出しとする。 タグは空白に置き換える (呼び出し側の本文の取り方に合わせる)。 印が無い・転送
+    (件名が Fwd: 系か、 印の後に「Forwarded message」) なら (全文, "") = 何も外さない。"""
+    def text(h: str) -> str:
+        return re.sub(r"<[^>]+>", " ", h)
+    m = HTML_QUOTE_RE.search(html or "")
+    if not m or FORWARD_SUBJECT_RE.match(subject or ""):
+        return text(html or ""), ""
+    head = re.sub(r"\s+", " ", text(html[m.start():m.start() + 2000])).strip()[:300]
+    if re.search(r"Forwarded message|転送されたメッセージ|転送メッセージ", head, re.I):
+        return text(html), ""
+    return text(html[:m.start()]), head
+
+
 def deadlines_from_body(body: str, received: date, horizon_days: int = 120, require_action: bool = True) -> list[str]:
     """引用を除いた本文の〆切を ISO 日付の昇順 list で返す純関数。 取れなければ []。
     require_action = extract_input_deadlines と同じ (宛先がその人だけの、 人が書いた mail には False)。
@@ -450,6 +511,43 @@ def _selftest() -> int:
     dr = drop_reply_headers(rh)
     check("8:31" not in dr and "22:46" not in dr and "wrote:" not in dr and "7月30日 13:00" in dr,
           "引用ヘッダ: ヘッダ行 (> 付きも) だけ落とし、 引用の中身は残す")
+    # --- split_reply / split_reply_html (合成データ) ---
+    own, head = split_reply(rh)
+    check(own.strip() == "了解です。" and "taro@example.org" in head, "返信の分け方: 日本語の見出しで切り、 見出しに差出人の address")
+    two = "Thanks.\n\nOn Wed, Jul 24, 2030 at 9:00 AM Hanako <hanako@example.org>\nwrote:\n> July 30 13:00 works"
+    own, head = split_reply(two)
+    check(own.strip() == "Thanks." and "hanako@example.org" in head and head.endswith("wrote:"),
+          "返信の分け方: 2 行に折れた英語の見出し (On … / wrote:) を見出しとして連ねる")
+    olk = ("了解しました。\n\n-----Original Message-----\nFrom: Jiro <jiro@example.org>\nSent: Wednesday, July 24, 2030 9:00\n"
+           "Subject: 打ち合わせ\n\n7月30日 13:00 から打ち合わせです。")
+    own, head = split_reply(olk)
+    check(own.strip() == "了解しました。" and "jiro@example.org" in head, "返信の分け方: Outlook の Original Message の塊で切る (> の無い引用)")
+    olk2 = "承知しました。\n\n差出人: Jiro <jiro@example.org>\n送信日時: 2030年7月24日 9:00\n件名: 打ち合わせ\n\n7月30日 13:00 から"
+    own, head = split_reply(olk2)
+    check(own.strip() == "承知しました。" and "jiro@example.org" in head, "返信の分け方: 差出人:/送信日時: の塊で切る")
+    own, head = split_reply(olk2, subject="FW: 打ち合わせ")
+    check("7月30日 13:00" in own and head == "", "返信の分け方: 件名が FW: の便は Outlook 型の塊で切らない (転送は残す)")
+    gf = "ご確認ください。\n\n---------- Forwarded message ---------\nFrom: Jiro <jiro@example.org>\nDate: 2030年7月24日(水) 9:00\n\n7月30日 13:00 から"
+    own, head = split_reply(gf)
+    check("7月30日 13:00" in own and head == "", "返信の分け方: Gmail の転送の印より後の From:/Date: では切らない")
+    sep = "日程です。\n-----\n7月30日 13:00 から\n_____\n以上"
+    check(split_reply(sep) == (sep, ""), "返信の分け方: 区切り線だけ (-----・_____) では切らない")
+    jm = "了解です。\nJiro <jiro@example.org> のメッセージ:\n> 7月30日 13:00 から"
+    own, head = split_reply(jm)
+    check(own.strip() == "了解です。" and "のメッセージ" in head, "返信の分け方: 「名前 <addr> のメッセージ:」 の見出し")
+    qonly = "了解です。\n> 7月30日 13:00 から"
+    check(split_reply(qonly) == ("了解です。", ""), "返信の分け方: 見出しの無い > の引用は外し、 見出しは空")
+    hq = ('<div dir="ltr">了解です。</div><br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Wed, '
+          'Jul 24, 2030 Hanako &lt;<a href="mailto:hanako@example.org">hanako@example.org</a>&gt; wrote:<br></div>'
+          '<blockquote>7月30日 13:00 から</blockquote></div>')
+    own, head = split_reply_html(hq)
+    check("了解です" in own and "7月30日" not in own and "hanako@example.org" in head,
+          "HTML の分け方: gmail_quote の前を本文、 後を見出し")
+    hf = ('<div>ご確認ください。</div><div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message '
+          '---------<br>From: Jiro</div>7月30日 13:00 から</div>')
+    own, head = split_reply_html(hf)
+    check("7月30日 13:00" in own and head == "", "HTML の分け方: 転送の gmail_quote は外さない")
+    check(split_reply_html("<p>7月30日 13:00 から</p>") == (" 7月30日 13:00 から ", ""), "HTML の分け方: 印の無い便は全文")
     # --- 月の無い日付・相対表現・英文 (合成データ。 2030-07-20 は土曜) ---
     def dl(body, base=t, horizon=45, action=True):
         return [d["date"] for d in extract_input_deadlines(body, base, horizon, action)]
