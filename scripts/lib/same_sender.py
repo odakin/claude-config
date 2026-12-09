@@ -49,7 +49,8 @@ FREE_MAIL = {"gmail.com", "googlemail.com", "yahoo.co.jp", "yahoo.com", "ymail.c
 INSTITUTION_LABELS = {"ac", "edu", "go", "lg", "gov"}
 ADDR_RE = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 DEFAULT_DAYS = 30
-LIST_LIMIT = 50        # 検索に当てる message の上限 (新しい順)
+LIST_LIMIT = 50        # 検索の 1 頁の通数 (頁は読み切る。 1 頁で切ると記録済みの便が先頭を埋めて古い未記録の便を落とす)
+LIST_MAX_PAGES = 20    # 検索で読む頁の上限 (当たれば失敗の理由の欄で知らせる)
 META_LIMIT = 20        # metadata を引く未記録の message の上限
 SHOW_CAP = 5           # 件名を並べる上限 (超えた分は「ほか N 通」)
 MARK = "🔎"            # 行の頭の印 (通知の見張りが拾う印 🚨 / 🔴 / ⚠️ / ❗ / 🔥 は使わない = 知らせるだけの行)
@@ -136,20 +137,26 @@ def _hdr(raw: dict, name: str) -> str:
 
 
 def scan(service, addrs, doms, known, days: int = DEFAULT_DAYS, exclude_threads=(), exclude_ids=(),
-         list_limit: int = LIST_LIMIT, meta_limit: int = META_LIMIT, own_addrs=()) -> tuple[list[dict], str]:
+         list_limit: int = LIST_LIMIT, meta_limit: int = META_LIMIT, own_addrs=(),
+         max_pages: int = LIST_MAX_PAGES) -> tuple[list[dict], str]:
     """Gmail を検索して pick する。 -> (未記録の受信, 失敗の理由 〔空 = 引けた〕)。 読むだけ (既読・label を変えない)。
-    記録済み・除外の id は metadata を引かない (検索の 1 回 + 未記録の通数ぶんの get)。"""
+    検索は頁を読み切る (1 頁 = list_limit 通、 上限 max_pages 頁で打ち切ったら理由の欄で言う)。
+    記録済み・除外の id は metadata を引かない (検索 + 未記録の通数ぶんの get)。"""
     q = gmail_query(addrs, doms, days)
     if not q or service is None:
         return [], ("" if not q else "Gmail の service が無い")
     try:
-        res = service.users().messages().list(userId="me", q=q, maxResults=list_limit).execute()
+        from gmail_read import list_all_messages
+        listed, truncated = list_all_messages(lambda **kw: service.users().messages().list(**kw).execute(),
+                                              page_size=list_limit, max_pages=max_pages, userId="me", q=q)
     except Exception as e:  # noqa: BLE001 — 知らせるだけの段 = 失敗は理由を返して呼び出し側が 1 行出す
         return [], f"検索に失敗 ({type(e).__name__})"
     known_s, ex_t, ex_i = set(known or ()), set(exclude_threads or ()), set(exclude_ids or ())
-    todo = [m for m in res.get("messages", []) or []
+    todo = [m for m in listed
             if m.get("id") not in known_s and m.get("id") not in ex_i and (m.get("threadId") or m.get("id")) not in ex_t]
     metas, err = [], ""
+    if truncated:
+        err = f"検索が {max_pages} 頁 × {list_limit} 通で打ち切られた = それより古い便は見ていない"
     for m in todo[:meta_limit]:
         try:
             raw = service.users().messages().get(userId="me", id=m["id"], format="metadata",
@@ -277,6 +284,26 @@ def _selftest() -> int:
           "scan: 記録済み・除外の id は metadata を引かず、 pick と同じ結果")
     check(scan(None, ["a@example.net"], ["example.net"], set())[1] == "Gmail の service が無い" and scan(svc, [], [], set()) == ([], ""),
           "scan: service が無ければ理由を返し、 鍵が無ければ何もしない")
+
+    class _Paged(_Svc):   # maxResults と pageToken で頁を返す (新しい順)
+        def list(self, **kw):
+            self.q = kw.get("q")
+            start, size = int(kw.get("pageToken") or 0), int(kw["maxResults"])
+            res = {"messages": [{"id": m["id"], "threadId": m["threadId"]} for m in self.msgs[start:start + size]]}
+            if start + size < len(self.msgs):
+                res["nextPageToken"] = str(start + size)
+            return _Exec(res)
+
+    old_first = sorted(metas, key=lambda m: -m["internal_ms"])   # 新しい順に並べ、 先頭 2 通を記録済みにする
+    rec = {old_first[0]["id"], old_first[1]["id"]}
+    want = [x["id"] for x in pick(old_first, rec, ["office@example.com"], ["example.com"], {"t6"}, set())]
+    items_p, err_p = scan(_Paged(old_first), ["office@example.com"], ["example.com"], rec, 30,
+                          exclude_threads={"t6"}, list_limit=2)
+    check(want and [x["id"] for x in items_p] == want and err_p == "",
+          "scan: 記録済みの便が 1 頁目を埋めても、 後ろの頁の未記録の便を拾う (頁を読み切る)")
+    _items_c, err_c = scan(_Paged(old_first), ["office@example.com"], ["example.com"], rec, 30,
+                           exclude_threads={"t6"}, list_limit=2, max_pages=1)
+    check("打ち切られた" in err_c, "scan: 頁の上限で打ち切ったら理由の欄で言う (黙って落とさない)")
     print(f"\n==== RESULT: PASS={ok} FAIL={ng} ====")
     return 1 if ng else 0
 

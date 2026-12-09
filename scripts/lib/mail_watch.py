@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import base64
 import re
+import sys
 from typing import Callable, Iterable
 
 SETTLED_STATUS_RE = re.compile(r"^\s*(完了|対応済|見送り|取り下げ|辞退|done|closed|declined|skipped)", re.I)
@@ -43,16 +44,27 @@ def watch_queries(item: dict, field: str = "watch_query") -> list[tuple[str, str
     return out
 
 
-def unrecorded_threads(service, q: str, known: set, limit: int = 20, message_only: bool = False) -> list[str]:
+def unrecorded_threads(service, q: str, known: set, limit: int = 20, message_only: bool = False,
+                       max_pages: int = 20, warnings: list | None = None) -> list[str]:
     """検索に当たった message のうち、 messageId も threadId も known に無いものの threadId (重複除去)。
     message_only=True = threadId が known でも、 messageId が known に無ければ拾う (記録済みの thread に後から届いた催促・返事も
-    出す = recorded_ids の読み手の述語。 既定は今までどおり thread の記録でも落とす = 既存の見張りの量を変えない)。"""
+    出す = recorded_ids の読み手の述語。 既定は今までどおり thread の記録でも落とす = 既存の見張りの量を変えない)。
+    検索は頁を読み切る (1 頁 = max(limit, 100) 通)。 1 頁で切ると、 記録済みの便が先頭を埋めた検索で古い未記録の便を
+    黙って落とす (実測)。 頁の上限 max_pages で打ち切ったら warnings に 1 行 (None なら stderr) を出す。"""
     try:
-        res = service.users().messages().list(userId="me", q=q, maxResults=limit).execute()
+        from gmail_read import list_all_messages
+        msgs, truncated = list_all_messages(lambda **kw: service.users().messages().list(**kw).execute(),
+                                            page_size=max(int(limit), 100), max_pages=max_pages, userId="me", q=q)
     except Exception:
         return []
+    if truncated:
+        note = f"mail_watch: 検索「{q[:60]}」 が {max_pages} 頁で打ち切られた = それより古い便は見ていない"
+        if warnings is not None:
+            warnings.append(note)
+        else:
+            print(f"⚠️  {note}", file=sys.stderr)
     out: list[str] = []
-    for m in res.get("messages", []) or []:
+    for m in msgs:
         mid, tid = m.get("id"), m.get("threadId")
         if not tid or mid in known or (tid in known and not message_only) or tid in out:
             continue
@@ -177,6 +189,32 @@ def selftest() -> int:
     expect("unrecorded_threads: API 失敗は空", unrecorded_threads(Fake(boom=True), "q", set()) == [])
     expect("unrecorded_threads (message_only): 記録済みの thread に後から届いた message も拾う",
            unrecorded_threads(svc, "q", {"m2", "tk"}, message_only=True) == ["t1", "tk"])
+
+    class Paged(Fake):
+        """nextPageToken で頁を返す偽の Gmail (記録済みの便が 1・2 頁目を埋め、 未記録の便は 3 頁目)。"""
+        pages = {None: {"messages": [{"id": "r1", "threadId": "k1"}], "nextPageToken": "p2"},
+                 "p2": {"messages": [{"id": "r2", "threadId": "k2"}], "nextPageToken": "p3"},
+                 "p3": {"messages": [{"id": "new", "threadId": "tn"}]}}
+
+        def list(self, **kw):
+            self._mode, self._tok = "list", kw.get("pageToken")
+            return self
+
+        def execute(self):
+            return self.pages[self._tok]
+
+    expect("unrecorded_threads: 記録済みの便が先頭の頁を埋めても、 後ろの頁の未記録の便を拾う (頁を読み切る)",
+           unrecorded_threads(Paged(), "q", {"r1", "r2"}) == ["tn"])
+    warn: list = []
+    expect("unrecorded_threads: 頁の上限で打ち切ったら warnings に 1 行 (黙って落とさない)",
+           unrecorded_threads(Paged(), "q", {"r1", "r2"}, max_pages=2, warnings=warn) == [] and len(warn) == 1)
+    import contextlib
+    import io
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        cut = unrecorded_threads(Paged(), "q", {"r1", "r2"}, max_pages=1)
+    expect("unrecorded_threads: warnings を渡さず打ち切ったら stderr に出す (落ちない)",
+           cut == [] and "打ち切られた" in err.getvalue())
 
     items = [{"id": "done", "status": "完了", "matter_key": "00000000-aaaa-bbbb-cccc-111111111111"},
              {"id": "open", "status": "待ち", "matter_key": "22222222-dddd-eeee-ffff-333333333333"},

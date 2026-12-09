@@ -264,6 +264,33 @@ def thread_of_message(service, message_id: str) -> str | None:
         return None
 
 
+def list_all_messages(list_page, *, page_size: int = 500, max_pages: int = 20, **params) -> tuple[list[dict], bool]:
+    """Gmail の一覧 (messages.list / threads.list) を nextPageToken が尽きるまで読む。
+
+    list_page(**kw) は 1 頁の応答 dict を返す呼び出し (例 `lambda **kw: service.users().messages().list(**kw).execute()`、
+    cache を挟むならその版)。 params (userId・q・labelIds など) に maxResults=page_size と pageToken を足して呼ぶ。
+    返り値 = (messages か threads の list、 頁の上限 max_pages で打ち切ったか)。 打ち切ったら呼び出し側が知らせる。
+    なぜ: 1 頁だけ取って次の頁を読まない形は、 件数が増えた日に古い便を黙って落とす (実測)。"""
+    items: list[dict] = []
+    token = None
+    for _ in range(max(1, max_pages)):
+        kw = dict(params, maxResults=page_size)
+        if token:
+            kw["pageToken"] = token
+        resp = list_page(**kw) or {}
+        items.extend(resp.get("messages") or resp.get("threads") or [])
+        token = resp.get("nextPageToken")
+        if not token:
+            return items, False
+    return items, True
+
+
+def messages_list_all(service, *, page_size: int = 500, max_pages: int = 20, **params) -> tuple[list[dict], bool]:
+    """service.users().messages().list を頁が尽きるまで読む (= list_all_messages の素の service 版)。"""
+    return list_all_messages(lambda **kw: service.users().messages().list(**kw).execute(),
+                             page_size=page_size, max_pages=max_pages, **params)
+
+
 def selftest() -> int:
     fails = []
 
@@ -271,6 +298,26 @@ def selftest() -> int:
         print(f"  [{'PASS' if cond else 'FAIL'}] {label}")
         if not cond:
             fails.append(label)
+
+    pages = {None: {"messages": [{"id": "m1"}, {"id": "m2"}], "nextPageToken": "p2"},
+             "p2": {"messages": [{"id": "m3"}], "nextPageToken": "p3"},
+             "p3": {"messages": [{"id": "m4"}]}}
+    page_calls: list = []
+
+    def fake_page(**kw):
+        page_calls.append(kw)
+        return pages[kw.get("pageToken")]
+
+    got, cut = list_all_messages(fake_page, page_size=2, userId="me", q="x")
+    expect("list_all_messages: 次の頁を最後まで読む (3 頁 = 4 通)・params に maxResults と pageToken を足す",
+           [m["id"] for m in got] == ["m1", "m2", "m3", "m4"] and cut is False
+           and page_calls[0] == {"userId": "me", "q": "x", "maxResults": 2} and page_calls[1].get("pageToken") == "p2")
+    got2, cut2 = list_all_messages(fake_page, page_size=2, max_pages=2, userId="me", q="x")
+    expect("list_all_messages: 頁の上限で打ち切ったら True を返す (黙って落とさない)",
+           [m["id"] for m in got2] == ["m1", "m2", "m3"] and cut2 is True)
+    expect("list_all_messages: threads.list の応答も読む・空の応答は空",
+           list_all_messages(lambda **kw: {"threads": [{"id": "t"}]})[0] == [{"id": "t"}]
+           and list_all_messages(lambda **kw: {}) == ([], False))
 
     def b64(s: str) -> str:
         return base64.urlsafe_b64encode(s.encode("utf-8")).decode("ascii").rstrip("=")
