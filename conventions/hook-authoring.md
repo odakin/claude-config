@@ -1206,6 +1206,7 @@ SessionStart hook の注入は agent の文脈にだけ入り、 人の画面に
 **届いているかの確認**
 
 - 注入も Stop も hook が生きていることが前提。 root 限定の kill switch で全 hook が止まっても session の中からは見えない ([§2 補足 2](#disableallhooks-kill-switch)) ので、 hook と独立した経路 (定期実行の OS 通知など) で「hook の最終実行が古い」 を出す。 注入がどの session に届き、 どの印で出たかは transcript から数える ([`scripts/injection-reach-audit.py`](../scripts/injection-reach-audit.py)、 [`#surface-reader-is-not-the-owner`](../docs/convention-design-principles.md#surface-reader-is-not-the-owner))
+- <a id="sessionstart-output-arrives-late"></a>**session 開始の出力は、 走った時刻のまま後の turn に届くことがある**: 会話記録の hook の出力の時刻は開始の時刻なのに、 agent の文脈に入ったのは、 その後に別の session から message が届いた turn だった (実測: 開始の約 30 分後。 最初の turn の文脈には、 同じ開始の別の hook の出力だけが入っていた)。 その間に直した状態を、 届いた出力が「まだ壊れている」 と言い、 読んだ agent は直した後の状態と取り違えかけた。 状態を報せる hook は見出しに走った日時を書き、 今の状態は判定を回し直して読む旨を添える (例 = [`../hooks/session-start-rewrite-follow.sh`](../hooks/session-start-rewrite-follow.sh))。 読む側は、 状態の知らせを今の状態と読む前に、 その日時を自分の作業の時刻と比べる。 どの条件で遅れて届くかは確かめていない
 
 ---
 

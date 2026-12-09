@@ -143,7 +143,7 @@ skill としての入口 = 誰でも使える `/wrap` ([`../skills/wrap/SKILL.md
 
 | 見つけたもの | 置き場所 |
 |---|---|
-| 誰にでも効く手順・道具の壊れ方・一般則 | 層1 `conventions/` (AI 協働の検証系は `ai-collaboration/`)。 壊れ方のエラー文が決まっているなら、 その文を [`hooks/known-errors.json`](../hooks/known-errors.json) にも 1 件足す (次に同じエラーが出た瞬間に節が出る = [`debugging-discipline.md#known-error-lookup`](debugging-discipline.md#known-error-lookup)) |
+| 誰にでも効く手順・道具の壊れ方・一般則 | 層1 `conventions/` (AI 協働の検証系は `ai-collaboration/`)。 壊れ方のエラー文が決まっているなら、 その文を [`hooks/known-errors.json`](../hooks/known-errors.json) にも 1 件足す (次に同じエラーが出た瞬間に節が出る = [`debugging-discipline.md#known-error-lookup`](debugging-discipline.md#known-error-lookup))。 この台帳は守られた file = 足す前に候補の全文と SHA-256 を本人に示して裁定を取る ([#protected-files-need-ruling](#protected-files-need-ruling)) |
 | 規約・仕組みの設計の考え方 (なぜその形にしたか、 効かなかった形とその理由) | 層1 [`../docs/convention-design-principles.md`](../docs/convention-design-principles.md) (節を足したら同じ dir の `convention-design-principles.index.yaml` に slug)。 個人の作業の規律は個人層 |
 | 個人の流儀・個人の事実・machine 別の差 | 個人層 (該当の規約 file)。 user が述べた考え方・好み (研究の趣味・文体を含む) も該当の規約 file に言葉のまま |
 | その project の決定・手順 | その repo の DESIGN / CLAUDE / docs (判断の理由と捨てた案も = 返事にしか無い比較を残す) |
