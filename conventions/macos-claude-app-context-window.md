@@ -5,7 +5,7 @@ summary: Opus 5.5・Fable 5.2 などは id のままで 1M の model (engine の
 -->
 # Claude for Mac の context の上限と自動圧縮の窓 — 「40万で圧縮される」 の正体
 
-desktop の窓が 1M のはずなのに 40万付近で圧縮されるのは、 多くの場合 **model が 1M でないからではなく、 desktop の「自動」 の自動圧縮の窓** による。 読んだ版 = app 18.19841.1 / 埋込 engine 2.1.334 / 端末の CLI 2.1.312 (挙動は版で変わるので、 別の版では [`claude-app-bundle-reading.md`](claude-app-bundle-reading.md) の手順で読み直す)。
+desktop の窓が 1M のはずなのに 40万付近で圧縮されるのは、 多くの場合 **model が 1M でないからではなく、 desktop の「自動」 の自動圧縮の窓** による。 読んだ版 = app 18.19841.1 / 埋込 engine 2.1.334 / 端末の CLI 2.1.312、 [#auto-window-announcement](#auto-window-announcement) から後の節は app 18.35363.2 / 埋込 engine 2.1.335 (挙動は版で変わるので、 別の版では [`claude-app-bundle-reading.md`](claude-app-bundle-reading.md) の手順で読み直す)。
 
 ## <a id="model-is-1m"></a>model は id のままで 1M: 選択肢に `[1m]` の行が無いのはそのため
 
@@ -31,6 +31,47 @@ desktop の窓が 1M のはずなのに 40万付近で圧縮されるのは、 �
 ## <a id="keep-all-models-1m"></a>すべての窓・worker・subagent を 1M に保つ
 
 1. model の id は変えない (素の id か系統の語 `opus` / `fable` で 1M)。 照合の道具が `[1m]` つきの id を期待していると、 app の記録 (素の id) と合わなくなる。
-2. settings.json (`~/.claude/settings.json`、 `CLAUDE_CONFIG_DIR` を使うなら各 dir の real file) に、 最上位の `autoCompactWindow: 1000000` と、 使う model の正規名ごとの `modelSettings.<model>.autoCompactWindow: 1000000` を書く。 最上位の値だけで desktop の「自動」 の 40万が外れるかは確かめていない = model ごとも書く。
-3. settings.json は機械ごとの file なので、 **session の開始の hook で毎回宣言し直す** (外れても次の session で戻る・別の機械にも揃う・新しい版の名も拾える)。 model の名は版を書かずに手元から拾う: settings の `model`、 `~/.claude.json` の `additionalModelOptionsCache` (app の選択肢の写し)、 desktop の環境の preset (`~/Library/Application Support/Claude/ccd-session-presets.json` の `settings.modelId`)、 最近動いた desktop の窓の記録 (`~/Library/Application Support/Claude/claude-code-sessions/*/*/local_*.json` の `model`)。 `[1m]` を外して正規名にし、 1M にしたい系統だけを残す。 書き方の一般則 = [`multi-machine-state.md#gate-rules-reassert-every-session`](multi-machine-state.md#gate-rules-reassert-every-session) と同じ「宣言は git に、 当てるのは毎 session」。
+2. settings.json (`~/.claude/settings.json`、 `CLAUDE_CONFIG_DIR` を使うなら各 dir の real file) に、 最上位の `autoCompactWindow: 1000000` と、 使う model の正規名ごとの `modelSettings.<model>.autoCompactWindow: 1000000` を書く。 model ごとの値が無い model には最上位の値が効く (下の [#probe-window-per-model](#probe-window-per-model) で、 model ごとの値の無い model も「1m tokens (from settings)」 と出た = 実測)。 それでも model ごとにも書く = 同じ file の中では model ごとの値が最上位に勝ち、 下の [#auto-window-announcement](#auto-window-announcement) の「auto」 は model ごとに `"auto"` を書く。
+3. settings.json は機械ごとの file なので、 **session の開始の hook で毎回宣言し直す** (外れても次の session で戻る・別の機械にも揃う・新しい版の名も拾える)。 model の名は版を書かずに手元から拾う: settings の `model`、 `~/.claude.json` の `additionalModelOptionsCache` (app の選択肢の写し)、 desktop の環境の preset (`~/Library/Application Support/Claude/ccd-session-presets.json` の `settings.modelId`)、 最近動いた desktop の窓の記録 (`~/Library/Application Support/Claude/claude-code-sessions/*/*/local_*.json` の `model`)。 `[1m]` を外して正規名にする。 加えて、 `modelSettings` に既にある名のうち `"auto"` か 1M 未満の値を持つものは、 系統を問わず 1M に戻す (案内の「auto」 は 1M の model 全部の名に書くので、 拾う系統を絞ると絞った外の名が 40万のまま残る)。 書き方の一般則 = [`multi-machine-state.md#gate-rules-reassert-every-session`](multi-machine-state.md#gate-rules-reassert-every-session) と同じ「宣言は git に、 当てるのは毎 session」。
 4. 代償: 40万の自動は長い session の費用を下げるためのもの。 1M にすると、 長い session の 1 turn ごとの読み込みが増える。
+
+## <a id="auto-window-announcement"></a>一度きりの案内「auto は 40万付近で圧縮する」 と 4 つの答え
+
+- engine は account に 1 回、 「auto は 40万付近で圧縮する」 の案内を host (desktop の窓) に出させ、 答えを `/autocompact <答え>` として受ける (engine の code と schema の説明で確認)。 答えは 4 つ:
+  - `auto all` = 1M の model 全部の `modelSettings.<model>.autoCompactWindow` を `"auto"` に書く (= 40万)。 保存していた値は engine の全体設定の `autoCompactWindowsBeforeAuto` に控える
+  - `auto model` = 今の窓の model の名だけ `"auto"` にする
+  - `keep all` = 「auto」 の model を 1M に書く。 全部が既に数で保存してあれば何も書かず、 返事は「Autocompact settings kept」
+  - `not now` = 何も変えない
+- 「auto」 を選ぶと、 その窓ではその場で効き (engine がその窓に掛かっていた窓の大きさの上書きを外す)、 ほかの動いている窓も settings.json の変更を読む (settings を書き換えたら動いている窓の欄が変わった = 実測)。 session の開始で宣言し直す段 (上の 3) が戻すまで、 その間の窓は 40万で圧縮する。
+- 案内は model ごとに書くので、 宣言し直す段が拾う名を系統で絞っていると、 その外の名 (Sonnet・Haiku の版など) は戻らずに残る = 上の 3 のとおり、 既にある名の `"auto"` は系統を問わず戻す。
+
+## <a id="probe-window-per-model"></a>model ごとの自動圧縮の窓を確かめる
+
+1M と言えるのは、 model の窓 (A) と自動圧縮の窓 (B) が両方 1M のとき。 後から実際に 1M で圧縮したかは、 会話記録の `compact_boundary` の `preTokens` (上の [#auto-compact-window](#auto-compact-window)) で見る。
+
+- A: 上の [#model-is-1m](#model-is-1m) の `modelUsage.<model>.contextWindow`、 または `/context` の分母。
+- B: desktop の埋込 engine を headless で回し、 local command の `/autocompact` を model ごとに読む (model の応答は出ない):
+
+  ```sh
+  CLAUDE_CODE_ENTRYPOINT=claude-desktop CLAUDE_CONFIG_DIR=<設定フォルダ> "<engine>" -p '/autocompact' --model <model> --no-session-persistence --max-turns 1 < /dev/null
+  ```
+
+  `<engine>` = `~/Library/Application Support/Claude/claude-code/<版>/<hash>/claude.app/Contents/MacOS/claude` (版は [`claude-app-bundle-reading.md`](claude-app-bundle-reading.md) の道具の `version` で引く)。 settings に権限の rule の書き方の警告があると、 結果の前に警告が並ぶ = `grep -v 'Permission .* rule'` で除く。 1 model あたり数十秒。 読み方:
+  - `Auto-compact window for <model>: 1m tokens (from settings)` = settings の値が効いて 1M
+  - `· capped to 200k by model` = settings は 1M でも model の上限で止まる (下の [#models-capped-200k](#models-capped-200k))
+  - `set to auto` = 「auto」 (desktop では 40万)
+  - `but a higher-priority override is active (<N> tokens)` = settings より強い上書きがある (下の [#overrides-above-settings](#overrides-above-settings))
+- headless の B には host (desktop の窓) が渡す上書きが載らない。 動いている窓そのものの値は、 その窓で `/autocompact` を打てば出る。
+
+## <a id="models-capped-200k"></a>20 万が上限の model: model の切り替え先・退避先に置かない
+
+- B で `capped to 200k by model`、 `/context` の分母が「/ 200k」 と出た model = Sonnet 4.6 (`claude-sonnet-4-6`) と Haiku 4.5 (`claude-haiku-4-5`) (実測)。 settings を 1M にしても 20 万で圧縮する。
+- 同じ engine で 1M と出たもの (実測): Fable 5.2・Fable 5・Opus 5.5・Opus 5・Opus 4.8・Sonnet 5.5・Haiku 5.5。 系統の語の `sonnet` と `opusplan` (plan mode の外) は Sonnet 5.5 に解いて 1M。
+- `claude-sonnet-4-6[1m]` は `/context` で「/ 1m」 を出す (local の表示)。 その account で 1M の版が使えるかは実際の呼び出しで決まる (engine には「1M context is not available for your account」 の文がある) = 使う前に A の 1 回の呼び出しで確かめる。
+- tool call の不具合などで model を切り替える手順・worker の model の指定・定期実行の pin に、 20 万の model を素の id で書かない。 1M を保つ運用なら、 切り替え先の表の各段が 1M かを B で確かめて書く。
+
+## <a id="overrides-above-settings"></a>settings より強い上書き
+
+- 環境変数: `CLAUDE_CODE_DISABLE_1M_CONTEXT` (1M を切る)、 `CLAUDE_CODE_AUTO_COMPACT_WINDOW`・`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`・`CLAUDE_CODE_MAX_CONTEXT_TOKENS` (窓の大きさを上書きする)。 engine の本体に名がある (engine 2.1.335 を文字列で読んだ)。 settings の `env`・shell の rc・launchd の plist・cron の wrapper のどこかに入っていると、 settings を 1M にしても効かない。
+- host の上書き: engine は host から `apply_flag_settings` (窓の大きさを含む) を受け、 settings より強い。 desktop の窓の「コンテキスト」 の欄で選んだ値はこの形で、 その engine の間だけ効く (上の [#card-not-persisted](#card-not-persisted))。 app の設定の型には `autoCompactWindow`・`contextWindowByModel` の欄もある (bundle で確認。 値の出どころは読んでいない)。
+- 上書きは headless の B では見えない (環境変数は見える) = 実際の圧縮の `preTokens` で見る。
