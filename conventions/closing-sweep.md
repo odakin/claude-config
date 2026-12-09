@@ -181,7 +181,7 @@ commit 前に `git diff --cached` を 1 回読み、 `scripts/check-activity-fac
 (一般則 = [`multi-session-coordination.md#concurrent-closing-sweeps`](multi-session-coordination.md#concurrent-closing-sweeps)、 道具 = 掲示板の engine の `touching` / `touch` / `untouch`)。
 
 1. **他の締めを見る** — `board.py touching --sync --thread <その日の締めの thread>` で、 同じ知見を別の file に上げようとしている相手がいないか題の行を読む。
-2. **宣言する** — 1 の表で決めた置き場所を全部 (再生成する索引・README・正本の登録簿も) `touch --path …` に並べ、 `--summary` に題を 1 行、
+2. **宣言する** — 1 の表で決めた置き場所を全部 (再生成する索引・README・正本の登録簿も) `touch` に path ごとの `--path` で並べ (1 つの `--path` の後に path を続けると、 引数の誤りで止まる = 実測)、 `--summary` に題を 1 行、
    `--session-name` に相手が message を送れるこの session の名前を書く。
    - 🟢 = 書いてよい。 🔴 = 先に宣言した締めが持っている。 その file には書かない:
      同じ知見なら自分では書かず、 足りない根拠だけを持ち主に渡す。
