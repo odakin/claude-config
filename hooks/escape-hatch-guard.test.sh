@@ -174,6 +174,32 @@ case "$out" in *'"permissionDecision": "deny"'*"台帳を読めない"*) ok "見
 out="$(ESCAPE_HATCH_GUARD_RULE_ENGINE="$T/none.py" run_hook "$SID_A" "ls -la")"
 [ -z "$out" ] && ok "無関係な command は部品が無くても無音 (前段の絞り込み)" || ng "無関係な command で出力: $out"
 
+echo "--- 期限 (scripts/manuscript-claim-guard-deadline.py): 解析が終わらなければ、 門を外す印のある command だけを止める ---"
+printf '%s\n' 'import time' 'time.sleep(4)' > "$T/slow-engine.py"
+slow_hook() {  # $1 = command -> 「出力 秒」 の秒だけを $T/slow-secs に書き、 出力を返す
+  local start=$SECONDS out
+  out="$(MANUSCRIPT_CLAIM_GUARD_DEADLINE=1 ESCAPE_HATCH_GUARD_RULE_ENGINE="$T/slow-engine.py" run_hook "$SID_A" "$1")"
+  echo $((SECONDS - start)) > "$T/slow-secs"
+  printf '%s' "$out"
+}
+out="$(slow_hook "git commit --no-verify -m x")"; secs="$(cat "$T/slow-secs")"
+{ is_deny "$out" && grep -q '1 秒で終わらなかった' <<< "$out" && [ "$secs" -le 3 ]; } \
+  && ok "解析が期限を越えた --no-verify は止める ($secs 秒)" || ng "期限の --no-verify: secs=$secs out=${out:0:200}"
+out="$(slow_hook "git status")"; secs="$(cat "$T/slow-secs")"
+{ [ -z "$out" ] && [ "$secs" -le 3 ]; } && ok "解析が期限を越えても印の無い git は通す ($secs 秒)" \
+  || ng "期限の git status: secs=$secs out=${out:0:200}"
+grep -q '"guard": "escape-hatch-guard"' "$T/state/timeouts.jsonl" 2>/dev/null \
+  && ok "打ち切りは timeouts.jsonl に残る" || ng "timeouts.jsonl に記録が無い"
+# 負の対照: 期限の部品が無い写しの hook では、 解析が終わるまで待って結果を出す (期限は部品が持つ)
+mkdir -p "$T/nodl/hooks" "$T/nodl/scripts"
+cp "$HOOK" "$T/nodl/hooks/escape-hatch-guard.py"
+cp "$ENGINE" "$T/nodl/scripts/agent-rule-guard.py"
+start=$SECONDS
+out="$(python3 -c 'import json,sys; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":"Bash","session_id":sys.argv[1],"cwd":"/tmp","tool_input":{"command":"git status"}}))' "$SID_A" \
+  | MANUSCRIPT_CLAIM_GUARD_DEADLINE=1 ESCAPE_HATCH_GUARD_RULE_ENGINE="$T/slow-engine.py" python3 "$T/nodl/hooks/escape-hatch-guard.py" 2>/dev/null)"
+secs=$((SECONDS - start))
+[ "$secs" -ge 4 ] && ok "負の対照: 部品が無ければ期限は効かない ($secs 秒待った)" || ng "負の対照: 部品なしで $secs 秒 = 期限が別の所から効いている"
+
 echo
 echo "=== Result: $pass passed, $fail failed ==="
 [ "$fail" -eq 0 ]
