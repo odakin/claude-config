@@ -438,6 +438,16 @@
       ]
     },
     {
+      "matcher": "Bash",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "~/.claude/hooks/manuscript-claim-guard.py --post",
+          "timeout": 30
+        }
+      ]
+    },
+    {
       "matcher": "Read",
       "hooks": [
         {

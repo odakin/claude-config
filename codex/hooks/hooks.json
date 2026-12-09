@@ -149,6 +149,16 @@
             "timeout": 3
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.codex/claude-config-hooks/manuscript_claim_guard.py\" --post",
+            "timeout": 30
+          }
+        ]
       }
     ],
     "Stop": [
