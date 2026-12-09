@@ -41,6 +41,7 @@ to:<ml-address> AND (subject:keyword1 OR subject:keyword2 OR ...)
 注意:
 - Pattern A は STARRED + IMPORTANT 両方付ける (= 強い signal)、 Pattern B は IMPORTANT のみ (= ML は数多いので STARRED は noise になる)
 - subject keyword に too greedy なものを含めない (= 「入学」 だと「入学式」 「入学予定者数」 等の false positive)、 一方で narrow すぎると洩れる。 false positive を許容して洩れ防止優先が運用上は筋
+- <a id="ml-address-migration"></a>**ML のアドレスが変わると (旧ドメインの group から新ドメインへ)、 Pattern B の `to:<ml-address>` は旧アドレスのまま黙って落ちる** (実測): 件名の番号の形 (`[ml:N]`) は残るので件名で読む見張りは効き続け、 宛先で読む filter のラベルだけが付かなくなる = どこにも error が出ない。 移行の知らせを受けた turn で、 旧アドレスを filter の実物・見張りの設定・自動送信の宛先から全部探し、 新アドレスの同じ形を足す (移行の間は旧も残す)。 確かめ方 = 移行の日より後に新アドレス宛で届いた便にラベルが付いているかを検索で見る。 漏れた便には Layer 2 の遡及でラベルを付ける
 
 ### Layer 2: Retroactive labeling (= 既存メールへの遡及適用)
 

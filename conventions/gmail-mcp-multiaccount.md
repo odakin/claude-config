@@ -84,6 +84,10 @@ copy すると必ず実装が分岐する。実行実体を層 1 の 1 本に統
 - **新マシン** → clone + `git-crypt unlock` + `install-runtime-links.sh` (再認証不要)
 - MCP に無い操作 (添付 byte 列・batch 削除等) は同じ credential で Gmail REST API を
   Python から直叩き ([`google-api-direct-access.md`](google-api-direct-access.md))
+- <a id="list-filters-empty"></a>**`list_filters` は filter があっても「No filters found」 を返す** (実測: `@gongrzhe/server-gmail-autoauth-mcp` の
+  `dist/filter-manager.js` が API の応答の鍵 `filter` を `filters` と読む) = この出力で「filter が無い」 と言わない。
+  実物は API の `GET users/me/settings/filters` を読む (応答の鍵は `filter`)。 `create_filter` は API の応答をそのまま返すので使える。
+  足した後の確かめも API の読み直しで
 
 ## セキュリティ設計 (invariant として維持するもの)
 
