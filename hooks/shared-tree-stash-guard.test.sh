@@ -51,7 +51,11 @@ out="$(printf 'not json' | python3 "$HOOK")"; rc=$?
 
 mkdir -p "$TMP/lone/hooks"
 cp "$HOOK" "$TMP/lone/hooks/"
-out="$(ev "$R" 'git stash' | env -u SHARED_TREE_STASH_ENGINE python3 "$TMP/lone/hooks/shared-tree-stash-guard.py")"; rc=$?
+# engine の無い hook は stdin を読まずに抜ける。 `ev … | hook` だと書き手の python が閉じた pipe に書いて
+# BrokenPipe (rc=120) で死に、 pipefail の下でその rc を hook の判定と読んで時々落ちる (実測: 負荷なしで 50 回に 1 回、 負荷の下で 1 割ほど)。
+# 入力は file に書いてから渡し、 rc は hook 自身の終了値だけを見る (conventions/hook-authoring.md#hook-stdin-pipe-sigpipe)
+ev "$R" 'git stash' > "$TMP/t8-input.json"
+out="$(env -u SHARED_TREE_STASH_ENGINE python3 "$TMP/lone/hooks/shared-tree-stash-guard.py" < "$TMP/t8-input.json")"; rc=$?
 [ -z "$out" ] && [ "$rc" = 0 ] && ok "T8 engine が無ければ黙って exit 0" || ng "T8 rc=$rc out=$out"
 
 out="$(ev "$R" 'git stash' | CLAUDE_SHARED_TREE_STASH=0 python3 "$HOOK")"

@@ -26,7 +26,10 @@ TITLE="[local推奨] 合成の依頼 A の見直し"
 
 run_hook() { # <json> -> prints "rc=<n> err=<stderr>"
   local err rc
-  err="$(printf '%s' "$1" | bash "$HOOK" 2>&1 >/dev/null)"; rc=$?
+  # 入力は process substitution で渡す = 書き手を pipeline の外に出す。 engine 不在・無効化の経路の hook は stdin を
+  # 読まずに抜けるので、 `printf … | hook` だと閉じた pipe に書いた printf の終了値を hook の判定と読んで時々落ちる
+  # (conventions/hook-authoring.md#hook-stdin-pipe-sigpipe)
+  err="$(bash "$HOOK" < <(printf '%s' "$1") 2>&1 >/dev/null)"; rc=$?
   printf 'rc=%s err=%s' "$rc" "$err"
 }
 

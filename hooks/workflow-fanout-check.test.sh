@@ -38,7 +38,10 @@ ev() { # <script text> [<tool name>] -> hook input JSON
 
 run() { # <json> -> "rc=<n> out=<stdout+stderr>"
   local out rc
-  out="$(printf '%s' "$1" | bash "$HOOK" 2>&1)"; rc=$?
+  # 入力は process substitution で渡す = 書き手を pipeline の外に出す。 DISABLE・engine 不在の経路の hook は stdin を
+  # 読まずに抜けるので、 `printf … | hook` だと閉じた pipe に書いた printf の終了値を hook の判定と読んで時々落ちる
+  # (conventions/hook-authoring.md#hook-stdin-pipe-sigpipe)
+  out="$(bash "$HOOK" < <(printf '%s' "$1") 2>&1)"; rc=$?
   printf 'rc=%s out=%s' "$rc" "$out"
 }
 
