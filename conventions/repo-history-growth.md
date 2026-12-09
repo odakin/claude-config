@@ -100,7 +100,8 @@ GitHub の上限 (公式 docs: [About large files on GitHub](https://docs.github
   `ssh -O check <host>` は止まっていても「Master running」 と答えるので、 生きているかの判定に使わない。
   止まっている印 = `ssh -v -o BatchMode=yes -T <host>` の出力が `debug1: auto-mux: Trying existing master at '<ControlPath>'` (と、 その直後の 1 行) で止まって進まない (止まっていれば返らないので、 時間切れを付けて回す。 実測: host への TCP の接続は数十 ms で通るのに、 この行の後で 15 秒待っても進まなかった)。
   切り分け = 使い回しを外した直の接続で同じ操作を回す (`GIT_SSH_COMMAND='ssh -o ControlMaster=no -o ControlPath=none' git ls-remote origin <branch>`)。
-  こちらが数秒で通れば、 止まっているのは使い回す接続の側 (接続そのものが止まったのか、 1 本の接続に載せた通信の数が上限に当たったのかは切り分けていない)。
+  こちらが数秒で通れば、 止まっているのは使い回す接続の側で、 接続そのものが止まっている。 1 本の接続に載せた通信の数の上限に当たったときは止まらない = GitHub は 1 本の接続に同時 10 session までを通し、 11 本目からは `mux_client_request_session: session request failed: Session open refused by peer` を出して、 ssh は直の接続に落ちて通る (実測、 握手 1 回分だけ遅くなる)。 この行は上限の知らせで、 接続が悪くなる兆しではない。
+  止まる形の 1 つ = 生存確認 (`ServerAliveInterval`、 OpenSSH の既定は 0 = 確かめない) の無い使い回す接続は、 機械の IP が変わる・眠りから覚めるなどで TCP が死んでも自分では抜けず、 その上に新しい通信を頼んだ ssh は返事を待ち続ける。 host の block に `ServerAliveInterval` / `ServerAliveCountMax` を置くと、 死んだ接続は自分から抜け、 待っていた ssh は失敗で返り、 次の接続で作り直される。
   自分の操作だけを先に通すなら、 同じ環境変数を付けて回す (使い回す接続には触らない)。
   直すなら `ssh -O exit <host>` で閉じる = 次の接続で作り直される。 載っていた通信は失敗するので、 同じ機械で動いている他の作業は再送になる。
 - **git-crypt の repo を一時 dir に clone して `git-crypt unlock` する道具は、 file 数に比例して遅くなる** — unlock は tracked file

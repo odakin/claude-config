@@ -36,6 +36,7 @@ summary: 実装に入る前に方針を短く出して本人のフィードバ�
 - 上の [規則](#rule) の要素を、 1 項目 1〜2 行で並べる ([`concise-output.md#work-list-two-lines`](concise-output.md#work-list-two-lines))。
 - 直す文は、 今の文と直した文を並べて見せる ([`concise-output.md#show-the-text-being-changed`](concise-output.md#show-the-text-being-changed))。 要約だけで聞くと「見せて」 と返って往復が増える。
 - 推す答えから外れる理由の見当たらない項目は、 決めることとして並べない (推す答えのまま方針に書く = [`concise-output.md#no-reason-to-deviate`](concise-output.md#no-reason-to-deviate))。 本人に決めてもらう項目は [`concise-output.md#decision-questions`](concise-output.md#decision-questions) の形で書く。
+- <a id="prior-decision-before-asking"></a>**決めてもらう項目を並べる前に、 項目ごとに主題の語で記録 (TODO・plan・掲示板) を引く**。 前に本人が答えた項目は問いに並べず、 その発言と日付を「先の決定」 として方針に引く ([`actor-attribution.md#prior-record-before-recommending`](actor-attribution.md#prior-record-before-recommending) の段を方針の file に当てたもの)。 下請けの窓は依頼の会話を持たないので、 前の決定は記録からしか見えない (実測: 下請けの方針が、 本人が前に進めると答えた直し方を問いとして並べ、 検収で戻された)。
 - 並列の下請けの方針は、 揃うのを待たずに届いた順に見せる。 揃った後にまとめるときは、 何本にも共通の中身・違い・子が挙げた「決めてもらうこと」 の全件と採否を表にする ([`multi-session-coordination.md#parallel-collation-table`](multi-session-coordination.md#parallel-collation-table))。
 - <a id="confirm-reading-of-short-instruction"></a>**本人の短い指示が 2 通りに読めるときは、 方針の最初の 1 行に読みを書く** — 「(n) 式を表と同じ形に直す、 と読みました」 のように、 指定書や作業の前に読みを 1 行で見せて確かめる (実測: 2 通りに読める指示を続けて逆に読み、 取り下げの指定を重ねて出した)。 番号で指す指示 (式・節・項目の番号) は、 その番号の対象を開いて指示の中身と照らす。 中身と合わなければ、 合う対象を探して読みを確かめる (実測: 指示の番号と中身が別の式を指していた)。
 
