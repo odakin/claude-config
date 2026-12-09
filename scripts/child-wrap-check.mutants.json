@@ -181,6 +181,7 @@
     {"name": "検収役の役 id の受け取りに、 この窓の native を --session-name で渡す手を出さない",
      "pairs": [["    if rv.startswith(\"role-\"):\n        return f\"この窓が受け取るなら", "    if False:\n        return f\"この窓が受け取るなら"]],
      "expect_fail": ["receipt hand: a role-id reviewer"],
-     "expect_pass": ["receipt hand: a standing request", "receipt hand: a request for a separate reviewer"]}
+     "expect_pass": ["receipt hand: a standing request", "receipt hand: a request for a separate reviewer"]},
+    {"name": "書いた行が全部 HEAD に在る file も数える (別の窓の差分が残る共有の file で子を止め続ける)", "pairs": [["            if rc == 0 and all(x in head for x in lines):\n                continue\n", ""]], "expect_fail": ["foil: 書いた行が全部 HEAD に在る file は"], "expect_pass": ["この理由だけなら wrap を頼む側"]}
   ]
 }

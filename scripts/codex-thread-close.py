@@ -1377,6 +1377,25 @@ def active_windows(thread: dict) -> list[tuple[float, float]]:
     return out
 
 
+DISPOSE_HINT = (" → 配る (commit)・戻す・処置を記録する (python3 ~/Claude/claude-config/scripts/stale-worktree-changes.py"
+                " keep --until … --reason … / handoff --request … / revert-ok --preserved-in …、 path ごと)")
+
+
+def worktree_dispositions(top: str, rels: list[str]) -> dict:
+    """{path: 処置} = 層1 stale-worktree-changes.py の台帳で、 今の内容に結んだ処置 (keep・handoff・revert-ok、 無ければ None)。
+    読めなければ {} (= どの path も処置なしと数える)。 なぜ (実測): 別担当の保全の受領は「中身が別の所にある」 としか言わず、
+    その受領で閉じた窓の差分が作業ツリーに誰の手番にもならずに残った = 閉じるときに、 現物を配るか・戻すか・誰が
+    いつまでに決めるかの記録を求める (規則 = conventions/multi-session-coordination.md#apply-with-commit)。"""
+    try:
+        spec = importlib.util.spec_from_file_location("stale_worktree_changes_for_close",
+                                                      Path(__file__).with_name("stale-worktree-changes.py"))
+        sw = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sw)  # type: ignore[union-attr]
+        return sw.dispositions(sw.load_config(), top, rels)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def git_findings(cwd: str | None, changed: list[str], windows=(), *, thread=None, tid="", receipts=(), delegated=(), custody=(), notes=None) -> list[str]:
     """Uncommitted files this thread changed and commits not pushed, in the repos it touched. A file made by a shell
     command is not in the record's file changes (measured), so a dirty path in those repos whose mtime falls inside one of
@@ -1441,9 +1460,23 @@ def git_findings(cwd: str | None, changed: list[str], windows=(), *, thread=None
                         for path, receipt_id in sorted(cleared.items()):
                             notes.append(f"{path}: 時刻だけの結び付き。基点・現物・modeが別担当の受領 {receipt_id} と一致")
                     hits = [path for path in hits if path not in cleared]
+                    if cleared:  # 保全の受領は中身の所在を言うだけ = 作業ツリーの現物の処置は別に要る
+                        cdisp = worktree_dispositions(top, sorted(cleared))
+                        bare = [path for path in sorted(cleared) if not cdisp.get(path)]
+                        if bare:
+                            out.append(f"{top}: 保全の受領はあるが、 作業ツリーに残る現物の処置が記録されていない "
+                                       f"({len(bare)} 件: " + ", ".join(bare[:5]) + ")" + DISPOSE_HINT)
+                if hits:  # 持ち主と期日の記録 (keep・handoff) だけが外す。 「戻してよい」 は保全の照合 (上) と組んだときだけ
+                    disp = worktree_dispositions(top, hits)
+                    owned = {path: d for path, d in disp.items() if d and d.get("type") in ("keep", "handoff")}
+                    if notes is not None:
+                        for path, d in sorted(owned.items()):
+                            notes.append(f"{path}: 作業ツリーの現物の処置の記録 = {d.get('type')}"
+                                         + (f" (期日 {d['until']})" if d.get("until") else ""))
+                    hits = [path for path in hits if path not in owned]
                 if hits:
                     out.append(f"{top}: この thread の turn の間の変更を含む Git 差分の所有が未確定 "
-                               f"({len(hits)} 件: " + ", ".join(hits[:5]) + ")")
+                               f"({len(hits)} 件: " + ", ".join(hits[:5]) + ")" + DISPOSE_HINT)
             except (OSError, ValueError, subprocess.SubprocessError):
                 out.append(f"{top}: 作業時間帯の Git 差分を照合できない")
         rc, ahead = _git(top, "rev-list", "--count", "@{u}..HEAD")
@@ -2528,6 +2561,41 @@ def _selftest() -> int:
     m = (clone / "shell-made.txt").stat().st_mtime
     check("git: turn の間に shell で作った未 commit の file を拾う", any("turn の間" in g for g in git_findings(str(clone), [], [(m - 10, m + 10)])))
     check("foil: turn の外の時刻の未 commit の file は拾わない", git_findings(str(clone), [], [(m - 100, m - 50)]) == [])
+    # 作業ツリーの現物の処置 (層1 stale-worktree-changes.py の台帳): 保全の受領だけでは閉じない / 処置を記録すれば閉じる
+    _saved_led = os.environ.get("STALE_WORKTREE_LEDGER")
+    os.environ["STALE_WORKTREE_LEDGER"] = str(tmp / "stale-worktree-ledger.json")
+    _orig_cov = close_settlement.covered_time_hits
+    try:
+        close_settlement.covered_time_hits = lambda _top, hs, _c: {h: "receipt-1" for h in hs}
+        _w = [(m - 10, m + 10)]
+        _g = git_findings(str(clone), [], _w, thread={}, tid="t", receipts=["r"], custody=["c"])
+        check("git: 別担当の保全の受領だけでは閉じない (現物の処置の記録を求める)",
+              any("保全の受領はあるが" in x and "shell-made.txt" in x for x in _g))
+        _spec = importlib.util.spec_from_file_location("stale_worktree_for_selftest", Path(__file__).with_name("stale-worktree-changes.py"))
+        _sw = importlib.util.module_from_spec(_spec)
+        _spec.loader.exec_module(_sw)  # type: ignore[union-attr]
+        _sw.record(_sw.load_config(), "revert-ok", str(clone), "shell-made.txt", ref="0123abcd")
+        _g = git_findings(str(clone), [], _w, thread={}, tid="t", receipts=["r"], custody=["c"])
+        check("git: 現物の処置 (戻してよい) を記録すれば保全の受領で閉じられる",
+              not any("保全の受領はあるが" in x or "turn の間" in x for x in _g))
+        close_settlement.covered_time_hits = _orig_cov
+        _g = git_findings(str(clone), [], _w)
+        check("foil: 保全の照合の無い時刻の差分は「戻してよい」 の記録だけでは外れない", any("turn の間" in x for x in _g))
+        _sw.record(_sw.load_config(), "keep", str(clone), "shell-made.txt",
+                   until=time.strftime("%Y-%m-%d"), reason="selftest")
+        _n: list = []
+        _g = git_findings(str(clone), [], _w, notes=_n)
+        check("git: 持ち主と期日の記録 (keep) がある時刻の差分は所有の未確定に数えず、 note に出す",
+              not any("turn の間" in x for x in _g) and any("処置の記録 = keep" in x for x in _n))
+        (clone / "shell-made.txt").write_text("changed after the record\n")
+        _g = git_findings(str(clone), [], [(m - 10, time.time() + 10)])
+        check("git: 記録の後に内容が変われば処置は外れ、 また所有の未確定に数える", any("turn の間" in x for x in _g))
+    finally:
+        close_settlement.covered_time_hits = _orig_cov
+        if _saved_led is None:
+            os.environ.pop("STALE_WORKTREE_LEDGER", None)
+        else:
+            os.environ["STALE_WORKTREE_LEDGER"] = _saved_led
     (clone / "shell-made.txt").unlink()
     (clone / "b.txt").write_text("b\n")
     for cmd in (["add", "b.txt"], ["commit", "-qm", "b"]):

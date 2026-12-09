@@ -1,5 +1,5 @@
 {
-  "_comment": "codex-thread-close.py の selftest の掲示板の foil に歯があることを、 次の依頼の読み方の直しの一部を外した mutant 6 本で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。 mutant 1 は直す前の形 (request の target を宛先と読み、 v2 の assignee を見ない = 次の依頼のある thread を畳める側に出した)。 掲示板の reducer との突き合わせの check は ai-collaboration が隣に在るときだけ回る (CI は本 repo だけを checkout する) ので、 それを当てる mutant は requires で engine の在る場所だけに限り、 ほかの mutant は reducer に依らない check で落とす。",
+  "_comment": "codex-thread-close.py の selftest の掲示板の foil に歯があることを、 次の依頼の読み方の直しの一部を外した mutant 8 本で確かめる (7・8 本目 = 作業ツリーの現物の処置の門) spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。 mutant 1 は直す前の形 (request の target を宛先と読み、 v2 の assignee を見ない = 次の依頼のある thread を畳める側に出した)。 掲示板の reducer との突き合わせの check は ai-collaboration が隣に在るときだけ回る (CI は本 repo だけを checkout する) ので、 それを当てる mutant は requires で engine の在る場所だけに限り、 ほかの mutant は reducer に依らない check で落とす。",
   "target": "codex-thread-close.py",
   "run": "env AI_COLLABORATION_DIR={spec_dir}/../../ai-collaboration python3 {} --selftest",
   "fail_marker": "FAIL: ",
@@ -86,6 +86,8 @@
       "requires": [
         "{spec_dir}/../../ai-collaboration/board/board_workflow.py"
       ]
-    }
+    },
+    {"name": "別担当の保全の受領だけで時刻の差分を外す (作業ツリーの現物の処置を求めない = 直す前の形)", "pairs": [["                    if cleared:  # 保全の受領は中身の所在を言うだけ = 作業ツリーの現物の処置は別に要る\n                        cdisp = worktree_dispositions(top, sorted(cleared))\n                        bare = [path for path in sorted(cleared) if not cdisp.get(path)]\n                        if bare:\n                            out.append(f\"{top}: 保全の受領はあるが、 作業ツリーに残る現物の処置が記録されていない \"\n                                       f\"({len(bare)} 件: \" + \", \".join(bare[:5]) + \")\" + DISPOSE_HINT)\n", ""]], "expect_fail": ["別担当の保全の受領だけでは閉じない"], "expect_pass": ["持ち主と期日の記録 (keep)"]},
+    {"name": "「戻してよい」 の記録だけで、 保全の照合の無い時刻の差分を外す", "pairs": [["owned = {path: d for path, d in disp.items() if d and d.get(\"type\") in (\"keep\", \"handoff\")}", "owned = {path: d for path, d in disp.items() if d}"]], "expect_fail": ["保全の照合の無い時刻の差分は「戻してよい」 の記録だけでは外れない"], "expect_pass": ["別担当の保全の受領だけでは閉じない"]}
   ]
 }

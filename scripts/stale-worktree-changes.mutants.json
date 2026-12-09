@@ -1,0 +1,33 @@
+{
+  "_comment": "stale-worktree-changes.py (持ち主の決まっていない未 commit の古さの台帳) の要所を 1 か所ずつ外した mutant で、 selftest の該当 check が落ち、 隣の check は通り続けることを確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。",
+  "target": "stale-worktree-changes.py",
+  "run": "python3 {} --selftest",
+  "fail_marker": "  NG: ",
+  "pass_marker": "  ok: ",
+  "mutants": [
+    {
+      "name": "同じ内容でも mtime が新しくなると古さを測り直す (stash と pop で古さが消える)",
+      "pairs": [["    if old and old.get(\"hash\") == h:\n        old[\"last_seen\"], old[\"status\"], old[\"sig\"] = now, xy, sig\n        return\n", ""]],
+      "expect_fail": ["座った 2 file が 48 時間で出る"],
+      "expect_pass": ["後から変わった path は出ない"]
+    },
+    {
+      "name": "keep に理由を求めない",
+      "pairs": [["        if not reason:\n            raise SystemExit(\"--reason が要る (なぜ残すか)\")\n", ""]],
+      "expect_fail": ["keep は期日 (上限つき) と理由が無ければ断る"],
+      "expect_pass": ["keep した path は期日まで消える"]
+    },
+    {
+      "name": "処置を内容に結ばない (内容が変わっても処置が効き続ける)",
+      "pairs": [["    if not d or not e or d.get(\"hash\") != e.get(\"hash\"):", "    if not d or not e:"]],
+      "expect_fail": ["内容が変わると処置は外れる"],
+      "expect_pass": ["handoff した path は期日まで消える"]
+    },
+    {
+      "name": "本人の手の path を別の段・長い閾値に分けない",
+      "pairs": [["        owner = is_owner_hand(cfg, repo, rel)\n", "        owner = False\n"]],
+      "expect_fail": ["本人の手は 48 時間では出ない"],
+      "expect_pass": ["未追跡の dir は中の最新の file"]
+    }
+  ]
+}

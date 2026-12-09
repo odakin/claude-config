@@ -543,12 +543,64 @@ class _Note(str):
     quote = ""
 
 
+UNCOMMITTED_WRITES = "書いた file に未 commit の変更が残る"
+LANDED_LINE_MIN = 8  # a written line shorter than this (「}」「fi」 or blank) says nothing about whether it was committed
+
+
+def _worktree_owned(top: str, rels: list[str]) -> set[str]:
+    """Paths whose current content has an owner-and-date record (keep / handoff) in the stale-worktree ledger
+    (stale-worktree-changes.py). Unreadable = none."""
+    try:
+        spec = _ilu.spec_from_file_location("stale_worktree_changes_for_wrap", Path(__file__).with_name("stale-worktree-changes.py"))
+        sw = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(sw)  # type: ignore[union-attr]
+        disp = sw.dispositions(sw.load_config(), top, rels)
+    except Exception:  # noqa: BLE001
+        return set()
+    return {r for r, d in disp.items() if d and d.get("type") in ("keep", "handoff")}
+
+
+def uncommitted_writes(ev: dict) -> list[str]:
+    """Files the window wrote with Edit / Write / MultiEdit (scan_child's `written`) that still carry its change
+    uncommitted: an untracked file it created, or a tracked file whose HEAD lacks a written line (LANDED_LINE_MIN chars
+    or more). A file whose written lines are all in HEAD is skipped = the dirt left is another window's. A path with a
+    keep / handoff record in the stale-worktree ledger is skipped (an owner and a date are named). Why (measured): a
+    window closed with its applied candidate left in a shared worktree, every later window called the dirt someone
+    else's, and nothing listed it (rule = conventions/multi-session-coordination.md#apply-with-commit)."""
+    by_repo: dict[str, list[str]] = {}
+    for fp, frags in sorted((ev.get("written") or {}).items()):
+        d = os.path.dirname(fp)
+        if not os.path.isdir(d):
+            continue
+        rc, top = _git(d, "rev-parse", "--show-toplevel")
+        top = top.strip()
+        if rc or not top:
+            continue
+        rel = os.path.relpath(os.path.realpath(fp), os.path.realpath(top))
+        rc, st = _git(top, "status", "--porcelain=v1", "--untracked-files=normal", "--", rel)
+        if rc or not st.strip():
+            continue
+        if not st.startswith("??"):
+            lines = [x.strip() for f in frags for x in f.splitlines() if len(x.strip()) >= LANDED_LINE_MIN]
+            if not lines:
+                continue  # deletions only: nothing to match (the Stop nudge covers the turn)
+            rc, head = _git(top, "show", f"HEAD:{rel}")
+            if rc == 0 and all(x in head for x in lines):
+                continue
+        by_repo.setdefault(top, []).append(rel)
+    out = []
+    for top, rels in sorted(by_repo.items()):
+        owned = _worktree_owned(top, rels)
+        out += [f"{os.path.basename(top)}/{r}" for r in rels if r not in owned]
+    return out
+
+
 def scan_child(path: str, as_of: str = "") -> dict:
     """Events from the child's transcript (timestamps): first entry, replies, turn ends, prompts of the person, asks, wrap runs.
     The app's retry line after an API error ("Try again") goes to `retries`, not to the person's prompts."""
     out = {"first": "", "replies": [], "stops": [], "human": [], "said": [], "peers": [], "asks": [], "wraps": [],
            "retries": [], "peer_wraps": [], "peer_unwraps": [], "model_checks": [], "claims": [], "step0_handoff": False,
-           "starts": [], "texts": [], "writes": [], "close_runs": [], "cwd": ""}
+           "starts": [], "texts": [], "writes": [], "close_runs": [], "cwd": "", "written": {}}
     try:
         fh = open(path, encoding="utf-8", errors="replace")
     except (OSError, TypeError):
@@ -618,6 +670,15 @@ def scan_child(path: str, as_of: str = "") -> dict:
                         out["wraps"].append(ts)
                     elif name in WRITE_TOOLS:
                         out["writes"].append(ts)
+                        fp = str(inp.get("file_path") or inp.get("notebook_path") or "")
+                        if fp:
+                            frags = out["written"].setdefault(fp, [])
+                            if name == "Edit":
+                                frags.append(str(inp.get("new_string") or ""))
+                            elif name == "MultiEdit":
+                                frags += [str(x.get("new_string") or "") for x in inp.get("edits") or [] if isinstance(x, dict)]
+                            elif name == "Write":
+                                frags.append(str(inp.get("content") or ""))
                     elif name == "Bash":
                         cmd = str(inp.get("command") or "")
                         if GIT_WRITE.search(cmd):
@@ -1197,6 +1258,11 @@ def check_child(target: str, as_of: str = "", need_wrap: bool = True, wrap_since
     bad = [x for x in commits if not x["pushed"] and not x.get("landed")]
     if bad:
         reasons.append("push されていない commit: " + ", ".join(f"{os.path.basename(x['repo'])} {x['sha']}" for x in bad))
+    left = uncommitted_writes(ev) if not as_of else []  # the worktree now: a replay of a past scene cannot read it
+    if left:
+        reasons.append(f"子が{UNCOMMITTED_WRITES}: {', '.join(left[:4])}{' ほか' if len(left) > 4 else ''}"
+                       " (子に commit させるか戻させる。 他の窓に渡すなら持ち主と期日を記録 ="
+                       " stale-worktree-changes.py keep / handoff、 中身が別の所にあるだけでは渡したことにならない)")
     return {"target": target, "found": True, "ok": not reasons, "reasons": reasons, "local": c["local"], "title": c["title"],
             "status": c["status"], "archived": c["archived"], "last_wrap": max(ev["wraps"], default=""),
             "last_turn_end": max(ev["stops"], default=""), "commits": commits, "open_ask": ask, "go_wait": gw,
@@ -1213,7 +1279,7 @@ def wrap_first(r: dict) -> bool:
     person, and the person's 「畳んで」 answered a question that hid it)."""
     rs = r.get("reasons") or []
     return any(x.startswith(WRAP_MISSING) for x in rs) and all(
-        x.startswith((WRAP_MISSING, "push されていない commit")) for x in rs)
+        x.startswith((WRAP_MISSING, "push されていない commit", "子が" + UNCOMMITTED_WRITES)) for x in rs)
 
 
 def render(rows: list[dict]) -> str:
@@ -2163,6 +2229,7 @@ def close_plan(target: str = "", roots: list[str] | None = None) -> dict:
         bg = None
     commits = [x for x in child_commits(prec["cli_id"], first) if not x["pushed"] and not x.get("landed")]
     held = child_touches(prec["cli_id"], own_ev, instance) if roots else []
+    left = uncommitted_writes(scan_child(ppath)) if ppath else []
     blockers = []
     if rows:
         blockers.append(f"畳んでいない子 {len(rows)} 件 (この窓の archive は動いていない子も一緒に畳む = 先に wrap と照合を済ませる)")
@@ -2177,8 +2244,11 @@ def close_plan(target: str = "", roots: list[str] | None = None) -> dict:
         blockers.append("push されていない commit: " + ", ".join(f"{os.path.basename(x['repo'])} {x['sha']}" for x in commits))
     if held:
         blockers.append(f"掲示板で宣言した file (touch) を手放していない: {', '.join(held[:4])}{' ほか' if len(held) > 4 else ''}")
+    if left:
+        blockers.append(f"この窓が{UNCOMMITTED_WRITES}: {', '.join(left[:4])}{' ほか' if len(left) > 4 else ''}"
+                        " (commit するか戻す。 他の窓に渡すなら stale-worktree-changes.py keep / handoff で持ち主と期日を記録)")
     return {"found": True, "local": prec["local_id"], "cli": prec["cli_id"], "title": prec.get("title") or "",
-            "children": rows, "codex_children": codex, "requests": reqs, "background": bg, "unpushed": commits, "touches": held,
+            "children": rows, "codex_children": codex, "requests": reqs, "background": bg, "unpushed": commits, "touches": held, "uncommitted": left,
             "blockers": blockers, "closable": not blockers, "board_read": bool(roots)}
 
 
@@ -2227,6 +2297,7 @@ def render_close_plan(p: dict) -> str:
                                                     if p["unpushed"] else "無い"))
     if p["board_read"]:
         lines.append("    手放していない宣言 (touch): " + (", ".join(p["touches"]) if p["touches"] else "無い"))
+    lines.append("    書いた file の未 commit: " + (", ".join(p.get("uncommitted") or []) or "無い"))
     if p["closable"]:
         lines.append("✅ この窓を閉じてよい (残した子・閉じると受け取る窓が無くなる依頼・背景の作業・push していない commit が無い)")
         if carried:
@@ -4082,6 +4153,52 @@ def selftest() -> int:
             ok("the accept line for a judge window: collect and archive, no wrap request",
                "wrap は頼まない" in jline and WRAP_ASK_TEXT not in jline and "collect j1" in jline)
             os.environ.pop("CHILD_WRAP_SANDBOX_ROOT", None)
+        # 書いた file の未 commit (uncommitted_writes): 書いた行が HEAD に無い・作った file が未追跡 = 残す。
+        # 書いた行が全部 HEAD に在る (残りは別の窓の差分) = 数えない。 持ち主と期日の記録 (keep) = 数えない
+        wrepo = os.path.join(td, "wrepo")
+        os.makedirs(wrepo)
+        genv = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+                "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+        for args in (["init", "-q"],):
+            subprocess.run(["git", "-C", wrepo, *args], check=True, env=genv)
+        for name in ("tool.py", "shared.md"):
+            with open(os.path.join(wrepo, name), "w", encoding="utf-8") as fh:
+                fh.write("base line of the file\n")
+        subprocess.run(["git", "-C", wrepo, "add", "-A"], check=True, env=genv)
+        subprocess.run(["git", "-C", wrepo, "commit", "-qm", "base"], check=True, env=genv)
+        with open(os.path.join(wrepo, "tool.py"), "a", encoding="utf-8") as fh:
+            fh.write("candidate line written by the window\n")
+        with open(os.path.join(wrepo, "new_note.md"), "w", encoding="utf-8") as fh:
+            fh.write("a new file the window created\n")
+        with open(os.path.join(wrepo, "shared.md"), "a", encoding="utf-8") as fh:
+            fh.write("the window's own committed line\n")
+        subprocess.run(["git", "-C", wrepo, "commit", "-qm", "own line", "--", "shared.md"], check=True, env=genv)
+        with open(os.path.join(wrepo, "shared.md"), "a", encoding="utf-8") as fh:
+            fh.write("another window's uncommitted line\n")
+        wev = {"written": {os.path.join(wrepo, "tool.py"): ["candidate line written by the window"],
+                           os.path.join(wrepo, "new_note.md"): ["a new file the window created"],
+                           os.path.join(wrepo, "shared.md"): ["the window's own committed line"]}}
+        saved_led = os.environ.get("STALE_WORKTREE_LEDGER")
+        os.environ["STALE_WORKTREE_LEDGER"] = os.path.join(td, "stale-ledger.json")
+        try:
+            left = uncommitted_writes(wev)
+            ok("書いた行が HEAD に無い file と、 作った未追跡の file を数える",
+               sorted(left) == ["wrepo/new_note.md", "wrepo/tool.py"])
+            ok("foil: 書いた行が全部 HEAD に在る file は、 別の窓の差分が残っていても数えない", "wrepo/shared.md" not in left)
+            sw_spec = _ilu.spec_from_file_location("stale_worktree_for_wrap_selftest", Path(__file__).with_name("stale-worktree-changes.py"))
+            sw = _ilu.module_from_spec(sw_spec)
+            sw_spec.loader.exec_module(sw)  # type: ignore[union-attr]
+            sw.record(sw.load_config(), "keep", wrepo, "tool.py", until=time.strftime("%Y-%m-%d"), reason="selftest")
+            ok("持ち主と期日の記録 (keep) がある file は数えない", uncommitted_writes(wev) == ["wrepo/new_note.md"])
+            sw.record(sw.load_config(), "revert-ok", wrepo, "new_note.md", ref="0123abcd")
+            ok("foil: 「戻してよい」 の記録だけでは数え続ける", uncommitted_writes(wev) == ["wrepo/new_note.md"])
+            ok("この理由だけなら wrap を頼む側 (wrap_first) に入る",
+               wrap_first({"reasons": [WRAP_MISSING + " x", f"子が{UNCOMMITTED_WRITES}: wrepo/new_note.md"]}))
+        finally:
+            if saved_led is None:
+                os.environ.pop("STALE_WORKTREE_LEDGER", None)
+            else:
+                os.environ["STALE_WORKTREE_LEDGER"] = saved_led
         for k in ("CLAUDE_SESSIONS_DIR", "CLAUDE_PROJECTS_DIR", "CLAUDE_DESKTOP_SESSIONS_DIR", "CHILD_WRAP_REPOS_GLOB",
                   "CHILD_WRAP_INSTANCE", "CHILD_FINISHED_STATE_DIR"):
             os.environ.pop(k, None)

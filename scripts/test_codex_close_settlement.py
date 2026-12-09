@@ -616,6 +616,15 @@ class Closing(unittest.TestCase):
                event('accept','NA','N',PARENT,15,reply_to='NS',references=['FA',deposit+':manifest.json'])]
         newer[0]['summary']='対象は'+source.name+'、次の担当が照合する。'
         def ready():return self.check(self.probe,self.transfer,original,newer)['wrap_only']
+        # 別担当の保全の受領は中身の所在を言うだけ = 作業ツリーに残る現物の処置の記録も要る
+        # (conventions/multi-session-coordination.md#apply-with-commit、 台帳 = stale-worktree-changes.py)
+        ledger_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(ledger_dir.cleanup)
+        env = patch.dict(os.environ, {'STALE_WORKTREE_LEDGER': str(Path(ledger_dir.name)/'ledger.json')})
+        env.start(); self.addCleanup(env.stop)
+        self.assertFalse(ready())
+        sw = runpy.run_path(str(Path(__file__).with_name('stale-worktree-changes.py')))
+        sw['record'](sw['load_config'](), 'revert-ok', str(self.repo), source.name, ref=deposit)
         self.assertTrue(ready())
         original_scope = newer[0]['summary']
         for collision in ('other/'+source.name, source.name+'.bak'):
