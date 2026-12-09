@@ -258,7 +258,7 @@
         {
           "type": "command",
           "command": "~/.claude/hooks/escape-hatch-guard.py",
-          "timeout": 20
+          "timeout": 30
         }
       ]
     },
@@ -277,7 +277,7 @@
         {
           "type": "command",
           "command": "~/.claude/hooks/manuscript-claim-guard.py",
-          "timeout": 20
+          "timeout": 30
         }
       ]
     },
