@@ -104,6 +104,10 @@ WRAP_TEXT = ("$wrap — wrap skill で仕上げてください (この thread �
              " 締めに適用されるモデルと effort を、このターンの実行記録で確かめてから進めてください。")
 RETRY_PROMPT_PREFIX = WRAP_TEXT + "\n締めの再試行照合ID "
 RETRY_TOKEN = re.compile(r"[0-9a-f]{32}")
+# A thread that archives itself at the end of its wrap-close turn never finishes that turn (the archive cuts it =
+# measured: three windows archived themselves and each read "no wrap record"). Just before archiving it posts a board
+# note headed this way on its request; that note is its wrap record (conventions/closing-sweep.md#wrap-close).
+WRAP_NOTE_HEAD = "締めの記録:"
 WRAP_RX = re.compile(r"[$/]wrap(?:\s+(?:please|してください|お願いします)[。.!！]?)?", re.I)
 GIT_WRITE_RX = re.compile(r"\bgit\b[^\n|;&]*\b(?:commit|push|merge|rebase|cherry-pick|reset|revert)\b")
 QUESTION_TAIL = re.compile(r"[?？]\s*$|(?:ますか|でしょうか|ませんか|どうしますか|いかがですか|よいですか|いいですか)[。．]?\s*$"
@@ -1205,8 +1209,16 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
                     continue
                 nxt.append({"thread": bt["dir"].name, "project": bt["dir"].parent.name, "request": e["event_id"],
                             "role": who, "status": st.get("status")})
+    wrap_notes = sorted(e["created_at"] for bt in threads for e in bt["events"]
+                        if e.get("kind") == "note" and str(e.get("summary") or "").startswith(WRAP_NOTE_HEAD)
+                        and isinstance(e.get("created_at"), str) and _names_thread(e.get("actor") or {}, tid))
     return {"requests": out, "roles": sorted(roles), "next": nxt, "unreadable": bool(unreadable), "custody": custody, "delegated": delegated, "settlements": [
-        receipt for group in receipts.values() for receipt in group]}
+        receipt for group in receipts.values() for receipt in group], "wrap_notes": wrap_notes}
+
+
+def _names_thread(actor: dict, tid: str) -> bool:
+    """A board actor that is this thread: its native address, or a role whose session name carries the full id."""
+    return actor.get("session_id") == tid or tid in str(actor.get("task") or "").split()
 
 
 def native_from_label(label: str) -> str:
@@ -1497,8 +1509,18 @@ def judge(tid: str, thread: dict, row: dict | None, links: dict, evidence: str |
     reasons, notes = [], []
     last = turns[-1] if turns else {}
     status = last.get("status")
-    if turn_running(last):
+    noted = None
+    for stamp in links.get("wrap_notes") or ():
+        try:
+            noted = max(noted or 0.0, _dt.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp())
+        except ValueError:
+            continue
+    cut_by_own_archive = (status == "interrupted" and noted is not None and bool((row or {}).get("archived"))
+                          and float(last.get("startedAt") or 0) <= noted)
+    if turn_running(last) and not cut_by_own_archive:
         reasons.append("動いている (最後の turn が終わっていない)")
+    elif cut_by_own_archive:
+        notes.append(f"最後の turn は締めの記録 ({iso(noted)}) の後の自分の archive で切れた")
     elif status in ("interrupted", "failed"):
         reasons.append(f"最後の turn が途中で止まった ({status}) = 中身を読んで判断する")
     if queued is None:
@@ -1586,7 +1608,16 @@ def judge(tid: str, thread: dict, row: dict | None, links: dict, evidence: str |
         if not accepted_link and not evidence:
             reasons.append("完了の根拠が機械に見えない (作業 dir が無く、 掲示板の受け取り済みの依頼にも結び付かない) = 指揮役が --evidence で渡す")
     else:
-        if attempt is None:
+        if attempt is None and noted is not None:
+            later = [it for tu in turns if float(tu.get("startedAt") or 0) > noted for it in tu.get("items") or []
+                     if it.get("type") == "fileChange" or (it.get("type") == "commandExecution"
+                                                            and GIT_WRITE_RX.search(it.get("command") or ""))]
+            if later:
+                wrap_state, wrap_missing = "stale", True
+                reasons.append(f"締めの記録の後にこの thread が file を変えた・commit した ({len(later)} 件)")
+            else:
+                wrap_state = f"締めの記録 {iso(noted)}"
+        elif attempt is None:
             wrap_state, wrap_missing = "missing", True
             reasons.append("wrap の記録が無い (wrap skill を頼んで終わった turn が無い)")
         elif not attempt["trusted"] or attempt["gate_status"] == "unverified":
@@ -2330,6 +2361,24 @@ def _selftest() -> int:
     check("作業 dir が無くても指揮役の根拠があれば畳める", r["closable"])
     r = judge(T, th(work, turn("do x", "done.")), None, done)
     check("work: wrap の記録が無ければ wrap を頼む番", not r["closable"] and r["wrap_only"])
+    # A thread that archived itself in its wrap-close turn: the board note just before the archive is its record.
+    cut = turn("/wrap-close", "閉じる前に、リモートへの反映を確認します。", status="interrupted", end=1794200000)
+    cut["completedAt"] = None
+    noted = dict(done, wrap_notes=[_dt.datetime.fromtimestamp(1794199970, _dt.timezone.utc).isoformat().replace("+00:00", "Z")])
+    r = judge(T, th(work, turn("do x", "done.", end=1794199000), cut), {"archived": 1}, noted)
+    check("自分を archive した wrap-close: 締めの記録の note が wrap の記録になる", r["closable"] and r["wrap"].startswith("締めの記録"))
+    r = judge(T, th(work, turn("do x", "done.", end=1794199000), cut), {"archived": 0}, noted)
+    check("foil: archive されていなければ途中の turn は動いていると読む", not r["closable"])
+    r = judge(T, th(work, turn("do x", "done.", end=1794199000), cut), {"archived": 1}, done)
+    check("foil: 締めの記録の note が無ければ wrap の記録が無い", not r["closable"]
+          and any(x.startswith("wrap の記録が無い") for x in r["reasons"]))
+    after = turn("more", "edited", end=1794200500, extra=[{"type": "fileChange", "changes": [{"path": "/x/y"}]}])
+    r = judge(T, th(work, turn("do x", "done.", end=1794199000), after), {"archived": 1}, noted)
+    check("foil: 締めの記録の後の turn で file を変えたら残す", not r["closable"]
+          and any("締めの記録の後" in x for x in r["reasons"]))
+    check("_names_thread: native と、 完全な id を session 名に持つ役", _names_thread({"session_id": T}, T)
+          and _names_thread({"session_id": "role-x", "task": T + " (gpt-6.2-sol)"}, T)
+          and not _names_thread({"session_id": "role-x", "task": T[:8]}, T))
     wrap_typed = [{"type": "text", "text": "x"}, {"type": "skill", "name": "wrap", "path": "/s/wrap/SKILL.md"}]
     r = judge(T, th(work, turn("do x", "done."), turn(wrap_typed, "移した先: ...")), None, done)
     check("work: 型つきの wrap の turn の後は畳める", r["closable"] and r["wrap"] == "turn 2")
