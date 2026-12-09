@@ -5,7 +5,9 @@
 
 薄い adapter: event を engine の `hook claude` にそのまま渡す。 述語・承認・限界は engine と正本 doc が持つ。
 engine が見つからない・例外 = 検査不能として deny。 git 側の最後の砦は scripts/pre-commit-bib と
-scripts/public-precommit-runner.sh から呼ぶ同じ engine。
+scripts/public-precommit-runner.sh から呼ぶ同じ engine。 engine の判定は自分の期限 (既定 20 秒、 部品 =
+scripts/manuscript-claim-guard-deadline.py、 settings の timeout は 30 秒) で打ち切り、 書き込みの形の呼び出しは止める
+(harness の timeout は打ち切った呼び出しを検査なしで通すため = conventions/hook-authoring.md#pretooluse-timeout-fail-open)。
 
 `--canary [--caller NAME]` = このマシンの本番配線 (settings.json の entry + install 済み hook + git pre-commit の
 呼び出し) が、 合成の原稿で「概要の 1 文の削除」 を deny し「冠詞だけの修正」 を通すかを 1 行 (ARMED / NOT ARMED)
@@ -14,7 +16,9 @@ scripts/public-precommit-runner.sh から呼ぶ同じ engine。
 下の `--liveness`。
 
 `--stop` = Stop の面 (settings-entries.json で配線)。 engine の `stop claude` に event を渡す。 記録した承認を最後の返事に
-書いていなければ 1 回差し戻す。 engine の不在・例外は通す (fail-open = 返事を終えられなくしない)。
+書いていなければ 1 回差し戻す。 engine の不在・例外は通す (fail-open = 返事を終えられなくしない)。 その前に網: この turn で
+harness が守りの検査を打ち切った呼び出し (自分の期限より先の打ち切り = 機械の sleep・起動の遅れ) のうち、 保護の差分が今も
+残る file を 1 回だけ差し戻す (scripts/manuscript-claim-guard-deadline.py の net_stop)。
 
 `--liveness [--max-age-hours H] [--silent-days D]` = SessionStart の面 (settings-entries.json で配線)。 state が
 無い / H 時間 (既定 24) より古ければ canary を走らせ直し、 NOT ARMED と、 D 日 (既定 14) より長く報告の途絶えた
@@ -32,6 +36,7 @@ helper 関数の差し替え = canary が走らない / `|| true` = 失敗が消
 from __future__ import annotations
 
 import datetime
+import io
 import json
 import os
 import re
@@ -46,8 +51,22 @@ ENGINE = os.path.normpath(os.path.join(HERE, "..", "scripts", "manuscript-claim-
 if not os.path.isfile(ENGINE):
     ENGINE = os.path.expanduser("~/Claude/claude-config/scripts/manuscript-claim-guard.py")
 HOOK_NAME = "manuscript-claim-guard.py"
+# 自分の期限で判定を打ち切り止める側に倒す部品 (harness の timeout は打ち切った呼び出しを通す = hook-authoring.md#pretooluse-timeout-fail-open)
+DEADLINE_LIB = os.path.normpath(os.path.join(os.path.dirname(ENGINE), "manuscript-claim-guard-deadline.py"))
 STATE_FILE = "canary-liveness.json"
 SESSION_CALLER = "session-start"
+
+
+def load_deadline():
+    """期限の部品。 読めなければ None (= 期限なしで今までどおり回す。 canary が NOT ARMED で知らせる)。"""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("manuscript_claim_guard_deadline", DEADLINE_LIB)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod if callable(getattr(mod, "run_guarded", None)) else None
+    except Exception:
+        return None
 
 
 def state_path() -> str:
@@ -136,6 +155,8 @@ def probe() -> tuple[bool, str]:
         git_wired = False
     if not git_wired:
         return False, "scripts/pre-commit-bib が engine を呼んでいない"
+    if load_deadline() is None:
+        return False, "期限の部品 (scripts/manuscript-claim-guard-deadline.py) が読めない = 時間切れで検査なしに通る"
     with tempfile.TemporaryDirectory() as td:
         repo = os.path.join(td, "paper")
         os.makedirs(os.path.join(repo, "src"))
@@ -247,8 +268,25 @@ def main(argv: list[str]) -> int:
     if "--stop" in argv:
         if not os.path.isfile(ENGINE):
             return 0
+        try:
+            raw = sys.stdin.read()
+        except (OSError, ValueError):
+            raw = ""
+        # 網: この turn で harness が守りの検査を打ち切った呼び出し (自分の期限より先の打ち切り = sleep・起動の遅れ) のうち、
+        # 保護の差分が今も残るものを 1 回だけ差し戻す。 差し戻す回は engine の Stop の検査を次の Stop に回す (JSON は 1 つ)
+        deadline = load_deadline()
+        if deadline is not None:
+            try:
+                ev = json.loads(raw) if raw.strip() else {}
+                blocked = deadline.net_stop(ev, ENGINE) if isinstance(ev, dict) else None
+            except Exception:
+                blocked = None
+            if blocked:
+                print(blocked)
+                return 0
         sys.argv = [ENGINE, "stop", "claude"]
         sys.dont_write_bytecode = True
+        sys.stdin = io.StringIO(raw)
         try:
             runpy.run_path(ENGINE, run_name="__main__")
         except (SystemExit, Exception):
@@ -292,8 +330,17 @@ def main(argv: list[str]) -> int:
         return 0
     sys.argv = [ENGINE, "hook", "claude"]
     sys.dont_write_bytecode = True
+    deadline = load_deadline()
     try:
-        runpy.run_path(ENGINE, run_name="__main__")
+        if deadline is None:
+            runpy.run_path(ENGINE, run_name="__main__")
+        else:
+            try:
+                raw = sys.stdin.read()
+            except (OSError, ValueError):
+                raw = ""
+            deadline.run_guarded(lambda: runpy.run_path(ENGINE, run_name="__main__"), raw,
+                                 guard="manuscript-claim-guard", vendor="claude")
     except (SystemExit, Exception) as exc:
         if not isinstance(exc, SystemExit) or exc.code not in (None, 0):
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",

@@ -450,6 +450,56 @@ _check "Claude adapter: engine の例外は deny し中身を出さない" \
   "$(_adapter_err hooks/manuscript-claim-guard.py claude)" "deny False"
 _check "Codex adapter: 同上" "$(_adapter_err codex/hooks/manuscript_claim_guard.py codex)" "deny False"
 
+echo "=== deadline: 判定が期限を越えたら止める側に倒す (harness の timeout は検査なしで通すため) ==="
+_adapter_slow() {  # $1=adapter の repo 相対 path $2=dir 名 $3=tool $4=path か command $5=部品を置くか (yes/no) -> 「決定 速さ」
+  local d="$T/slow-$2" start secs out
+  mkdir -p "$d/scripts" "$d/$(dirname "$1")"
+  cp "$ROOT/$1" "$d/$1"
+  if [ "$5" = yes ]; then cp "$ROOT/scripts/manuscript-claim-guard-deadline.py" "$d/scripts/"; else rm -f "$d/scripts/manuscript-claim-guard-deadline.py"; fi
+  printf '%s\n' 'import json, sys, time' 'json.load(sys.stdin)' 'time.sleep(4)' > "$d/scripts/manuscript-claim-guard.py"
+  start=$SECONDS
+  out="$(python3 -c 'import json,sys; k = "command" if sys.argv[1] in ("Bash", "apply_patch") else "file_path"; print(json.dumps({"hook_event_name":"PreToolUse","tool_name":sys.argv[1],"session_id":"slow-1","cwd":"/tmp","tool_input":{k: sys.argv[2]}}))' "$3" "$4" \
+    | MANUSCRIPT_CLAIM_GUARD_DEADLINE=1 MANUSCRIPT_CLAIM_GUARD_STATE_DIR="$T/slow-state" python3 "$d/$1" 2>/dev/null)"
+  secs=$((SECONDS - start))
+  case "$out" in *'"permissionDecision": "deny"'*'1 秒で終わらなかった'*) printf 'deny' ;; '') printf 'none' ;; *) printf 'other' ;; esac
+  [ "$secs" -le 3 ] && printf ' fast' || printf ' slow'
+}
+_check "Claude adapter: 期限を越えた Edit は止める" \
+  "$(_adapter_slow hooks/manuscript-claim-guard.py claude Edit "$T/r/hooks/x.sh" yes)" "deny fast"
+_check "Claude adapter: 期限を越えた git commit は止める" \
+  "$(_adapter_slow hooks/manuscript-claim-guard.py claude Bash 'git commit -m x' yes)" "deny fast"
+_check "Claude adapter: 期限を越えても読むだけの Bash (負荷を止める kill) は通す" \
+  "$(_adapter_slow hooks/manuscript-claim-guard.py claude Bash 'pkill -f yes' yes)" "none fast"
+_check "Codex adapter: 期限を越えた apply_patch は止める" \
+  "$(_adapter_slow codex/hooks/manuscript_claim_guard.py codex apply_patch '*** Begin Patch' yes)" "deny fast"
+_check "打ち切りは timeouts.jsonl に 1 回 1 行 (Claude 3 回・Codex 1 回)" \
+  "$(python3 -c 'import json,sys; rows=[json.loads(x) for x in open(sys.argv[1])]; print(",".join(r["vendor"]+":"+r["decision"] for r in rows))' "$T/slow-state/timeouts.jsonl")" \
+  "claude:deny,claude:deny,claude:pass,codex:deny"
+_check "負の対照: 期限の部品が無ければ engine を待ち、 何も出さずに通す (= harness の timeout 任せ)" \
+  "$(_adapter_slow hooks/manuscript-claim-guard.py claude-nodl Edit "$T/r/hooks/x.sh" no)" "none slow"
+
+echo "=== net: harness が打ち切った呼び出しを turn の終わりに拾う (adapter の --stop) ==="
+NET="$T/net"
+mkdir -p "$NET"
+git -C "$NET" init -q
+printf '# agent-authority:file\nx = 1\n' > "$NET/gate.py"  # 全体を守る印 (承認なしで通る言い直しの形は scan が出さない)
+git -C "$NET" add gate.py && git -C "$NET" commit -qm init
+printf '# agent-authority:file\nx = 2\n' > "$NET/gate.py"
+python3 - "$NET" > "$T/net.jsonl" <<'PY'
+import json, sys
+f = sys.argv[1] + "/gate.py"
+for r in ({"type": "user", "message": {"content": "直して"}},
+          {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "n1", "name": "Edit", "input": {"file_path": f}}]}},
+          {"type": "attachment", "attachment": {"type": "hook_cancelled", "toolUseID": "n1", "hookEvent": "PreToolUse",
+           "command": "~/.claude/hooks/manuscript-claim-guard.py", "durationMs": 30010, "timedOut": True}}):
+    print(json.dumps(r))
+PY
+_net() { printf '{"hook_event_name":"Stop","session_id":"net-e2e","transcript_path":"%s"}' "$T/net.jsonl" \
+  | MANUSCRIPT_CLAIM_GUARD_STATE_DIR="$T/net-state" python3 "$HOOK" --stop \
+  | python3 -c 'import json,sys; d=sys.stdin.read().strip(); print("none" if not d else (json.loads(d).get("decision","?") + (" names" if "gate.py" in d else " nameless")))'; }
+_check "網: 打ち切られた Edit の file に保護の差分が残れば、 adapter の Stop が差し戻す" "$(_net)" "block names"
+_check "網: 同じ呼び出しは二度差し戻さない (2 回目の Stop は engine の検査へ進む)" "$(_net)" none
+
 echo "=== public gate: deletion-only commit ==="
 PUB="$T/public"
 mkdir -p "$PUB"

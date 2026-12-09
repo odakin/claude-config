@@ -70,6 +70,9 @@ if not (SCRIPTS / "agent-rule-guard.py").is_file():  # hook を copy で置く�
     SCRIPTS = Path.home() / "Claude" / "claude-config" / "scripts"
 RULE_GUARD = SCRIPTS / "agent-rule-guard.py"
 DISPATCHER = SCRIPTS / "manuscript-claim-guard.py"
+# 自分の期限で判定を打ち切る部品: 期限を過ぎたら、 門を外す印のある Bash だけを止める (harness の timeout は打ち切った
+# 呼び出しを検査なしで通す = conventions/hook-authoring.md#pretooluse-timeout-fail-open)
+DEADLINE_LIB = SCRIPTS / "manuscript-claim-guard-deadline.py"
 HOOK_NAME = "escape-hatch-guard.py"
 REGION = "section:guard-escape"
 WINDOW = _dt.timedelta(minutes=30)
@@ -662,11 +665,35 @@ def selftest() -> int:
     return 1 if fails else 0
 
 
+def load_deadline():
+    """期限の部品。 読めなければ None (= 期限なしで今までどおり)。"""
+    try:
+        spec = importlib.util.spec_from_file_location("manuscript_claim_guard_deadline", str(DEADLINE_LIB))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)  # type: ignore[union-attr]
+        return mod if callable(getattr(mod, "run_guarded", None)) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]:
         raise SystemExit(selftest())
     try:
-        raise SystemExit(hook())
+        deadline = load_deadline()
+        if deadline is None:
+            raise SystemExit(hook())
+        try:
+            raw = sys.stdin.read()
+        except (OSError, ValueError):
+            raw = ""
+        rc = [0]
+
+        def _body() -> None:
+            rc[0] = hook()
+        deadline.run_guarded(_body, raw, guard="escape-hatch-guard", vendor="claude",
+                             blocks=deadline.escape_blocks_on_timeout)
+        raise SystemExit(rc[0])
     except SystemExit:
         raise
     except BaseException as exc:  # noqa: BLE001
