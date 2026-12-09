@@ -28,7 +28,7 @@ zsh -lic 'echo ${OPENAI_API_KEY:+set}'; launchctl getenv OPENAI_API_KEY
 ## <a id="hook-trust"></a>hook の信頼は定義の hash に束縛され、 落ちても黙っている
 
 - 保存場所 = `~/.codex/config.toml` の `[hooks.state."<hooks.json の path>:<event>:<group>:<idx>"] trusted_hash`。 **hooks.json の定義 (command 文字列) が変わると、 その entry の信頼は落ちる** = hook は走らない (PreToolUse の gate は効いていても Stop の報告が効かない、 という片落ちが起きる)。 script の中身が変わっても定義が同じなら信頼は残る (実測)。
-- 読み方 = `scripts/audit-codex-hook-runtime.py --codex auto` (app-server の `hooks/list` を読み、 必要な面 = PreToolUse の Bash / apply_patch + Stop が trusted か。 `not_armed` + `missing` / 検査不能 = exit 3)。 発火面への載せ方 (dashboard が監査して cache、 SessionStart は cache を読むだけ) は owner の層で配線する。
+- 読み方 = `scripts/audit-codex-hook-runtime.py --codex auto` (app-server の `hooks/list` を読み、 必要な面 = PreToolUse の Bash / apply_patch + Stop、 設定に PostToolUse の Bash の行 (`--post` = Bash の後の網) があればそれも、 が trusted か。 `not_armed` + `missing` / 検査不能 = exit 3)。 発火面への載せ方 (dashboard が監査して cache、 SessionStart は cache を読むだけ) は owner の層で配線する。
 - 付け直しは本人の操作 = terminal で **app 同梱の binary** の TUI を起動 → 起動時の「Hooks can run outside the sandbox after you trust them」 の dialog か `/hooks` → trust all。 手順の正本 = [`codex/PARITY.md#restore-hook-trust`](../codex/PARITY.md#restore-hook-trust)。 **agent は信頼を書かない** (config の編集も trust の RPC も)。
 - ⚠️ 動いている task は信頼を読み直さないことがある = 付けた後は新しい task で確かめる。 実 Stop の発火は監査 (構成) と別の証拠。
 
