@@ -387,6 +387,9 @@ sections:
   - id: unblock-message-from-tested-ways
     level: 2
     title: "§28. 止める hook が「こうすれば解ける」 と言う文は、 試験が 1 つずつ試す語の組から作る"
+  - id: blocked-part-in-message
+    level: 2
+    title: "§29. 止めた理由の文は、 入力の頭でなく当たった部分を名指す"
   - id: related-docs
     level: 2
     title: "関連"
