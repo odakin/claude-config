@@ -44,6 +44,7 @@ from __future__ import annotations
 
 from collections import Counter
 import difflib
+import functools
 import time
 import fnmatch
 import json
@@ -228,14 +229,44 @@ def parse_manifest(text: str | None) -> list[str]:
     return paths
 
 
+@functools.lru_cache(maxsize=64)
+def _glob_any_matcher(patterns: tuple[str, ...]):
+    """One compiled regex for `any(fnmatch.fnmatchcase(rel, p) for p in patterns)`, built once per pattern set.
+
+    None when the joined patterns do not compile (a reversed range such as `[6-1]` raises re.error before
+    Python 3.12); glob_any then keeps the per-pattern loop, so the answer and the error stay what they were.
+    Why: fnmatch keeps 256 compiled patterns (Python 3.9-3.11). Matching every repository path against more
+    patterns than that recompiles one regex per call: 6-12 s per hook call in a repository with a large
+    manifest (measured), past the PreToolUse timeout, which then lets the edit through unchecked
+    (conventions/hook-authoring.md#pretooluse-timeout-fail-open).
+    """
+    try:
+        return re.compile("|".join(fnmatch.translate(p) for p in patterns)).match if patterns else None
+    except re.error:
+        return None
+
+
+def glob_any(rel: str, patterns: tuple[str, ...] | list[str] | set[str]) -> bool:
+    """True when rel matches any of the fnmatch patterns (fnmatchcase semantics, case-sensitive)."""
+    pats = tuple(patterns)
+    if not pats:
+        return False
+    match = _glob_any_matcher(pats)
+    if match is None:
+        return any(fnmatch.fnmatchcase(rel, p) for p in pats)
+    return match(rel) is not None
+
+
+_CONTROL_GLOBS = tuple(CONTROL_PATTERNS) + tuple("*/" + p for p in CONTROL_PATTERNS)
+
+
 def protected_path(path: str, extra_paths: tuple[str, ...] | list[str] = ()) -> bool:
     rel = path.replace("\\", "/")
     if PurePosixPath(rel).name in ENTRYPOINT_NAMES:
         return True
-    for pattern in CONTROL_PATTERNS:
-        if fnmatch.fnmatchcase(rel, pattern) or fnmatch.fnmatchcase(rel, "*/" + pattern):
-            return True
-    return any(fnmatch.fnmatchcase(rel, p) for p in extra_paths)
+    if glob_any(rel, _CONTROL_GLOBS):
+        return True
+    return glob_any(rel, extra_paths)
 
 
 def authority_regions(text: str, path: str, extra_paths: tuple[str, ...] | list[str] = ()) -> dict[str, str]:
@@ -1068,6 +1099,30 @@ def selftest() -> int:
           changed("scripts/check.py", "# see manuscript-claim-guard.py\nx = 1\n", "# see manuscript-claim-guard.py\nx = 2\n"))
     check("declared gate implementation protected", changed("scripts/check-release.py", "check()\n", "pass\n", ["scripts/check-*.py"]))
     check("additive declaration does not remove builtin protection", protected_path("AGENTS.md", []))
+    # Cost: a manifest past fnmatch's 256-pattern cache made every path recompile its regex (6-12 s per hook call,
+    # past the PreToolUse timeout = the edit went through unchecked). The set is compiled once; the per-pattern
+    # loop runs only when the joined set does not compile. Counted, not timed (timing drifts under load).
+    many = [f"gen{i:03d}/*.py" for i in range(300)] + ["scripts/check-*.py", "docs/[a-c]*.md"]
+    real_fnmatchcase, calls = fnmatch.fnmatchcase, []
+
+    def counting(name, pat):
+        calls.append(pat)
+        return real_fnmatchcase(name, pat)
+    fnmatch.fnmatchcase = counting
+    try:
+        hits = [protected_path(p, many) for p in ("gen150/x.py", "gen299/sub/y.py", "scripts/check-a.py",
+                                                    "docs/b1.md", "docs/d.md", "src/app.py", "conventions/x.md")]
+        hits.extend(protected_path(f"other{i}/z.py", many) for i in range(200))
+    finally:
+        fnmatch.fnmatchcase = real_fnmatchcase
+    check("a large pattern set is compiled once, not matched pattern by pattern (no fnmatchcase per path)",
+          not calls and hits[:7] == [True, True, True, True, False, False, True] and not any(hits[7:]))
+    check("glob_any answers like fnmatchcase on every pattern form",
+          all(glob_any(n, [p]) == real_fnmatchcase(n, p) for n, p in (
+              ("a/b.md", "a/*.md"), ("a/b/c.md", "a/*.md"), ("x", "?"), ("xy", "?"), ("b", "[abc]"),
+              ("d", "[!abc]"), ("*", "[*]"), ("a.txt", "a.TXT"), ("", "*"))))
+    check("a pattern set that does not compile keeps the per-pattern answer",
+          glob_any("gen1/x.py", ["gen1/*.py", "c[9-0].txt"]) and not glob_any("q.txt", []))
     marker = "<!-- agent-authority:begin id=retention -->\nKeep backups.\n<!-- agent-authority:end id=retention -->\n"
     check("marked rule survives marker deletion", changed("docs/storage.md", marker, "Keep backups.\n"))
     call = "python3 agent-rule-guard.py git-precommit\n"

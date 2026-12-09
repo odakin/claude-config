@@ -1450,8 +1450,8 @@ def authority_paths(repo: Path | None) -> list[str]:
         roots = [rel for rel in candidates if _rule_guard.protected_path(rel, paths)]
         pending = []
         for rel in roots:
-            expand_directory = _rule_guard.protected_path(rel, declared_paths) or any(
-                fnmatch.fnmatchcase(rel, p) for p in directory_patterns)
+            expand_directory = _rule_guard.protected_path(rel, declared_paths) or _rule_guard.glob_any(
+                rel, sorted(directory_patterns))
             for source in ("HEAD", "index", "worktree"):
                 item = (source, rel, expand_directory)
                 if item not in inspected:
