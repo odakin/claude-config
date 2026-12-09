@@ -1109,7 +1109,11 @@ def nudge(event: dict[str, Any]) -> int:
         "commit the authorized task paths, and push in the same command chain; then "
         "verify local HEAD equals the live remote branch head. If a documented exception "
         "applies, do not claim completion silently: state the exact repository, residual "
-        "state, and reason. See CONVENTIONS.md#completion-git-gate."
+        "state, and reason. A file you changed and leave uncommitted also needs an owner and a "
+        "date in the stale-worktree ledger (scripts/stale-worktree-changes.py handoff --request "
+        "<board request id> or keep --until <date> --reason <why>); content preserved elsewhere "
+        "is a reason to revert, not to leave it. See CONVENTIONS.md#completion-git-gate and "
+        "conventions/multi-session-coordination.md#apply-with-commit."
     )
     if event.get("stop_hook_active") is True:
         emit({"systemMessage": reason + " Stop hooks resume a turn at most once; unresolved state remains."})
