@@ -8,10 +8,10 @@ compared the PDF with the printer's A4 tray.  The paper size belongs in the sour
 the file gets the same page, so the gate reads the source: a `\\documentclass[...]{...}` whose options name no paper
 (a4paper / a5paper / b5paper / letterpaper / legalpaper / executivepaper, or a `paper=` key), and no geometry call
 that names one (`\\usepackage[a4paper,...]{geometry}` / `\\geometry{a4paper,...}`; margins alone do not set the paper),
-is reported.  jsclasses
-and ltjs* default to A4 and are not reported.  The `--pdf` mode measures the MediaBox of a built file (A4 / Letter /
-other) for the cases where the class option does not reach the PDF (dvipdfmx without a papersize special =
-claude-config conventions/latex.md#dvipdfmx-papersize).
+is reported.  Classes whose default is A4 (jsclasses, ltjs*, KOMA-Script scr*, jlreq, jarticle / jreport / jbook) and
+classes that decide the page size themselves (beamer, standalone: a4paper does not change their page) are not reported.
+The `--pdf` mode measures the MediaBox of a built file (A4 / Letter / other) for the cases where the class option does
+not reach the PDF (dvipdfmx without a papersize special = claude-config conventions/latex.md#dvipdfmx-papersize).
 
 Usage
   check-tex-papersize.py FILE.tex [FILE.tex ...]     exit 1 if any file lacks a paper option
@@ -31,7 +31,13 @@ DOCCLASS = re.compile(r'^\s*\\documentclass\s*(?:\[(?P<opts>[^\]]*)\])?\s*\{(?P<
 PAPER_OPT = re.compile(r'(?i)\b(?:a[0-6]|b[0-6]|letter|legal|executive)paper\b|\bpaper\s*=|\bpapersize\b')
 # geometry also sets the paper when given a size: \usepackage[a4paper,...]{geometry} / \geometry{a4paper,...}
 GEOMETRY_PAPER = re.compile(r'^[^%\n]*\\(?:usepackage\s*\[(?P<uo>[^\]]*)\]\s*\{geometry\}|geometry\s*\{(?P<go>[^}]*)\})', re.M)
-A4_DEFAULT_CLASSES = re.compile(r'^(?:lt)?js(?:article|book|report)$|^ltj[st]?(?:article|book|report)$|^(?:u)?jsarticle$')
+# classes whose default paper is A4 (measured with LuaLaTeX: scrartcl / jlreq / ltjsarticle = A4; jarticle from its class
+# source, \ExecuteOptions{a4paper,...}).  KOMA-Script's other classes share scrartcl's default.
+A4_DEFAULT_CLASSES = re.compile(r'^(?:lt)?js(?:article|book|report)$|^ltj[st]?(?:article|book|report)$|^(?:u)?jsarticle$'
+                                r'|^scr(?:artcl|reprt|book|lttr2)$|^jlreq$|^j(?:article|report|book)$')
+# classes that decide the page size themselves, so a paper option does not apply: beamer (128 x 96 mm, or the aspectratio
+# size; measured: adding a4paper still gives 160 x 90 mm with aspectratio=169) and standalone (the content's size)
+OWN_PAGE_CLASSES = re.compile(r'^(?:beamer|standalone)$')
 # ISO/ANSI sizes in points (72 pt = 1 in), with a tolerance of 3 pt
 PAPER_SIZES = {'A4': (595.28, 841.89), 'Letter': (612.0, 792.0), 'A5': (419.53, 595.28), 'B5': (498.9, 708.66), 'Legal': (612.0, 1008.0)}
 
@@ -58,7 +64,7 @@ def scan_text(text: str) -> list[dict]:
         cls = m.group('cls').strip()
         pm = PAPER_OPT.search(opts)
         paper = pm.group(0) if pm else geo
-        reported = paper is None and not A4_DEFAULT_CLASSES.match(cls)
+        reported = paper is None and not A4_DEFAULT_CLASSES.match(cls) and not OWN_PAGE_CLASSES.match(cls)
         out.append({'line': text.count('\n', 0, m.start()) + 1, 'cls': cls, 'opts': opts, 'paper': paper, 'reported': reported})
     return out
 
@@ -134,6 +140,13 @@ def _selftest() -> int:
     assert scan_text('% \\documentclass[11pt]{article}\n\\documentclass[a4paper]{article}\n') == \
         [dict(line=2, cls='article', opts='a4paper', paper='a4paper', reported=False)]
     assert scan_text('\\documentclass{revtex4-2}')[0]['reported'], 'no options at all = default paper'
+    for cls in ('beamer', 'standalone'):  # measured: beamer + a4paper still 160 x 90 mm; standalone = the content's size
+        assert not scan_text(f'\\documentclass[aspectratio=169]{{{cls}}}')[0]['reported'], f'{cls} sets its own page size'
+    for cls in ('scrartcl', 'scrreprt', 'scrbook', 'scrlttr2', 'jlreq', 'jarticle', 'jreport', 'jbook'):
+        assert not scan_text(f'\\documentclass[11pt]{{{cls}}}')[0]['reported'], f'{cls} defaults to A4'
+    assert scan_text('\\documentclass{scrartclx}')[0]['reported'] and scan_text('\\documentclass{mybeamer}')[0]['reported'], \
+        'the class tables match whole names, not prefixes or suffixes'
+    assert scan_text('\\documentclass{elsarticle}')[0]['reported'], 'an unmeasured class stays reported'
     geo = '\\documentclass[12pt]{article}\n\\usepackage[a4paper, top=2cm]{geometry}\n'
     assert scan_text(geo)[0]['paper'] == 'geometry:a4paper' and not scan_text(geo)[0]['reported'], 'geometry with a size sets the paper'
     assert scan_text('\\documentclass{article}\n\\usepackage[margin=1in]{geometry}\n')[0]['reported'], 'margins alone do not'
@@ -148,7 +161,7 @@ def _selftest() -> int:
         assert staged_warn(repo) == 0, 'warn only'
         assert staged_warn(repo / 'nope') == 3
         assert main(['x', str(repo / 'a.tex')]) == 1 and main(['x', str(repo / 'b.tex')]) == 0
-    print('selftest OK (16 checks)')
+    print('selftest OK (28 checks)')
     return 0
 
 

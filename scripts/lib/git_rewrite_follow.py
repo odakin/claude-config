@@ -913,11 +913,14 @@ def _reflog_values(repo, ref):
 
 def discarded_commits(repo, refs):
     """refs の reflog に残る過去の値から届き、 今の refs からは届かない commit (= forced update で remote から捨てられた履歴)。
-    (commit の list, 今の値の list)。 forced update が無ければ ([], 今の値)。 gc 済みの entry は飛ばす。"""
-    cur = [c for c in (rev(repo, r) for r in refs) if c]
+    (commit の list, 今の値の list)。 forced update が無ければ ([], 今の値)。 gc 済みの entry は飛ばす。
+    **reflog を先に読み、 今の値を後で読む**: 間に別の push が ref を進めても、 新しい値はまだ読んだ reflog に無く、 今の値は
+    新しい = 誤って数えない (逆の順では、 push した直後の commit が「捨てられた」 に入った。 実測)。 本当の書き換えの前の値は
+    先に reflog に入っているので取りこぼさない。"""
     seen = set()
     for r in refs:
         seen.update(_reflog_values(repo, r))
+    cur = [c for c in (rev(repo, r) for r in refs) if c]
     seen -= set(cur)
     if not seen or not cur:
         return [], cur
@@ -960,17 +963,48 @@ def _clean_remote_tips(repo, remote, removed_commits, base):
     return tips
 
 
-def discarded_objects(repo, refs):
-    """(捨てられた履歴の commit の set, そこにしか無い object 〔commit・tree・blob〕 の sha の set)。 object の一覧は、 捨てられた
-    commit の集合を鍵に cache する (集合が変わらない間は walk し直さない。 今の履歴が進んでも「捨てられた履歴にしか無い」
-    は変わらない)。 **sha だけを持つ** (path は持たない・出さない = 消した file 名そのものが消した中身のことがある。
-    実測: 止めた理由に path を添えたら、 識別子の入った旧 file 名が端末と log に出た)。"""
-    commits, cur = discarded_commits(repo, refs)
-    if not commits:
-        return set(), set()
-    key = hashlib.sha1("\n".join(sorted(commits)).encode()).hexdigest()
-    cdir = _common_dir(repo) / REMOVED_CACHE
-    cf = cdir / key
+def _remote_heads(repo, refs, timeout=20):
+    """refs (`refs/remotes/<remote>/<branch>`) の、 remote 側の今の先頭の sha の list (`git ls-remote`)。 読めなければ None。"""
+    out = []
+    for r in refs:
+        if not r.startswith("refs/remotes/"):
+            return None
+        remote, _, branch = r[len("refs/remotes/"):].partition("/")
+        if not remote or not branch:
+            return None
+        try:
+            got = git(repo, "ls-remote", remote, "refs/heads/" + branch, timeout=timeout).split()
+        except (RuntimeError, subprocess.TimeoutExpired):
+            return None
+        if not got or not _SHA_RE.match(got[0]):
+            return None
+        out.append(got[0])
+    return out
+
+
+def _confirm_discarded(repo, refs, commits, remote_tips=None):
+    """commits (捨てられた候補) のうち、 読み直しても候補に残り、 remote の実際の先頭からも届かないもの (sorted list)。
+    remote の先頭 = remote_tips (pre-push が git から受け取った値) か、 無ければ ls-remote。 先頭が読めない・手元に無い
+    ときは None (= 確かめられない)。 由来 (実測): push の前に読み始めた fetch が push の後に古い値を書き、 remote-tracking
+    ref が 2 秒だけ後ろに戻った (次の fetch が前へ戻した)。 その間の判定は、 push したばかりの commit を「捨てられた」 と読む。"""
+    again = set(discarded_commits(repo, refs)[0])
+    cand = sorted(set(commits) & again)
+    if not cand:
+        return []
+    tips = [t for t in (remote_tips or []) if _SHA_RE.match(t or "") and t != ZERO]
+    if not tips:
+        tips = _remote_heads(repo, refs)
+        if not tips:
+            return None
+    if not all(_has(repo, t) for t in tips):
+        return None
+    out = git(repo, "rev-list", "--stdin", input="\n".join(cand + ["^" + t for t in tips]) + "\n", check=False, timeout=120)
+    keep = {l for l in out.splitlines() if _SHA_RE.match(l)}
+    return [c for c in cand if c in keep]
+
+
+def _read_removed_cache(cf):
+    """記録の file の object の sha の set。 無ければ None。"""
     objs = set()
     try:
         with open(cf, encoding="ascii", errors="replace") as f:
@@ -979,8 +1013,45 @@ def discarded_objects(repo, refs):
                 if _SHA_RE.match(sha):
                     objs.add(sha)
     except OSError:
-        remote = refs[0][len("refs/remotes/"):].split("/", 1)[0] if refs and refs[0].startswith("refs/remotes/") else ""
-        objs = _objects_only_in(repo, commits, _clean_remote_tips(repo, remote, set(commits), cur) if remote else cur)
+        return None
+    return objs
+
+
+def discarded_objects(repo, refs, remote_tips=None):
+    """(捨てられた履歴の commit の set, そこにしか無い object 〔commit・tree・blob〕 の sha の set)。 object の一覧は、 捨てられた
+    commit の集合を鍵に cache する (集合が変わらない間は walk し直さない。 今の履歴が進んでも「捨てられた履歴にしか無い」
+    は変わらない)。 **sha だけを持つ** (path は持たない・出さない = 消した file 名そのものが消した中身のことがある。
+    実測: 止めた理由に path を添えたら、 識別子の入った旧 file 名が端末と log に出た)。
+    cache の file は remembered_discarded が期限なく読む記録なので、 **書く前に確かめ直す** (_confirm_discarded = 読み直しと
+    remote の実際の先頭。 remote_tips = pre-push が git から受け取った既定 branch の値)。 全部が偽の候補なら何も書かず
+    (set(), set())。 確かめられない (remote が読めない) ときは記録に書かず、 今回だけ候補で答える (reflog が覚えている間に、
+    次の呼び出しが確かめて書く)。"""
+    commits, cur = discarded_commits(repo, refs)
+    if not commits:
+        return set(), set()
+    cdir = _common_dir(repo) / REMOVED_CACHE
+
+    def key_of(cs):
+        return hashlib.sha1("\n".join(sorted(cs)).encode()).hexdigest()
+
+    objs = _read_removed_cache(cdir / key_of(commits))
+    if objs is not None:
+        return set(commits), objs
+    remote = refs[0][len("refs/remotes/"):].split("/", 1)[0] if refs and refs[0].startswith("refs/remotes/") else ""
+
+    def walk(cs):
+        return _objects_only_in(repo, cs, _clean_remote_tips(repo, remote, set(cs), cur) if remote else cur)
+
+    confirmed = _confirm_discarded(repo, refs, commits, remote_tips)
+    if confirmed == []:
+        return set(), set()
+    if confirmed is None:
+        return set(commits), walk(commits)
+    key = key_of(confirmed)
+    cf = cdir / key
+    objs = _read_removed_cache(cf)
+    if objs is None:
+        objs = walk(confirmed)
         try:
             cdir.mkdir(parents=True, exist_ok=True)
             tmp = cdir / (key + ".tmp")
@@ -993,7 +1064,7 @@ def discarded_objects(repo, refs):
                 p.unlink()
         except OSError:
             pass
-    return set(commits), objs
+    return set(confirmed), objs
 
 
 def remembered_discarded(repo):
@@ -1181,8 +1252,14 @@ def guard_stdin(repo, lines, cli_globs=(), remote=None, fetch=True):
             pass
     gen = Generation.load(repo, upstream if rev(repo, upstream) else "", cli_globs)
     refs = tracked_refs(repo, rname)
+    # 記録の前の確かめ直しに、 git が渡した remote の今の先頭を使う (既定 branch への push のときだけ。 他は ls-remote)
+    pre = f"refs/remotes/{rname}/"
+    want = ["refs/heads/" + r[len(pre):] for r in refs if r.startswith(pre)]
+    given = {a[2]: a[3] for a in rows}
+    rtips = ([given[w] for w in want] if refs and len(want) == len(refs) and all(given.get(w, ZERO) != ZERO for w in want)
+             else None)
     try:
-        discarded = discarded_objects(repo, refs) if refs else (set(), set())
+        discarded = discarded_objects(repo, refs, remote_tips=rtips) if refs else (set(), set())
     except (RuntimeError, subprocess.TimeoutExpired, OSError):
         discarded = (set(), set())
     remembered = remembered_discarded(repo)
@@ -2316,6 +2393,63 @@ def _selftest():
     commit(s_ex, {"shared.txt": "kept by the rewrite\n"}, "put the file back to an earlier version of the new history")
     ok, msgs = guard_stdin(s_ex, [f"refs/heads/main {rev(s_ex, 'HEAD')} refs/heads/main {y4}"], fetch=False)
     check("guard: restoring a version that the new history also holds is not refused", ok and not msgs, " ".join(msgs))
+
+    # --- 判定の読む順と、 記録の前の確かめ直し (push した直後の commit を「捨てられた」 と記録しない。 実測: 掲示板の event を
+    #     push した 13 秒後に、 その commit が「remote から捨てられた」 と記録された)
+    rc_remote = bare("rc.git")
+    rc_src = tmp / "rc-src"
+    init(rc_src)
+    rc1 = commit(rc_src, {"r.txt": "r1\n"}, "r1")
+    git(rc_src, "remote", "add", "origin", str(rc_remote))
+    git(rc_src, "push", "-q", "-u", "origin", "main")
+    rc_a = clone_of(rc_remote, "rc-a")
+    rc_refs = tracked_refs(rc_a, "origin")
+    rc_cache = _common_dir(rc_a) / REMOVED_CACHE
+    # (1) 同じ clone から別の session が push し、 それが判定の 2 つの読み (今の値 / reflog) の間に入る
+    pushed = {}
+
+    def _push_between(fn):
+        def w(repo_, r):
+            v = fn(repo_, r)
+            if not pushed and Path(repo_) == rc_a and r == rc_refs[0]:
+                pushed["sha"] = commit(rc_a, {"event.txt": "an event\n"}, "board event pushed by another session")
+                git(rc_a, "push", "-q", "origin", "HEAD:main")
+            return v
+        return w
+    _g = globals()
+    _real = (_g["rev"], _g["_reflog_values"])
+    _g["rev"], _g["_reflog_values"] = _push_between(_real[0]), _push_between(_real[1])
+    try:
+        dc_race = discarded_commits(rc_a, rc_refs)[0]
+    finally:
+        _g["rev"], _g["_reflog_values"] = _real
+    check("a push between the two reads of the judgement is not 'discarded' (the reflog is read before the current value)",
+          bool(pushed) and dc_race == [], " ".join(c[:7] for c in dc_race))
+    rc_ahead = pushed.get("sha", "")
+    # (2) push の前に読み始めた fetch が、 push の後に古い値を書く (ref が数秒だけ後ろに戻り、 次の fetch が前へ戻す)。
+    #     この間は読み直しても候補に残るが、 remote の実際の先頭から届く = 記録に書かない
+    git(rc_a, "update-ref", "-m", "fetch: forced-update", rc_refs[0], rc1)
+    check("fixture: a ref moved back for a moment leaves the just-pushed commit as a candidate",
+          discarded_commits(rc_a, rc_refs)[0] == [rc_ahead])
+    rc_before = sorted(rc_cache.iterdir()) if rc_cache.is_dir() else []
+    dco, dobjs_back = discarded_objects(rc_a, rc_refs)
+    check("a ref moved back for a moment is not recorded (the remote's actual tip still holds the commit)",
+          not dco and not dobjs_back and (sorted(rc_cache.iterdir()) if rc_cache.is_dir() else []) == rc_before,
+          f"{len(dco)} commits / {len(dobjs_back)} objects")
+    ok, msgs = guard_stdin(rc_a, [f"refs/heads/main {rc_ahead} refs/heads/main {rc_ahead}"], fetch=False)
+    check("pre-push: a push of the commit the remote already holds is not refused during the moved-back moment", ok, " ".join(msgs))
+    git(rc_a, "update-ref", "-m", "fetch: fast-forward", rc_refs[0], rc_ahead)
+    # (3) 本物の書き換え: remote の先頭からも届かない = 今までどおり記録し、 その commit を戻す push を止める
+    rc_b = clone_of(rc_remote, "rc-b")
+    git(rc_b, "reset", "-q", "--hard", rc1)
+    commit(rc_b, {"r.txt": "rewritten\n"}, "rewritten r2")
+    git(rc_b, "push", "-q", "--force", "origin", "main")
+    git(rc_a, "fetch", "-q")
+    dcr, dobjr = discarded_objects(rc_a, rc_refs)
+    check("a real rewrite is still recorded (the remote's actual tip does not hold the dropped commit)",
+          dcr == {rc_ahead} and bool(dobjr) and rc_cache.is_dir() and any(rc_cache.iterdir()), f"{len(dcr)} / {len(dobjr)}")
+    ok, msgs = guard_stdin(rc_a, [f"refs/heads/main {rc_ahead} refs/heads/main {rev(rc_a, 'origin/main')}"], fetch=False)
+    check("pre-push: pushing the really discarded commit back is refused", not ok and bool(msgs), " ".join(msgs)[:200])
 
     # --- sweep: manifest の無い repo にも stub (まとめて 1 行)、 track された hooks dir と foreign は触らない、 kill switch
     root2 = tmp / "root2"

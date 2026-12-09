@@ -1,5 +1,5 @@
 {
-  "_comment": "check-timed-git-kill.py の selftest の foil に歯があることを、 述語・試験の除外・足した行への絞り込み・escape hatch を 1 つずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。",
+  "_comment": "check-timed-git-kill.py の selftest の foil に歯があることを、 述語・試験の除外・足した行への絞り込み・escape hatch・暗号化の path の読み方を 1 つずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。",
   "target": "check-timed-git-kill.py",
   "run": "python3 {} --selftest",
   "fail_marker": "  FAIL ",
@@ -103,6 +103,53 @@
       ],
       "expect_fail": [
         "--staged: escape hatch"
+      ]
+    },
+    {
+      "name": "暗号化の path を git show のまま読む (smudge を通さない)",
+      "pairs": [
+        [
+          "            rc, data = read_blob(f\":{p}\", cwd=top, timeout=60)\n",
+          "            rc, data = 0, _git(top, \"show\", f\":{p}\", text=False)\n"
+        ]
+      ],
+      "expect_fail": [
+        "--staged: 暗号化の path の .py も平文で読み"
+      ],
+      "expect_pass": [
+        "--staged: 同じ commit の平文の .py も見る",
+        "--staged: 復号できない .py はその 1 本だけ外し"
+      ]
+    },
+    {
+      "name": "復号できない file の decode の失敗で検査の全体を止める",
+      "pairs": [
+        [
+          "                src = data.decode(\"utf-8\")\n            except UnicodeDecodeError:\n",
+          "                src = data.decode(\"utf-8\")\n            except KeyError:\n"
+        ]
+      ],
+      "expect_fail": [
+        "--staged: 復号できない .py はその 1 本だけ外し",
+        "--staged: 復号できない .py があっても平文の .py は見る"
+      ],
+      "expect_pass": [
+        "--staged: 暗号化の path の .py も平文で読み"
+      ]
+    },
+    {
+      "name": "読めなかった file の件数の行を出さない",
+      "pairs": [
+        [
+          "    if unread:\n        print(f\"{HEADING} 読めなかった",
+          "    if False:\n        print(f\"{HEADING} 読めなかった"
+        ]
+      ],
+      "expect_fail": [
+        "--staged: 復号できない .py はその 1 本だけ外し"
+      ],
+      "expect_pass": [
+        "--staged: 復号できない .py があっても平文の .py は見る"
       ]
     }
   ]

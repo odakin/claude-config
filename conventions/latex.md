@@ -1014,7 +1014,7 @@ odakin の標準は **pdf 直接出力 (= pdftex 系)**。tex+dvi+dvipdfmx の 2
 
 `\documentclass[11pt]{article}` のように用紙の option を書かないと、 標準 class (article / report / book、 revtex も) は **letterpaper** で組む。 build は error も warning も出さず、 頁数も版面も自然に見えるので、 A4 の紙に刷る段 (印刷の preflight が本体のトレイと PDF の寸法を比べる) まで気づかない (実測: 1 つの project の 2 文書が長く Letter のまま組まれていた)。 `a4wide` や `geometry` の余白設定は版面を決めるだけで、 用紙を A4 にはしない (geometry に `a4paper` を渡せば用紙も決まる)。
 
-- **書く**: `\documentclass[11pt,a4paper]{article}` のように、 用紙を source に書く (刷る紙の側に合わせる。 どの機械で組んでも同じ頁になる)。 jsarticle / ltjsarticle 系は既定が A4 (検査も警告を出さない)
+- **書く**: `\documentclass[11pt,a4paper]{article}` のように、 用紙を source に書く (刷る紙の側に合わせる。 どの機械で組んでも同じ頁になる)。 既定が A4 の class = jsarticle / ltjsarticle 系・KOMA-Script (scrartcl / scrreprt / scrbook / scrlttr2)・jlreq・jarticle / jreport / jbook (検査も警告を出さない。 実測 = LuaLaTeX で組んだ寸法、 jarticle は class の source)。 **Beamer と standalone は用紙を class が決める** (Beamer = 128 × 96 mm か `aspectratio` の寸法、 standalone = 中身の大きさ。 `a4paper` を足しても変わらない = 実測) ので検査は見ない。 Beamer の配布資料を A4 に刷る用紙は `pgfpages` の側で決まる
 - **確かめる**: `python3 scripts/check-tex-papersize.py FILE.tex` (option に用紙が無い `\documentclass` を列挙、 exit 1) / `--pdf FILE.pdf` (組んだ PDF の 1 頁目の寸法を A4 / Letter で言う)。 pre-commit に `--staged-warn` を繋ぐと、 staged の .tex で用紙の無い `\documentclass` を warn する (commit は止めない)
 - pdflatex / lualatex (pdf mode) では class option だけで PDF の MediaBox まで届く。 hyperref の `setpagesize=false` が残っていても届く (実測、 LuaLaTeX)。 止まるのは dvipdfmx の経路で、 次の節 (papersize special が要る)
 

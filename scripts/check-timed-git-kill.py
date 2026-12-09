@@ -23,7 +23,9 @@ board_transport.run_stop_first。
   (`timeout` は既定で SIGTERM を送る = 対象外)。
 
 面:
-  --staged [--repo DIR]   commit の警告。 stage した .py を index の blob で読み、 当たりのうち、 呼び出しの行か包む関数の
+  --staged [--repo DIR]   commit の警告。 stage した .py を index の blob で読み (smudge を通す = git-crypt の path も
+                          unlock 済みなら平文、 層1 hook-authoring.md#blob-read-git-crypt。 復号できない・UTF-8 でない file は
+                          その 1 本だけ外し、 件数と例を 1 行出す)、 当たりのうち、 呼び出しの行か包む関数の
                           時間切れの行が、 この commit で足した行 (`git diff --cached -U0`) に入るものだけを出す。 commit は
                           止めない = 見出し `check-timed-git-kill: 警告` と当たりを stderr に出して exit 0。 呼び元 =
                           scripts/pre-commit-bib と scripts/public-precommit-runner.sh (見出しの無い非 0 = 異常終了の 1 行)
@@ -44,6 +46,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from git_blob import read_blob  # noqa: E402  (ほかの commit の検査と同じ読み口 = git-crypt の path も unlock 済みなら平文)
 
 HEADING = "check-timed-git-kill:"
 WARN_HEADING = HEADING + " 警告"
@@ -209,11 +214,16 @@ def cmd_staged(repo: str) -> int:
         top = _git(repo, "rev-parse", "--show-toplevel").strip()
         names = [p for p in _git(top, "-c", "core.quotepath=off", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z")
                  .split("\0") if p.endswith(".py")]
-        lines = []
+        lines, unread = [], []
         for p in names:
+            rc, data = read_blob(f":{p}", cwd=top, timeout=60)
+            if rc != 0:
+                unread.append(p)
+                continue
             try:
-                src = _git(top, "show", f":{p}")
-            except RuntimeError:
+                src = data.decode("utf-8")
+            except UnicodeDecodeError:
+                unread.append(p)  # 復号できない暗号文 (lock 中の clone) か UTF-8 でない: この 1 本だけ外す (検査の全体は止めない)
                 continue
             try:
                 fs = findings(src, p)
@@ -226,6 +236,9 @@ def cmd_staged(repo: str) -> int:
     except Exception as exc:  # noqa: BLE001 — 検査が走らなかったことを 1 行で言う
         print(f"{NOT_RUN} ({type(exc).__name__}: {str(exc)[:160]})", file=sys.stderr)
         return 3
+    if unread:
+        print(f"{HEADING} 読めなかった .py {len(unread)} 件はこの commit で見ていない (例 {unread[0]}。 git-crypt の lock 中か UTF-8 でない)",
+              file=sys.stderr)
     if lines:
         print(WARN_HEADING + " lock を取る git を時間切れで即座に殺す形 (" + str(len(lines)) + " 件)", file=sys.stderr)
         for ln in lines:
@@ -234,7 +247,7 @@ def cmd_staged(repo: str) -> int:
     return 0
 
 
-def _report(items) -> int:
+def _report(items, unread: int = 0) -> int:
     n = 0
     for path, src in items:
         try:
@@ -244,24 +257,25 @@ def _report(items) -> int:
         for f in fs:
             print(_fmt(path, f))
             n += 1
-    print(f"{HEADING} 当たり {n} 件")
+    tail = f" (読めずに外した {unread} 件 = 無い file・git-crypt の lock 中・UTF-8 でない)" if unread else ""
+    print(f"{HEADING} 当たり {n} 件{tail}")
     return 0
 
 
 def cmd_paths(paths) -> int:
-    items = []
+    items, unread = [], 0
     for p in paths:
         try:
             items.append((p, Path(p).read_text(encoding="utf-8")))
         except (OSError, UnicodeDecodeError):
-            continue
-    return _report(items)
+            unread += 1
+    return _report(items, unread)
 
 
 def cmd_tree(root: str) -> int:
     r = Path(root)
     repos = [r] if (r / ".git").exists() else sorted(d for d in r.iterdir() if (d / ".git").exists())
-    items = []
+    items, unread = [], 0
     try:
         for repo in repos:
             for p in _git(repo, "-c", "core.quotepath=off", "ls-files", "-z", "--", "*.py").split("\0"):
@@ -270,11 +284,11 @@ def cmd_tree(root: str) -> int:
                 try:
                     items.append((f"{repo.name}/{p}", (repo / p).read_text(encoding="utf-8")))
                 except (OSError, UnicodeDecodeError):
-                    continue
+                    unread += 1
     except Exception as exc:  # noqa: BLE001
         print(f"{NOT_RUN} ({type(exc).__name__}: {str(exc)[:160]})", file=sys.stderr)
         return 3
-    return _report(items)
+    return _report(items, unread)
 
 
 # ---------------- selftest ----------------
@@ -379,6 +393,50 @@ def selftest() -> int:
         check(p.returncode == 0 and not p.stderr.strip(), "--staged: escape hatch (CLAUDE_TIMED_GIT_KILL_GUARD=0) で何も出さない")
         p = subprocess.run([sys.executable, me, "--staged", "--repo", os.path.join(td, "nope")], capture_output=True, text=True, env=env)
         check(p.returncode == 3 and NOT_RUN in p.stderr, "--staged: git repo でない = 走っていない (exit 3、 見出しつき)")
+
+        # git-crypt の path (層1 hook-authoring.md#blob-read-git-crypt): index の blob は暗号文 (先頭 \0GITCRYPT\0 + UTF-8 で
+        # ない byte)、 smudge を通すと平文。 git-crypt の無い機械でも同じ形を作れるよう、 clean で頭を付け smudge で外す filter と、
+        # 差分を平文で見せる textconv (git-crypt の diff=git-crypt と同じ役) を一時 repo に置く
+        cr = os.path.join(td, "crypt")
+        os.makedirs(os.path.join(cr, "private"))
+        fc = os.path.join(td, "fakecrypt.py")
+        Path(fc).write_text('import sys\nH = b"\\0GITCRYPT\\0\\xbb"\nm = sys.argv[1]\n'
+                            'd = open(sys.argv[2], "rb").read() if m == "textconv" else sys.stdin.buffer.read()\n'
+                            'sys.stdout.buffer.write((d if d.startswith(H) else H + d) if m == "clean" else (d[len(H):] if d.startswith(H) else d))\n')
+
+        def gc(*a):
+            subprocess.run(["git", "-C", cr, *a], env=env, capture_output=True, check=True)
+        gc("init", "-q", "-b", "main")
+        for k, mode in (("filter.fakecrypt.clean", "clean"), ("filter.fakecrypt.smudge", "smudge"), ("diff.fakecrypt.textconv", "textconv")):
+            gc("config", k, f'"{sys.executable}" "{fc}" {mode}')
+        Path(cr, ".gitattributes").write_text("private/** filter=fakecrypt diff=fakecrypt\n")
+        Path(cr, "README.md").write_text("base\n")
+        gc("add", ".gitattributes", "README.md")
+        gc("commit", "-q", "-m", "base", "--no-verify")
+        for rel in ("private/tool.py", "tool.py"):
+            Path(cr, rel).write_text(SAMPLES["direct_merge"][0])
+        gc("add", "-A")
+        raw = subprocess.run(["git", "-C", cr, "show", ":private/tool.py"], env=env, capture_output=True).stdout
+        try:
+            raw.decode("utf-8")
+            undecodable = False
+        except UnicodeDecodeError:
+            undecodable = True
+        check(raw.startswith(b"\0GITCRYPT\0") and undecodable, "fixture: 暗号化の path の index の blob は暗号文 (UTF-8 で読めない)")
+        p = subprocess.run([sys.executable, me, "--staged", "--repo", cr], capture_output=True, text=True, env=env)
+        check(p.returncode == 0 and "  private/tool.py:2 git merge" in p.stderr,
+              "--staged: 暗号化の path の .py も平文で読み、 当たりを平文の行番号で出す")
+        check("  tool.py:2 git merge" in p.stderr, "--staged: 同じ commit の平文の .py も見る (1 本の暗号文で検査の全体を落とさない)")
+        check(NOT_RUN not in p.stderr and "Error" not in p.stderr, "--staged: 暗号化の path で内部の例外を出さない")
+        gc("config", "--unset", "filter.fakecrypt.smudge")       # 復号できない clone (lock 中) の形
+        gc("config", "--unset", "diff.fakecrypt.textconv")
+        p = subprocess.run([sys.executable, me, "--staged", "--repo", cr], capture_output=True, text=True, env=env)
+        check(p.returncode == 0 and "読めなかった .py 1 件" in p.stderr and "private/tool.py" in p.stderr and NOT_RUN not in p.stderr,
+              "--staged: 復号できない .py はその 1 本だけ外し、 件数と例を 1 行出す (exit 0)")
+        check("  tool.py:2 git merge" in p.stderr, "--staged: 復号できない .py があっても平文の .py は見る")
+        p = subprocess.run([sys.executable, me, "--paths", os.path.join(cr, "tool.py"), fc + ".nope"], capture_output=True, text=True, env=env)
+        check(p.returncode == 0 and "当たり 1 件" in p.stdout and "読めずに外した 1 件" in p.stdout,
+              "--paths: 読めずに外した file の数を最後の行に出す")
     print(f"\n==== RESULT: PASS={ok} FAIL={fail} ====")
     return 0 if fail == 0 else 1
 
