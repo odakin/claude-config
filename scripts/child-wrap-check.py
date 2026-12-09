@@ -577,7 +577,7 @@ def uncommitted_writes(ev: dict) -> list[str]:
         if rc or not top:
             continue
         rel = os.path.relpath(os.path.realpath(fp), os.path.realpath(top))
-        rc, st = _git(top, "status", "--porcelain=v1", "--untracked-files=normal", "--", rel)
+        rc, st = _git(top, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal", "--", rel)
         if rc or not st.strip():
             continue
         if not st.startswith("??"):
