@@ -16,8 +16,9 @@
   - 各文の `${n}` に試しの task id を入れ、 `${名}` は同じ chunk の `名="…"`、 `${名(n)}` は `function 名(e){return`…`}`
     から組む。 組めない文は「確かめられない」 (通ったことにしない)。
   - 読み分け = pending_cards.dismiss_kind(文) と、 spawn_dedupe.post_dismiss (台帳の置き場を一時 dir に差し替えて回し、
-    台帳に書かれた状態を読む = 本物の code の道)。 鍵ごとの期待 = EXPECT。 知らない鍵・期待と違う文・表が無い・
-    構造化した値の対応が見当たらない → problems。
+    台帳に書かれた状態を読む = 本物の code の道)。 鍵ごとの期待 = EXPECT。 知らない鍵・EXPECT の鍵が表に無い・
+    期待と違う文・表が無い・構造化した値の対応が見当たらない → problems (表に無い鍵の返事は読み分けを確かめられない =
+    通ったことにしない)。
   - 結果は state (既定 ~/.claude/state/dismiss-replies-check.json) に版・読み分けの file の sha256 と一緒に書く。
 使い方:
   check-dismiss-replies.py               今の app で確かめる (rc 0 = 当たる / 1 = 外れ・確かめられない / 2 = app が無い)
@@ -100,8 +101,38 @@ def _unescape(s: str) -> str:
     return re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), s).replace("\\`", "`")
 
 
+def _render(tpl: str, src: str, depth: int = 0) -> str:
+    """`${…}` を組む: n = 試しの id / 名(n) = 同じ chunk の function 名(e){return`…`} を e = 試しの id で /
+    名 = 同じ chunk の 名="…" か 名=`…`。 組んだ中の `${…}` も同じ規則で組む (深さ 4 まで)。 組めなければ LookupError。"""
+    if depth > 4:
+        raise LookupError(tpl[:40])
+
+    def sub(mm):
+        expr = mm.group(1)
+        if expr == "n":
+            return TID
+        call = re.fullmatch(r"(\w+)\(n\)", expr)
+        if call:
+            return _call(call.group(1), src, depth)
+        d = re.search(r"(?<![\w$.])%s=(?:\"([^\"]*)\"|`((?:[^`\\]|\\.)*)`)" % re.escape(expr), src)
+        if not d:
+            raise LookupError(expr)
+        return d.group(1) if d.group(1) is not None else _render(_unescape(d.group(2)), src, depth + 1)
+
+    return re.sub(r"\$\{([^}]*)\}", sub, tpl)
+
+
+def _call(name: str, src: str, depth: int) -> str:
+    """function 名(e){return`…`} を e = 試しの id で組んだ文。"""
+    d = re.search(r"function %s\((\w+)\)\{return`((?:[^`\\]|\\.)*)`" % re.escape(name), src)
+    if not d:
+        raise LookupError(name)
+    return _render(_unescape(d.group(2)).replace("${%s}" % d.group(1), "${n}"), src, depth + 1)
+
+
 def parse_table(src: str) -> tuple[dict[str, str], str, str]:
-    """(鍵 → 試しの id を入れた文 〔組めない文は "" 〕, 表の後の構造化した値の式, 問題)。"""
+    """(鍵 → 試しの id を入れた文 〔組めない文は "" 〕, 表の後の構造化した値の式, 問題)。 表の値は文 (`…`) か、
+    文を返す関数の呼び出し (名(n)) のどちらか。"""
     i = src.find(ANCHOR.decode())
     j = src.find("{dismissed:`", i if i >= 0 else 0)
     if j < 0:
@@ -109,26 +140,11 @@ def parse_table(src: str) -> tuple[dict[str, str], str, str]:
     k = src.find("}[", j)
     body = src[j + 1:k]
     out: dict[str, str] = {}
-    for m in re.finditer(r"(\w+):`((?:[^`\\]|\\.)*)`", body):
-        key, tpl = m.group(1), _unescape(m.group(2))
-
-        def sub(mm, src=src):
-            expr = mm.group(1)
-            if expr == "n":
-                return TID
-            call = re.fullmatch(r"(\w+)\(n\)", expr)
-            if call:
-                d = re.search(r"function %s\((\w+)\)\{return`((?:[^`\\]|\\.)*)`" % re.escape(call.group(1)), src)
-                if not d:
-                    raise LookupError(expr)
-                return _unescape(d.group(2)).replace("${%s}" % d.group(1), TID)
-            d = re.search(r"(?<![\w$.])%s=(?:\"([^\"]*)\"|`([^`]*)`)" % re.escape(expr), src)
-            if not d:
-                raise LookupError(expr)
-            return d.group(1) if d.group(1) is not None else d.group(2)
-
+    for m in re.finditer(r"(\w+):(?:`((?:[^`\\]|\\.)*)`|(\w+)\(n\)(?=,|$))", body):
+        key = m.group(1)
+        tpl = _unescape(m.group(2)) if m.group(2) is not None else "${%s(n)}" % m.group(3)
         try:
-            out[key] = re.sub(r"\$\{([^}]*)\}", sub, tpl)
+            out[key] = _render(tpl, src)
         except LookupError:
             out[key] = ""
     tail = src[k:k + 600]
@@ -167,6 +183,8 @@ def classify(texts: dict[str, str]) -> list[str]:
             if got_sd != want_sd:
                 problems.append(f"{key}: 二重起動の guard (spawn_dedupe) の読み分け = {got_sd or '台帳を変えない'}"
                                 f" (期待 {want_sd or '台帳を変えない'})")
+    for key in sorted(EXPECT.keys() - texts.keys()):
+        problems.append(f"{key} の返事が表に無い (期待する {len(EXPECT)} 種類のうち欠けている) = 読み分けを確かめられない")
     return problems
 
 
@@ -272,6 +290,19 @@ def selftest() -> int:
        not r["ok"] and sum("already_dismissed" in p for p in r["problems"]) == 2)
     r = check(app="/nonexistent", src=src.replace(",session_not_found:", ",parked:`Task ${n} parked.`,session_not_found:"))
     ok("知らない鍵を出す", any("知らない返事の鍵 parked" in p for p in r["problems"]))
+    cut = re.sub(r",expired:`(?:[^`\\]|\\.)*`", "", src)
+    r = check(app="/nonexistent", src=cut)
+    ok("期待する鍵が 1 つ欠けた表は外れにする (7 種類で通ったことにしない)",
+       cut != src and not r["ok"] and r["problems"] == [f"expired の返事が表に無い (期待する {len(EXPECT)} 種類のうち欠けている)"
+                                                       " = 読み分けを確かめられない"])
+    call = (src.replace("edited:`Not withdrawn: ${cb(n)}`", "edited:cz(n)")
+            + 'var tz=`Ask them to ${vz}.`,vz="press Start there";function cz(e){return`Not withdrawn: the user edited the message'
+              ' of ${e}, so it stays on its card until they start or dismiss it. ${tz}`}')
+    texts2, _e2, _w2 = parse_table(call)
+    r = check(app="/nonexistent", src=call)
+    ok("値が関数の呼び出し (名(n)) の文と、 その中の ${名} も組んで 8 つとも当たる",
+       "edited:cz(n)" in call and texts2.get("edited", "").endswith("dismiss it. Ask them to press Start there.")
+       and r["ok"])
     r = check(app="/nonexistent", src=src.replace("function cb(e)", "function cz(e)"))
     ok("組めない文は確かめられないと出す (通ったことにしない)", any("edited の文を組めない" in p for p in r["problems"]))
     r = check(app="/nonexistent", src=src.replace('"not_done"', '"pending"'))

@@ -555,6 +555,10 @@ def selftest() -> int:
              "Do not re-flag it. Nothing was changed.", "closed"),
             ("edited", "Not withdrawn: the user edited the message of {t}, so only its card starts it, with what they wrote. "
              "Ask them to press Start there, or to dismiss it if they no longer want it.", "edited"),
+            ("edited (app 18.35363 の文)", "Not withdrawn: the user edited the message of {t}, so it stays on its card "
+             "until they start or dismiss it. Ask them to press Start there, or to dismiss it if they no longer want it; "
+             "don't start the task another way or do it here. If you queued a replacement for it, withdraw that one.",
+             "edited"),
         ]
         for k, (label, reply, want) in enumerate(forms):
             tid = f"task_form{k}"

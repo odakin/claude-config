@@ -61,7 +61,9 @@ STARTED = re.compile(r"The user started your proposal (task_[0-9a-zA-Z]+)")
 #                                      古いものから押し出す = 本人が閉じていなくてもこの返事になる。 app 7.37095 の本体で確認)
 #   card が無い (not_found)            「No pending task with id <id> … Do not re-flag it …」 → 同じ
 #   app で期限が切れた (expired)         「Task <id> already expired unstarted …」 → 期限切れ (出し直さず点呼にも載せない)
-#   本人が文を編集した (edited)          「Not withdrawn: the user edited the message of <id>, so only its card starts it …」
+#   本人が文を編集した (edited)          「Not withdrawn: the user edited the message of <id>, so it stays on its card …」
+#                                      / 旧い文「…, so only its card starts it …」 (app 18.35363 で文が変わり、 値は関数の
+#                                      呼び出しで組まれ、 構造化した値を持たない = 文で読む)
 #                                      → 取り下げも出し直しもしない。 点呼に残し、 card の上で押すか閉じるよう頼む
 #   session が無い (session_not_found)  「Session not found — cannot look up task <id>.」 → 何も変えない
 WITHDRAWN = re.compile(r"Task (task_[0-9a-zA-Z]+) withdrawn")
@@ -72,7 +74,7 @@ ALREADY_STARTED = re.compile(
 ALREADY_DISMISSED = re.compile(r"Task (task_[0-9a-zA-Z]+) (?:was already dismissed|had already left the queue)")
 NOT_FOUND = re.compile(r"No pending task with id (task_[0-9a-zA-Z]+)")
 APP_EXPIRED = re.compile(r"Task (task_[0-9a-zA-Z]+) already expired unstarted")
-EDITED = re.compile(r"edited the message of (task_[0-9a-zA-Z]+), so only its card starts it")
+EDITED = re.compile(r"edited the message of (task_[0-9a-zA-Z]+), so ")   # 「and has just clicked Start」 は押した側
 
 
 # 構造化した結果 (会話記録の行の `mcpMeta._meta.ccdToolStamp.outcome`、 app 本体の bundle の code と会話記録で確認): 文より
