@@ -4069,6 +4069,15 @@ def _hook(agent: str, event: dict) -> int:
         bound_workdir = isinstance(tool_workdir, str) and bool(tool_workdir) and Path(tool_workdir).is_absolute()
         if bound_workdir:
             cwd = Path(tool_workdir)
+        # 保護された file に shell で書く形 (写しの mv・redirect・sed -i) は commit の前に止める (shell_write_paths の上の注)。
+        # Codex の workdir の無い command は相対の語を解かない (cwd が当てにならない = commit_targets と同じ扱い)
+        try:
+            written = protected_shell_writes(cmd, cwd if (agent == "claude" or bound_workdir) else None)
+        except Exception:
+            written = []   # 早い段の止め = 判定の失敗で command を止めない (正の判定は commit の門)
+        if written:
+            print(deny_json(shell_write_reason(written)))
+            return 0
         left_all: list[dict] = []
         for repo, mode, paths in commit_targets(cmd, cwd, require_explicit_cwd=(agent == "codex" and not bound_workdir)):
             ch = changes_for_repo(repo, mode, paths, session=session)
@@ -5800,6 +5809,179 @@ def shell_writes(command: str, targets: list[Path], rels: list[str]) -> bool:
     return False
 
 
+# ---------------------------------------------------------------- shell writes onto protected files (PreToolUse Bash)
+# 写し・移し・redirect で保護された file を書き換える形は、 Edit の時に走る保護の確かめを通らず、 commit の門で初めて止まる。
+# その間、 作業ツリーの承認の前の版を同じ機械の別の session の hook が走らせる (実測: 写しの mv -f で守られた engine を
+# 入れ、 数分後に commit の門が止めた。 規則の文は先にあった = hook-authoring.md#live-hook-edit-runs-elsewhere)。 止めるのは
+# 書く先に literal で名指した狭い形だけ (方針 = 本人の裁定の記録、 数え方の広い shell_writes は承認の資格の判定に使う別物 =
+# 止めに使うと守られた script を回すだけの command も止まる)。 漏れる書き込みはこれまでどおり commit の門が止める。
+_SHELL_DEST_PROGS = {"mv", "cp", "install", "ln", "rsync", "ditto", "gmv", "gcp", "ginstall"}
+_SHELL_INPLACE_PROGS = {"sed", "gsed", "perl"}
+
+
+def shell_write_paths(command: str, cwd: Path | None) -> list[tuple[str, Path, Path | None]]:
+    """Bash の command が書く先に literal で名指した path = (形, 正規化した絶対 path) の並び。 数える形 = 出力の
+    redirect の先・mv / cp / install / ln / rsync / ditto の行き先 (行き先が dir なら dir/元の名、 -t <dir> も)・tee の
+    引数・sed -i / perl -i の対象。 展開を含む語、 字句に分けられない command、 本文を分けられない heredoc、 行き先の
+    分からない cd の後の相対の語は数えない (commit の門に任せる)。 `cd <literal>` の後の相対の語はその行き先から解く。
+    3 つめ = 写し・移しの元 (literal の元が 1 つの時だけ。 元に戻す写しを数えないための照合に使う)。"""
+    split = _split_heredocs(command) if "<<" in command else (command, [])
+    if split is None:
+        return []
+    toks = _shell_tokens(split[0])
+    if toks is None:
+        return []
+    here: list[Path | None] = [cwd]
+    out: list[tuple[str, Path, Path | None]] = []
+
+    def resolve(w: str) -> Path | None:
+        p = Path(os.path.expanduser(w))
+        if not p.is_absolute():
+            if here[0] is None:
+                return None
+            p = here[0] / p
+        return Path(os.path.normpath(str(p)))
+
+    def add(kind: str, w: str) -> None:
+        p = resolve(w)
+        if p is not None:
+            out.append((kind, p, None))
+
+    for s in _shell_split(toks):
+        for op, dest, exp in s["redirs"]:
+            if op in _OUT_REDIRS and op != "<>" and dest and not exp and not _not_a_file(op, dest):
+                add(f"redirect {op}", dest)
+        words = _unwrap(s["words"])
+        if not words:
+            continue
+        wexp = s["wexp"][len(s["words"]) - len(words):]
+        prog = PurePosixPath(words[0]).name
+        lit = [(w, e) for w, e in zip(words[1:], wexp[1:])]
+        if prog in ("cd", "pushd"):
+            arg = [w for w, e in lit if not w.startswith("-")]
+            here[0] = resolve(arg[0]) if len(arg) == 1 and not any(e for _, e in lit) else None
+            continue
+        if prog in _SHELL_DEST_PROGS:
+            opts_with_value = {"-t", "--target-directory", "-S", "--suffix", "-m", "--mode", "-o", "-g", "-e", "--rsh"}
+            ops, tdir, skip = [], None, False
+            for i, (w, e) in enumerate(lit):
+                if skip:
+                    skip = False
+                    continue
+                if w in ("-t", "--target-directory") and i + 1 < len(lit):
+                    tdir = None if lit[i + 1][1] else lit[i + 1][0]
+                    skip = True
+                elif w.startswith("--target-directory="):
+                    tdir = w.split("=", 1)[1]
+                elif w in opts_with_value:
+                    skip = True
+                elif not w.startswith("-"):
+                    ops.append((w, e))
+            srcs = ops if tdir else ops[:-1]
+            dest = tdir if tdir else (ops[-1][0] if len(ops) >= 2 and not ops[-1][1] else None)
+            if dest is None:
+                continue
+            dp = resolve(dest)
+            if dp is None:
+                continue
+            if tdir or dp.is_dir():
+                for w, e in srcs:
+                    if not e:
+                        out.append((prog, dp / PurePosixPath(w).name, resolve(w)))
+            else:
+                out.append((prog, dp, resolve(srcs[0][0]) if len(srcs) == 1 and not srcs[0][1] else None))
+        elif prog == "tee":
+            for w, e in lit:
+                if not w.startswith("-") and not e:
+                    add("tee", w)
+        elif prog in _SHELL_INPLACE_PROGS:
+            flags = [w for w, _ in lit if w.startswith("-") and not w.startswith("--")]
+            inplace = (any(w == "--in-place" or w.startswith("--in-place=") for w, _ in lit)
+                       or any(re.fullmatch(r"-[a-zA-Z]*i.*", w) for w in flags if prog != "perl")
+                       or (prog == "perl" and any(re.fullmatch(r"-[a-zA-Z]*i[a-zA-Z.~]*", w) for w in flags)))
+            if not inplace:
+                continue
+            ops, script_given, skip, suffix = [], False, False, False
+            for w, e in lit:
+                if skip:
+                    skip = False
+                    continue
+                if suffix:
+                    suffix = False
+                    if w == "":
+                        continue   # BSD sed の `-i ''` = 退避の拡張子が空 (script ではない = 実測: 次の script を path と読んだ)
+                if w.startswith("-") and not w.startswith("--"):
+                    if w in ("-e", "-f") or (prog == "perl" and w.endswith("e")):
+                        script_given, skip = True, True
+                    elif w == "-i" and prog != "perl":
+                        suffix = True
+                    continue
+                if w.startswith("--"):
+                    continue
+                ops.append((w, e))
+            if prog != "perl" and not script_given:
+                ops = ops[1:]          # sed の最初の operand は script
+            for w, e in ops:
+                if not e:
+                    add(f"{prog} -i", w)
+    return out
+
+
+def protected_shell_writes(command: str, cwd: Path | None) -> list[tuple[str, str, str]]:
+    """shell_write_paths のうち、 HEAD の版が保護の領域を持つ file (= commit の門と同じ authority_regions: repo の保護の
+    一覧・組み込みの保護・file の印・engine を名指す配線。 承認の前に書き換えると commit の門まで作業ツリーで動く file) =
+    (形, repo の名, repo 相対 path) の並び。 HEAD に無い新しい file・規則の文書 (追記などが Edit で裁定なしに通る文書) は
+    数えない (shell で書いた中身は commit の門が同じ線で判定する)。 git の外・判定できない path は数えない (早い段の止めで、
+    正の判定は commit の門)。 ⚠️ target_identity の 2 つめの値は「repo の中か」 で保護の判定ではない (守られていない
+    file も True = 実測: これで判定した版は、 git が追う file への書き込みを全部止めた)。"""
+    hits: list[tuple[str, str, str]] = []
+    try:
+        writes = shell_write_paths(command, cwd)
+    except (OSError, ValueError):
+        return []
+    for kind, p, src in writes:
+        try:
+            if not any((d / ".git").exists() for d in (p.parent, *p.parent.parents)):
+                continue   # 長すぎる名前などの stat の失敗は下の except = 止めない (実測: sed の script の文字列を path と読んだ)
+            repo = repo_root(p)
+            if repo is None:
+                continue
+            rel, _in_repo = target_identity(p, repo)
+            if _rule_guard.prose_policy_doc(rel, ("", ""), manifest_patterns(repo)):
+                continue
+            head = head_text(repo, rel)
+            if not head or not authority_regions(head, rel, authority_paths(repo)):
+                continue   # HEAD に無い・保護の領域を持たない file = 止めない
+        except (InspectionError, OSError, ValueError):
+            continue
+        if kind != "ln" and src is not None and _same_as_head(repo, rel, src):
+            continue   # 写しの元が HEAD の版と同じ = 元に戻すだけ (実測: 生成し直した索引を候補に取った後、 元の版を cp で戻した)
+        hits.append((kind, repo.name, rel))
+    return hits
+
+
+def _same_as_head(repo: Path, rel: str, src: Path) -> bool:
+    """写しの元の中身が repo の HEAD の rel の版と byte で同じか (読めなければ False = 止める側)。"""
+    try:
+        if not src.is_file():
+            return False
+        r = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", f"HEAD:{rel}"], capture_output=True, timeout=5)
+        return r.returncode == 0 and r.stdout == src.read_bytes()
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def shell_write_reason(hits: list[tuple[str, str, str]]) -> str:
+    names = ", ".join(f"{repo}/{rel} ({kind})" for kind, repo, rel in hits[:4]) + (f" ほか {len(hits) - 4} 件" if len(hits) > 4 else "")
+    eng = Path(__file__).resolve().with_name("agent-rule-guard.py")
+    return ("agent-rule-guard: 保護の一覧に載る file に shell で書く操作を止めました: " + names + "。"
+            " 写し (mv・cp)・redirect・その場の書き換え (sed -i) で入れると、 承認の前の版が commit の門まで作業ツリーで動く"
+            " (同じ機械の別の session の hook が読む)。 候補の全文を作り、 本人の答えか検収係の承認を記録してから"
+            f" `python3 {eng} apply --file <path> --candidate <全文 file> --change '<1 行>'` で入れる"
+            " (掲示板の worker = 候補を submit して依頼元に回す)。 試すのは写しを一時 dir に置いて回す。"
+            " 正本 = claude-config/conventions/hook-authoring.md#live-hook-edit-runs-elsewhere・conventions/agent-rule-ownership.md")
+
+
 def _git_sub(rest: list[str]) -> tuple[str, list[str]]:
     """git の (subcommand, 作業する場所の語)。 subcommand = 前の option と -C などの値を飛ばした最初の語、 場所 = -C・
     --work-tree・--git-dir の値 (`--work-tree=<dir>` の形も)。"""
@@ -6990,6 +7172,81 @@ def apply_mode_selftests(check) -> None:
             os.environ.update(saved_env)
             PENDING_EXEMPTIONS.clear()
             reset_caches()
+
+
+def shell_write_selftests(check) -> None:
+    """保護された file に shell で書く形 (写しの mv・redirect・tee・sed -i) を Bash の段で止め、 読むだけ・守られていない
+    file・git が追わない新しい file・規則の文書・行き先の分からない語は止めない (合成の repo だけ)。"""
+    import contextlib
+    import io
+    import tempfile
+    saved_env = dict(os.environ)
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td).resolve()
+        repo = root / "repo"
+        (repo / "hooks").mkdir(parents=True)
+        (repo / "scripts").mkdir()
+        (repo / "conventions").mkdir()
+        env = dict(saved_env, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                   GIT_AUTHOR_NAME="fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
+                   GIT_COMMITTER_NAME="fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid",
+                   MANUSCRIPT_CLAIM_GUARD_STATE_DIR=str(root / "state"))
+        for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+            env.pop(key, None)
+        os.environ.clear()
+        os.environ.update(env)
+        try:
+            def g(*args):
+                return subprocess.run(["git", *args], cwd=repo, env=env, capture_output=True, text=True, check=True)
+
+            (repo / ".agent-rule-guard.json").write_text('{"version": 1, "protect_paths": ["hooks/*"]}\n')
+            (repo / "hooks" / "a.sh").write_text("#!/bin/sh\necho a\n")
+            (repo / "scripts" / "x.py").write_text("print(1)\n")
+            (repo / "conventions" / "r.md").write_text("# r\n\n- 規則。\n")
+            g("init", "-q")
+            g("add", "-A")
+            g("commit", "-qm", "fixture")
+            a = repo / "hooks" / "a.sh"
+            w = lambda c, cwd=repo: [(k, str(p)) for k, p, _src in shell_write_paths(c, cwd)]
+            check("shell 書き込み: 写しの mv -f の行き先", w("mv -f hooks/.a.sh.x.wip hooks/a.sh") == [("mv", str(a))])
+            check("shell 書き込み: 行き先が dir の cp は dir/元の名 (cd の後の相対の語も解く)",
+                  w(f"cd {repo} && cp /tmp/a.sh hooks/", cwd=root) == [("cp", str(a))])
+            check("shell 書き込み: heredoc の redirect の先",
+                  w("cat > hooks/a.sh <<'EOF'\nx\nEOF") == [("redirect >", str(a))])
+            check("shell 書き込み: sed -i '' と perl -pi -e の対象 (script の語は数えても守られた path に当たらない)",
+                  ("sed -i", str(a)) in w("sed -i '' 's/a/b/' hooks/a.sh") and w("perl -pi -e 's/a/b/' hooks/a.sh") == [("perl -i", str(a))])
+            check("shell 書き込み: tee -a の引数・install -m の行き先",
+                  w("echo x | tee -a hooks/a.sh") == [("tee", str(a))] and w("install -m 755 /tmp/a hooks/a.sh") == [("install", str(a))])
+            check("shell 書き込み: 読むだけ・/dev/null・展開した行き先・行き先の分からない cd の後の相対の語は数えない",
+                  w("python3 hooks/a.sh --selftest > /dev/null 2>&1") == [] and w('cat hooks/a.sh > "$S/x"') == []
+                  and w("cd $D && mv x hooks/a.sh") == [] and w("sed -n 1,3p hooks/a.sh") == [])
+            p = lambda c, cwd=repo: protected_shell_writes(c, cwd)
+            check("shell 書き込み: 保護の一覧の tracked な file への mv を止める",
+                  p("mv -f hooks/.a.sh.x.wip hooks/a.sh") == [("mv", "repo", "hooks/a.sh")])
+            longs = "s|x|" + "y" * 400 + "|"
+            check("shell 書き込み: sed -i '' の空の拡張子を飛ばし、 script の長い文字列で落ちない (path と読まない)",
+                  w(f"sed -i '' '{longs}' hooks/a.sh") == [("sed -i", str(a))] and p(f"sed -i '' '{longs}' scripts/x.py") == [])
+            check("shell 書き込み: 守られていない file・git が追わない新しい file・規則の文書・元に戻す git は止めない",
+                  p("mv -f scripts/.x.wip scripts/x.py") == [] and p("cp /tmp/n hooks/new.sh") == []
+                  and p("cat >> conventions/r.md <<'EOF'\n- 足す。\nEOF") == [] and p("git restore -- hooks/a.sh") == [])
+            head = root / "head-a.sh"
+            head.write_bytes(a.read_bytes())
+            edited = root / "edited-a.sh"
+            edited.write_text("#!/bin/sh\necho b\n")
+            check("shell 書き込み: HEAD の版と同じ中身を写して戻すのは止めない、 違う中身は止める",
+                  p(f"cp {head} hooks/a.sh") == [] and p(f"cp {edited} hooks/a.sh") == [("cp", "repo", "hooks/a.sh")]
+                  and p(f"ln -sf {head} hooks/a.sh") == [("ln", "repo", "hooks/a.sh")])
+            check("shell 書き込み: cwd の当てにならない呼び出しは相対の語を解かず、 絶対 path だけを見る",
+                  p("mv x hooks/a.sh", None) == [] and p(f"mv x {a}", None) == [("mv", "repo", "hooks/a.sh")])
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                _hook("claude", {"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "sess-sw", "cwd": str(repo),
+                                 "tool_input": {"command": "mv -f hooks/.a.sh.x.wip hooks/a.sh"}})
+            check("shell 書き込み: hook は止めて apply の道を言う",
+                  '"deny"' in out.getvalue() and "shell で書く操作を止めました" in out.getvalue() and " apply --file " in out.getvalue())
+        finally:
+            os.environ.clear()
+            os.environ.update(saved_env)
 
 
 def apply_replacement_selftests(check) -> None:
@@ -12884,9 +13141,23 @@ def selftest() -> int:
     owner_relay_manuscript_selftests(check)
     owner_relay_table_selftests(check)
     refusal_tightening_selftests(check)
+    shell_write_selftests(check)
 
     print(f"selftest: {'FAILED ' + str(len(fails)) if fails else 'ALL PASS'}")
     return 1 if fails else 0
+
+
+def delegation_mode(args) -> int:
+    """委任の設定 (load_delegation = 個人層の HEAD の版) の承認を書ける役を出すだけ。 掲示板の approve-edit が書く前に同じ
+    設定を同じ読み方で照らす (掲示板の側は board.json の delegation_roles の command でここを呼ぶ = 掲示板は個人層の
+    file 名を持たない)。 判定の主は当てる時の verify_reviewer_approval のまま (ここは書く前の早い断り)。"""
+    cfg, why = load_delegation()
+    roles = list(cfg["reviewer_roles"]) if cfg else []
+    if getattr(args, "json", False):
+        print(json.dumps({"enabled": bool(cfg), "reviewer_roles": roles, "why": why or ""}, ensure_ascii=False))
+    else:
+        print(", ".join(roles) if cfg else f"委任なし ({why})")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -12961,6 +13232,8 @@ def main(argv: list[str] | None = None) -> int:
     rt.add_argument("--write-candidate", metavar="FILE", help="基準の版に表を当てた全文を書く (候補の全文の下書き)")
     dn = sub.add_parser("denied-log", help="止めた変更の記録 (検出だけ) を出す")
     dn.add_argument("--days", type=float, default=None)
+    dl = sub.add_parser("delegation", help="本人の委任の設定の承認を書ける役を読むだけ (掲示板の approve-edit が先に照らす)")
+    dl.add_argument("--json", action="store_true", help='{"enabled": bool, "reviewer_roles": [...], "why": "..."} を 1 行')
     args = ap.parse_args(argv)
     if args.selftest:
         return selftest()
@@ -12984,6 +13257,8 @@ def main(argv: list[str] | None = None) -> int:
         return denied_log_mode(args)
     if args.mode == "ruling-table":
         return ruling_table_mode(args)
+    if args.mode == "delegation":
+        return delegation_mode(args)
     ap.print_help()
     return 2
 

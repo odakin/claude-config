@@ -89,5 +89,30 @@ if grep -q 'engine.py.abcdef12.wip' <<< "$o13" && grep -q 'auto mode の classif
   ok "T13 再送待ちの知らせも同じ写しの名前と道を出す"
 else ng "T13: ${o13:-silent}"; fi
 
+# 守られた file (repo の保護の一覧に載る) を止めたときは写しの mv -f の道を出さず apply の道を出す。 守られていない file の
+# ときも、 写しで一緒に入れる別の file のことを 1 行言う (実測: 守られていない file の止める文に従い、 写しで一緒に入れた
+# 守られた file が commit の門まで作業 tree で動いた)
+mkdir -p "$TMP/repo/tools" "$TMP/repo/.git"
+printf '{"version": 1, "protect_paths": ["tools/*"]}\n' > "$TMP/repo/.agent-rule-guard.json"
+printf 'print(3)\n' > "$TMP/repo/tools/guarded.py"
+PROT="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$TMP/repo/tools/guarded.py")"
+python3 - "$TMP/cache.json" "$LIVE" "$PROT" <<'PY'
+import json, sys, time
+json.dump({"built": time.time(), "live": {sys.argv[2]: "mock の git hook pre-commit", sys.argv[3]: "mock の hook"}}, open(sys.argv[1], "w"))
+PY
+o14="$(run "$(edit_json s14 Edit "$TMP/repo/tools/guarded.py" a b)")"
+if grep -q 'deny' <<< "$o14" && grep -q '保護の一覧' <<< "$o14" && grep -q ' apply --file ' <<< "$o14" \
+   && ! grep -q 'で入れる (rename は原子的)' <<< "$o14"; then
+  ok "T14 守られた file は写しの道を出さず apply の道を出す"
+else ng "T14: ${o14:-silent}"; fi
+o15="$(run "$(edit_json s14 Edit "$TMP/repo/tools/guarded.py" c d)")"
+if grep -q '再送がまだ無い' <<< "$o15" && grep -q ' apply --file ' <<< "$o15" && ! grep -q '`mv -f` で入れる' <<< "$o15"; then
+  ok "T15 再送待ちの知らせも守られた file には apply の道"
+else ng "T15: ${o15:-silent}"; fi
+o16="$(run "$(edit_json s16 Edit "$TMP/tools/engine.py" e f)")"
+if grep -q '写しで一緒に入れる別の file' <<< "$o16" && grep -q 'engine.py.s16.wip' <<< "$o16"; then
+  ok "T16 守られていない file の止める文は、 一緒に入れる守られた file のことを 1 行言う"
+else ng "T16: ${o16:-silent}"; fi
+
 echo "live-engine-edit-guard test: PASS=$pass FAIL=$fail"
 [ "$fail" -eq 0 ]

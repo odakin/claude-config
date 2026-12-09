@@ -23,6 +23,7 @@
 env: LIVE_ENGINE_EDIT_GUARD_MODE=nudge (止めずに知らせるだけ)、 LIVE_ENGINE_EDIT_STATE_DIR (状態の dir)、
      LIVE_ENGINE_PATHS_ENGINE (engine の path、 test 用)。 一覧の cache の場所 = engine の LIVE_ENGINE_PATHS_CACHE
 """
+import fnmatch
 import hashlib
 import importlib.util
 import json
@@ -105,16 +106,60 @@ def copy_name(path, session=""):
 MV_REFUSED = ("    `mv -f` が auto mode の classifier に止められたら: Edit を途中の形がどれも一貫する順 (定義を呼び出しより先に) に分け、"
               " 最初の 1 本をここで同じ中身で打ち直して (以後この file は止めない) 残りを当て、 最後に試した写しと `cmp` で一致を確かめる")
 WIP_IMPORT = "    写しを試験から読み込むなら `importlib.machinery.SourceFileLoader` (拡張子 .wip は spec_from_file_location が読めない)"
+# 写しから mv -f で入れる手は Edit の時の保護の確かめを通らない (実測: 守られた engine を写しで入れ、 commit の門で初めて
+# 止まった。 そのうち 1 回は止めた Edit の file が守られておらず、 写しで一緒に入れた別の file が守られていた)。 守られた file を止めた
+# ときは写しの道を出さずに apply の道を出し、 守られていない file のときも一緒に入れる file のことを 1 行言う
+ALSO_PROTECTED = ("    写しで一緒に入れる別の file が repo の保護の一覧 (.agent-rule-guard.json) に載るなら、 その file は写しでなく"
+                  " apply で入れる (mv -f・cp・redirect は守りの道具が止める)")
+
+
+def protected_rel(path):
+    """path が repo の保護の一覧 (.agent-rule-guard.json の protect_paths) に載るなら repo 相対 path、 載らなければ ""。
+    一覧は path の上の dir を .git のある所まで遡って探す (知らせの文を選ぶだけ = 判定の主は守りの道具)。"""
+    d = os.path.dirname(path)
+    while True:
+        man = os.path.join(d, ".agent-rule-guard.json")
+        if os.path.isfile(man):
+            try:
+                with open(man, encoding="utf-8") as f:
+                    pats = json.load(f).get("protect_paths") or []
+            except Exception:
+                return ""
+            rel = os.path.relpath(path, d).replace(os.sep, "/")
+            return rel if any(isinstance(p, str) and fnmatch.fnmatchcase(rel, p) for p in pats) else ""
+        if os.path.exists(os.path.join(d, ".git")):
+            return ""
+        up = os.path.dirname(d)
+        if up == d:
+            return ""
+        d = up
+
+
+def protected_way(rel):
+    eng = os.path.join(REPO, "scripts", "agent-rule-guard.py")
+    return "\n".join([
+        "  - この file は repo の保護の一覧 (.agent-rule-guard.json) に載る ({}) = 写し (`mv -f`・`cp`)・redirect で入れない".format(rel),
+        "    (守りの道具の Bash の段が止める。 Edit も承認を求める)。 候補の全文を作って一時 dir で試し、 本人の答えか検収係の承認を",
+        "    記録してから `python3 {} apply --file <path> --candidate <全文 file> --change '<1 行>'` で入れる".format(eng),
+        "    (掲示板の worker = 候補を submit して依頼元に回す)",
+    ])
 
 
 def reason(path, caller, session=""):
-    return "\n".join([
+    head = [
         "🛑 live-engine-edit-guard: この file は hook か git の hook が作業 tree から直接読む (呼び元 = {})。".format(caller),
         "  Edit を何回にも分けると、 途中の形を同じ機械の別の session が走らせる (実測: 検査が異常終了して commit が素通りした)。",
+    ]
+    rel = protected_rel(path)
+    if rel:
+        return "\n".join(head + [protected_way(rel),
+                                 "  正本 = claude-config/conventions/hook-authoring.md#live-hook-edit-runs-elsewhere"])
+    return "\n".join(head + [
         "  - 直すのが 1 か所だけ (この Edit の後で file が一貫した形になる) → 同じ Edit をもう一度打つ (この session のこの file は以後止めない)。",
         "    再送の前に来た同じ file への別の Edit は止める (同じ message に並べた 2 本目以降も)",
         "  - 2 か所以上 → 同じ dir の写し (`{}`) に Edit を重ね、 試してから `mv -f` で入れる (rename は原子的)。".format(copy_name(path, session)),
         "    1 回の Write で全文を置き換える形も、 途中の形が出ない",
+        ALSO_PROTECTED,
         MV_REFUSED,
         WIP_IMPORT,
         "  正本 = claude-config/conventions/hook-authoring.md#live-hook-edit-runs-elsewhere",
@@ -122,11 +167,18 @@ def reason(path, caller, session=""):
 
 
 def reason_waiting(path, head, session=""):
-    return "\n".join([
+    first = [
         "🛑 live-engine-edit-guard: この file への先の Edit を止めていて、 その再送がまだ無い = 別の Edit は通さない。",
         "  止めた Edit の old_string の先頭: {!r}".format(head),
+    ]
+    rel = protected_rel(path)
+    if rel:
+        return "\n".join(first + [protected_way(rel),
+                                  "  正本 = claude-config/conventions/hook-authoring.md#live-hook-edit-runs-elsewhere"])
+    return "\n".join(first + [
         "  - 直すのが止めた Edit の 1 か所だけ → その Edit を同じ中身で打ち直す (通ればこの file は以後止めない)",
         "  - 2 か所以上 → 同じ dir の写し (`{}`) に Edit を重ね、 試してから `mv -f` で入れる (file が変われば控えは消える)".format(copy_name(path, session)),
+        ALSO_PROTECTED,
         MV_REFUSED,
         "  正本 = claude-config/conventions/hook-authoring.md#live-hook-edit-runs-elsewhere",
     ])
