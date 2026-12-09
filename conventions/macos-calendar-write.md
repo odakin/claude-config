@@ -1,7 +1,7 @@
 <!-- doc-meta
-when: macOS Calendar.app 上の iCloud (または CalDAV / local) 所有 calendar に AppleScript / osascript で event を書き込もうとする前 + Google Calendar API から見て read-only (webcal 購読) な calendar に write する経路を探しているとき + API で Google Calendar に書いた予定が Mac の Calendar.app に出ない時 (#google-to-calendar-app-sync-check) + 予定にゲスト (参加者) を足す・繰り返し予定を消す時 (#eventkit-add-attendees / #applescript-recurring-delete) + Android (DAVx5) で作った予定が Mac で消えない・Mac にだけ出ない時 (#android-davx5-organizer-invitation) + 繰り返し予定の 1 回だけをずらす・飛ばす時 / 重なった繰り返しの写しを消す時 (#recurring-one-occurrence)
+when: macOS Calendar.app 上の iCloud (または CalDAV / local) 所有 calendar に AppleScript / osascript で event を書き込もうとする前 + Google Calendar API から見て read-only (webcal 購読) な calendar に write する経路を探しているとき + API で Google Calendar に書いた予定が Mac の Calendar.app に出ない時 (#google-to-calendar-app-sync-check) + 予定にゲスト (参加者) を足す・繰り返し予定を消す時 (#eventkit-add-attendees / #applescript-recurring-delete) + Android (DAVx5) で作った予定が Mac で消えない・Mac にだけ出ない時 (#android-davx5-organizer-invitation) + 繰り返し予定の 1 回だけをずらす・飛ばす時 / 重なった繰り返しの写しを消す時 (#recurring-one-occurrence) + 予定表を横断して同じ予定 (二重) を探す・まとめる時、 予定がいつ予定表を移ったかを調べる時 (#cross-calendar-duplicate-sweep) + EventKit で通知を足す・直す時 (#eventkit-jxa-alarms)
 category: macos
-summary: macOS Calendar.app の calendar に AppleScript (osascript) で event を作る universal recipe。 `tell application "Calendar" ... make new event with properties {summary, location, description, start date, end date}` で書ける。 property 名は英語 literal (日本語は syntax error)、 calendar name は Calendar.app が list する literal string (全角括弧 / 空白 込み)、 iCloud 側の write は数分〜数十分で iCloud sync 経由で Google Calendar の webcal 購読 view (`@import.calendar.google.com`) に反映、 他 iCloud 端末には即時反映。 TCC = Terminal.app / iTerm 側に Calendar 権限を付与、 osascript 経由も同 grant で通る。 verify は `every event whose summary contains "..."` で件数 + start date 確認。 「MCP から write 不可能な calendar (= webcal import は Google 側 read-only)」 の唯一の Claude-executable 経路
+summary: macOS Calendar.app の calendar に AppleScript (osascript) で event を作る universal recipe。 `tell application "Calendar" ... make new event with properties {summary, location, description, start date, end date}` で書ける。 property 名は英語 literal (日本語は syntax error)、 calendar name は Calendar.app が list する literal string (全角括弧 / 空白 込み)、 iCloud 側の write が Google Calendar の webcal 購読 view (`@import.calendar.google.com`) に出るのは Google が写しを取り直したとき (数分から何日も)、 他 iCloud 端末には即時反映。 TCC = Terminal.app / iTerm 側に Calendar 権限を付与、 osascript 経由も同 grant で通る。 verify は `every event whose summary contains "..."` で件数 + start date 確認。 「MCP から write 不可能な calendar (= webcal import は Google 側 read-only)」 の唯一の Claude-executable 経路
 -->
 
 # macOS Calendar.app に AppleScript で event を書き込む recipe <a id="applescript-calendar-event-write"></a>
@@ -85,14 +85,14 @@ end tell'
 
 件数 + start date + summary を確認 (locale の日付書式で返る)。 重複 (= 既存 event との衝突) の検出にも同じ query が使える。
 
-## <a id="icloud-google-sync-lag"></a>iCloud → Google Calendar 同期は数分〜数十分 lag
+## <a id="icloud-google-sync-lag"></a>iCloud → Google Calendar の購読の写しは遅れる (数分から何日も)
 
-iCloud 所有 calendar を Google Calendar に **webcal 購読** させている場合、 Google 側 (`@import.calendar.google.com`) への反映は **webcal poll 間隔 (数分〜数十分)** に律速。 一方:
+iCloud 所有 calendar を Google Calendar に **webcal 購読** させている場合、 Google 側 (`@import.calendar.google.com`) の写しは Google が webcal を取り直したときにしか変わらない。 取り直しの間隔は Google が決め、 数分で済むこともあれば何日も古いままのこともある (実測: 何日も前に iCloud 側で足した・移した予定が写しにまだ出ておらず、 写しの予定の更新時刻もそれより前で止まっていた)。 一方:
 
 - **Calendar.app / iPhone Calendar / 他 iCloud 端末**: iCloud sync で即時反映 (通常 1 分以内)
-- **Google Calendar view**: 遅延あり (Google が webcal を再取得するタイミングまで表示されない)
+- **Google Calendar の view と Calendar API**: 写しが取り直されるまで古い
 
-∴ verify は Calendar.app 側 (osascript) で行い、 Google view の反映は待つ。 「Google に見えない = 未書き込み」 とは限らない (= §3 単一情報源 null 結論飛躍 の calendar domain 変種)。
+∴ verify は Calendar.app 側 (osascript / EventKit) で行い、 Google view の反映は待つ。 「Google に見えない = 未書き込み」 とは限らない (= §3 単一情報源 null 結論飛躍 の calendar domain 変種)。 逆向きも同じで、 Google の写しに見える予定が iCloud 側でもう消えている・移っていることがある。 iCloud の予定表の今を知りたいときは Google の写しを読まない ([#cross-calendar-duplicate-sweep](#cross-calendar-duplicate-sweep))。
 
 ## <a id="google-to-calendar-app-sync-check"></a>逆向き: API で Google Calendar に書いた予定が Mac の Calendar.app に出ない
 
@@ -138,6 +138,8 @@ end tell
 ```
 
 `trigger interval` の単位は分、 負値 = 開始前。 sound alarm / display alarm / mail alarm がある (`type` は別 property)。
+
+<a id="eventkit-jxa-alarms"></a>**EventKit (osascript の JXA) で通知を足す・直すとき**: `ev.addAlarm($.EKAlarm.alarmWithRelativeOffset(<秒、 負 = 開始前>))` と `ev.removeAlarm(<alarm>)` を使い、 保存は `saveEventSpanCommitError(ev, 0, true, …)`。 `ev.alarms = $.NSArray.arrayWithArray([...])` で配列ごと入れると `-[__NSDictionaryM isSnoozed]: unrecognized selector` で止まる (実測)。 既にある通知と同じ offset を避けて足したつもりでも、 同じ offset の通知が 2 つになることがある (実測) = 保存の後に `alarms` を読み直し、 `String(a.relativeOffset)` で重なりを数えて余分を `removeAlarm` で外し、 もう一度保存して読み直す。
 
 ## <a id="applescript-recurring-delete"></a>AppleScript の `delete` は繰り返し予定だと 1 回分しか消さない
 
@@ -217,8 +219,19 @@ Android 製の予定は UID が小文字の UUID (Apple 製は大文字) なの�
 - ⚠️ **系列を丸ごと消すときは、 最初に見えている回でなく系列の本体に対して `これ以降` を当てる** (`calendarItemsWithExternalIdentifier`)。 最初の回が個別に変えた回 (id が `<uid>/RID=…` の別物) だったり検索の窓より前だったりすると、 見えている最初の回から先だけが消え、 系列は途中で切れて残る (実測: 道具の dry-run で気づいた)
 - **Android (Etar) で予定を開いて「編集」 が出ず「複製」 しか選べないときは、 複製で代わりにしない** (実測): 複製は同じ繰り返しの写しをもう 1 本作るだけなので、 元は変わらないまま同じ予定が重なる。 この状態の原因 = DAVx5 の account 名の変更 (上の [#android-davx5-organizer-invitation](#android-davx5-organizer-invitation) の「直し方」 の ⚠️)、 直し方 = 取り込み直し。 編集が出る状態なら、 Android でも「この予定のみ」 を選べば 1 回だけ変えられる。 Mac からは Calendar.app か本道具で
 - **他の端末への反映**: Mac からの変更は iCloud にすぐ届くが、 **iCloud は DAVx5 に変更を知らせない** = Android は DAVx5 の次の同期まで古いまま (実測: 「二重のまま」 に見えた後、 同期で消えた)。 急ぐなら DAVx5 の「今すぐ同期」
-- **重なりの診断** (read-only): Calendar.app の DB (`~/Library/Group Containers/group.com.apple.calendar/Calendar.sqlitedb`、 `mode=ro`) の `CalendarItem` を summary で引き、 `Recurrence.specifier` (曜日、 例 `D=0MO,0SA`) と `end_date` (空 = 終わらない) を見る。 Android 製は UID が小文字の UUID。 ⚠️ Google の webcal 購読の写しは数時間遅れるので、 直後の診断には使えない
+- **重なりの診断** (read-only): Calendar.app の DB (`~/Library/Group Containers/group.com.apple.calendar/Calendar.sqlitedb`、 `mode=ro`) の `CalendarItem` を summary で引き、 `Recurrence.specifier` (曜日、 例 `D=0MO,0SA`) と `end_date` (空 = 終わらない) を見る。 Android 製は UID が小文字の UUID。 ⚠️ Google の webcal 購読の写しは遅れる (数分から何日も = [#icloud-google-sync-lag](#icloud-google-sync-lag)) ので、 直後の診断には使えない
 - ⚠️ JXA で NSError** を受けるときは `$()` を渡す (`Ref()` を渡すと osascript が segfault した、 macOS 26 実測)
+
+## <a id="cross-calendar-duplicate-sweep"></a>予定表を横断して同じ予定 (二重) を探す・まとめる
+
+予約メールなどから入った予定が、 Google の予定表と iCloud の予定表に二重に入っていないかを探す・1 件にまとめるとき:
+
+- **Google の API で全アカウントの全 calendar を読むだけでは足りない** — iCloud の予定表は Google 側では購読の写しで、 何日も古いことがある ([#icloud-google-sync-lag](#icloud-google-sync-lag))。 Mac の Calendar.app の中身 (EventKit か、 DB の `mode=ro`) も同じ期間で読み、 二つを並べる (実測: API の全走査に出なかった二重が、 Calendar.app の iCloud の予定表にあった)。
+- **Gmail が予約メールから作る予定** (Calendar API の `eventType` = `fromGmail`。 説明は「この予定は Gmail で受信したメールから作成されました」 と mail への link) を Calendar.app で iCloud の予定表へ移すと、 題・場所・説明・通知を持った普通の iCloud の予定 (主催者もゲストも無い) になり、 Google 側の元の予定は消える (実測)。 説明の link の `plid=` が同じなら同じメールから出た予定 = どの予約メールから出たかを、 予定表をまたいで照らせる (前の予約のメールから出た予定を見分けられる)。
+- **予定がいつ予定表を移ったか** = Calendar.app の DB の `CalendarItem.last_modified` (2001-01-01 からの秒)。 移された予定は `creation_date` が空で、 `last_modified` が移した時刻になる (実測)。 誰が移したかは DB に無い = 自分たちの session の会話記録を引き、 無ければ本人の操作として本人に聞く。
+- **まとめるときは、 消す側にしか無い情報を残す側に写してから消す** — 手で書いた説明 (予約番号・乗継・荷物など) と通知。 写した後に残す側を読み直してから消す。 どちらを残すかは、 本人がどの予定表を使っているか (家族と共有しているか、 その端末で編集できるか) で決まる = 決める前に本人に聞く。
+- **消した Google の予定は、 ゴミ箱にある間は API で戻せる** ([`google-api-direct-access.md#calendar-restore-deleted-event`](google-api-direct-access.md#calendar-restore-deleted-event))。 iCloud の予定にはゴミ箱が無い = 消す前に題・時刻・場所・説明・id を記録に書く。
+- **script で iCloud の予定表に作った予定が、 本人の Mac とスマホで編集できる形か** = EventKit で `organizer` が nil・`attendees` が 0・`calendar.allowsContentModifications` が true (ゲストを入れると主催者が書かれ、 端末によっては招待の扱いになる = [#android-davx5-organizer-invitation](#android-davx5-organizer-invitation))。 同じ予定表にある本人の予定と並べて、 時間帯・通知・空き時間の扱いも揃える。
 
 ## <a id="use-cases"></a>使い所
 

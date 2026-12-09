@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: Google API を Python から直接叩く setup をするとき + ML (Google Groups) 宛に送る前に、 購読者一覧を読めない ML に入っていない人を見分けるとき (#group-membership-without-owner) + Calendar の予定を読んで日付・時刻を出す・日ごとに数える道具を書くとき (#calendar-read-timezone-and-span) + Drive の file・folder の「リンクを知っている全員」 の共有を引っ込める・消えたかを確かめるとき (#drive-unshare)
+when: Google API を Python から直接叩く setup をするとき + ML (Google Groups) 宛に送る前に、 購読者一覧を読めない ML に入っていない人を見分けるとき (#group-membership-without-owner) + Calendar の予定を読んで日付・時刻を出す・日ごとに数える道具を書くとき (#calendar-read-timezone-and-span) + 消した Calendar の予定をゴミ箱から戻すとき (#calendar-restore-deleted-event) + Drive の file・folder の「リンクを知っている全員」 の共有を引っ込める・消えたかを確かめるとき (#drive-unshare)
 category: infra
 summary: Google API を Python から直接アクセスする setup pattern (= GCP project の 3 layer 構造、 API enable + propagate、 OAuth scope 設計、 mimeType 判別 Sheets vs xlsx、 Drive の検索 query に入れる値のエスケープ 〔' と \ を逃がさないと 400 → 同名なし扱いで重複を作る、 #drive-query-escaping〕、 Drive folder 一括 download 〔list pagination + native-export map + 再帰 + manifest、 #drive-folder-bulk-download〕、 他人から共有された folder を読み続ける 〔宛先 account の token (別 account では 404) + 台帳 + id/modifiedTime の差分 + 共有通知メールの照合、 #shared-folder-watch〕、 Gmail 一括掃除 〔batchModify TRASH 30日undo + レビュー済み ID list 駆動 + 送信者別集計 + 本文入り通知の salvage、 判断基準 = 唯一の機械検索可能な記録か、 #gmail-bulk-cleanup〕、 storage quota 監視 〔Drive about.get storageQuota = Gmail+フォト+Drive 合算容量の唯一の API 監視点、 最小 scope drive.metadata.readonly、 反映ラグ + ゴミ箱 usage 込みの解釈 gotcha、 #storage-quota-monitoring〕、 Cloud Identity Groups API は group OWNER level で memberships CRUD 可能で Admin SDK の Workspace admin 制約を回避、 loopback OAuth consent フローの CSRF/横取り対策 〔state nonce + PKCE S256 + request-loop + 手動貼付の state 検証 + 補償制御 hard-fail + 識別子 charset 検証、 #oauth-loopback-hardening〕) + #drive-xlsx-inplace-update (= 他人 owner の共有 xlsx に書く: full drive 別 token / revisions.get_media が truth / openpyxl round-trip の損失 / files.update 同 ID / 再 download literal verify)
 -->
@@ -305,6 +305,11 @@ Calendar API の予定を読んで日付・時刻を出す・日ごとに数え�
   ⚠️ **日付を落として時刻だけを持つ写し** (開始日 + 開始・終了の時刻) を作ると、 終わりの日は戻らない。 その写しでは、 13:00〜翌日 13:00 の予定は開始 = 終了に見え、 長さ 0 の印として捨てられる。 写しを作る段で終わりの日を持たせる。
 
 実装例 = [`../scripts/calendar-events.py`](../scripts/calendar-events.py) の `last_day` / `event_days` / `day_busy` と、 `fetch` の `timeZone`。 最後の日を持たせた写し (1 件 = 開始日 `date` + 最後の日 `end_date` + 時刻) を日ごとの占有に割る例 = [`../scripts/calendar_conflicts.py`](../scripts/calendar_conflicts.py) の `event_last_day` / `event_occupancies` (規則 = [`calendar-conflict-detection.md#multi-day-events`](calendar-conflict-detection.md#multi-day-events))。
+
+## <a id="calendar-restore-deleted-event"></a>消した Calendar の予定をゴミ箱から戻す
+
+Calendar API の `events.delete` (MCP の `delete_event` も同じ) で消した予定は、 Google のゴミ箱にある間は `events.get` で `status: "cancelled"` として読め、 `events.patch(calendarId, eventId, body={"status": "confirmed"})` で元の予定に戻る (実測: Gmail がメールから作った予定 = `eventType: "fromGmail"` も、 題・時刻・説明・id がそのままで戻り、 `events.list` に再び出た)。 ゴミ箱を空にした後・保持の期間を過ぎた後は戻らない。
+消す前に題・時刻・id を記録に書いておくと、 戻すかを後で決められる (予定表をまたいで二重を片づける手順 = [`macos-calendar-write.md#cross-calendar-duplicate-sweep`](macos-calendar-write.md#cross-calendar-duplicate-sweep))。
 
 ## Token refresh の運用
 
