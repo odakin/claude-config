@@ -73,7 +73,8 @@ selftest (= 偽の Gmail + 2 台帳の fixture、 API に触らない): t1 legac
   t22 結ぶ項目の決定欄 (`--decided-field`) を dry-run に全文出す・送った便を承認した本人の答え (`--asks-ledger` = 問いの台帳) が
   決定欄に無ければ 1 行で知らせる (承認の候補 = 送信の前後の時間内に答えた外への送信の問いで、 key がこの項目を名指すか、
   他の項目を名指さず同じ session が問うたもの。 止めない) / t23 添付 (dry-run に一覧・暗号化 zip・保存の command、 --apply は
-  --attachments-saved <dir> 〔全部の名前が在る〕 か --attachments-skip '<理由>' が無いと止まる、 entry の attachments: に書く、
+  --attachments-saved <dir> 〔全部が名前か中身の sha256 で在る〕 か --attachments-skip '<理由>' が無いと止まる、 entry の
+  attachments: に書く、 名前を付け替えて保存した添付は中身で照らして保存先の名前を書く・中身が違えば止まる、
   暗号化 zip の中身が隣に無ければ「未展開」、 人が書いた値の後ろに足す) / t24 同じ差出人の未記録 (相手から届いた未記録の受信を
   新しい順に、 今記録する thread・別の相手は出さず、 記録済みの thread の後の催促は出す、 既定 off)。
 同じ差出人の未記録 (2026-11-24、 規約 = docs/convention-design-principles.md#broadcast-obligation-blind-spot): `--same-sender-days N`
@@ -82,7 +83,8 @@ selftest (= 偽の Gmail + 2 台帳の fixture、 API に触らない): t1 legac
   照合 = lib/same_sender.py (組織は domain、 大学・公の機関・無料のメール・`--same-sender-own-domain` は address だけ)。
 添付 (2026-11-21、 規約 = conventions/mail-thread-ledger.md#attachment-substance): この記録で入る message に添付があれば、
   dry-run は名前・大きさ・暗号化 zip か (zip を読むだけで保存しない) と保存の command (`--attachment-save-hint`、 shim が渡す) を出し、
-  `--apply` は `--attachments-saved <dir>` (添付の名前が全部 dir に在る) か `--attachments-skip '<理由>'` を求める。 結果は entry の
+  `--apply` は `--attachments-saved <dir>` (添付が全部 dir に在る = 名前で照らし、 名前で無ければ Gmail から読んだ中身の sha256 を
+  dir の直下の file と照らす。 付け替えた名前は entry に書く) か `--attachments-skip '<理由>'` を求める。 結果は entry の
   `attachments:` (書式 = lib/attachment_record.py)。 署名の画像のような本文に埋めた画像は添付に数えない (lib/gmail_read.attachment_parts)。
 下書き: Gmail は未送信の下書きも thread の message として返す。 lib/gmail_read が既定で除く (= 記録しない・返事の
   判定に入れない)。 下書きを記録してしまった既存の行は --relabel が外す。
@@ -874,9 +876,26 @@ def _display_dir(cfg: Config, d: Path) -> str:
             return str(d) + "/"
 
 
-def attachments_decision(cfg: Config, args, atts: list[dict]) -> tuple[str | None, str | None, list[str]]:
+def attachment_fetcher(gmail, account: str):
+    """添付の dict → 中身の bytes を返す関数 (読めなければ None)。 gmail が添付を読めなければ None (= 名前だけで照らす)。"""
+    reader = getattr(gmail, "attachment_bytes", None)
+    if reader is None:
+        return None
+
+    def fetch(a: dict):
+        if not a.get("attachmentId") or not a.get("mid"):
+            return None
+        try:
+            return reader(account, a["mid"], a["attachmentId"])
+        except Exception:
+            return None
+    return fetch
+
+
+def attachments_decision(cfg: Config, args, atts: list[dict], fetch=None) -> tuple[str | None, str | None, list[str]]:
     """(entry の attachments: に書く値, --apply を止める理由, 知らせ)。 添付つきの message を記録する --apply は、
-    保存した dir (--attachments-saved) か保存しない理由 (--attachments-skip) を求める。
+    保存した dir (--attachments-saved) か保存しない理由 (--attachments-skip) を求める。 保存先は名前で照らし、
+    名前で見つからない添付は fetch (= attachment_fetcher) が返す中身の sha256 で照らす (attachment_record.locate_in_dir)。
 
     なぜ (実測): 本文が「詳細は添付」 の便を、 要約に「添付にある」 と書くだけで記録し、 添付 (暗号化 zip、 パスワードは
     別便) を開かなかった。 当日の事実 (服装・担当) を本人が尋ねたとき、 記録のどこにも無かった。 止めを道具に置くのは、
@@ -900,13 +919,18 @@ def attachments_decision(cfg: Config, args, atts: list[dict]) -> tuple[str | Non
     d = Path(saved).expanduser()
     if not d.is_absolute():
         d = Path.cwd() / d if (Path.cwd() / d).is_dir() else cfg.root / d
-    missing = attachment_record.missing_in_dir(atts, d)
+    located = attachment_record.locate_in_dir(atts, d, fetch)
+    missing = list(dict.fromkeys(str(a.get("filename") or "?") for a, s in zip(atts, located) if s is None))
     if missing:
-        return None, f"--attachments-saved {saved} に無い添付: {', '.join(missing)} (保存してから渡す、 exit 1)", notes
-    locked = any(a.get("encrypted") for a in atts) and not attachment_record.extracted_beside(atts, d)
+        how = ("名前で見つからず、 中身 (sha256) で一致する file も無い。 Gmail から中身を読めなかった添付は名前だけで照らした" if fetch
+               else "名前で見つからない (添付の中身を読めない = sha256 では照らしていない)")
+        return None, f"--attachments-saved {saved} に無い添付: {', '.join(missing)} ({how}。 保存してから渡す、 exit 1)", notes
+    for got, s in attachment_record.renamed(atts, located):
+        notes.append(f"ℹ️ 名前の違う添付を中身 (sha256) で見つけた: {got} = 保存先の {s}")
+    locked = any(a.get("encrypted") for a in atts) and not attachment_record.extracted_beside(atts, d, located)
     if locked:
         notes.append("🔒 暗号化 zip の中身が保存先に無い = 「未展開」 と書く。 パスワードの便が届いた turn で開き、 要約と attachments: を直す")
-    return attachment_record.value_for(atts, saved_dir=_display_dir(cfg, d), locked=locked), None, notes
+    return attachment_record.value_for(atts, saved_dir=_display_dir(cfg, d), locked=locked, saved_as=located), None, notes
 
 
 def set_attachments_text(text: str, entry_id: str, value: str) -> str:
@@ -1222,7 +1246,8 @@ def run_record(cfg: Config, args, ledger: Ledger, gmail, today: str, out=print) 
     att_refusals: list[str] = []
     att_notes: list[str] = []
     for p in plans:
-        val, refusal, notes = attachments_decision(cfg, args, p.get("attachments") or [])
+        val, refusal, notes = attachments_decision(cfg, args, p.get("attachments") or [],
+                                                   attachment_fetcher(gmail, p["account"]))
         p["att_value"] = val
         att_notes += notes
         if refusal:
@@ -2160,6 +2185,35 @@ def _selftest() -> int:
                         "2026-09-22", pr)
         check(rc == 1 and any("無い添付: 別紙.pdf" in ln for ln in out_lines),
               "t23 --attachments-saved の dir に無い添付があれば止まり、 その名前を出す")
+        # 名前を付け替えて保存した添付 (2026-12-10): 名前で見つからない添付は Gmail から読んだ中身の sha256 で照らす
+        gm_t.blobs[(t_tid, "p1")] = b"%PDF-1.7 renamed"
+        sr = td / "lt" / "docs" / "att-renamed"
+        sr.mkdir(parents=True)
+        (sr / "案内_改名.zip").write_bytes(bytes(enc))
+        (sr / "請求書_改名.pdf").write_bytes(b"%PDF-1.7 renamed")
+        out_lines.clear()
+        rc = run_record(cfg_t, argparse.Namespace(**{**vars(ns_t), "attachments_saved": str(sr)}), Ledger(cfg_t), gm_t,
+                        "2026-09-22", pr)
+        text = "\n".join(out_lines)
+        check(rc == 0 and "(--apply で entry の attachments: に書く = 保存済み: 案内.zip, 別紙.pdf → lt/docs/att-renamed/ "
+              "(案内.zip は 案内_改名.zip の名で、 別紙.pdf は 請求書_改名.pdf の名で) (暗号化 zip・未展開 = パスワードの便を待つ))" in text
+              and "名前の違う添付を中身 (sha256) で見つけた: 別紙.pdf = 保存先の 請求書_改名.pdf" in text and "✗ 添付:" not in text,
+              "t23 名前を付け替えて保存した添付は中身の sha256 で受け付け、 保存先の名前を書く (付け替えた暗号化 zip は中身と数えない)")
+        (sr / "請求書_改名.pdf").write_bytes(b"%PDF-1.7 RENAMED")   # 大きさは同じ・中身が違う
+        out_lines.clear()
+        rc = run_record(cfg_t, argparse.Namespace(**{**vars(ns_t), "apply": True, "attachments_saved": str(sr)}), Ledger(cfg_t),
+                        gm_t, "2026-09-22", pr)
+        check(rc == 1 and any("無い添付: 別紙.pdf (名前で見つからず、 中身 (sha256) で一致する file も無い" in ln for ln in out_lines)
+              and snap_t == {q: q.read_text(encoding="utf-8") for q in (td / "lt").rglob("*.yaml")},
+              "t23 名前も中身も違う file しか無ければ止まり、 台帳は不変")
+        check(attachments_decision(cfg_t, argparse.Namespace(attachments_saved=str(sr), attachments_skip=None),
+                                   [{"filename": "別紙.pdf", "mid": t_tid, "attachmentId": "p1"}])[1] is not None
+              and "sha256 では照らしていない" in attachments_decision(
+                  cfg_t, argparse.Namespace(attachments_saved=str(sr), attachments_skip=None),
+                  [{"filename": "別紙.pdf", "mid": t_tid, "attachmentId": "p1"}])[1]
+              and attachment_fetcher(object(), "acct-a") is None,
+              "t23 中身を読む手が無ければ名前だけで照らし、 そう言う (前の挙動)")
+        del gm_t.blobs[(t_tid, "p1")]
         (sd / "別紙.pdf").write_bytes(b"%PDF")
         out_lines.clear()
         rc = run_record(cfg_t, argparse.Namespace(**{**vars(ns_t), "apply": True, "attachments_saved": str(sd)}), Ledger(cfg_t), gm_t,
@@ -2289,7 +2343,7 @@ def main(argv=None) -> int:
     ap.add_argument("--id", help="新規 entry の id (完全指定)")
     ap.add_argument("--ledger-for-new", help="新規 entry を置く台帳 (既定 = 項目の台帳、 無ければ最初の台帳)")
     ap.add_argument("--no-todo", action="store_true")
-    ap.add_argument("--attachments-saved", metavar="DIR", help="この記録で入る message の添付を開いて保存した dir (添付の名前が全部そこに在るかを確かめ、 entry の attachments: に書く)")
+    ap.add_argument("--attachments-saved", metavar="DIR", help="この記録で入る message の添付を開いて保存した dir (添付が全部そこに在るかを、 名前で、 名前で無ければ中身の sha256 で確かめ、 entry の attachments: に書く)")
     ap.add_argument("--attachments-skip", metavar="REASON", help="添付を保存しない理由 (entry の attachments: に「保存しない (<理由>)」 と書く)")
     ap.add_argument("--replaces", help="上書きする現在地の鍵 (dry-run が「上書きの鍵」 として見せる 8 桁)。 読んだ後に現在地が変わっていたら --apply を止める")
     ap.add_argument("--apply", action="store_true")

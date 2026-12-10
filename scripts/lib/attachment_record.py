@@ -11,6 +11,8 @@
 
 書式 (= value_for が書く。 規約 = conventions/mail-thread-ledger.md#attachment-substance):
   保存した:      "保存済み: <名前>, <名前> → <保存先>"
+  名前を付け替えて保存した (中身の sha256 で照らした = locate_in_dir):
+                 "保存済み: <名前>, <名前> → <保存先> (<届いた名前> は <保存した名前> の名で)"
   暗号化 zip を保存したが、 パスワードが未着で開いていない:
                  "保存済み: <名前> → <保存先> (暗号化 zip・未展開 = パスワードの便を待つ)"
   保存しない:    "保存しない (<理由>): <名前>, <名前>"
@@ -29,6 +31,7 @@ mentions_attachment (要約・件名に添付を示す語があるか): 添付 /
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import unicodedata
 from pathlib import Path
@@ -44,12 +47,23 @@ def _names(atts: list[dict]) -> str:
     return ", ".join(dict.fromkeys(str(a.get("filename") or "?") for a in atts))
 
 
-def value_for(atts: list[dict], saved_dir: str | None = None, skip_reason: str | None = None, locked: bool = False) -> str:
-    """atts (= gmail_read.attachment_parts の dict 列) の記録の値。 saved_dir か skip_reason のどちらか 1 つ。"""
+def value_for(atts: list[dict], saved_dir: str | None = None, skip_reason: str | None = None, locked: bool = False,
+              saved_as: list[str | None] | None = None) -> str:
+    """atts (= gmail_read.attachment_parts の dict 列) の記録の値。 saved_dir か skip_reason のどちらか 1 つ。
+    saved_as (= locate_in_dir の結果) で名前の違う添付は「(<届いた名前> は <保存した名前> の名で)」 を付ける。"""
     if skip_reason is not None:
         return f"{SKIPPED} ({skip_reason.strip()}): {_names(atts)}"
     v = f"{SAVED}: {_names(atts)} → {saved_dir}"
+    pairs = renamed(atts, saved_as)
+    if pairs:
+        v += " (" + "、 ".join(f"{got} は {s} の名で" for got, s in pairs) + ")"
     return v + (f" ({LOCKED_MARK})" if locked else "")
+
+
+def renamed(atts: list[dict], saved_as: list[str | None] | None) -> list[tuple[str, str]]:
+    """名前を付け替えて保存した添付の (届いた名前, 保存した名前) の組 (重ねない)。 saved_as = locate_in_dir の結果。"""
+    return list(dict.fromkeys((str(a.get("filename") or "?"), s) for a, s in zip(atts, saved_as or [])
+                              if s and _nfc(s) != _nfc(Path(str(a.get("filename") or "?")).name)))
 
 
 def state_of(value) -> str:
@@ -75,19 +89,67 @@ def _nfc(s: str) -> str:
     return unicodedata.normalize("NFC", s)
 
 
-def missing_in_dir(atts: list[dict], d: Path) -> list[str]:
-    """保存先 d に無い添付の名前 (macOS の file 名は NFD のことがある = NFC にそろえて比べる)。 d が無ければ全部。"""
+def _sha256_file(p: Path) -> str:
+    h = hashlib.sha256()
+    with p.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def locate_in_dir(atts: list[dict], d: Path, fetch=None) -> list[str | None]:
+    """各添付が保存先 d の中のどの名前で在るか (atts と同じ並び、 見つからなければ None)。 d が無ければ全部 None。
+
+    まず名前で照らす (macOS の file 名は NFD のことがある = NFC にそろえて比べる)。 名前で見つからない添付は、
+    fetch(添付の dict) が返す中身の sha256 を、 d の直下の file (隠し file を除く) の sha256 と照らす (大きさが同じ
+    file だけ hash を取る)。 fetch が無い・中身を返さない添付は名前だけで照らす。
+
+    なぜ (実測): 添付を分かる名前に付け替えて保存すると (中身の sha256 は一致)、 名前だけで照らす道具が「保存されて
+    いない」 と断り、 記録の turn が「保存しない」 の理由欄に「保存済み」 と書いて通した = 欄の状態と文が食い違った。"""
     if not d.is_dir():
-        return [str(a.get("filename") or "?") for a in atts]
-    have = {_nfc(p.name) for p in d.iterdir()}
-    return [str(a.get("filename") or "?") for a in atts if _nfc(Path(str(a.get("filename") or "?")).name) not in have]
+        return [None] * len(atts)
+    entries = list(d.iterdir())
+    have = {_nfc(p.name): p.name for p in entries}
+    found: list[str | None] = [have.get(_nfc(Path(str(a.get("filename") or "?")).name)) for a in atts]
+    if fetch is None or all(found):
+        return found
+    cands = [p for p in entries if p.is_file() and not p.name.startswith(".")]
+    if not cands:
+        return found   # 照らす file が無い = 添付の中身を読みに行かない
+    digests: dict[Path, str] = {}
+    for i, a in enumerate(atts):
+        if found[i] is not None:
+            continue
+        try:
+            data = fetch(a)
+        except Exception:
+            data = None
+        if not data:
+            continue
+        want = hashlib.sha256(data).hexdigest()
+        for p in cands:
+            if p.stat().st_size != len(data):
+                continue
+            if p not in digests:
+                digests[p] = _sha256_file(p)
+            if digests[p] == want:
+                found[i] = p.name
+                break
+    return found
 
 
-def extracted_beside(atts: list[dict], d: Path) -> bool:
-    """保存先に添付そのもの以外の file があるか (= 暗号化 zip を開いた中身が隣にある、 と読む)。"""
+def missing_in_dir(atts: list[dict], d: Path, fetch=None) -> list[str]:
+    """保存先 d に無い添付の名前 (照らし方 = locate_in_dir)。 d が無ければ全部。"""
+    return [str(a.get("filename") or "?") for a, s in zip(atts, locate_in_dir(atts, d, fetch)) if s is None]
+
+
+def extracted_beside(atts: list[dict], d: Path, saved_as: list[str | None] | None = None) -> bool:
+    """保存先に添付そのもの以外の file があるか (= 暗号化 zip を開いた中身が隣にある、 と読む)。
+    saved_as (= locate_in_dir の結果) を渡すと、 名前を付け替えて保存した添付そのものも「添付」 に数える。"""
     if not d.is_dir():
         return False
     names = {_nfc(Path(str(a.get("filename") or "")).name) for a in atts}
+    names |= {_nfc(s) for s in (saved_as or []) if s}
     return any(_nfc(p.name) not in names and not p.name.startswith(".") for p in d.iterdir())
 
 
@@ -121,6 +183,37 @@ def selftest() -> int:
         (d / "中身.pdf").write_bytes(b"y")
         expect("extracted_beside: 隣に別の file があれば True", extracted_beside(atts, d))
         expect("missing_in_dir: 保存先が無ければ全部", missing_in_dir(atts[:2], d / "nope") == ["案内.zip", "別紙.pdf"])
+    # 名前を付け替えて保存した添付 = 中身の sha256 で照らす (fetch が中身を返すときだけ)
+    blobs = {"z": b"zip-bytes", "p": b"%PDF-1.7 invoice"}
+    renamed = [{"filename": "案内.zip", "attachmentId": "z"}, {"filename": "invoice.pdf", "attachmentId": "p"}]
+    fetch = lambda a: blobs.get(a.get("attachmentId"))  # noqa: E731
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td)
+        (d / "案内.zip").write_bytes(b"zip-bytes")
+        (d / unicodedata.normalize("NFD", "請求書_甲野.pdf")).write_bytes(b"%PDF-1.7 invoice")
+        (d / "別の資料.pdf").write_bytes(b"%PDF-1.7 other!!")   # 大きさは同じ・中身が違う
+        loc = locate_in_dir(renamed, d, fetch)
+        expect("locate_in_dir: 名前で在るものは名前、 名前の違うものは中身の sha256 で保存先の名前を返す",
+               loc[0] == "案内.zip" and loc[1] is not None and _nfc(loc[1]) == "請求書_甲野.pdf")
+        expect("locate_in_dir: fetch が無ければ名前だけ (前の挙動)", locate_in_dir(renamed, d) == ["案内.zip", None]
+               and missing_in_dir(renamed, d) == ["invoice.pdf"])
+        expect("missing_in_dir: fetch を渡すと付け替えた名前の添付は無いと言わない", missing_in_dir(renamed, d, fetch) == [])
+        expect("locate_in_dir: 中身が違えば (大きさが同じでも) 見つからない・中身を返さない fetch は名前だけ",
+               locate_in_dir(renamed, d, lambda a: b"%PDF-1.7 nomatch" if a.get("attachmentId") == "p" else None)[1] is None
+               and locate_in_dir(renamed, d, lambda a: None)[1] is None)
+        expect("locate_in_dir: fetch が例外を出しても止まらない (名前だけで照らす)",
+               locate_in_dir(renamed, d, lambda a: 1 / 0) == ["案内.zip", None])
+        v_ren = value_for(renamed, saved_dir="docs/y/", saved_as=loc)
+        expect("value_for: 付け替えた名前を書く・名前の同じ添付には付けない",
+               _nfc(v_ren) == "保存済み: 案内.zip, invoice.pdf → docs/y/ (invoice.pdf は 請求書_甲野.pdf の名で)"
+               and state_of(v_ren) == "saved")
+        (d / "別の資料.pdf").unlink()
+        expect("extracted_beside: 付け替えて保存した添付そのものは中身と数えない (saved_as)",
+               not extracted_beside(renamed, d, loc) and extracted_beside(renamed, d))
+        calls = []
+        (d / "empty").mkdir()
+        expect("locate_in_dir: 照らす file の無い保存先では添付の中身を読みに行かない",
+               locate_in_dir(renamed, d / "empty", lambda a: calls.append(a) or b"x") == [None, None] and not calls)
     print(f"selftest: {'ALL PASS' if not fails else 'FAIL ' + str(len(fails))}")
     return 1 if fails else 0
 
