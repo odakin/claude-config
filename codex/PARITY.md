@@ -290,36 +290,36 @@ PostToolUse fallback treats such an observation conservatively. Pre-existing,
 unchanged dirty state is not attributed to this task, and repositories with no
 remote are left to the documented exception path. Git-side content gates and
 the instruction entry points therefore remain authoritative alongside this
-turn-end guard. The fifth limit is attribution within a shared checkout. The hook snapshots
-the dirty path set, HEAD and index entries, and regular worktree file content
-when readable. The current dirty count does not establish who made a change.
+turn-end guard. The fifth limit is attribution within a shared checkout, handled as follows.
 
-For an already reported foreign-dirt exception, inspect the exact diff and
-verify who owns the listed paths as required by the semantic rule. To display
-a manifest without changing state, feed `session_touch.py review` a JSON object
-with this native `session_id` and the repository's `cwd`. The display excludes
-paths the tracker knows this task wrote. It flags incomplete attribution,
-including legacy tracking. Present the reviewed paths and its
-`git-gate-ack <digest>` line to the owner. Only the exact line as the owner's
-next native prompt records the exception. Git state is sampled again before
-recording the manifest. The hook relies on the client to deliver the native
-`UserPromptSubmit` event and on the owner to affirm who owns the exact
-diff. It does not authenticate arbitrary processes running under the same
-OS account.
+<a id="completion-gate-attribution"></a>**Attribution.** The hook records when each of the
+thread's tool calls ran (a `PreToolUse` opens a call; the next hook event closes it) and, at
+`Stop`, narrows those windows with the thread's own rollout (the event's `transcript_path`,
+else the rollout named by the session id): a tool call's timestamp to its output's. A call
+without an output yet, or whose output names a process still running, stays open; a command
+that leaves work running (`&`, `nohup`, `setsid`, `disown`, `launchctl`, `open`, `osascript`,
+`screen`, `tmux`) keeps the window open until the thread ends. A dirty path counts for the
+thread when the tracker saw the thread write it, or its ctime (for a deleted path, its parent
+directory's) falls inside a window; ctime rather than mtime, because `cp -p`, `mv` and archive
+extraction keep an old mtime and nothing a user runs sets ctime back. A path counted only by
+time is dropped when another session's transcript names it in a tool call within ten seconds
+of its ctime while the thread's own calls do not (read from the end of recently written
+transcripts within a time budget; what is not read stays the thread's). A commit counts when
+its `Agent-Session:` trailer names the thread, or it has no such trailer and its committer
+time falls inside a window. Other sessions' paths and commits never hold the turn; they get
+one notice a day, and old ones without an owner are listed by
+[`scripts/stale-worktree-changes.py`](../scripts/stale-worktree-changes.py). A path the thread
+leaves uncommitted is resolved by commit, revert, or a disposition on its current content in
+that ledger (`keep`, `handoff`, `revert-ok`), which the gate reads. State written before calls
+were recorded keeps the earlier whole-repository comparison. Measured: three windows could not
+close for other windows' untracked files and in-progress edits, and each was steered to ask
+the owner for an acknowledgement line the owner could not judge.
 
-An exception applies to the reviewed fingerprints only, within the same
-session, worktree and branch, on the same local calendar day. A new or
-changed path, a path the task is known to have written, or an unreadable
-snapshot stays in the check. Receipts require readable regular files or
-deletions with an accessible parent directory. A path invalidated by an observed change does
-not regain its exception by returning to the old bytes. A new explicit
-confirmation can acknowledge a newly reviewed manifest. Unclassified tool
-calls do not establish authorship and cannot extend an exception to changed
-bytes. The original baseline, commit and push checks, and live remote
-comparison still apply. Legacy state can be reviewed and acknowledged
-without changing its baseline. This keeps the exact exception visible to
-the owner when it is first made without repeating it in later read-only
-turns.
+<a id="completion-gate-acknowledgement-retired"></a>The owner acknowledgement
+(`session_touch.py review` and a pasted `git-gate-ack <digest>` line) is retired: `review`
+reports that it is retired, and `acknowledge` records nothing and says so; its hook entry is
+removed with the next change to `hooks.json` (each change asks the owner to trust the hooks
+again). Receipts already stored in a thread's state are still read until the state ends.
 
 The hook records a separate `last_dirty_notice` keyed by the unresolved path
 set and the same session, worktree, branch, local day and tracking epoch.

@@ -611,6 +611,8 @@ def report(a, tid, cwd, got_model, got_effort, sources, residual, revealed, writ
               f" {cli} resume {tid} (同じ daemon に繋ぐ TUI)。 終わって 40〜60 秒後にアプリで開けば続きを話せる")
     if ct is not None:
         print(f"  知らせる = {ct.queue_hint(tid, '<掲示板の thread id と書いた中身を 1 行>')}")
+        if getattr(ct, "QUEUE_TURN_NOTE", ""):
+            print(f"  ⚠️ {ct.QUEUE_TURN_NOTE}")
     print(f"  読んだ指示 file: {', '.join(sources) or '(なし)'}"
           + (f" (封じた sandbox の外の残余 = {', '.join(residual)}: spec と sandbox の AGENTS.md で受ける)" if residual else ""))
     return 1 if mismatch else 0

@@ -242,6 +242,13 @@ def queue_command(thread_id: str, message: str, env: dict | None = None, which=N
     return [binary, "queue", "--thread", thread_id, "--message", message] if binary else None
 
 
+# A queued message waits behind the turn that is running. Measured: a window that kept calling `clock.sleep` inside
+# one turn (because it had been told to wait) received a queued message about 30 minutes late. So a message that
+# hands a Codex window a wait says to end the turn (conventions/multi-account-machine-surface.md#codex-queue-end-turn).
+QUEUE_TURN_NOTE = ("届くのは相手の今の turn の後 = 待たせるなら「待って」 と書かず「この turn を終えてください。"
+                   " 次の一手は掲示板と codex queue で送ります」 と書く")
+
+
 def queue_hint(thread_id: str, message: str = "<thread id と書いた中身を 1 行>", env: dict | None = None, which=None) -> str:
     cmd = queue_command(thread_id, message, env, which)
     if cmd is None:

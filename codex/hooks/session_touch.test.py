@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Exercise the Codex completion-gate acknowledgement on isolated Git data."""
+"""Exercise the Codex completion gate on isolated Git data.
+
+ReceiptTests runs on state written before the gate recorded tool calls (the whole-repository comparison and the
+retired owner acknowledgement, kept for states that still carry it). AttributionTests runs the current gate:
+only paths this thread wrote and its own commits are counted."""
 from __future__ import annotations
 
 import contextlib
@@ -14,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -21,10 +26,13 @@ spec = importlib.util.spec_from_file_location("session_touch", Path(__file__).wi
 assert spec is not None and spec.loader is not None
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
+TRACK = gate.track
 
 
 @unittest.skipIf(gate.fcntl is None, "receipt storage requires file locking")
 class ReceiptTests(unittest.TestCase):
+    LEGACY = True
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -38,9 +46,17 @@ class ReceiptTests(unittest.TestCase):
             "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
             "GIT_COMMITTER_NAME": "Fixture",
             "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
+            "CODEX_SESSION_TOUCH_ROLLOUT_DIRS": str(self.root / "rollouts"),
+            "CODEX_SESSION_TOUCH_TRANSCRIPT_DIRS": str(self.root / "transcripts"),
+            "STALE_WORKTREE_LEDGER": str(self.root / "stale-ledger.json"),
         })
         environment.start()
         self.addCleanup(environment.stop)
+        if self.LEGACY:
+            for name in ("review", "acknowledge"):
+                patcher = patch.object(gate, name, getattr(gate, "_legacy_" + name))
+                patcher.start()
+                self.addCleanup(patcher.stop)
         self.git("init", "-q", "-b", "main")
         for path in ("foreign a", "foreign-b", "ours"):
             (self.repo / path).write_text("base\n")
@@ -57,7 +73,16 @@ class ReceiptTests(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             code = fn({**self.event, **event})
+        if fn is TRACK and self.LEGACY:
+            self.strip_calls()
         return code, json.loads(out.getvalue()) if out.getvalue() else {}
+
+    def strip_calls(self):
+        """Make the state look written by a hook that did not record tool calls (the legacy comparison)."""
+        for path in (self.root / "state").glob("*.json"):
+            data = json.loads(path.read_text())
+            if any(data.pop(key, None) is not None for key in ("calls", "open_call", "open_ended_from")):
+                path.write_text(json.dumps(data, sort_keys=True))
 
     def track(self, command="git status", tool="Bash"):
         self.call(gate.track, tool_name=tool, hook_event_name="PreToolUse",
@@ -123,6 +148,8 @@ class ReceiptTests(unittest.TestCase):
             input=json.dumps({**self.event, **event}),
             capture_output=True, text=True, check=True,
         )
+        if action == "track" and self.LEGACY:
+            self.strip_calls()
         return json.loads(result.stdout) if result.stdout else {}
 
     def inspect_secondary(self):
@@ -1032,6 +1059,196 @@ class ReceiptTests(unittest.TestCase):
         with patch.object(gate, "fcntl", None):
             for _ in range(2):
                 self.blocked("ahead=0, behind=1")
+
+
+@unittest.skipIf(gate.fcntl is None, "the gate's state requires file locking")
+class AttributionTests(unittest.TestCase):
+    """The current gate: a thread is held only for what it wrote (policy 2026-12-09-codex-window-cannot-close)."""
+    LEGACY = False
+    setUp = ReceiptTests.setUp
+    git = ReceiptTests.git
+    call = ReceiptTests.call
+    strip_calls = ReceiptTests.strip_calls
+    track = ReceiptTests.track
+    nudge = ReceiptTests.nudge
+    blocked = ReceiptTests.blocked
+    bare_remote = ReceiptTests.bare_remote
+
+    def setUp(self):  # noqa: F811 - extends the shared fixture
+        ReceiptTests.setUp(self)
+        self.event["session_id"] = "fixture-thread-0001"   # a thread id long enough to name its rollout
+        self.state = gate.state_path(self.event)
+        dirs = patch.dict(os.environ, {"CODEX_SESSION_TOUCH_TRANSCRIPT_DIRS":
+                                       os.pathsep.join([str(self.root / "transcripts"), str(self.root / "rollouts")])})
+        dirs.start()
+        self.addCleanup(dirs.stop)
+        grace = patch.object(gate, "GRACE_SECONDS", 0.2)
+        grace.start()
+        self.addCleanup(grace.stop)
+        (self.root / "rollouts").mkdir()
+        (self.root / "transcripts").mkdir()
+
+    @staticmethod
+    def iso(t):
+        return datetime.datetime.fromtimestamp(t, tz=datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+
+    def rollout(self, calls, running=()):
+        """This thread's rollout with finished calls (start, end) and calls still running."""
+        lines = []
+        for n, (start, end) in enumerate(calls):
+            lines.append({"timestamp": self.iso(start), "type": "response_item",
+                          "payload": {"type": "custom_tool_call", "call_id": f"c{n}", "input": "x"}})
+            lines.append({"timestamp": self.iso(end), "type": "response_item",
+                          "payload": {"type": "custom_tool_call_output", "call_id": f"c{n}",
+                                      "output": [{"type": "input_text", "text": "Script completed"}]}})
+        for n, start in enumerate(running):
+            lines.append({"timestamp": self.iso(start), "type": "response_item",
+                          "payload": {"type": "custom_tool_call", "call_id": f"r{n}", "input": "x"}})
+        path = self.root / "rollouts" / f"rollout-2099-01-01T00-00-00-{self.event['session_id']}.jsonl"
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+
+    def finished_call(self, command="git status"):
+        """One tool call that ended before the next writes (its window is in the rollout)."""
+        start = time.time()
+        self.track(command)
+        self.rollout([(start - 0.05, time.time())])
+        time.sleep(0.5)
+
+    def write(self, name, text):
+        (self.repo / name).write_text(text)
+
+    def test_other_sessions_change_outside_the_calls_does_not_hold(self):
+        self.finished_call()
+        self.write("foreign a", "other a\n")
+        (self.repo / "new from elsewhere").write_text("x\n")
+        result = self.nudge()
+        self.assertNotEqual(result.get("decision"), "block", result)
+        self.assertIn("were not counted", result.get("systemMessage", ""))
+        self.assertEqual(self.nudge(), {})   # one notice a day
+
+    def test_a_write_during_a_call_holds(self):
+        start = time.time()
+        self.track("python3 tool.py")
+        self.write("ours", "script wrote this\n")
+        self.rollout([(start - 0.05, time.time() + 0.05)])
+        reason = self.blocked("changed during its tool calls")
+        self.assertNotIn("git-gate-ack", reason)
+
+    def test_running_call_and_no_rollout_count_until_now(self):
+        self.track("python3 tool.py")
+        time.sleep(0.5)
+        self.write("ours", "late\n")
+        self.blocked("dirty")   # no rollout: the hook window is open until the Stop
+        self.rollout([], running=[time.time() - 5])
+        self.write("foreign a", "later\n")
+        self.blocked("dirty")   # a call without an output yet stays open (a new path re-arms the notice)
+
+    def test_git_apply_during_a_call_holds(self):
+        patch_file = self.root / "change.patch"
+        self.write("ours", "changed\n")
+        patch_file.write_text(self.git("diff"))
+        self.git("checkout", "--", "ours")
+        time.sleep(0.5)
+        start = time.time()
+        self.track(f"git apply {patch_file}")
+        self.git("apply", str(patch_file))
+        self.rollout([(start - 0.05, time.time() + 0.05)])
+        self.blocked("dirty")
+
+    def test_copy_keeping_an_old_mtime_during_a_call_holds(self):
+        source = self.root / "candidate"
+        source.write_text("candidate\n")
+        os.utime(source, (1_000_000_000, 1_000_000_000))
+        start = time.time()
+        self.track("cp -p candidate ours")
+        shutil.copy2(source, self.repo / "ours")
+        self.rollout([(start - 0.05, time.time() + 0.05)])
+        self.blocked("dirty")
+
+    def test_background_command_keeps_the_window_open(self):
+        start = time.time()
+        self.track("nohup python3 writer.py > log 2>&1 &")
+        self.rollout([(start - 0.05, time.time())])
+        time.sleep(0.5)
+        self.write("ours", "written after the call returned\n")
+        self.blocked("dirty")
+
+    def test_deleted_paths_follow_their_directory(self):
+        self.finished_call()
+        (self.repo / "foreign-b").unlink()
+        self.assertNotEqual(self.nudge().get("decision"), "block")
+        start = time.time()
+        self.track("rm ours")
+        (self.repo / "ours").unlink()
+        self.rollout([(start - 0.05, time.time() + 0.05)])
+        self.blocked("dirty")
+
+    def test_only_own_commits_are_a_publication_duty(self):
+        self.bare_remote()
+        self.finished_call()
+        self.write("foreign a", "other session\n")
+        self.git("commit", "-qam", "other\n\nAgent-Session: claude:another-window")
+        self.assertNotEqual(self.nudge().get("decision"), "block")
+        start = time.time()
+        self.track("git commit -m mine")
+        self.write("ours", "mine\n")
+        self.git("commit", "-qam", "mine\n\nAgent-Session: codex:fixture-thread-0001")
+        self.rollout([(start - 0.05, time.time() + 0.05)])
+        self.blocked("local HEAD")
+
+    def test_ledger_disposition_resolves_own_dirt_for_this_content_only(self):
+        start = time.time()
+        self.track("python3 tool.py")
+        self.write("ours", "kept on purpose\n")
+        self.rollout([(start - 0.05, time.time() + 0.05)])
+        until = (datetime.date.today() + datetime.timedelta(days=3)).isoformat()
+        script = Path(gate.__file__).resolve().parents[2] / "scripts" / "stale-worktree-changes.py"
+        subprocess.run([sys.executable, str(script), "keep", "--repo", str(self.repo), "--path", "ours",
+                        "--until", until, "--reason", "fixture"], check=True, capture_output=True, text=True)
+        self.assertNotEqual(self.nudge().get("decision"), "block")
+        start = time.time()
+        self.track("python3 tool.py")
+        self.write("ours", "changed again\n")
+        self.rollout([(start - 0.05, time.time() + 0.05)])
+        self.blocked("dirty")
+
+    def transcript(self, name, command, when):
+        record = {"timestamp": self.iso(when), "type": "assistant",
+                  "message": {"role": "assistant", "content": [
+                      {"type": "tool_use", "name": "Bash", "input": {"command": command}}]}}
+        (self.root / "transcripts" / name).write_text(json.dumps(record) + "\n")
+
+    def test_a_path_only_another_session_named_is_not_counted(self):
+        start = time.time()
+        self.track("python3 slow-test.py")
+        self.write("new by other", "x\n")
+        self.transcript("other-session.jsonl", f"cp /tmp/x {self.repo / 'new by other'}", time.time())
+        self.rollout([(start - 0.05, time.time() + 0.05)])
+        self.assertNotEqual(self.nudge().get("decision"), "block")
+
+    def test_a_path_this_thread_also_named_stays_its_own(self):
+        start = time.time()
+        self.track("python3 slow-test.py")
+        self.write("new by both", "x\n")
+        when = time.time()
+        self.transcript("other-session.jsonl", "cat 'new by both'", when)
+        self.rollout([(start - 0.05, when + 0.05)])
+        rollout = self.root / "rollouts" / f"rollout-2099-01-01T00-00-00-{self.event['session_id']}.jsonl"
+        with rollout.open("a") as stream:
+            stream.write(json.dumps({"timestamp": self.iso(when), "type": "response_item",
+                                     "payload": {"type": "custom_tool_call", "call_id": "own",
+                                                 "input": "write 'new by both'"}}) + "\n")
+            stream.write(json.dumps({"timestamp": self.iso(when + 0.01), "type": "response_item",
+                                     "payload": {"type": "custom_tool_call_output", "call_id": "own",
+                                                 "output": "done"}}) + "\n")
+        self.blocked("dirty")
+
+    def test_owner_acknowledgement_is_retired(self):
+        self.assertEqual(self.call(gate.review)[0], 2)
+        _, body = self.call(gate.acknowledge, hook_event_name="UserPromptSubmit",
+                            prompt="git-gate-ack " + "0" * 64)
+        self.assertIn("retired", body["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(self.call(gate.acknowledge, hook_event_name="UserPromptSubmit", prompt="hello")[1], {})
 
 
 if __name__ == "__main__":

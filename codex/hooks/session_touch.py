@@ -2,8 +2,16 @@
 """Track repositories touched by Codex and enforce the completion Git gate.
 
 This is a turn-end forcing function, not an auto-commit or auto-push engine.
-PreToolUse captures repository baselines before Bash/apply_patch work. Stop
-then checks repositories whose state changed, compares local HEAD with the
+PreToolUse captures repository baselines before Bash/apply_patch work and
+records when each tool call ran. Stop counts only the dirty paths this thread
+could have written (a tracked write, or a file whose ctime falls inside one of
+its tool calls), drops a path another session's transcript names at that
+moment while this thread's does not, and counts a commit only when its
+Agent-Session trailer or its time is this thread's. Other sessions' changes
+in a shared checkout get one notice a day and never hold the turn
+(odakin-prefs plans/2026-12-09-codex-window-cannot-close-policy.md, measured:
+three windows could not close for other windows' untracked files). It then
+checks the repositories whose own state changed, compares local HEAD with the
 configured upstream's live remote head, and asks Codex for one continuation
 when unresolved Git state remains. The head comparison is skipped when the
 upstream is a local non-bare checkout that has the tracked branch checked out
@@ -20,6 +28,7 @@ from __future__ import annotations
 import contextlib
 import datetime
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -40,6 +49,14 @@ except ImportError:
 PRUNE_AGE_SECONDS = 30 * 24 * 60 * 60
 PATCH_PATH_RE = re.compile(r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$", re.MULTILINE)
 ACK_RE = re.compile(r"git-gate-ack ([0-9a-f]{64})")
+GRACE_SECONDS = 5.0          # ctime and hook clocks on one machine; covers the write just before the hook returns
+MAX_INTERVALS = 4000         # tool-call intervals kept per thread (oldest dropped)
+OVERLAP_SECONDS = 10.0       # another session's call naming a path within this distance of its ctime
+OVERLAP_BUDGET_SECONDS = 3.0 # transcript reading time per Stop; unread = the path stays this thread's
+TRANSCRIPT_TAIL_BYTES = 4 * 1024 * 1024  # read from the end of each recently written transcript
+# A command that leaves work running after the call returns: everything later counts until the thread ends.
+BACKGROUND_RE = re.compile(r"(?:^|[\s;(|])(?:nohup|setsid|disown|launchctl|osascript|screen|tmux|open)\s"
+                           r"|(?<![&>|<0-9])&(?![&>])")
 SNAPSHOT_BYTES = 16 * 1024 * 1024
 # A simple argv or a chain of simple Git commands only. Shell expansions,
 # redirects, variables, and unfamiliar forms cannot establish path ownership.
@@ -197,6 +214,257 @@ def secondary_git_inspection(event: dict[str, Any], roots: set[Path], primary: P
 
 def digest(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def _close_open_call(state: dict[str, Any], now: float) -> None:
+    start = state.pop("open_call", None)
+    if isinstance(start, (int, float)) and now >= start:
+        calls = state.setdefault("calls", [])
+        calls.append([float(start), float(now)])
+        del calls[:-MAX_INTERVALS]
+
+
+def record_call(state: dict[str, Any], event: dict[str, Any], before: bool, now: float | None = None) -> None:
+    """Remember when this thread could write: a PreToolUse opens a call, the next hook event closes it."""
+    now = time.time() if now is None else now
+    _close_open_call(state, now)
+    if before:
+        state["open_call"] = now
+        if BACKGROUND_RE.search(command_text(event)):
+            prior = state.get("open_ended_from")
+            state["open_ended_from"] = min(prior, now) if isinstance(prior, (int, float)) else now
+
+
+def rollout_path(event: dict[str, Any]) -> Path | None:
+    """The thread's own rollout: the event's transcript_path when supplied, else the file named by its session id."""
+    given = event.get("transcript_path")
+    if isinstance(given, str) and given:
+        return Path(given)
+    session = event.get("session_id")
+    if not isinstance(session, str) or not re.fullmatch(r"[0-9A-Za-z-]{8,}", session):
+        return None
+    value = os.environ.get("CODEX_SESSION_TOUCH_ROLLOUT_DIRS")
+    names = value.split(os.pathsep) if value is not None else ["~/.codex/sessions"]
+    for base in names:
+        try:
+            for path in Path(os.path.expanduser(base)).rglob(f"rollout-*{session}*.jsonl"):
+                return path
+        except OSError:
+            continue
+    return None
+
+
+def rollout_windows(event: dict[str, Any], since: float, now: float) -> list[tuple[float, float]] | None:
+    """Exact call windows from the rollout (a tool call's timestamp to its output's). A call without an output yet,
+    or whose output names a process still running (a yielded exec session), stays open to now. None when the
+    rollout cannot be read (the hook-time windows apply)."""
+    path = rollout_path(event)
+    if path is None:
+        return None
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as stream:
+            stream.seek(max(0, size - TRANSCRIPT_TAIL_BYTES))
+            lines = stream.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    started: dict[str, float] = {}
+    out: list[tuple[float, float]] = []
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        payload = record.get("payload") if isinstance(record, dict) else None
+        if not isinstance(payload, dict) or record.get("type") != "response_item":
+            continue
+        at = _iso_seconds(record.get("timestamp"))
+        call = payload.get("call_id")
+        if at is None or not isinstance(call, str) or at < since - 60:
+            continue
+        kind = payload.get("type")
+        if kind in {"custom_tool_call", "function_call"}:
+            started[call] = at
+        elif kind in {"custom_tool_call_output", "function_call_output"} and call in started:
+            text = json.dumps(payload.get("output"), ensure_ascii=False)
+            running = '\\"session_id\\":' in text and '\\"exit_code\\"' not in text
+            out.append((started.pop(call), now if running else at))
+    out += [(start, now) for start in started.values()]
+    return out
+
+
+def call_windows(state: dict[str, Any], now: float,
+                 event: dict[str, Any] | None = None) -> list[tuple[float, float]] | None:
+    """The thread's tool-call intervals, the open call and any background tail up to now. None for state from a
+    hook version that did not record calls (then the old whole-repository comparison applies). A Bash call's end is
+    not a hook event, so its hook window runs to the next event; the rollout's own call/output times replace those
+    windows when it can be read."""
+    if "calls" not in state and "open_call" not in state:
+        return None
+    out = [(float(a), float(b)) for a, b in state.get("calls", [])
+           if isinstance(a, (int, float)) and isinstance(b, (int, float))]
+    start = state.get("open_call")
+    if isinstance(start, (int, float)):
+        out.append((float(start), now))
+    if event is not None and out:
+        exact = rollout_windows(event, min(a for a, _ in out), now)
+        if exact is not None:
+            out = exact
+    tail = state.get("open_ended_from")
+    if isinstance(tail, (int, float)):
+        out.append((float(tail), now))
+    return out
+
+
+def written_during_calls(root: Path, rel: str, windows: list[tuple[float, float]]) -> tuple[bool, float | None]:
+    """Whether the path changed inside one of the windows. ctime, not mtime: copy -p, mv and tar keep an old mtime,
+    and nothing a user runs sets ctime back. A deleted path is read from its parent directory (any change there
+    counts = the safe side). Unreadable = written here."""
+    target = root / rel
+    try:
+        info = os.lstat(target)
+    except FileNotFoundError:
+        try:
+            info = os.lstat(target.parent)
+        except OSError:
+            return True, None
+    except OSError:
+        return True, None
+    changed = info.st_ctime
+    return any(a - GRACE_SECONDS <= changed <= b + GRACE_SECONDS for a, b in windows), changed
+
+
+def transcript_dirs() -> list[Path]:
+    value = os.environ.get("CODEX_SESSION_TOUCH_TRANSCRIPT_DIRS")
+    names = value.split(os.pathsep) if value is not None else ["~/.claude/projects", "~/.codex/sessions"]
+    return [Path(os.path.expanduser(name)) for name in names if name]
+
+
+def _iso_seconds(value: Any) -> float | None:
+    try:
+        return datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _call_texts(record: dict[str, Any]) -> list[str]:
+    """Tool-call inputs of one transcript line (Claude tool_use, Codex custom_tool_call / function_call)."""
+    texts = []
+    message = record.get("message")
+    if isinstance(message, dict) and isinstance(message.get("content"), list):
+        for part in message["content"]:
+            if isinstance(part, dict) and part.get("type") == "tool_use":
+                texts.append(json.dumps(part.get("input"), ensure_ascii=False))
+    payload = record.get("payload")
+    if isinstance(payload, dict) and payload.get("type") in {"custom_tool_call", "function_call"}:
+        texts.append(str(payload.get("input") or payload.get("arguments") or ""))
+    return texts
+
+
+def other_writers(root: Path, changed: dict[str, float], session: str,
+                  budget: float = OVERLAP_BUDGET_SECONDS) -> set[str]:
+    """Paths another session's tool call named within OVERLAP_SECONDS of the path's ctime while this thread's calls
+    did not (one direction only: a path this thread also named stays its own). Reads transcripts modified since the
+    earliest ctime, from the end, within a time budget; what is not read stays this thread's."""
+    if not changed or not session:
+        return set()
+    deadline = time.monotonic() + budget
+    earliest = min(changed.values()) - OVERLAP_SECONDS
+    named: dict[str, set[str]] = {rel: set() for rel in changed}
+    files = []
+    for base in transcript_dirs():
+        try:
+            for path in base.rglob("*.jsonl"):
+                try:
+                    if path.stat().st_mtime >= earliest:
+                        files.append(path)
+                except OSError:
+                    continue
+                if time.monotonic() > deadline:
+                    return set()
+        except OSError:
+            continue
+    for path in files:
+        who = "self" if session in path.name else path.name
+        try:
+            size = path.stat().st_size
+            with path.open("rb") as stream:
+                stream.seek(max(0, size - TRANSCRIPT_TAIL_BYTES))
+                lines = stream.read().decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            return set()
+        for line in reversed(lines):
+            if time.monotonic() > deadline:
+                return set()
+            if not any(rel in line for rel in changed):
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            at = _iso_seconds(record.get("timestamp")) if isinstance(record, dict) else None
+            if at is None:
+                continue
+            if at < earliest:
+                break
+            for text in _call_texts(record):
+                for rel, ctime in changed.items():
+                    if abs(at - ctime) <= OVERLAP_SECONDS and (rel in text or str(root / rel) in text):
+                        named[rel].add(who)
+    return {rel for rel, who in named.items() if who and "self" not in who}
+
+
+def own_commits(root: Path, base: str, head: str, session: str, windows: list[tuple[float, float]]) -> bool | None:
+    """Whether base..head holds a commit of this thread: its Agent-Session trailer names the thread, or it has no
+    such trailer and its committer time falls inside a call. None when the range cannot be read."""
+    if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", base or "") or base == head:
+        return False if base == head else None
+    result = run_git(root, "log", "--format=%ct%x00%B%x1e", f"{base}..{head}", timeout=3)
+    if result is None or result.returncode:
+        return None
+    for entry in result.stdout.split("\x1e"):
+        if not entry.strip():
+            continue
+        stamp, _, body = entry.strip("\n").partition("\x00")
+        trailers = re.findall(r"^Agent-Session:\s*(\S+)", body, re.MULTILINE)
+        if trailers:
+            if any(session and session in t for t in trailers):
+                return True
+            continue
+        try:
+            when = float(stamp)
+        except ValueError:
+            return True
+        if any(a - GRACE_SECONDS <= when <= b + GRACE_SECONDS for a, b in windows):
+            return True
+    return False
+
+
+def _load_dispositions():
+    """stale-worktree-changes.py dispositions (claude-config scripts/): {path: disposition or None}."""
+    try:
+        here = os.path.dirname(os.path.realpath(__file__))
+        source = os.path.join(here, os.pardir, os.pardir, "scripts", "stale-worktree-changes.py")
+        spec = importlib.util.spec_from_file_location("_stale_worktree_changes", source)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return lambda repo, rels: module.dispositions(module.load_config(), repo, rels)
+    except Exception:
+        return None
+
+
+def recorded_dispositions(root: Path, rels: set[str]) -> set[str]:
+    """Paths whose current content carries a keep / handoff / revert-ok in the stale-worktree ledger."""
+    if not rels:
+        return set()
+    reader = _load_dispositions()
+    if reader is None:
+        return set()
+    try:
+        found = reader(str(root), sorted(rels))
+    except Exception:
+        return set()
+    return {rel for rel, value in (found or {}).items() if value}
 
 
 def file_stamp(info: os.stat_result) -> tuple[int, ...]:
@@ -571,6 +839,7 @@ def track(event: dict[str, Any]) -> int:
             if state is None:
                 return 0
             repos = state["repos"]
+            record_call(state, event, before)
             writes = git_paths_from_tool(event, roots) if locked else None
             inspected, anchor = inspection_context(event, repos, roots if writes == {} else None)
             for root in roots:
@@ -619,7 +888,39 @@ def track(event: dict[str, Any]) -> int:
     return 0
 
 
+RETIRED_ACK = ("The owner acknowledgement (git-gate-ack) is retired: the gate counts only this thread's writes, and a "
+               "change it leaves is resolved by commit, revert or a stale-worktree ledger disposition "
+               "(scripts/stale-worktree-changes.py). Nothing was recorded.")
+
+
+def foreign_notice(path: Path, counts: dict[str, int]) -> str:
+    """One line a day per thread about other sessions' dirt it did not count (a file beside the state survives the
+    state's removal on a clean Stop)."""
+    if not counts:
+        return ""
+    marker = path.with_suffix(".foreign")
+    today = datetime.datetime.now().astimezone().date().isoformat()
+    try:
+        if marker.read_text(encoding="utf-8").strip() == today:
+            return ""
+    except OSError:
+        pass
+    try:
+        marker.write_text(today + "\n", encoding="utf-8")
+    except OSError:
+        return ""
+    detail = ", ".join(f"{Path(root).name} {n}" for root, n in sorted(counts.items()))
+    return ("Completion Git gate: uncommitted paths that changed outside this thread's tool calls were not counted "
+            f"({detail}). Old ones without an owner are listed by scripts/stale-worktree-changes.py.")
+
+
 def review(event: dict[str, Any]) -> int:
+    """Retired: the owner acknowledgement is no longer offered (policy 2026-12-09-codex-window-cannot-close-policy)."""
+    print(RETIRED_ACK, file=sys.stderr)
+    return 2
+
+
+def _legacy_review(event: dict[str, Any]) -> int:
     """Print the current candidate for one explicit repo without recording it."""
     session = event.get("session_id")
     requested = event.get("cwd")
@@ -645,6 +946,16 @@ def review(event: dict[str, Any]) -> int:
 
 
 def acknowledge(event: dict[str, Any]) -> int:
+    """Retired: a pasted git-gate-ack line records nothing and says so (the hook entry stays until hooks.json next
+    changes, so the owner re-trusts the hooks once)."""
+    prompt = event.get("prompt")
+    if (event.get("hook_event_name") == "UserPromptSubmit" and isinstance(prompt, str)
+            and ACK_RE.fullmatch(prompt.strip())):
+        emit({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": RETIRED_ACK}})
+    return 0
+
+
+def _legacy_acknowledge(event: dict[str, Any]) -> int:
     """Record an exact manifest only from the native user prompt lifecycle."""
     prompt = event.get("prompt")
     session = event.get("session_id")
@@ -792,7 +1103,8 @@ def push_refused_by_checkout(root: Path, remote: str, merge_ref: str) -> bool:
 
 
 def repo_issues(root: Path, entry: dict[str, Any], session: str = "",
-                observation: dict[str, Any] | None = None) -> list[str]:
+                observation: dict[str, Any] | None = None,
+                windows: list[tuple[float, float]] | None = None) -> list[str]:
     current = repo_signature(root, with_identity=observation is not None or "receipt" in entry)
     if observation is not None:
         observation["snapshot"] = current
@@ -800,7 +1112,27 @@ def repo_issues(root: Path, entry: dict[str, Any], session: str = "",
     if current is None or not isinstance(baseline, dict):
         return [f"{root}: Git state could not be read"]
     paths, initial_paths = current.get("paths"), baseline.get("paths")
-    if isinstance(paths, dict) and isinstance(initial_paths, dict):
+    own: set[str] | None = None
+    own_listed = entry.get("own_paths") if isinstance(entry.get("own_paths"), list) else []
+    if windows is not None and isinstance(paths, dict) and not current.get("gitlinks"):
+        timed: dict[str, float] = {}
+        own = set()
+        for rel in paths:
+            during, ctime = written_during_calls(root, rel, windows)
+            if rel in own_listed or ctime is None:
+                own.add(rel)
+            elif during:
+                own.add(rel)
+                timed[rel] = ctime
+        own -= other_writers(root, timed, session)
+        if observation is not None:
+            observation["foreign_paths"] = sorted(set(paths) - own)
+            observation["own_paths"] = sorted(own)
+    if own is not None:
+        # Only this thread's paths: pre-existing dirt and other sessions' changes are not its state to resolve.
+        before = initial_paths if isinstance(initial_paths, dict) else {}
+        changed_status = any(paths[rel] != before.get(rel) for rel in own)
+    elif isinstance(paths, dict) and isinstance(initial_paths, dict):
         changed_status = paths != initial_paths
     elif "paths" not in baseline:
         # Preserve version 1's original baseline comparison. Only a fresh,
@@ -813,6 +1145,8 @@ def repo_issues(root: Path, entry: dict[str, Any], session: str = "",
         changed_status = bool(current.get("dirty_count")) or current.get("status_hash") != baseline.get("status_hash")
     had_receipt = "receipt" in entry
     accepted = acknowledged_paths(session, root, entry, current) if had_receipt else set()
+    if own is not None:
+        accepted |= recorded_dispositions(root, own - accepted)
     if observation is not None:
         observation["accepted_paths"] = sorted(accepted)
     if not current.get("dirty_count"):
@@ -821,20 +1155,31 @@ def repo_issues(root: Path, entry: dict[str, Any], session: str = "",
     own_dirty = isinstance(paths, dict) and isinstance(own_paths, list) and any(
         isinstance(path, str) and path in paths for path in own_paths
     )
+    dirty_here = len(own) if own is not None else current.get("dirty_count", 0)
     unresolved_dirt = (changed_status or own_dirty or had_receipt
                        or not isinstance(paths, dict)
                        or bool(current.get("gitlinks"))
                        or bool(entry.get("post_only_fallback")))
-    changed = (current.get("head") != baseline.get("head") or changed_status
-               or bool(current.get("dirty_count") and unresolved_dirt)
+    head_moved = current.get("head") != baseline.get("head")
+    if head_moved and own is not None and windows is not None:
+        # Another session's commit in a shared checkout is not this thread's publication duty.
+        mine = own_commits(root, str(baseline.get("head") or ""), str(current.get("head") or ""), session, windows)
+        head_moved = mine is not False
+    changed = (head_moved or changed_status
+               or bool(dirty_here and unresolved_dirt)
                or bool(entry.get("post_only_fallback")) or bool(entry.get("commit_without_push")))
     if not changed:
         return []
     issues: list[str] = []
-    unacknowledged = current.get("dirty_count", 0) - len(accepted)
+    unacknowledged = (len(own - accepted) if own is not None
+                      else current.get("dirty_count", 0) - len(accepted))
     if unacknowledged and unresolved_dirt:
         detail = "exact dirty state could not be read"
-        if isinstance(paths, dict):
+        if own is not None:
+            linked = len((own - accepted).intersection(own_listed))
+            detail = (f"written by this thread: {linked} tracked write(s), "
+                      f"{unacknowledged - linked} changed during its tool calls")
+        elif isinstance(paths, dict):
             if isinstance(own_paths, list) and all(isinstance(name, str) for name in own_paths):
                 linked = len((paths.keys() - accepted).intersection(own_paths))
                 detail = f"tracked write attempts: {linked} path(s)"
@@ -848,7 +1193,12 @@ def repo_issues(root: Path, entry: dict[str, Any], session: str = "",
         if issues or not (accepted or verified_upstream):
             return issues
         latest = repo_signature(root, with_identity=observation is not None or had_receipt)
-        if (latest != current or
+        if own is not None and isinstance(latest, dict) and isinstance(latest.get("paths"), dict):
+            same = (latest.get("head") == current.get("head")
+                    and all(latest["paths"].get(rel) == paths.get(rel) for rel in own))
+        else:
+            same = latest == current
+        if (not same or
             (verified_upstream is not None and upstream_info(root) != verified_upstream)):
             if had_receipt:
                 acknowledged_paths(session, root, entry, latest or {})
@@ -991,8 +1341,10 @@ def dirty_notice_manifest(
             or not set(accepted) <= set(current["paths"])
             or repo_signature(root, with_identity=True) != current):
             continue
+        counted = observation.get("own_paths")
+        counted = set(counted) if isinstance(counted, list) else set(current["paths"])
         repos[str(root)] = {"worktree": current["identity"],
-                            "unresolved_paths": sorted(set(current["paths"]) - set(accepted)),
+                            "unresolved_paths": sorted(counted - set(accepted)),
                             "epoch": entry.get("epoch") or digest(entry.get("baseline"))}
         if gitlinks:
             repos[str(root)]["gitlinks"] = gitlinks
@@ -1023,12 +1375,16 @@ def nudge(event: dict[str, Any]) -> int:
     # The remote query can take time. Never hold the tracker lock while
     # probing it; if a tracker changed the state meanwhile, leave it intact.
     before = digest(state)
+    windows = call_windows(state, time.time(), event)
     inspection_context(event, state["repos"])
+    foreign_counts: dict[str, int] = {}
     for root_value, entry in state["repos"].items():
         if isinstance(root_value, str) and isinstance(entry, dict):
             root = Path(root_value)
             observation: dict[str, Any] = {}
-            found = repo_issues(root, entry, session if isinstance(session, str) else "", observation)
+            found = repo_issues(root, entry, session if isinstance(session, str) else "", observation, windows)
+            if observation.get("foreign_paths"):
+                foreign_counts[root_value] = len(observation["foreign_paths"])
             issues.extend(found)
             observations.append((root, entry, observation, found))
         else:
@@ -1089,7 +1445,8 @@ def nudge(event: dict[str, Any]) -> int:
                     if not issues and not keep:
                         if not has_notice:
                             path.unlink(missing_ok=True)
-                            emit({})
+                            notice_line = foreign_notice(path, foreign_counts)
+                            emit({"systemMessage": notice_line} if notice_line else {})
                             return 0
                         state["repos"] = {}
                     if digest(state) != before:
@@ -1099,7 +1456,8 @@ def nudge(event: dict[str, Any]) -> int:
             issues.append("Git gate state could not be verified")
     issues = [issue for issue in issues if issue not in duplicates]
     if not issues:
-        emit({})
+        notice = foreign_notice(path, foreign_counts)
+        emit({"systemMessage": notice} if notice else {})
         return 0
 
     detail = " | ".join(issues)
@@ -1107,12 +1465,13 @@ def nudge(event: dict[str, Any]) -> int:
         "Completion Git gate found unresolved repository state: "
         f"{detail}. Before reporting completion, inspect dirty/ahead/behind state, "
         "commit the authorized task paths, and push in the same command chain; then "
-        "verify local HEAD equals the live remote branch head. If a documented exception "
-        "applies, do not claim completion silently: state the exact repository, residual "
-        "state, and reason. A file you changed and leave uncommitted also needs an owner and a "
-        "date in the stale-worktree ledger (scripts/stale-worktree-changes.py handoff --request "
-        "<board request id> or keep --until <date> --reason <why>); content preserved elsewhere "
-        "is a reason to revert, not to leave it. See CONVENTIONS.md#completion-git-gate and "
+        "verify local HEAD equals the live remote branch head. Only paths this thread wrote "
+        "(tracked writes and files changed during its tool calls) and its own commits are "
+        "counted; other sessions' changes are not. A file you changed and leave uncommitted "
+        "needs an owner and a date in the stale-worktree ledger (scripts/stale-worktree-changes.py "
+        "handoff --request <board request id> or keep --until <date> --reason <why>), which this "
+        "gate then reads as resolved; content preserved elsewhere is a reason to revert "
+        "(revert-ok --preserved-in <ref>), not to leave it. See CONVENTIONS.md#completion-git-gate and "
         "conventions/multi-session-coordination.md#apply-with-commit."
     )
     if event.get("stop_hook_active") is True:
