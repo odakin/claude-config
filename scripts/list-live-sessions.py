@@ -123,6 +123,9 @@ def _codex_lines(rows: list[dict], indent: str = "   ") -> list[str]:
     for r in rows:
         out.append(f"{indent}• codex {_ct.describe(r)}")
         out.append(f"{indent}  知らせる (SendMessage は無い) = {_ct.queue_hint(r['id'])}")
+    note = getattr(_ct, "QUEUE_TURN_NOTE", "")
+    if out and note:
+        out.append(f"{indent}  ⚠️ {note}")
     return out
 
 
