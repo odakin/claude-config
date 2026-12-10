@@ -5069,6 +5069,8 @@ def _native8(actor: dict) -> str:
     sid = str((actor or {}).get("session_id") or "")
     if _NATIVE_RE.match(sid):
         return sid[:8]
+    if re.fullmatch(r"[0-9a-f]{8}", sid):  # 8 字だけで書いた窓の id (掲示板の board.py の _native8 と同じ読み、 2026-12-09 本人の裁定「守りの道具に 1 行足す」)
+        return sid
     head = str((actor or {}).get("task") or "").split(" ")[0]
     return head[:8] if re.fullmatch(r"[0-9a-f]{8}[0-9a-f-]*", head) else ""
 
@@ -8765,6 +8767,11 @@ def reviewer_approval_selftests(check) -> None:
             eid, cp = approval("hooks/check.sh", hook1, mode="100755")
             refused("[reviewer-B7] 依頼を出した窓の native が分からない依頼は受けない (別の窓だと確かめられない)",
                     "hooks/check.sh", hook1, eid, cp, "依頼を出した窓")
+            check("[reviewer-B7b] 依頼元の id が 16 進ちょうど 8 字なら、 その窓の頭 8 字として読む (9 字・16 進でない語は読まない)",
+                  _native8({"session_id": "cccccccc", "task": "workflow"}) == "cccccccc"
+                  and _native8({"session_id": "cccccccz", "task": "workflow"}) == ""
+                  and _native8({"session_id": "cccccccc0", "task": "workflow"}) == ""
+                  and _native8({"session_id": "role-work-conductor", "task": "workflow"}) == "")
             set_req(details="policy-stage: implement\npolicy-ref: prefs/plans/none.md")
             eid, cp = approval("hooks/check.sh", hook1, mode="100755")
             refused("[reviewer-B9] 無い方針の file を指す依頼は受けない", "hooks/check.sh", hook1, eid, cp, "HEAD に無い")
