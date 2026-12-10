@@ -30,6 +30,12 @@ Before writing math replies, read and apply
 
 Before delegating to a subagent, headless worker, or another session, read and apply `conventions/multi-session-coordination.md#worker-record-clause`; include the record contract in the initial assignment and keep the report route. This does not authorize delegation or a new task by itself.
 
+When the next move belongs to another window, the board, or the owner, end the
+turn instead of calling sleep again and again: a queued message or board notice
+starts the next turn only after the current one ends. Keep sleep for local work
+such as a build or a test run. Source:
+`conventions/multi-account-machine-surface.md#codex-queue-end-turn`.
+
 Before a Codex-origin commit, read and apply
 `codex/PARITY.md#git-session-provenance`; the commit must carry
 `Agent-Session`, `Agent-Model`, and `Agent-Effort`, preserving literal
