@@ -243,6 +243,9 @@ sections:
     legacy: "2-2"
     level: 3
     title: "md → PDF: Chrome headless + Python markdown"
+  - id: evidence-bundle-pdf
+    level: 3
+    title: "事務に出す証拠の綴り (メールの写し・届いた PDF・公開の頁) を 1 つの PDF にする"
   - id: pdf-snapshot-xlsx-submission
     legacy: "2-3"
     level: 3
