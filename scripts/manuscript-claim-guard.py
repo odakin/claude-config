@@ -5605,11 +5605,13 @@ def _shell_tokens(command: str) -> list[tuple[str, str, bool]] | None:
 
 def _shell_split(tokens: list[tuple[str, str, bool]]) -> list[dict]:
     """単純な command ごとの {words, wexp (語ごとに展開を含むか), redirs: [(記号, 先の語, 先が展開を含むか)], after_pipe,
-    procsub (process substitution を語に持つか)} の並び。"""
+    procsub (process substitution を語に持つか), depth (括弧の深さ = subshell・`$(…)`・process substitution の中は 1 つ深い)}
+    の並び。"""
     segs: list[dict] = []
+    depth = 0
 
     def new(carry: bool = False) -> dict:
-        return {"words": [], "wexp": [], "redirs": [], "after_pipe": carry, "procsub": False}
+        return {"words": [], "wexp": [], "redirs": [], "after_pipe": carry, "procsub": False, "depth": depth}
 
     cur = new()
     pending: str | None = None
@@ -5620,6 +5622,7 @@ def _shell_split(tokens: list[tuple[str, str, bool]]) -> list[dict]:
             cur["wexp"].append(False)
             cur["procsub"] = True
             outer.append(cur)
+            depth += 1
             cur = new()
             continue
         if kind == "op" and text == ")" and outer:
@@ -5627,6 +5630,7 @@ def _shell_split(tokens: list[tuple[str, str, bool]]) -> list[dict]:
                 cur["redirs"].append((pending, "", False))
                 pending = None
             segs.append(cur)
+            depth = max(0, depth - 1)
             cur = outer.pop()
             continue
         if kind == "op" and text in _SEP_OPS:
@@ -5634,6 +5638,10 @@ def _shell_split(tokens: list[tuple[str, str, bool]]) -> list[dict]:
                 cur["redirs"].append((pending, "", False))
                 pending = None
             segs.append(cur)
+            if text == "(":
+                depth += 1
+            elif text == ")":
+                depth = max(0, depth - 1)  # case の型の `)` も数える = 0 で止める (深さを読み違えても浅い側)
             # 区切りの後の空の command (`a |` + 改行 + `b`) は pipe を引き継ぐ
             carry = text in _PIPE_OPS or (cur["after_pipe"] and not cur["words"] and not cur["redirs"])
             cur = new(carry)
@@ -6088,29 +6096,209 @@ def _resolve_word_path(word: str, base: Path | None) -> Path | None:
     return base / p if base is not None else None
 
 
-def patch_applications(command: str, cwd: Path | None) -> list[tuple[str, Path | None, list[str] | None, str | None, list[str]]]:
-    """command の中の、 patch を当てる単純な command = (道具, 当てる dir, patch の中身の並び 〔読めなければ None〕,
-    --directory の値, 名指した宛先 〔patch の 1 つめの位置引数〕)。 当てない形は外す。"""
+_PATCH_VAR_RE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
+_DECLARE_WORDS = frozenset({"export", "local", "declare", "typeset", "readonly"})
+
+
+def _patch_word_path(word: str | None, base: Path | None) -> Path | None:
+    """patch の段の語 (変数を展開した後) を path に。 展開できずに残った `$`・`` ` `` の語は場所が分からない = None
+    (`_resolve_word_path` は `$S/x` を base の下の名と読む = 一時 dir の写しを作業の dir の repo に帰した)。"""
+    if word is None or "$" in word or "`" in word:
+        return None
+    return _resolve_word_path(word, base)
+
+
+def _patch_assign_counts(segs: list[dict], loops: dict[str, list[str] | None] | None = None) -> Counter:
+    """command の中で名ごとに代入する回数。 2 回以上 (条件で分かれうる)・for の変数・read の変数は値を決めない。
+    loops を渡せば、 for の変数の語の並び (literal だけなら値の並び = 同じ名の for は合わせる、 展開・glob・brace を
+    含めば None で回数に数える) を入れ、 literal の for は回数に数えない。"""
+    counts: Counter = Counter()
+    for s in segs:
+        ws = list(s["words"])
+        es = list(s["wexp"])
+        while ws and ws[0] in _KEYWORDS:
+            ws, es = ws[1:], es[1:]
+        if ws and ws[0] in _DECLARE_WORDS:
+            ws, es = ws[1:], es[1:]
+        if ws and ws[0] in ("for", "select") and len(ws) > 1:
+            name = ws[1]
+            vals = ws[3:] if len(ws) > 2 and ws[2] == "in" else []
+            literal = vals and not any(es[3:]) and not any(re.search(r"[*?\[{}]", v) for v in vals)
+            if loops is not None and literal and loops.get(name, []) is not None:
+                loops[name] = (loops.get(name) or []) + [v for v in vals if v not in (loops.get(name) or [])]
+            else:
+                counts[name] += 2
+                if loops is not None:
+                    loops[name] = None
+            continue
+        if ws and ws[0] in ("read", "mapfile", "readarray", "getopts", "unset"):
+            for w in ws[1:]:
+                if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", w):
+                    counts[w] += 2
+            continue
+        for w in ws:
+            if m := re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)\+=.*", w):
+                counts[m.group(1)] += 2  # 足す代入 = 値を決めない
+                continue
+            if not _ASSIGN_RE.fullmatch(w):
+                break
+            counts[w.split("=", 1)[0]] += 1
+    return counts
+
+
+def _patch_mktemp_path(args: list[str], here: Path | None, env: dict[str, str | None]) -> str | None:
+    """`mktemp -d …` が作る dir の path (X は置かない)。 型 (template) が無ければ TMPDIR (または -p・--tmpdir の dir) の下。"""
+    base, tmpl, i = None, None, 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-t", "-p") and i + 1 < len(args):
+            if a == "-p":
+                base = args[i + 1]
+            i += 2
+            continue
+        if a.startswith("--tmpdir="):
+            base = a.split("=", 1)[1]
+        elif not a.startswith("-"):
+            tmpl = a
+        i += 1
+    if base is not None:
+        b = _patch_word_path(_patch_expand(base, "$" in base, env), here)
+        if b is None:
+            return None
+        return str(b / (tmpl or "tmp.XXXXXXXX"))
+    if tmpl is not None:
+        p = _patch_word_path(_patch_expand(tmpl, "$" in tmpl, env), here)
+        return str(p) if p is not None else None
+    return str(Path(os.environ.get("TMPDIR") or "/tmp") / "tmp.XXXXXXXX")
+
+
+def _patch_expand(word: str, exp: bool, env: dict[str, str | None]) -> str | None:
+    """語の `$NAME`・`${NAME}` を、 同じ command の中で 1 回だけ代入した値と HOME・TMPDIR で置く。 置けない展開
+    (`$(…)`・`${x:-…}`・位置の引数・backtick・値の決まらない名) が残れば None。 展開を含まない語はそのまま。"""
+    if not exp:
+        return word
+    if "`" in word:
+        return None
+
+    def sub(m: re.Match) -> str:
+        v = env.get(m.group(1) or m.group(2))
+        if v is None:
+            raise KeyError
+        return v
+    try:
+        out = _PATCH_VAR_RE.sub(sub, word)
+    except KeyError:
+        return None
+    return None if "$" in out else out
+
+
+def patch_applications(command: str, cwd: Path | None) -> list[tuple[str, Path | None, list[str] | None, str | None, str | None]]:
+    """command の中の、 patch を当てる単純な command = (道具, 当てる dir 〔読めなければ None〕, patch の中身の並び
+    〔読めなければ None〕, --directory の値, 1 つめの file の節の書き先 〔patch の -o の値か 1 つめの位置引数、
+    当てる dir から読む語〕)。 当てない形は外す。 dir と file の語の変数は、 同じ command の中で 1 回だけ代入した値
+    (`$(mktemp -d)` は一時 dir。 if の枝 〔then・else・elif の後〕 の代入は値を決めない)・HOME・TMPDIR で置き、
+    subshell (`( … )`・`$( … )`) の中の cd と代入は外に持ち出さない。
+    for の変数は、 語の並びが literal なら値ごとに全部を数える (組み合わせが 32 を越えれば値を決めない)。"""
     split = _split_heredocs(command) if "<<" in command else (command, [])
     bodies_ok = split is not None
     toks = _shell_tokens(split[0] if split else command)
     if toks is None:  # 字句に分けられない = 当てる語があれば中身を読めない扱い
         if re.search(r"\bgit\b[^;&|\n]*\b(?:apply|am)\b|(?:^|[\s;&|(])patch\b", command):
-            return [("patch", cwd, None, None, [])]
+            return [("patch", cwd, None, None, None)]
         return []
-    bodies = list(split[1]) if split else []
-    out: list[tuple[str, Path | None, list[str] | None, str | None, list[str]]] = []
+    segs = _shell_split(toks)
+    loops: dict[str, list[str] | None] = {}
+    counts = _patch_assign_counts(segs, loops)
+    fixed = {n: v for n, v in loops.items() if v and not counts.get(n)}  # for だけが値を入れる名 (同じ名の for は値を合わせる)
+    combos: list[dict[str, str]] = [{}]
+    for n, vals in fixed.items():
+        nxt = [dict(c, **{n: v}) for c in combos for v in vals]
+        if len(nxt) > 32:
+            break
+        combos = nxt
+    out: list[tuple[str, Path | None, list[str] | None, str | None, str | None]] = []
+    seen: set = set()
+    for combo in combos:
+        for app in _patch_apps_once(segs, list(split[1]) if split else [], bodies_ok, cwd, counts, combo):
+            key = (app[0], str(app[1]), None if app[2] is None else tuple(app[2]), app[3], app[4])
+            if key not in seen:
+                seen.add(key)
+                out.append(app)
+    return out
+
+
+def _patch_apps_once(segs: list[dict], bodies: list[str], bodies_ok: bool, cwd: Path | None, counts: Counter,
+                     fixed: dict[str, str]) -> list[tuple[str, Path | None, list[str] | None, str | None, str | None]]:
+    """patch_applications の 1 回ぶん (for の変数を fixed の値に置いた回)。"""
+    out: list[tuple[str, Path | None, list[str] | None, str | None, str | None]] = []
     here = cwd
-    for s in _shell_split(toks):
+    env: dict[str, str | None] = {"HOME": os.path.expanduser("~")} if not counts.get("HOME") else {}
+    if os.environ.get("TMPDIR") and not counts.get("TMPDIR"):
+        env["TMPDIR"] = os.environ["TMPDIR"]
+    env.update(fixed)
+    single: set[str] = set()  # 同じ command の前の段で 2 つの file の diff が書いた patch (節が 1 つ)
+    depth, saved = 0, []  # 括弧の外の (here, env) = subshell を出たら戻す
+    for si, s in enumerate(segs):
+        d = s.get("depth", 0)
+        while depth < d:
+            saved.append((here, dict(env)))
+            depth += 1
+        while depth > d:
+            here, env = saved.pop() if saved else (here, env)
+            depth -= 1
         nbody = sum(1 for op, _, _ in s["redirs"] if op in ("<<", "<<-"))
         seg_bodies, bodies = (bodies[:nbody], bodies[nbody:]) if bodies_ok else ([], bodies)
+        raw = list(s["words"])
+        rexp = list(s["wexp"])
+        lead: list[str] = []
+        while raw and raw[0] in _KEYWORDS:  # `do T=…`・`then S=…`
+            lead.append(raw[0])
+            raw, rexp = raw[1:], rexp[1:]
+        branch = any(k in ("then", "else", "elif") for k in lead)  # 条件の枝の中の代入 = 通らないかもしれない
+        if raw and raw[0] in _DECLARE_WORDS:
+            raw, rexp = raw[1:], rexp[1:]
+        if raw and all(_ASSIGN_RE.fullmatch(w) for w in raw):  # 代入だけの command = 後の語の変数の値
+            for w, e in zip(raw, rexp):
+                name, val = w.split("=", 1)
+                nxt = segs[si + 1] if si + 1 < len(segs) else None
+                quoted = re.fullmatch(r"\$\(\s*mktemp(\s[^()`]*)?\)", val)  # 二重引用の中 = 1 つの語のまま
+                if counts.get(name) != 1 or branch:
+                    env[name] = None
+                elif val == "$" and nxt is not None and nxt.get("depth", 0) == d + 1 and _unwrap(nxt["words"])[:1] == ["mktemp"]:
+                    env[name] = _patch_mktemp_path(_unwrap(nxt["words"])[1:], here, env)
+                elif quoted:
+                    env[name] = _patch_mktemp_path((quoted.group(1) or "").split(), here, env)
+                else:
+                    env[name] = _patch_expand(val, e, env)
+            continue
         words = _unwrap(s["words"])
+        if words:
+            wexp = s["wexp"][len(s["words"]) - len(words):]
+            words = [x if (x := _patch_expand(w, e, env)) is not None else w for w, e in zip(words, wexp)]
+        prog = PurePosixPath(words[0]).name if words else ""
+        for op, dest, exp in s["redirs"]:  # 書く redirect の先 = 2 つの file の diff の出力だけを「節が 1 つの patch」 と覚える
+            if op in (">", ">|", ">>", "&>", "&>>", "<>") and dest:
+                rp = _patch_word_path(_patch_expand(dest, exp, env), here)
+                if rp is not None:
+                    key = os.path.normpath(str(rp))
+                    if op in (">", ">|") and prog == "diff" and _diff_single_section(words[1:], here):
+                        single.add(key)
+                    else:
+                        single.discard(key)
         if not words:
             continue
-        prog = PurePosixPath(words[0]).name
+        if prog in ("source", ".", "eval"):
+            env.clear()  # 読み込む file・eval の文が変数を変えうる = 以後の値は決めない
+            continue
         if prog in ("cd", "pushd"):
             arg = [w for w in words[1:] if not w.startswith("-")]
-            here = _resolve_word_path(arg[0], here) if len(arg) == 1 and not any(s["wexp"]) else None
+            if not arg and words[1:] == []:
+                here = Path(os.path.expanduser("~"))
+            else:
+                here = _patch_word_path(arg[0], here) if len(arg) == 1 else None
+            continue
+        if prog == "popd":
+            here = None
             continue
 
         def stdin_texts() -> list[str] | None:
@@ -6119,8 +6307,8 @@ def patch_applications(command: str, cwd: Path | None) -> list[tuple[str, Path |
             if s["after_pipe"] or (not bodies_ok and nbody):
                 return None
             for op, dest, exp in s["redirs"]:
-                if op == "<" and dest and not exp:
-                    p = _resolve_word_path(dest, here)
+                if op == "<" and dest:
+                    p = _patch_word_path(_patch_expand(dest, exp, env), here)
                     t = read_text(p) if p is not None else None
                     return [t] if t is not None else None
                 if op == "<<<":
@@ -6130,7 +6318,7 @@ def patch_applications(command: str, cwd: Path | None) -> list[tuple[str, Path |
         def file_texts(files: list[str], base: Path | None) -> list[str] | None:
             texts = []
             for f in files:
-                p = _resolve_word_path(f, base)
+                p = _patch_word_path(f, base)
                 t = read_text(p) if p is not None else None
                 if t is None:
                     return None
@@ -6149,7 +6337,7 @@ def patch_applications(command: str, cwd: Path | None) -> list[tuple[str, Path |
                 continue  # index だけに当てる = 作業ツリーは変えない (commit の門が判定する)
             if sub == "am" and any(a in _AM_NO_WRITE for a in args):
                 continue
-            wd = _resolve_word_path(where[-1], here) if where else here
+            wd = _patch_word_path(where[-1], here) if where else here
             directory = next((a.split("=", 1)[1] for a in args if a.startswith("--directory=")), None)
             files = [a for a in args if not a.startswith("-")]
             if sub == "am" and any(a in _AM_UNREADABLE for a in args):
@@ -6158,64 +6346,144 @@ def patch_applications(command: str, cwd: Path | None) -> list[tuple[str, Path |
                 texts = file_texts(files, wd)
             else:
                 texts = stdin_texts()
-            out.append((f"git {sub}", wd, texts, directory, []))
+            out.append((f"git {sub}", wd, texts, directory, None))
         elif prog == "patch":
             args = words[1:]
             if any(a in _PATCH_DRY or a.startswith("--dry-run") for a in args):
                 continue
-            wd, infile, pos, i = here, None, [], 0
+            wd, infile, outfile, pos, i = here, None, None, [], 0
             while i < len(args):
                 a = args[i]
                 if a in _PATCH_VALUE_OPTS and i + 1 < len(args):
                     if a == "-d":
-                        wd = _resolve_word_path(args[i + 1], here)
+                        wd = _patch_word_path(args[i + 1], here)
                     elif a == "-i":
                         infile = args[i + 1]
+                    elif a == "-o":
+                        outfile = args[i + 1]
                     i += 2
                     continue
                 if a.startswith("--directory="):
-                    wd = _resolve_word_path(a.split("=", 1)[1], here)
+                    wd = _patch_word_path(a.split("=", 1)[1], here)
                 elif a.startswith("--input="):
                     infile = a.split("=", 1)[1]
+                elif a.startswith("--output="):
+                    outfile = a.split("=", 1)[1]
+                elif re.fullmatch(r"-[dio].+", a):  # 値を続けて書いた短い形 (`-d<dir>`・`-o<file>`)
+                    if a[1] == "d":
+                        wd = _patch_word_path(a[2:], here)
+                    elif a[1] == "i":
+                        infile = a[2:]
+                    else:
+                        outfile = a[2:]
                 elif not a.startswith("-"):
                     pos.append(a)
                 i += 1
             if infile is None and len(pos) >= 2:
                 infile = pos[1]
             texts = file_texts([infile], wd) if infile else stdin_texts()
-            out.append(("patch", wd, texts, None, pos[:1]))
+            dest = outfile if outfile is not None else (pos[0] if pos else None)
+            if texts is None and dest not in (None, "-") and _patch_word_path(dest, wd) is not None and not seg_bodies \
+                    and not s["after_pipe"]:
+                if infile:
+                    src = _patch_word_path(infile, wd)
+                else:
+                    src = next((_patch_word_path(_patch_expand(dt, ex, env), here) for op, dt, ex in s["redirs"]
+                                if op == "<" and dt), None)
+                if src is not None and os.path.normpath(str(src)) in single:
+                    texts = [""]  # 中身はまだ無いが節は 1 つ = 書き先だけで判定する
+            out.append(("patch", wd, texts, None, dest))
     return out
+
+
+_DIFF_VALUE_OPTS = frozenset({
+    "-L", "--label", "-U", "--unified", "-C", "--context", "-I", "--ignore-matching-lines", "-x", "--exclude", "-X",
+    "--exclude-from", "-F", "--show-function-line", "-W", "--width", "--tabsize", "--horizon-lines", "-D", "--ifdef",
+    "--line-format", "--old-line-format", "--new-line-format", "--unchanged-line-format", "--old-group-format",
+    "--new-group-format", "--changed-group-format", "--unchanged-group-format", "--color", "--palette"})
+_DIFF_MULTI_OPTS = frozenset({"--recursive", "--new-file", "--unidirectional-new-file", "--from-file", "--to-file",
+                              "--starting-file"})
+
+
+def _diff_single_section(args: list[str], here: Path | None) -> bool:
+    """`diff` (git の diff でない) が 2 つの file を比べる形か = 出力の patch の file の節は 1 つ。 dir を比べうる形
+    (-r・-N・dir の operand)・file の数を変える option・値の決まらない operand は外す。 まだ無い operand は file と見る
+    (同じ command の前の段で書く file・消えた一時の file)。"""
+    ops, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a in _DIFF_VALUE_OPTS:
+            i += 2
+            continue
+        if a.startswith("--"):
+            if a.split("=", 1)[0] in _DIFF_MULTI_OPTS:
+                return False
+        elif a.startswith("-") and len(a) > 1:
+            if a[:2] not in _DIFF_VALUE_OPTS and set(a[1:]) & set("rNPS"):
+                return False
+        else:
+            ops.append(a)
+        i += 1
+    if len(ops) != 2:
+        return False
+    for o in ops:
+        if o.endswith("…)"):
+            continue  # process substitution = 1 つの流れ
+        p = _patch_word_path(o, here)
+        if p is None or p.is_dir():
+            return False
+    return True
+
+
+def _patch_sections(text: str) -> int:
+    """patch の中の file の節の数の上の見積もり (`diff --git` の行・`+++ ` の行・`--- ` の行の多い方。 context 形式の
+    diff は hunk ごとにも `--- ` の行を持つ = 多めに数える側)。"""
+    return max(len(re.findall(r"^diff --git ", text, re.M)), len(re.findall(r"^\+\+\+ ", text, re.M)),
+               len(re.findall(r"^--- ", text, re.M)))
 
 
 def protected_patch_writes(command: str, cwd: Path | None) -> list[tuple[str, str, str]]:
     """patch を当てる command の宛先のうち守られた file = (道具, repo の名, repo 相対 path) の並び。 中身を読めない patch を
-    守られた path を持つ repo に当てる形は path の代わりに「(patch の中身を読めない)」。"""
+    守られた path を持つ repo に当てる形は path の代わりに「(patch の中身を読めない)」。 patch に書き先 (-o の値か
+    1 つめの位置引数) を渡した形は、 1 つめの file の節をそこに書く (見出しの path は使わない)。 2 つめからの節は見出しの
+    path に書く (macOS の patch で実測) = 節が 2 つ以上か中身を読めなければ、 見出しの側も今までどおり判定する。
+    当てる dir・書き先を読めない (同じ command で値の決まらない変数・置換) ときは、 今までどおり session の dir と
+    見出しで判定する (今の版より広くは止めない)。"""
     if not re.search(r"\b(?:apply|am|patch)\b", command):
         return []  # 安い前段 (下の述語は必ずこの語のどれかを要る = 上位集合)
     hits: list[tuple[str, str, str]] = []
-    for tool, wd, texts, directory, explicit in patch_applications(command, cwd):
+
+    def judge(tool: str, target: Path, rel: str) -> bool:
+        repo = repo_root(target)
+        if repo is None:
+            return False
+        try:
+            rrel, _ = target_identity(target, repo)
+            hit = _patch_target_protected(repo, rrel)
+        except (InspectionError, OSError, ValueError):
+            rrel, hit = rel, True  # 判定できない = 止める側
+        if hit:
+            hits.append((tool, repo.name, rrel))
+        return hit
+
+    for tool, wd, texts, directory, first_dest in patch_applications(command, cwd):
         wd = wd if wd is not None else cwd
         if wd is None:
             continue
+        fp = _patch_word_path(first_dest, wd) if first_dest not in (None, "-") else None
+        if fp is not None:
+            judge(tool, Path(os.path.normpath(str(fp))), first_dest)
         if texts is None:
             repo = repo_root(wd)
             if repo is not None and _repo_has_protection(repo):
                 hits.append((tool, repo.name, "(patch の中身を読めない)"))
             continue
-        heads = [h for t in texts for h in patch_header_paths(t)] + list(explicit)
+        if (fp is not None or first_dest == "-") and len(texts) == 1 and _patch_sections(texts[0]) <= 1:
+            continue  # 節が 1 つ = 全部を書き先 (-o - なら標準出力) に書く。 書き先を読めなければ見出しで判定する
+        heads = [h for t in texts for h in patch_header_paths(t)]
         for hp in heads:
             for rel in _patch_rel_candidates(hp, directory):
-                target = Path(os.path.normpath(str(wd / rel)))
-                repo = repo_root(target)
-                if repo is None:
-                    continue
-                try:
-                    rrel, _ = target_identity(target, repo)
-                    hit = _patch_target_protected(repo, rrel)
-                except (InspectionError, OSError, ValueError):
-                    rrel, hit = rel, True  # 判定できない = 止める側
-                if hit:
-                    hits.append((tool, repo.name, rrel))
+                if judge(tool, Path(os.path.normpath(str(wd / rel))), rel):
                     break
     return hits
 
@@ -6229,6 +6497,9 @@ def patch_write_reason(hits: list[tuple[str, str, str]]) -> str:
             f" 検収係の承認を記録してから `python3 {eng} apply --file <path> --candidate <全文 file> --change '<1 行>'` で入れる"
             " (掲示板の worker = 候補を submit して依頼元に回す)。 守られていない file だけの patch は通る = 守られた file を外した"
             " patch に分ける。 中身を読めない形 (pipe) は、 patch を file に書いて `git apply <file>` で当てる。"
+            " 一時 dir の写しに当てるなら、 写しを書き先に名指すか (`patch <写し> <patch>`・`patch -o <出力> …`)、 dir を"
+            " literal か同じ command の中で 1 回だけ代入した変数で書く (値の決まらない変数・置換の dir は session の dir と"
+            " 見なす。 patch の file を同じ command の中で作ると中身を読めない = 先に作ってから当てる)。"
             " 正本 = claude-config/conventions/agent-rule-ownership.md")
 
 
@@ -7490,6 +7761,54 @@ def patch_and_net_selftests(check) -> None:
                 f"git -C {repo} status", f"cat {pg}")}
             check("patch: 守られた file の無い patch・当てない形 (--check・--stat・--cached・am --abort・--dry-run)・ほかの"
                   " command は止めない: " + ", ".join(c[:50] for c, v in passed.items() if v), not any(passed.values()))
+            # 一時 dir の写しに当てる形 (変数の dir・subshell の cd・書き先を名指した patch・-o) を作業の dir の repo に帰さない。
+            # 同じ形で dir・書き先が守られた repo を指せば止める。 前提 = scratch は repo の外・multi は節が 2 つ
+            scratch = root / "scratch"
+            scratch.mkdir()
+            pm = root / "multi.patch"
+            pm.write_text(patch_for("plain.txt", "one", "two") + pg.read_text(encoding="utf-8"), encoding="utf-8")
+            check("patch: 前提 (写しの dir は repo の外・multi.patch は節が 2 つで 2 つめが守られた gate.py)",
+                  repo_root(scratch) is None and _patch_sections(pm.read_text(encoding="utf-8")) == 2
+                  and patch_header_paths(pm.read_text(encoding="utf-8"))[-1] == "b/gate.py")
+
+            def stops_in(cmd: str, where: Path) -> bool:
+                return bool(protected_patch_writes(cmd, where))
+            stopped2 = {c: stops_in(c, w) for c, w in (
+                (f'S={repo}; cd "$S" && git apply {pg}', root), (f'S={repo}; git -C "$S" apply {pg}', root),
+                (f'S={repo}; patch -p1 -d "$S" < {pg}', root),
+                (f"cd {repo} && (cd {scratch} && true) && git apply {pg}", root),
+                (f"X=$(cd {scratch} && pwd); git apply {pg}", repo),
+                (f"cd {repo} && patch copy.txt < {pm}", root), (f"patch -p1 -d {repo} -o {scratch}/out.txt < {pm}", root),
+                (f"cd {repo} && patch gate.py < {pp}", root), (f'cd "$UNSET_DIR" && git apply {pg}', repo),
+                (f'S={scratch}; S={repo}; cd "$S" && git apply {pg}', repo),
+                (f'if false; then S={scratch}; fi; cd "$S" && git apply {pg}', repo),
+                (f"for r in {scratch} {repo}; do (cd $r && git apply {pg}); done", root),
+                (f"diff -u gate.py {scratch}/n1.py > {scratch}/d1.patch; patch -p1 < {scratch}/d1.patch", repo),
+                (f"diff -ru {scratch}/a {scratch}/b > {scratch}/d2.patch; patch -s -o {scratch}/o.py x.py < {scratch}/d2.patch",
+                 repo),
+                (f"diff -u {scratch}/a.py {scratch}/b.py > {scratch}/d3.patch; patch gate.py {scratch}/d3.patch", repo))}
+            check("patch: 変数・subshell の後・書き先の名指しでも宛先が守られた file なら止める (同じ command の中の代入で"
+                  " repo を指す dir・subshell を出た後の cd・節が 2 つの patch の 2 つめ・守られた file を書き先に名指す・値の決まら"
+                  " ない dir は session の dir・for の値の 1 つが repo・同じ command で作った patch を書き先なしで当てる形と"
+                  " -r の diff の patch と守られた書き先): " + ", ".join(c[:60] for c, v in stopped2.items() if not v), all(stopped2.values()))
+            passed2 = {c: stops_in(c, repo) for c in (
+                f"T={scratch}; cp gate.py $T/x.py && patch -s $T/x.py {pg}",
+                f"patch -s -o {scratch}/out.py gate.py < {pg}",
+                f'S={scratch}/w; mkdir -p "$S"; (cd "$S" && patch -p1 -s < {pg})',
+                f'S={scratch}/w; git -C "$S" apply {pg}', f'T=$(mktemp -d); cd "$T" && patch -p1 < {pg}',
+                f'T="$(mktemp -d -t probe)"; patch -s -p1 -d "$T" < {pg}',
+                f"for k in a b; do (cd {scratch}/$k && patch -p1 -s < {pg}); done",
+                f"S={scratch}; diff -u gate.py $S/n4.py > $S/d4.patch; cp gate.py $S/x.py && patch -s -o $S/o4.py $S/x.py $S/d4.patch",
+                f"diff -u {scratch}/a.py {scratch}/b.py > {scratch}/d5.patch && patch -s {scratch}/c.py < {scratch}/d5.patch")}
+            check("patch: 前提 (同じ command の中で作る patch は、 まだ無い)",
+                  not any((scratch / n).exists() for n in ("d1.patch", "d2.patch", "d3.patch", "d4.patch", "d5.patch")))
+            check("patch: 一時 dir の写しに当てる形は作業の dir の repo に帰さない (書き先を名指す・-o・代入した変数の dir・"
+                  "subshell の cd・git -C の変数・mktemp の dir・for の literal の値・同じ command の 2 つの file の diff): "
+                  + ", ".join(c[:60] for c, v in passed2.items() if v), not any(passed2.values()))
+            wt = root / "wt"
+            g("worktree", "add", "-q", str(wt))
+            check("patch: worktree の中で変数の path の patch を当てても、 worktree の守られた file に当たれば止める",
+                  stops_in(f'P={pg}; git apply "$P"', wt) and not stops_in(f'P={pp}; git apply "$P"', wt))
             ev = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "fixture-patch", "cwd": str(root),
                   "tool_input": {"command": f"git -C {repo} apply {pg}"}}
             buf = io.StringIO()
