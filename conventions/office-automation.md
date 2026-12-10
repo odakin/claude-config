@@ -1389,6 +1389,14 @@ subprocess.run([
 - 日本語 font は `font-family: 'Hiragino Sans', 'Yu Gothic', sans-serif` で macOS native font を指定 (= TeX 経由より高速 + 字体が綺麗)
 - pandoc は不要 (= 別途 install せずに済む)、 Python `markdown` ライブラリで HTML 生成 + Chrome で render
 
+### <a id="evidence-bundle-pdf"></a>事務に出す証拠の綴り (メールの写し・届いた PDF・公開の頁) を 1 つの PDF にする
+
+理由書などの添付に「書面・領収書・相手の案内・公式の頁」 をまとめて出すとき、 部品ごとに作って PyMuPDF で綴じる。 表紙の頁の範囲は、 部品を全部作って頁を数えてから表紙を作る (2 段)。
+- **メールの写し** = 取ってきた本文を HTML の `<pre>` (`white-space: pre-wrap`) に入れて上の Chrome headless で印刷する。 右から左の文字 (アラビア語の件名など) と和文が混ざっても Chrome がそのまま組む (PyMuPDF の `insert_textbox` は空白でしか折らず、 字の向きも扱わない)。 本文は変えない。 外すのは署名より後の引用だけにし、 外した所にその旨の 1 行を残す
+- **公開の頁の印刷** = 同じ Chrome に URL を渡す。 最初の印刷で書式の当たらない頁 (言語の一覧などの部品が並ぶ) が出ることがある = `--virtual-time-budget=20000 --run-all-compositor-stages-before-draw` を足し、 印刷した頁を画像で見る (実測)。 頁が自動取得を断るときに名乗りを偽らない = [`web-tools.md#webfetch-403-not-site-block`](web-tools.md#webfetch-403-not-site-block)
+- **届いた PDF に「資料N」 の札を付ける** = 原本の頁の上端に札を重ねない (請求書の上の帯の文字に重なった = 実測)。 新しい A4 の頁の上に札の帯を空け、 原本の頁を `show_pdf_page(rect, src, pno, keep_proportion=True)` で縦横比を保って縮めて置く = 中身は描き変えない。 表紙に「縮めて載せた・札と頁番号はこちらで付けた」 と書く
+- 札の和文は `insert_font(fontfile=…)` の実フォント (上の [#pdf-prefill-direct](#pdf-prefill-direct) と同じく `fontname="japan"` を使わない) で、 綴じた後に `subset_fonts()` (頁ごとに TTC を丸ごと埋めて 9 MB を越えた綴りが 4 MB になった = 実測)。 綴じた後に全頁を小さな画像の一覧にして、 頁の送り (最後の 1 行だけが次の頁に出る など) を見る
+
 ### <a id="pdf-snapshot-xlsx-submission"></a>PDF は確認 / 印刷 / 後参照用、 提出は xlsx 本体
 
 研究費応募 (e-Rad) や事務書類提出時、 PDF は **reference snapshot** で、 実提出は xlsx (or docx) 本体。 PDF と xlsx が drift しないよう、 PDF は `fill_xlsx.py` 実行後に再生成する pipeline にする。
