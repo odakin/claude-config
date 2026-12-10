@@ -27,8 +27,8 @@ engine = [`scripts/manuscript-claim-guard.py`](../scripts/manuscript-claim-guard
 
 | 面 | 入口 | 見るもの |
 |---|---|---|
-| Claude | [`hooks/manuscript-claim-guard.py`](../hooks/manuscript-claim-guard.py) = PreToolUse `Edit` / `Write` / `MultiEdit` / `Bash` | 編集後の file を再構成して保護領域を比べる。 Bash は `git commit` だけを見る |
-| Codex | [`codex/hooks/manuscript_claim_guard.py`](../codex/hooks/manuscript_claim_guard.py) = PreToolUse `apply_patch` / `Bash` | patch を当てた後の file を再構成する。 当たらない patch は、 削除行が保護領域の中にあれば変更として扱う |
+| Claude | [`hooks/manuscript-claim-guard.py`](../hooks/manuscript-claim-guard.py) = PreToolUse `Edit` / `Write` / `MultiEdit` / `Bash`、 PostToolUse `Bash` (`--post`)、 Stop (`--stop`) | 編集後の file を再構成して保護領域を比べる。 Bash は前に `git commit` と、 patch を当てる `git apply`・`git am`・`patch` (patch の見出しの宛先に守られた file があれば走る前に止める) を見る。 ほかの Bash は前に作業ツリーを控え、 後 (PostToolUse と turn の終わり) に commit の門と同じ判定で比べ、 承認の無い保護の変更を知らせる (自動では戻さない) |
+| Codex | [`codex/hooks/manuscript_claim_guard.py`](../codex/hooks/manuscript_claim_guard.py) = PreToolUse `apply_patch` / `Bash`、 PostToolUse `Bash` (`--post`)、 Stop (`--stop`) | patch を当てた後の file を再構成する。 当たらない patch は、 削除行が保護領域の中にあれば変更として扱う。 Bash は Claude と同じ (patch を当てる command の宛先と、 後の網) |
 | git | [`scripts/pre-commit-bib`](../scripts/pre-commit-bib) と [`scripts/public-precommit-runner.sh`](../scripts/public-precommit-runner.sh) から `git-precommit` | staged の差分。 agent の session の env (`CLAUDE_CODE_SESSION_ID` など) があるときだけ |
 
 - **誰に効くか**: agent の session だけ。 人が terminal で commit した場合は通す。
