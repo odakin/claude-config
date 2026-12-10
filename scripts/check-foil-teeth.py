@@ -33,7 +33,9 @@ spec (JSON):
 unittest の試験に当てるとき: `"run": "python3 <試験の file> -v <Class>.<test>"`、 `"fail_marker": "FAIL: "`、
 `"pass_marker": "test_"`。 `-v` が出す試験名の行は通っても落ちても出るので基準の PASS 行になり、 落ちた版は
 `FAIL: <試験名>` の行を出す (実測)。 例外で落ちた版の行は `ERROR: <試験名>` で、 この印では FAIL と数えない
-(行頭一致で読むため) = 外した結果が assertion で落ちる形に mutant を作る。 試験の file は target と同じ dir に置く
+(行頭一致で読むため) = 外した結果が assertion で落ちる形に mutant を作る。 外した版で値が None になる所 (立たなかった
+印・呼ばれなかった mock) を `assertIn` の相手や `mock.call_args` で読む試験も例外で ERROR になる = 試験の側で
+`(値 or '')` に倒し、 mock は `call_args` を読む前に `assertTrue(m.called)` を置く (実測)。 試験の file は target と同じ dir に置く
 (写しは target の親 dir だけ)。
 
 shell の試験が結果の行を字下げして出すとき (`  ✅ A1 …` / `  ❌ A1 …` のように行の頭に空白を置く形): 印にも同じ字下げを入れる
