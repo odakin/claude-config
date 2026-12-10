@@ -71,6 +71,8 @@ open(path, "w", encoding="utf-8").write(txt)
 
 <a id="edit-empty-new-eats-newline"></a>**編集 tool で置換後を空にすると、 直後の改行も消えることがある** (実測): Edit の `new_string` を空にし、 `old_string` が行の途中から行末までだったとき、 次の行が前の行につながった。 行の一部を消すときは、 前後の文字を `old_string` に含めて空でない `new_string` で置き換え、 置換後の file を期待した全文と `cmp` で照合する。 規則保護の gate は、 Edit のこの削除の扱いを再現して結果を判定する (実物と同じ結果を承認済みの候補と照らす)。 commit 時の gate も、 候補と末尾の改行 1 つでもずれた staged を止める (selftest で実測)。
 
+<a id="edit-old-from-truncated-display"></a>**編集 tool の `old_string` を、 表示を切った出力 (`cut -c`・`head -c`・道具が「…」 で切った行) から写さない** (実測): 長い 1 行を `cut -c1-220` で切って表示した出力から `old_string` を作ると、 その文字列は行の先頭の部分として file に正確に 1 回あるので Edit は成功し、 `new_string` の後ろに元の行の残り (表示で切れた部分) が残る (実測: 置き換えた注記の後ろに、 元の行の末尾の数文字がつながって残った)。 `old_string` は Read か切らない `grep -n` の出力から取り、 行を丸ごと替えるなら行末まで含める。 置き換えた後に、 その行を切らずに 1 回読む。
+
 <a id="write-overwrites-unread-file"></a>**新しい file のつもりで Write した path に、 読んでいない既存の file があっても止まらないことがある** (実測): 道具の説明は「読んでいない既存の file への上書きは失敗する」 と言うが、 隣の file の名前から「まだ無い」 と思い込んで書いた先の既存の file (検査の定義) が、 そのまま全文で置き換わった。 結果の文が手がかり = 新しい file なら `File created successfully`、 既存の file なら `has been updated successfully` と出る。 新しい file を書く前に `git ls-files <path>` か `ls <path>` で在るかを見る。 書いた後なら結果の文を読み、 「updated」 なら `git diff -- <path>` で消えた中身を見て `git show HEAD:<path>` から戻し、 足す分を合わせ直す。
 
 ### <a id="zero-count-is-ambiguous"></a>4. count==0 は「typo」とは限らない
