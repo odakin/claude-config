@@ -22,7 +22,8 @@ conventions/batch-text-edits.md の先頭の側の罠)。 YAML を load → dump
                       `#` で始まる値 (YAML では comment = null) は文字列として通す (引用して書くので comment にならない)
                       ⚠️ list の key には使わない (1 本の文字列になる) = その key は text で 1 行足して、 読み直して他の key が不変かを確かめる
     --set-literal key=value  値を真偽・null・数として引用なしで書く (`--set-literal waiting_party=false`)。 文字列になる値と `#` で始まる値は止める
-    --comment key=text  --set した行の末尾に「   # text」 を付ける
+    --comment key=text  --set した行の末尾に「   # text」 を付ける。 ⚠️ --set はその行の末尾の既存の `# 注` を消す (差分には出る、
+                      実測 = 期限の行の注が消えた) = 注を残すなら、 新しい値に合わせた文で --comment に書き直す
     --append key=text   文字列の key の末尾に text を改行で足す (notes に段落を 1 つ足すとき)。 値が block scalar (`|`) なら
                       形を保ってその字下げで行を足し、 引用・素の文字列なら「旧い値 + 改行 + text」 の二重引用で書き直す。
                       key が無ければ足す (--set と同じ)。 list・mapping・数の key は止める。 書いた後に読み直し、 足した後の値と

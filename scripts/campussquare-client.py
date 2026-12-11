@@ -16,6 +16,7 @@ subcommand:
   dl-missing --have DIR [--have DIR] [--folder 語] [--match 正規表現] [--from D] [--to D]  手元に無い配布資料 (名前の鍵 = NFKC・拡張子なし・空白なし で突き合わせ。 無ければ無出力)
   schedule [--from YYYY-MM] [--months N] [--days]                                    自分のスケジュール (時間割のコマと教室)。 既定 = 曜日・時限・科目・教室ごとの回数、 --days = 1 日 1 行 (TSV)
   bulletin [--genre 語] [--grep 正規表現]                                            掲示板 (お知らせ) の全ジャンルの一覧、 既読も (掲載日時 | 掲示期間 | seqNo | 表題)。 ポータルの Home のお知らせ欄は読めない (別物)
+  bulletin-get <seqNo> --out-dir DIR [--genre 語]                                   掲示 1 件の本文 (DIR/seqNo-<N>.txt) と添付の全部を DIR に保存 (同名で中身が違えば上書きしない)
   get <path>                                                                         任意 path を GET (debug 用)
   status                                                                            いま読めるか (GET 1 本、 切れていれば復帰を試す)
   doctor                                                                             配線だけ (cookie を復号できて値が壊れていないか。 network なし、 健全なら無言)
@@ -160,6 +161,36 @@ def bulletin_rows(page):
         rows.append({"genre": " ".join(words[0]), "title": " ".join(words[1]), "seq": seq.group(1) if seq else "",
                      "period": "".join(words[3]), "posted": " ".join(words[4])})
     return (int(total.group(1)) if total else None), rows
+
+
+def bulletin_row_link(page, seq):
+    """ジャンルの一覧の画面 → seqNo の行の本文の link (無ければ None)。 seqNo は数の全体で合わせる (298 が 2980 に当たらない)。
+    本文の link の event は `confirm` (未読一覧からは `displayMidoku`)。 その形が無ければ seqNo の合う最初の link。"""
+    hits = [htmllib.unescape(h) for h in re.findall(r'href="([^"]*seqNo=%d(?!\d)[^"]*)"' % int(seq), page)]
+    for h in hits:
+        if re.search(r"_eventId=(confirm|displayMidoku)\b", h):
+            return h
+    return hits[0] if hits else None
+
+
+def bulletin_attachments(page):
+    """掲示の本文の画面 → [(index, link)] = 添付の download の link (`_eventId=download` … `index=N`、 N は 0 から)。 同じ index は 1 本に。
+    link は本文の画面と同じ flow の key を持つ = 本文を開いた直後に同じ session で撃つ (実測)。"""
+    out, seen = [], set()
+    for h in re.findall(r'href="([^"]*_eventId=download[^"]*)"', page):
+        h = htmllib.unescape(h)
+        m = re.search(r"[?&]index=(\d+)", h)
+        if m and m.group(1) not in seen:
+            seen.add(m.group(1))
+            out.append((int(m.group(1)), h))
+    return out
+
+
+def bulletin_text(page):
+    """掲示の本文の画面 → 読める text (script・style を落とし、 tag を改行に、 空の行を畳む)。 画面の見出し・menu の語も残る。"""
+    t = re.sub(r"<script.*?</script>|<style.*?</style>", " ", page, flags=re.S | re.I)
+    t = htmllib.unescape(re.sub(r"<[^>]+>", "\n", t))
+    return "\n".join(line.strip() for line in t.splitlines() if line.strip())
 
 
 # ── 自分のスケジュール (conventions/campussquare.md#teacher-schedule) ──
@@ -531,6 +562,40 @@ class CampusSquare(CookieSession):
             out.append((name, total, rows))
         return out
 
+    def bulletin_get(self, seq, genre=""):
+        """掲示 1 件 → (ジャンル名, 本文の画面 HTML)。 seqNo の行を全ジャンル (genre = 名前の部分一致で絞る) の一覧から探して開く。
+        添付は、 この本文の画面の link (bulletin_attachments) を続けて bulletin_attachment で撃つ。"""
+        genres = bulletin_genres(self.open_flow(BULLETIN_FLOW))
+        if not genres:
+            raise SystemExit("掲示板の画面にジャンルの link が無い (= 画面構造の変化か未ログイン)")
+        for name, link in genres:
+            if genre and genre not in name:
+                continue
+            page = self._follow(self._request("GET", flow_path(link)))
+            if bulletin_rows(page)[0] is None:  # 一覧でない画面 = flow を開き直して 1 回だけ撃ち直す (bulletin と同じ)
+                fresh = dict(bulletin_genres(self.open_flow(BULLETIN_FLOW)))
+                if name not in fresh:
+                    continue
+                page = self._follow(self._request("GET", flow_path(fresh[name])))
+            row = bulletin_row_link(page, seq)
+            if row:
+                return name, self._follow(self._request("GET", flow_path(row)))
+        raise SystemExit(f"seqNo {int(seq)} の行が掲示板の一覧に無い" + (f" (ジャンル = {genre})" if genre else "")
+                         + " = bulletin --grep で seqNo を確かめる")
+
+    def bulletin_attachment(self, link):
+        """添付 1 本 = (bytes, file 名, Content-Type)。 本文の画面の download の link を GET → 302 → 200 の attachment。"""
+        r = self._request("GET", flow_path(link))
+        for _ in range(4):
+            if r.status_code not in (301, 302, 303):
+                break
+            r = self._request("GET", urlparse(r.headers["Location"])._replace(scheme="", netloc="").geturl())
+        ctype, disp = r.headers.get("Content-Type", ""), r.headers.get("Content-Disposition", "")
+        if r.status_code != 200 or ("attachment" not in disp.lower() and "html" in ctype.lower()):
+            title = re.search(r"<title>(.*?)</title>", r.text[:5000], re.S) if "html" in ctype.lower() else None
+            raise SystemExit(f"添付が返らなかった ({r.status_code} {ctype} {title.group(1).strip() if title else ''})")
+        return r.content, disposition_filename(disp), ctype
+
     def syllabus_search(self, year, code="", name="", teacher="", word=""):
         page = self.open_flow(SYLLABUS_FLOW)
         f = form_fields(page, "SearchForm")
@@ -839,7 +904,24 @@ def _bulletin_selftest_cases():
            '</td><td>\n 2030/04/01 09:00:00 </td></tr><tr><td>短い行</td></tr></tbody></table>')
     genres = bulletin_genres(top)
     total, rows = bulletin_rows(lst)
+    seqs = ('<a href="campussquare.do?_flowExecutionKey=_cA_k2&amp;_eventId=confirm&amp;seqNo=9010">別</a>'
+            '<a href="campussquare.do?_flowExecutionKey=_cA_k2&amp;_eventId=other&amp;seqNo=901">他の event</a>'
+            '<a href="campussquare.do?_flowExecutionKey=_cA_k2&amp;_eventId=confirm&amp;seqNo=901">本文</a>')
+    body = ('<script>var x = "<b>落とす</b>";</script><h1>お&amp;知らせ</h1>\n\n<p> 本文の行 </p>'
+            '<a href="campussquare.do?_flowExecutionKey=_cA_k3&amp;_eventId=download&amp;seqNo=901&amp;index=0">1.様式.pdf</a>'
+            '<a href="campussquare.do?_flowExecutionKey=_cA_k3&amp;_eventId=download&amp;seqNo=901&amp;index=0">同じ添付</a>'
+            '<a href="campussquare.do?_flowExecutionKey=_cA_k3&amp;_eventId=download&amp;seqNo=901&amp;index=1">2.要領.pdf</a>'
+            '<a href="campussquare.do?_flowExecutionKey=_cA_k3&amp;_eventId=back">戻る</a>')
     return [
+        ("bulletin_row_link: seqNo は数の全体で合わせ、 confirm の link を選び、 entity を解く",
+         bulletin_row_link(seqs, 901) == "campussquare.do?_flowExecutionKey=_cA_k2&_eventId=confirm&seqNo=901"
+         and bulletin_row_link(seqs, 9010) == "campussquare.do?_flowExecutionKey=_cA_k2&_eventId=confirm&seqNo=9010"
+         and bulletin_row_link(seqs, 90) is None),
+        ("bulletin_attachments: download の link だけ・同じ index は 1 本・entity を解く", bulletin_attachments(body) == [
+            (0, "campussquare.do?_flowExecutionKey=_cA_k3&_eventId=download&seqNo=901&index=0"),
+            (1, "campussquare.do?_flowExecutionKey=_cA_k3&_eventId=download&seqNo=901&index=1")]),
+        ("bulletin_text: script を落とし・entity を解き・空の行を畳む",
+         bulletin_text(body).splitlines()[:2] == ["お&知らせ", "本文の行"] and "落とす" not in bulletin_text(body)),
         ("bulletin_genres: dispKeijiListGenre の link だけ・名前の空白を畳む・entity を解く", genres == [
             ("授業掲示板", "campussquare.do?_flowExecutionKey=_cA_k1&_eventId=dispKeijiListGenre&keijitype=1&genrecd=2"),
             ("教務課からの お知らせ", "campussquare.do?_flowExecutionKey=_cA_k1&_eventId=dispKeijiListGenre&keijitype=3&genrecd=1")]),
@@ -936,6 +1018,10 @@ def main():
     p = sub.add_parser("bulletin", help="掲示板 (お知らせ) の全ジャンルの一覧 (既読も)")
     p.add_argument("--genre", default="", help="ジャンル名の部分一致 (例: 学務課)")
     p.add_argument("--grep", default="", help="表題への正規表現 (合う行だけ出す。 ジャンルごとの件数は出す)")
+    p = sub.add_parser("bulletin-get", help="掲示 1 件の本文と添付を保存 (seqNo は bulletin の出力から)")
+    p.add_argument("seq", type=int)
+    p.add_argument("--out-dir", required=True, help="保存先 (private 層に置く)")
+    p.add_argument("--genre", default="", help="ジャンル名の部分一致 (探す一覧を絞る)")
     p = sub.add_parser("get"); p.add_argument("path")
     sub.add_parser("status")
     sub.add_parser("doctor")
@@ -1085,6 +1171,18 @@ def run(a, cs):
                 print(f"{r['posted']} | {r['period']} | seqNo={r['seq']} | {r['title']}")
         if pat:
             print(f"# 表題が合う行: {hits} 件 (見た範囲 = 上のジャンルの一覧。 ポータルの Home のお知らせ欄は含まない)")
+    elif a.cmd == "bulletin-get":
+        out_dir = Path(a.out_dir).expanduser()
+        name, page = cs.bulletin_get(a.seq, a.genre)
+        note = {"new": "", "same": " (同じ中身が既にあった)", "renamed": " (中身が違うので別名)"}
+        path, how = save_no_clobber(out_dir / f"seqNo-{a.seq}.txt", (bulletin_text(page) + "\n").encode("utf-8"))
+        print(f"# 掲示 seqNo={a.seq} ({name}) の本文 → {path}{note[how]}")
+        atts = bulletin_attachments(page)
+        print(f"# 添付: {len(atts)} 本")
+        for idx, link in atts:
+            body, fname, ctype = cs.bulletin_attachment(link)
+            path, how = save_no_clobber(out_dir / safe_name(fname, f"attach-{idx}"), body)
+            print(f"{idx} | {ctype} | {len(body)} bytes | {path}{note[how]}")
     elif a.cmd == "get":  # 302 を追わない = 生の応答 (flow の画面は open_flow のように Location を追って読む)
         print(cs._request("GET", a.path).text)
     elif a.cmd == "status":
