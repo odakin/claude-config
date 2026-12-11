@@ -963,6 +963,12 @@ worker の「できた」で閉じると、確認していない成果が完了�
 
 <a id="rewatch-after-timeout"></a>**見張りが時間切れ (変化なし) で終わって張り直すときは、 終わってから張り直すまでの間の書き込みを落とさない** — 掲示板の `watch --request <id>` は、 `--since` を付けないと始めた時点の thread の投稿を全部「見た」 と数えて基準にする (engine の `watch` の `seen` の作り方)。 時間切れの知らせを受けてから張り直すまでの間 (知らせが届くまでと、 その turn の作業の時間) に書かれた投稿は新しい見張りの基準に入り、 それでは起きない。 張り直すときは、 前の見張りが見た最後の event id を `--since <event id>` に渡す (起きた見張りの出力の 1 行は既にそれを付けて出る。 時間切れの出力は付けない)。 続きの印を持たない見張り (`watch --session`、 受信箱の行を比べる見張り) は、 張り直す前に今の状態を 1 回読む (`show --request <id> --sync` / 受信箱) = 基準に入った書き込みを先に拾う。 見張りの時間より claim の lease が先に切れるなら、 張り直す前に claim を取り直す ([CONTRACT.md#lease-and-pending-reply](../../ai-collaboration/board/CONTRACT.md#lease-and-pending-reply))。
 
+<a id="worker-wait-only-on-event"></a>**外からの入力 (依頼元の書き込み・本人の操作) を長く待つ worker の見張りは、 時間切れで終わらせず、 待つ相手が動いたときだけ終わる形にする** — desktop の子 session では、 背景の作業が終わると子の turn が回り、 その turn の終わりが依頼元に知らせとして届いて依頼元の turn を起こす (依頼元の他の子が動いていないとき = [#tidy-after-child-turn-ends](#tidy-after-child-turn-ends) の (3))。 時間切れで終わる見張りを張り直すたびに、 何も起きていないのに依頼元の turn が回る (実測: 夜通しの待ちで、 依頼元から「時間切れでは止まらない形に」 と頼まれた)。 1 本の script で、 掲示板の `watch` を子 process として長い `--max-minutes` で回し、 時間切れ (終了値 3) と同期の失敗はその中で黙って張り直し、 書き込み (終了値 0) と待つ相手の変化 (外付けの媒体が挿された、 など) のときだけ script を終える。 依頼元に一言知らせると決めた時刻があれば、 その時刻にも終える。 「変わりなし」 の報告は送らない。
+
+<a id="background-wait-lost-on-session-end"></a>**背景の見張りは、 その session の process が終わると消える** — desktop の窓の process が終わって再開すると、 「前の session が終わる前に終わらなかった」 という背景の作業の知らせが届き、 見張りは動いていない (実測: 夜通しの見張りが消えた後に、 待っていた操作がされても写す動きが起きず、 本人に「もうあるのでは」 と聞かれた)。 その知らせを受けた turn で `scripts/lib/session_background_tasks.py self` で数え、 待ちが続いていれば同じ見張りを張り直してから他の作業に入る。 session より長く待つ (本人の操作が翌日になる) なら、 待ちを運ぶのは session の外の carrier (期限つきの TODO・定期 job) にし、 返事と提出にそう書く。
+
+<a id="copy-ephemeral-source-before-delegating"></a>**本人の message が外れうる場所の file (外付けの媒体・一時 dir) を名指したら、 受けた窓がその turn のうちに消えない場所へ写してから依頼を出す** — 写す役を依頼書で worker に渡すと、 worker が起きる前に媒体が外れる (実測: 依頼書は「最初に写す」 と書いていたが、 媒体は依頼の投稿の前に外され、 worker は写せないまま本人が挿し直すまで止まった)。 依頼書には写した先の path と sha256 を書き、 元の path は来歴として添える。
+
 | 遷移 | 記録する内容と次の責任 |
 |---|---|
 | request → claim | 宛先 session が期限付きで引受。横から別 session が奪わない |
