@@ -345,6 +345,9 @@ sections:
     level: 3
     title: "docx の段落は共有の部品で切る (= 自己終了の空段落 `<w:p .../>` が記入行)"
     related: [docx-fill-xml-edit, diff-form-docx-detection, docx-new-run-rfonts-fallback, form-dump-first, docx-pdf-page-compress]
+  - id: docx-example-textbox
+    level: 3
+    title: "docx 様式の記入例の textbox は、 AlternateContent ごとに文字をつないで探して丸ごと消す"
   - id: docx-password-roundtrip-edit
     level: 3
     title: "PW 暗号化 docx を編集して PW 維持で返す: msoffcrypto + python-docx round-trip 5 step"
