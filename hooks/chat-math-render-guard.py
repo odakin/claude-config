@@ -26,11 +26,17 @@
   - `\\[…\\]` は本体が数式にしない (常に生表示)。 表の行 (`|` で始まる行) の数式の中の `|` はセルの区切りに取られる。
   - 返事全体の gate (`ri`): `\\(`+`\\)` が無く、 `$…$` も `ti` の形 (記号を含む等) で 1 つも無い返事では KaTeX 自体を
     読まないので、 その返事の `$…$` は全部生表示。
+  - KaTeX が解釈できないコマンド (UNKNOWN_CMD): 本体は KaTeX を throwOnError=false で呼ぶので、 未定義の control sequence
+    (原稿のマクロ `\\op` `\\fnl` `\\pn`、 physics の `\\dd` `\\abs`、 `\\mathds` …) が 1 つでもあると KaTeX は式全体を元の文字列で
+    出す (赤字にならない。 実測 2026-12-02: `\\op` 入りの式を 1 つの返事で多数生表示で送った)。 gate を通る式・落ちる式・
+    `$$…$$` block・```math の中身の `\\英字+` を KaTeX の既知の集合 (KATEX_COMMANDS、 出どころは定義の所) と照合し、
+    無い名前を式ごとに列挙する。 `\\text{…}` 系・`\\mathrm{…}`・`\\operatorname{…}` の直後の `{…}` と、 返事の中で
+    `\\def` `\\newcommand` `\\let` で定義した名前は見ない。 環境名 (`\\begin{aligned}`) は照合しない。
   本体に無い検査 (`CODE_SPAN`): inline code (backtick) の中身が丸ごと 1 つの `\\(…\\)` で、 code の外に書けば描かれる式
     (中身が `…` だけの書き方の言及は除く) なら報告する。 本体は code の中を見ないので、 式は生の TeX のまま出る
     (実測: 規則の例の ` \\( … \\)` を backtick ごと写した返事)。 `$…$` の code は見ない (TeX の source の引用が多い)。
-  写していないもの: 1 行の `$$…$$` と複数行の `$$` block は見ない (block 側の判定 `an`/`Yt`/`Zt` は読み切れておらず、
-  実測では `\\\\0` を含む 1 行の pmatrix も描かれた = 止めると誤検出になる)。 数式を含む行の Markdown の
+  写していないもの: 1 行の `$$…$$` と複数行の `$$` block の gate は見ない (block 側の判定 `an`/`Yt`/`Zt` は読み切れておらず、
+  実測では `\\\\0` を含む 1 行の pmatrix も描かれた = 止めると誤検出になる。 block の中で見るのは UNKNOWN_CMD だけ)。 数式を含む行の Markdown の
   構造 (見出し・箇条書き・引用) は本体も inline parser に同じ文字列を渡すので区別しない。 guard に落ちた `$` の閉じが
   次の式の開きになって落ちる連鎖は、 本体と同じに走査するが報告はしない (直すのは元の 1 箇所)。 app の式は版で変わる
   = 読んだ版は上に書いた。
@@ -96,6 +102,161 @@ _LD = r"-?(?:\d+(?:[.,]\d+)*[a-zα-ω]{0,2}|[a-zα-ω])[!°]*"
 _RD = r"(?: ?[-+*/:×−·÷≤≥≠≈] ?|, )"
 _ZD = rf"(?:{_LD}|\({_LD}(?:{_RD}{_LD})*\))"
 BD_ARITH = re.compile(rf"^{_ZD}(?:(?:{_RD}|(?=\()){_ZD})*$", re.I)
+
+# ---- KaTeX が解釈できるコマンド (UNKNOWN_CMD の照合に使う) ------------------------------------------
+# 出どころ = KaTeX の src/symbols.ts (defineSymbol)・src/macros.ts (defineMacro)・src/functions/*.ts (names) と
+# docs/support_table.md の「Not supported」 でない行の和集合 (2026-12-02、 KaTeX 0.19 系の main)。 mhchem の `\ce` `\pu` は
+# 拡張 (contrib) で既定では読まれないので入れない。 英字だけの名前 (`\@ifstar` のような `@` 入りは式に書かない) を持つ。
+# 更新 = 同じ出どころから作り直して差し替える (外部 file に出さない: hook は単一 file で配る)。
+KATEX_COMMANDS = frozenset("""
+AA aa above acute AE ae alef alefsym aleph allowbreak Alpha alpha amalg And angl angle angln approx
+approxcolon approxcoloncolon approxeq arccos arcctg arcsin arctan arctg arg argmax argmin arraystretch ast
+asymp atop backepsilon backprime backsim backsimeq backslash bar barwedge Bbb Bbbk bcancel because begin
+begingroup Beta beta beth between bf bgroup Big big bigcap bigcirc bigcup Bigg bigg Biggl biggl Biggm biggm
+Biggr biggr Bigl bigl Bigm bigm bigodot bigoplus bigotimes Bigr bigr bigsqcup bigstar bigtriangledown
+bigtriangleup biguplus bigvee bigwedge binom blacklozenge blacksquare blacktriangle blacktriangledown
+blacktriangleleft blacktriangleright blue blueA blueB blueC blueD blueE bm bmod bold boldsymbol bot bowtie
+Box boxdot boxed boxminus boxplus boxtimes Bra bra brace brack Braket braket breve bull bullet Bumpeq bumpeq
+c cal cancel Cap cap cdot cdotp cdots centerdot cfrac ch char check checkmark Chi chi choose circ circeq
+circlearrowleft circlearrowright circledast circledcirc circleddash circledR circledS clap clubs clubsuit
+cnums colon Colonapprox colonapprox coloncolon coloncolonapprox coloncolonequals coloncolonminus
+coloncolonsim Coloneq coloneq Coloneqq coloneqq colonequals colonminus Colonsim colonsim color colorbox
+complement Complex cong coprod copyright cos cosec cosh cot cotg coth cr csc ctg cth Cup cup curlyeqprec
+curlyeqsucc curlyvee curlywedge curvearrowleft curvearrowright dag Dagger dagger daleth Darr dArr darr
+dashleftarrow dashrightarrow dashv dbinom dblcolon ddag ddagger ddddot dddot ddot ddots def deg degree Delta
+delta det dfrac diagdown diagup Diamond diamond diamonds diamondsuit digamma dim displaystyle div
+divideontimes dot Doteq doteq doteqdot dotplus dots DOTSB dotsb dotsc DOTSI dotsi dotsm dotso DOTSX dotsx
+doublebarwedge doublecap doublecup Downarrow downarrow downdownarrows downharpoonleft downharpoonright edef
+egroup ell emph empty emptyset end endgroup enskip enspace Epsilon epsilon eqcirc Eqcolon eqcolon Eqqcolon
+eqqcolon eqsim eqslantgtr eqslantless equalscolon equalscoloncolon equiv errmessage Eta eta eth exist exists
+exp expandafter fallingdotseq fbox fcolorbox Finv flat footnotesize forall frac frak frown futurelet Game
+Gamma gamma gcd gdef ge genfrac geq geqq geqslant gets gg ggg gggtr gimel global gnapprox gneq gneqq gnsim
+goldA goldB goldC goldD goldE grave gray grayA grayB grayC grayD grayE grayF grayG grayH grayI green greenA
+greenB greenC greenD greenE gt gtrapprox gtrdot gtreqless gtreqqless gtrless gtrsim gvertneqq H Harr hArr
+harr hat hbar hbox hdashline hearts heartsuit hline hom hookleftarrow hookrightarrow hphantom href hskip
+hslash hspace htmlClass htmlData htmlId htmlStyle Huge huge i iff iiint iint Im image imageof imath
+impliedby implies in includegraphics inf infin infty injlim int intercal intop Iota iota isin it j jmath
+Join kaBlue kaGreen Kappa kappa KaTeX ker kern Ket ket Lambda lambda land lang langle LARGE Large large Larr
+lArr larr LaTeX lBrace lbrace lbrack lceil ldotp ldots le leadsto left Leftarrow leftarrow leftarrowtail
+leftharpoondown leftharpoonup leftleftarrows Leftrightarrow leftrightarrow leftrightarrows leftrightharpoons
+leftrightsquigarrow leftthreetimes leq leqq leqslant lessapprox lessdot lesseqgtr lesseqqgtr lessgtr lesssim
+let lfloor lg lgroup lhd lim liminf limits limsup ll llap llbracket llcorner Lleftarrow lll llless
+lmoustache ln lnapprox lneq lneqq lnot lnsim log long Longleftarrow longleftarrow Longleftrightarrow
+longleftrightarrow longmapsto Longrightarrow longrightarrow looparrowleft looparrowright lor lozenge lparen
+lq Lrarr lrArr lrarr lrcorner Lsh lt ltimes lVert lvert lvertneqq maltese mapsfrom mapsto maroonA maroonB
+maroonC maroonD maroonE mathbb mathbf mathbin mathcal mathchoice mathclap mathclose mathellipsis mathfrak
+mathinner mathit mathllap mathnormal mathop mathopen mathord mathpunct mathreflectbox mathrel mathring
+mathrlap mathrm mathscr mathsf mathsfit mathsterling mathstrut mathtt max measuredangle medspace message mho
+mid middle min mintA mintB mintC minuscolon minuscoloncolon minuso mkern mod models mp mskip Mu mu multimap
+N nabla natnums natural ncong ne nearrow neg negmedspace negthickspace negthinspace neq newcommand newline
+nexists ngeq ngeqq ngeqslant ngtr ni nLeftarrow nleftarrow nLeftrightarrow nleftrightarrow nleq nleqq
+nleqslant nless nmid nobreak nobreakspace noexpand nolimits nonumber normalsize not notag notin notni
+nparallel nprec npreceq nRightarrow nrightarrow nshortmid nshortparallel nsim nsubseteq nsubseteqq nsucc
+nsucceq nsupseteq nsupseteqq ntriangleleft ntrianglelefteq ntriangleright ntrianglerighteq Nu nu nVDash
+nVdash nvDash nvdash nwarrow O o odot OE oe oiiint oiint oint Omega omega Omicron omicron ominus
+operatorname operatornamewithlimits oplus orange ordinarycolon origof oslash otimes over overbrace
+overbracket overgroup overleftarrow overleftharpoon overleftrightarrow overline overlinesegment
+Overrightarrow overrightarrow overrightharpoon overset owns P parallel partial perp phantom phase Phi phi Pi
+pi pink pitchfork plim plusmn pm pmb pmod pod pounds Pr prec precapprox preccurlyeq preceq precnapprox
+precneqq precnsim precsim prime prod projlim propto providecommand Psi psi purple purpleA purpleB purpleC
+purpleD purpleE qquad quad R r raisebox rang rangle Rarr rArr rarr ratio rBrace rbrace rbrack rceil Re real
+Reals reals red redA redB redC redD redE reflectbox relax renewcommand restriction rfloor rgroup rhd Rho rho
+right Rightarrow rightarrow rightarrowtail rightharpoondown rightharpoonup rightleftarrows rightleftharpoons
+rightrightarrows rightsquigarrow rightthreetimes risingdotseq rlap rm rmoustache rparen rq rrbracket
+Rrightarrow Rsh rtimes rule rVert rvert S scriptscriptstyle scriptsize scriptstyle sdot searrow sec sect Set
+set setminus sf sh sharp shortmid shortparallel show Sigma sigma sim simcolon simcoloncolon simeq sin sinh
+sixptsize small smallfrown smallint smallsetminus smallsmile smash smile sout space spades spadesuit
+sphericalangle sqcap sqcup sqrt sqsubset sqsubseteq sqsupset sqsupseteq square ss stackrel star sub sube
+Subset subset subseteq subseteqq subsetneq subsetneqq substack succ succapprox succcurlyeq succeq
+succnapprox succneqq succnsim succsim sum sup supe Supset supset supseteq supseteqq supsetneq supsetneqq
+surd swarrow tag tan tanh Tau tau tbinom tealA tealB tealC tealD tealE TeX text textasciicircum
+textasciitilde textbackslash textbar textbardbl textbf textbraceleft textbraceright textcircled textcolor
+textcopyright textdagger textdaggerdbl textdegree textdollar textellipsis textemdash textendash textgreater
+textit textless textmd textnormal TextOrMath textquotedblleft textquotedblright textquoteleft textquoteright
+textregistered textrm textsf textsterling textstyle texttt textunderscore textup tfrac tg th therefore Theta
+theta thetasym thickapprox thicksim thickspace thinspace tilde times tiny tmspace to top triangle
+triangledown triangleleft trianglelefteq triangleq triangleright trianglerighteq tt twoheadleftarrow
+twoheadrightarrow u Uarr uArr uarr ulcorner underbar underbrace underbracket undergroup underleftarrow
+underleftrightarrow underline underlinesegment underrightarrow underset unlhd unrhd Uparrow uparrow
+Updownarrow updownarrow upharpoonleft upharpoonright uplus Upsilon upsilon upuparrows urcorner url utilde v
+varcoppa varDelta varepsilon varGamma varinjlim varkappa varLambda varliminf varlimsup varnothing varOmega
+varPhi varphi varPi varpi varprojlim varpropto varPsi varrho varSigma varsigma varsubsetneq varsubsetneqq
+varsupsetneq varsupsetneqq varTheta vartheta vartriangle vartriangleleft vartriangleright varUpsilon
+varvdots varXi vcentcolon vcenter Vdash vDash vdash vdots vec vee veebar verb Vert vert vphantom Vvdash
+wedge weierp widecheck widehat widetilde wp wr xcancel xdef xhookleftarrow xhookrightarrow Xi xi xLeftarrow
+xleftarrow xleftequilibrium xleftharpoondown xleftharpoonup xLeftrightarrow xleftrightarrow
+xleftrightharpoons xlongequal xmapsto xRightarrow xrightarrow xrightequilibrium xrightharpoondown
+xrightharpoonup xrightleftarrows xrightleftharpoons xtofrom xtwoheadleftarrow xtwoheadrightarrow yen Z Zeta
+zeta
+""".split())
+
+# 直後の `{…}` の中を走査しない command (中身は地の文か名前の字)
+TEXT_ARG_CMDS = frozenset(("text", "textrm", "textit", "textbf", "textsf", "texttt", "textnormal", "textmd", "textup",
+                           "mathrm", "operatorname", "href", "url", "color", "textcolor", "htmlClass", "htmlId", "htmlData",
+                           "htmlStyle"))
+# 返事の中の定義 (KaTeX は式の中の `\\def` 等を読む) = その名前は未知に数えない
+MACRO_DEF = re.compile(r"\\(?:[gex])?def\s*\\([A-Za-z]+)|\\(?:new|renew|provide)command\*?\s*\{?\s*\\([A-Za-z]+)"
+                       r"|\\(?:future)?let\s*\\([A-Za-z]+)")
+# よく出る未知の command の直し方 (原稿のマクロ・physics パッケージ)
+CMD_FIX = {
+    "op": "`\\hat X`", "fnl": "`[…]`", "sqbr": "`[…]`", "pn": "`(…)`", "commutator": "`[A,B]`", "comm": "`[A,B]`",
+    "acomm": "`\\{A,B\\}`", "dd": "`\\mathrm{d}`", "dv": "`\\frac{\\mathrm{d}f}{\\mathrm{d}x}`",
+    "pdv": "`\\frac{\\partial f}{\\partial x}`", "abs": "`|x|`", "norm": "`\\lVert v\\rVert`", "ev": "`\\langle A\\rangle`",
+    "exv": "`\\langle A\\rangle`", "mel": "`\\langle a|A|b\\rangle`", "tr": "`\\operatorname{tr}`", "Tr": "`\\operatorname{Tr}`",
+    "id": "`\\mathbb{I}`", "mathds": "`\\mathbb{…}`", "ol": "`\\overline{…}`", "mc": "`\\mathcal{…}`", "ms": "`\\mathscr{…}`",
+    "bs": "`\\boldsymbol{…}`", "mbox": "`\\text{…}`", "textsc": "`\\text{…}`", "eqref": "式番号は地の文",
+}
+
+
+def defined_macros(text: str) -> frozenset:
+    """返事の中で `\\def` `\\newcommand` `\\let` で定義した名前。"""
+    return frozenset(g for m in MACRO_DEF.finditer(text) for g in m.groups() if g)
+
+
+def unknown_commands(body: str, defined=frozenset()) -> list[str]:
+    """式の中身の `\\英字+` のうち KaTeX に無いもの (出た順、 重複なし)。 TEXT_ARG_CMDS の直後の `{…}` の中は見ない。
+    `\\\\` の後の英字 (`a\\\\b` の `b`) と `\\,` `\\{` のような `\\`+記号は command の名前でない。"""
+    out: list[str] = []
+    i, n = 0, len(body)
+    while i < n:
+        if body[i] != "\\":
+            i += 1
+            continue
+        j = i + 1
+        if not (j < n and body[j].isascii() and body[j].isalpha()):
+            i += 2
+            continue
+        k = j
+        while k < n and body[k].isascii() and body[k].isalpha():
+            k += 1
+        name = body[j:k]
+        if name not in KATEX_COMMANDS and name not in defined and name not in out:
+            out.append(name)
+        i = k
+        if name in TEXT_ARG_CMDS:
+            while i < n and body[i] in " *":
+                i += 1
+            if i < n and body[i] == "{":
+                depth = 0
+                while i < n:
+                    if body[i] == "\\":
+                        i += 2
+                        continue
+                    if body[i] == "{":
+                        depth += 1
+                    elif body[i] == "}":
+                        depth -= 1
+                        if depth == 0:
+                            i += 1
+                            break
+                    i += 1
+    return out
+
+
+def _add_unknown(findings: list[dict], lineno: int, at: int, span: str, body: str, defined) -> None:
+    cmds = unknown_commands(body, defined)
+    if cmds:
+        findings.append({"line": lineno, "at": at, "code": "UNKNOWN_CMD", "span": span, "cmds": cmds})
 
 
 def _strip_braces(body: str) -> str:
@@ -383,6 +544,9 @@ HINT = {
     "TABLE_PIPE": "表のセルの中の数式に `|` がある (セルの区切りに取られる): `\\mid` / `\\vert` にするか表の外へ",
     "CODE_SPAN": "式が backtick (inline code) の中にある = code の中は描かれず生の TeX のまま出る: backtick を外し、 `\\(` の直前に半角空白を置いて書く (TeX の書き方そのものを code で示したのなら、 追記はその旨の 1 行でよい)",
     "MSG_NO_KATEX": "返事に `\\(…\\)` が無く、 `$…$` も記号を含む形が 1 つも無い: この返事の `$…$` は全部生表示になる",
+    "UNKNOWN_CMD": "KaTeX が解釈できない command (原稿のマクロ・physics パッケージ) が 1 つでもあると式全体が生の文字列で出る: "
+                   "標準の形に展開する (`\\op X` → `\\hat X`、 `\\fnl{…}` → `[…]`、 `\\dd` → `\\mathrm{d}`、 `\\abs{x}` → `|x|`、 "
+                   "`\\norm{v}` → `\\lVert v\\rVert`、 `\\Tr` → `\\operatorname{Tr}`)。 使える名前 = KaTeX の support table",
 }
 
 
@@ -393,8 +557,10 @@ def _is_table_row(line: str) -> bool:
 def scan(text: str) -> list[dict]:
     """返事の Markdown を本体の順で走査し、 生表示になる式を列挙する。"""
     findings: list[dict] = []
+    defined = defined_macros(text)
     lines = text.split("\n")
     in_fence: str | None = None
+    fence_math = False
     in_display = False
     offset = 0
     for lineno, line in enumerate(lines, 1):
@@ -404,18 +570,25 @@ def scan(text: str) -> list[dict]:
         if in_fence is not None:
             if m and m.group(1)[0] == in_fence[0] and len(m.group(1)) >= len(in_fence) and line.strip() == m.group(1):
                 in_fence = None
+            elif fence_math:
+                _add_unknown(findings, lineno, start, line[:40], line, defined)
             continue
         if m:
             in_fence = m.group(1)
+            fence_math = bool(re.match(r"\s*math\b", line[m.end():]))
             continue
         if DISPLAY_FENCE.match(line):
             in_display = not in_display
             continue
         if in_display:
+            # `$$` block の gate は写していない (見ない) が、 未知の command は block でも式全体を生にするので見る
+            _add_unknown(findings, lineno, start, line[:40], line, defined)
             continue
-        if DISPLAY_ONE_LINE.match(line):
+        dm = DISPLAY_ONE_LINE.match(line)
+        if dm:
+            _add_unknown(findings, lineno, start, line.strip()[:40], dm.group(1), defined)
             continue
-        _scan_inline(text, start, start + len(line), lineno, _is_table_row(line), findings)
+        _scan_inline(text, start, start + len(line), lineno, _is_table_row(line), findings, defined)
     # 本体 `ri`: `\(`+`\)` も display (`$$` の対・1 行の `$$…$$`・```math) も `ti` 形の `$…$` も無い返事は KaTeX を読まない
     if (not ("\\(" in text and "\\)" in text) and not _has_display(text) and not TI_MSG.search(text)
             and any(f["code"].startswith("DL_") for f in findings)):
@@ -446,7 +619,7 @@ def code_span_math(content: str):
     return core, content[:1] == " "
 
 
-def _scan_inline(text: str, lo: int, hi: int, lineno: int, table: bool, findings: list[dict]) -> None:
+def _scan_inline(text: str, lo: int, hi: int, lineno: int, table: bool, findings: list[dict], defined=frozenset()) -> None:
     u = lo
     skip_bs_until = -1          # 本体 `p`: この行で閉じの無い `\(` を見た後は `\(` を見ない
     remembered_close = -1       # 本体 `v`: guard に落ちた `\(` の閉じを次の `\(` が再利用する
@@ -472,6 +645,13 @@ def _scan_inline(text: str, lo: int, hi: int, lineno: int, table: bool, findings
             u = close + len(run) if close != -1 else k
             continue
         if ch == "$":
+            # 行の途中の `$$…$$` (display): 本体の gate は写していない (両端の `$` は DL_OPEN で黙る) が、 未知の command は見る
+            if u + 2 < hi and text[u + 1] == "$" and not text[u + 2].isspace():
+                close = text.find("$$", u + 2, hi)
+                if close != -1:
+                    _add_unknown(findings, lineno, u, text[u:close + 2], text[u + 2:close], defined)
+                    u = close + 2
+                    continue
             chained = u in rejected_closes
             r = find_dollar_close(text, u)
             if isinstance(r, tuple):
@@ -497,11 +677,13 @@ def _scan_inline(text: str, lo: int, hi: int, lineno: int, table: bool, findings
             if code:
                 if not chained and not _non_math_dollar(text, u, hi, r):
                     findings.append({"line": lineno, "at": u, "code": code, "span": span})
+                    _add_unknown(findings, lineno, u, span, span[1:-1], defined)
                 rejected_closes.add(r)
                 u += 1
                 continue
             if table and "|" in span:
                 findings.append({"line": lineno, "at": u, "code": "TABLE_PIPE", "span": span})
+            _add_unknown(findings, lineno, u, span, span[1:-1], defined)
             u = r + 1
             continue
         if ch == "\\":
@@ -526,11 +708,13 @@ def _scan_inline(text: str, lo: int, hi: int, lineno: int, table: bool, findings
                 if code:
                     extra = {"prev": char_before(text, u)} if code == "BS_PREV" else {}
                     findings.append({"line": lineno, "at": u, "code": code, "span": span, **extra})
+                    _add_unknown(findings, lineno, u, span, body, defined)
                     remembered_close = r
                     u += 2
                     continue
                 if table and "|" in body:
                     findings.append({"line": lineno, "at": u, "code": "TABLE_PIPE", "span": span})
+                _add_unknown(findings, lineno, u, span, body, defined)
                 u = r + 2
                 continue
             if nxt == "[":
@@ -920,6 +1104,9 @@ def build_reason(findings: list[dict], suggestions: dict | None = None) -> str:
         if f["code"] == "BS_PREV":
             p = f.get("prev")
             prev = " (直前の文字 = %s)" % ("文頭" if p is None else repr(p))
+        elif f["code"] == "UNKNOWN_CMD":
+            prev = " (KaTeX に無い: %s)" % ", ".join(
+                "`\\%s`%s" % (c, " → " + CMD_FIX[c] if c in CMD_FIX else "") for c in f.get("cmds", []))
         fixed = suggestions.get(f["span"])
         tail = " → 直した形 (backtick に入れずにそのまま書く): %s" % fixed.strip() if fixed else ""
         lines.append("  - L%d %s: %s%s%s" % (f["line"], f["code"], span, prev, tail))
@@ -1022,7 +1209,9 @@ def calibrate(days: float, show: int) -> None:
                     codes[f["code"]] = codes.get(f["code"], 0) + 1
                     if shown < show:
                         shown += 1
-                        print("%s  L%d %s: %s" % (os.path.basename(path)[:8], f["line"], f["code"], f["span"].replace("\n", " ")[:80]))
+                        cmds = " [%s]" % " ".join("\\" + c for c in f["cmds"]) if f.get("cmds") else ""
+                        print("%s  L%d %s: %s%s" % (os.path.basename(path)[:8], f["line"], f["code"],
+                                                    f["span"].replace("\n", " ")[:80], cmds))
     print("roots=%d displayed=%d fired=%d (%.1f%%) own_blocked=%d" % (
         len(roots), versions, fired, 100.0 * fired / versions if versions else 0.0, own_blocked))
     for c, n in sorted(codes.items(), key=lambda x: -x[1]):
@@ -1035,7 +1224,8 @@ if __name__ == "__main__":
         with open(argv[1], encoding="utf-8") as f:
             fs = scan(f.read())
         for f in fs:
-            print("L%d %s: %s" % (f["line"], f["code"], f["span"].replace("\n", " ")[:100]))
+            cmds = " [%s]" % " ".join("\\" + c for c in f["cmds"]) if f.get("cmds") else ""
+            print("L%d %s: %s%s" % (f["line"], f["code"], f["span"].replace("\n", " ")[:100], cmds))
         print("findings=%d" % len(fs))
         sys.exit(1 if fs else 0)
     if argv[:1] == ["--calibrate"] and len(argv) in (2, 3):
