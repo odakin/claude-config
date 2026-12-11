@@ -56,6 +56,8 @@ disp "A11 CLI の session は見ない" cli '定義を残す: $E_I$ の件。' '
 disp "A18 空白で始まる code の式は backtick を外す" $D '分散は ` \( \sigma^{2}=\langle x^{2}\rangle-\langle x\rangle^{2} \)` です。' '分散は \( \sigma^{2}=\langle x^{2}\rangle-\langle x\rangle^{2} \) です。'
 disp "A19 空白で始まらない code の式は触らない (Stop が止める)" $D '値は `\( x^{2} \)` です。' ''
 disp "A20 書き方の言及の code は触らない" $D '式は ` \( … \)` で書く。' ''
+disp "A21 開き・閉じの \$\$ の行の式は \$\$ だけの行に分ける" $D $'圧縮すると\n\n$$\\int f\n= g\\, E_{0}$$\n\nになる。' $'$$\n\\int f\n= g\\, E_{0}\n$$'
+disp "A22 \$\$ だけの行で開閉する block は触らない" $D $'次を示す。\n$$\n\\int f = g\n$$\n以上。' ''
 out="$(jq -n '{session_id:"s", index:0, final:true, delta:"定義: $E_I$"}' | env -u CLAUDE_CODE_ENTRYPOINT CHAT_MATH_DISPLAY_FIX_ANY=1 python3 "$DISP" 2>&1)"
 grep -qF 'E_{I}' <<< "$out" && ok "A12 CHAT_MATH_DISPLAY_FIX_ANY は entrypoint を問わない" || ng "A12" "$out"
 # 行のまとまりをまたぐ code block (対話の端末)

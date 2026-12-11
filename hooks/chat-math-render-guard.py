@@ -29,7 +29,14 @@
   本体に無い検査 (`CODE_SPAN`): inline code (backtick) の中身が丸ごと 1 つの `\\(…\\)` で、 code の外に書けば描かれる式
     (中身が `…` だけの書き方の言及は除く) なら報告する。 本体は code の中を見ないので、 式は生の TeX のまま出る
     (実測: 規則の例の ` \\( … \\)` を backtick ごと写した返事)。 `$…$` の code は見ない (TeX の source の引用が多い)。
-  写していないもの: 1 行の `$$…$$` と複数行の `$$` block は見ない (block 側の判定 `an`/`Yt`/`Zt` は読み切れておらず、
+  - 複数行の `$$` block は、 開きの `$$` の行か閉じの `$$` の行に式が続く形を止める (`DD_FENCE_TEXT`)。 実測: desktop 4.4212.0 で
+    `$$\\begin{aligned}` … `\\end{aligned}$$` の 5 行の block、 19.9903.1.0 (2026-12-11) で `$$\\int …` + 2 行 + `… E_{0}$$` の
+    3 行の block (aligned なし) が数式にならず、 `\\,` `\\\\` が Markdown のエスケープとして消え `_{0}` が `{0}` になった地の文で出た。
+    本体の block 側の判定も開きを `$$` だけの行に限る (19.9903.1.0 の `cc728346b-*.js` の `pk`: 開きは `$$` だけの行 + 改行、
+    1 行の `$$…$$` は `c03fdad15-*.js` の `_S`)。 `$$` だけの行で開閉する block は 4.4212.0 の画面で描かれた = 通す
+    (fix_text はこの形に直す)。 同じ行に閉じの `$$` がある行 (`$$x^2$$ である。`) は block の開きにしない。 閉じの `$$` が
+    来ない開きは `DD_NOCLOSE` で止め、 後ろの行の inline の検査は続ける。
+  写していないもの: 1 行の `$$…$$` と `$$` block の中身の gate は見ない (block 側の判定 `an`/`Yt`/`Zt` は読み切れておらず、
   実測では `\\\\0` を含む 1 行の pmatrix も描かれた = 止めると誤検出になる)。 数式を含む行の Markdown の
   構造 (見出し・箇条書き・引用) は本体も inline parser に同じ文字列を渡すので区別しない。 guard に落ちた `$` の閉じが
   次の式の開きになって落ちる連鎖は、 本体と同じに走査するが報告はしない (直すのは元の 1 箇所)。 app の式は版で変わる
@@ -354,6 +361,7 @@ def find_dollar_close(text: str, open_at: int):
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 DISPLAY_ONE_LINE = re.compile(r"^ {0,3}\$\$(.+?)\$\$\s*$")
 DISPLAY_FENCE = re.compile(r"^ {0,3}\$\$\s*$")
+DISPLAY_OPEN = re.compile(r"^ {0,3}\$\$(?!.*\$\$)")  # 複数行の `$$` block の開き (同じ行に閉じが無い)
 
 HINT = {
     "BS_PREV": "`\\(` の直前に半角空白を 1 つ入れる (読点・句点・括弧・日本語の直後は不可)",
@@ -364,6 +372,8 @@ HINT = {
     "BS_NOCLOSE": "同じ行に `\\)` が無い: 1 行に収める",
     "BS_EMPTY": "中身が空",
     "BRACKET": "`\\[…\\]` は描かれない: `$$…$$` にする",
+    "DD_FENCE_TEXT": "複数行の `$$` block の開き・閉じの `$$` と同じ行に式がある (`$$\\begin{aligned}` / `\\end{aligned}$$` / `$$\\int …` / `… E_{0}$$`): 全体を 1 行の `$$…$$` に書くか、 `$$` を単独の行に出す (表示の hook はこの形に分ける)",
+    "DD_NOCLOSE": "行頭の `$$` で開いた block に閉じの `$$` が無い: 1 行の `$$…$$` にするか、 `$$` だけの行で閉じる",
     "DL_OPEN": "開き `$` の直後が空白・`$`・行末 (`$ x $` は不可)",
     "DL_SPACE": "`$` の内側に空白を置かない",
     "DL_NOCLOSE": "同じ行に閉じ `$` が無い",
@@ -396,6 +406,7 @@ def scan(text: str) -> list[dict]:
     lines = text.split("\n")
     in_fence: str | None = None
     in_display = False
+    display_reported = False  # その `$$` block で DD_FENCE_TEXT を報告済みか
     offset = 0
     for lineno, line in enumerate(lines, 1):
         start = offset
@@ -408,12 +419,27 @@ def scan(text: str) -> list[dict]:
         if m:
             in_fence = m.group(1)
             continue
-        if DISPLAY_FENCE.match(line):
-            in_display = not in_display
-            continue
         if in_display:
+            if "$$" in line:
+                in_display = False
+                # 閉じの `$$` の行に式が続く形 (`\end{aligned}$$`、 `E_{0}$$`) は生表示になる = 止める (block で 1 回)
+                if not DISPLAY_FENCE.match(line) and not display_reported:
+                    findings.append({"line": lineno, "code": "DD_FENCE_TEXT", "span": line.strip()[-40:]})
             continue
         if DISPLAY_ONE_LINE.match(line):
+            continue
+        if DISPLAY_OPEN.match(line):
+            # 複数行の `$$` block の開き (同じ行に閉じの `$$` が無い行だけ = `$$x^2$$ である。` は inline として見る)。
+            # 開きの行に式が続く形 (`$$\begin{aligned}`、 `$$\int …`) は生表示になった実測があるので止め、
+            # `$$` だけの行で開閉する形は通す。 閉じの `$$` が来ないまま終わる開きは block に入らず DD_NOCLOSE
+            # (後ろの行の inline の検査を止めない)
+            if not any("$$" in later for later in lines[lineno:]):
+                findings.append({"line": lineno, "code": "DD_NOCLOSE", "span": line.strip()[:40]})
+                continue
+            in_display = True
+            display_reported = not DISPLAY_FENCE.match(line)
+            if display_reported:
+                findings.append({"line": lineno, "code": "DD_FENCE_TEXT", "span": line.strip()[:40]})
             continue
         _scan_inline(text, start, start + len(line), lineno, _is_table_row(line), findings)
     # 本体 `ri`: `\(`+`\)` も display (`$$` の対・1 行の `$$…$$`・```math) も `ti` 形の `$…$` も無い返事は KaTeX を読まない
@@ -740,7 +766,8 @@ def fix_text(text: str, state: dict | None = None):
     st = dict(state or {})
     fence, display, bracket = st.get("fence"), bool(st.get("display")), bool(st.get("bracket"))
     out, fixes, unfixed = [], [], []
-    for line in text.split("\n"):
+    all_lines = text.split("\n")
+    for i, line in enumerate(all_lines):
         m = FENCE.match(line)
         if fence is not None:
             if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and line.strip() == m.group(1):
@@ -757,15 +784,39 @@ def fix_text(text: str, state: dict | None = None):
             bracket = display = False
             fixes.append({"code": "BRACKET", "old": "\\]", "new": "$$", "span": "\\]"})
             continue
-        if DISPLAY_FENCE.match(line):
-            display = not display
+        if display:
+            if "$$" in line:
+                display = False
+                if not DISPLAY_FENCE.match(line):
+                    # 閉じの `$$` の行に式が続く形: 式の行と `$$` だけの行に分ける (`$$` だけの行で開閉する形は描かれる)
+                    head, _, tail = line.rpartition("$$")
+                    indent = line[:len(line) - len(line.lstrip(" "))]
+                    if head.strip():
+                        out.append(head.rstrip())
+                    out.append(indent + "$$")
+                    if tail.strip():
+                        out.append(tail.strip())
+                    fixes.append({"code": "DD_FENCE_TEXT", "old": line.strip()[-40:], "new": "…\n$$", "span": line.strip()[-40:]})
+                    continue
             out.append(line)
             continue
-        if display:
+        if DISPLAY_FENCE.match(line):
+            display = True
             out.append(line)
             continue
         if DISPLAY_ONE_LINE.match(line):
             out.append(line)
+            continue
+        if DISPLAY_OPEN.match(line) and any("$$" in later for later in all_lines[i + 1:]):
+            display = True
+            if DISPLAY_FENCE.match(line):
+                out.append(line)
+            else:
+                # 開きの `$$` の行に式が続く形: `$$` だけの行と式の行に分ける
+                indent = line[:len(line) - len(line.lstrip(" "))]
+                out.append(indent + "$$")
+                out.append(line.lstrip(" ")[2:].lstrip())
+                fixes.append({"code": "DD_FENCE_TEXT", "old": line.strip()[:40], "new": "$$\n…", "span": line.strip()[:40]})
             continue
         if stripped == "\\[" and len(line) - len(line.lstrip(" ")) <= 3:
             out.append(line.replace("\\[", "$$", 1))
