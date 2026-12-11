@@ -2048,6 +2048,30 @@ with zipfile.ZipFile(dest_docx, 'w', zipfile.ZIP_DEFLATED) as z:
 
 origin: 実測 (1 頁の様式を XML 直編集で記入し、 記入行が見えずに段落を足して 2 頁にはみ出した。 同じ形の正規表現が別の script にも在った)。
 
+### <a id="docx-example-textbox"></a>docx 様式の記入例の textbox は、 AlternateContent ごとに文字をつないで探して丸ごと消す
+
+**症状**: 様式に「青字は記入例」 のような注意書きの textbox (図形) が浮いている。 その文字で探して消そうとしても、 1 つの `<w:t>` に一致せず、 紙に残る。
+
+**原因**: textbox は `<mc:AlternateContent>` の中に、 新しい Word が描く `<mc:Choice>` (`wps:txbx`) と、 古い描き手のための `<mc:Fallback>` (VML) の 2 つで書かれ、 中の文字は書式や校正の印で何本もの run (`<w:t>`) に分かれている。 1 つの `<w:t>` との一致や文字列の置換では見つからない。 Choice だけを消すと Fallback が残り、 古い描き手でだけ出る。
+
+**直し方**: `<mc:AlternateContent>` ごとに中の `<w:t>` を全部つないだ文字で判定し、 当たったら AlternateContent を丸ごと (Choice と Fallback を一緒に) 消す。 消した後に Word で描き、 textbox が紙から消えたことと、 周りの様式の字が動いていないことを見る (`diff-form-docx.py` の描画の検査 = [`docx-layout-unverified`](#docx-layout-unverified))。
+
+```python
+import re
+def drop_example_textboxes(xml, marker):
+    out, pos = [], 0
+    for m in re.finditer(r"<mc:AlternateContent>.*?</mc:AlternateContent>", xml, re.S):
+        text = "".join(re.findall(r"<w:t(?:\s[^>]*)?>([^<]*)</w:t>", m.group(0)))
+        if marker in text:
+            out.append(xml[pos:m.start()]); pos = m.end()
+    out.append(xml[pos:])
+    return "".join(out)
+```
+
+⚠️ AlternateContent が入れ子になった様式では、 この非貪欲の一致が内側の閉じで切れる = 消す前に、 当たった件数と、 消す区画に本文の段落 (`<w:p>` の記入欄) が入っていないかを見る。
+
+origin: 実測 (様式の記入で、 記入例の注意書きの textbox が文字の一致で消えずに残った)。
+
 ### <a id="docx-password-roundtrip-edit"></a>PW 暗号化 docx を編集して PW 維持で返す: msoffcrypto + python-docx round-trip 5 step
 
 行政・学術・社内 配布の form が **「Word ファイルのパスワードを解除せず、 元のメールに添付返信」** を要求する場合の確実 pattern。 提出物として **PW 暗号化を維持したまま中身を書き換える** ための 5 step。
