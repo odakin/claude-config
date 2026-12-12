@@ -702,3 +702,13 @@ headless Chrome の `--screenshot` をそのまま使うと 3 つの罠に当た
 - **事実の値が画像の中だけにある** (料金の表が `<img>` だけで、 `textContent` にも無い) = その節の `img` の `src` を開いて screenshot で読む。 出典には頁の URL と画像の path を両方書く。 `alt` (「〜のイメージ図」) を値の不在と読まない
 - **e-Gov の条文は、 文字列が要るだけなら頁より先に法令 API (v2、 認証なし) で読む** = `https://laws.e-gov.go.jp/api/2/laws?law_title=<法令名>` が法令 ID と施行の版の一覧を返し、 `https://laws.e-gov.go.jp/api/2/law_data/<法令 ID>?response_format=json` の `law_full_text` (`tag`・`attr`・`children` の木) を `tag` が `Article` で `attr.Num` が条の番号の節まで辿る。 附則 (`SupplProvision`) の下にも同じ番号の条があるので、 その下は外す。 号は `Paragraph` の子の `Item`。 返りの `revision_info` の施行日を、 確かめた版として記録に書く (実測)。
 - **e-Gov 法令検索の条文の頁** (`laws.e-gov.go.jp/law/<法令 ID>`) = script で描く (開いた直後は 0 字) = 数秒待ってから読み、 `document.title` で法令名を確かめる。 条の見出し (「第二条」) は頁の頭の目次・本則・附則に何度も出る = 「最後の出現」 に当てると附則の同じ番号の条に当たる。 見出しの直後が全角空白で本文が続く出現 (目次の行は改行が続く) のうち、 附則の見出しより前のものが本則。 法令の頁は、 入口の検索の欄に法令名を打って結果の link から開く (法令 ID を推測で組まない = 上の「id や slug を推測で組まない」 と同じ)。 古い形の URL (`elaws.e-gov.go.jp/document?lawid=<ID>_<…>`) は末尾に版が付いて今の版とは限らない = `laws.e-gov.go.jp/law/<法令 ID>` で開き直して確かめる (実測)
+
+## <a id="nearby-place-search"></a>ある地点の近くの店・施設を探す (「近くにスーパーある？」) — 地図の検索を内蔵 Browser pane で読み、 歩けるかは経路で測る
+
+- **起点は地図の place の pin で決める**。 予約サイト・紹介頁に載る plus code・座標は、 地図の pin と 1 km ほどずれていることがある (実測)。 地図で施設名を検索して開き、 place の URL の `!3d<緯度>!4d<経度>` を起点にする。
+- **検索** = 内蔵 Browser pane で `https://www.google.com/maps/search/<語>/@<緯度>,<経度>,<zoom>z?hl=en` を開く。 sign-in なしの「limited view」 でも `get_page_text` が店名・評価・種類・plus code・営業時間の一覧を返す (実測)。 語は英語 (`supermarket`) と現地語 (その地区の名前を添える) の両方で引く = 片方にしか出ない店がある (実測)。 一覧は地図の範囲の外の店も混ぜる = 次の段で距離を出してから「近い」 と書く。
+- **距離** = 結果の link (`a[href*="/maps/place/"]`) の href に `!3d<緯度>!4d<経度>` が入る。 `javascript_tool` で数秒待ってから各店の座標を取り、 起点からの直線距離で並べる:
+  `const h=[<緯度>,<経度>]; [...document.querySelectorAll('a[href*="/maps/place/"]')].map(a=>{const m=a.href.match(/!3d([\d.-]+)!4d([\d.-]+)/); return m&&[a.getAttribute('aria-label'), Math.hypot((m[1]-h[0])*111,(m[2]-h[1])*111*Math.cos(h[0]*Math.PI/180)).toFixed(2)+'km']}).filter(Boolean)`
+- **歩けるかは経路で測る** = `https://www.google.com/maps/dir/<緯度>,<経度>/<緯度>,<経度>/data=!4m2!4m1!3e2` (`3e2` = 徒歩、 `3e0` = 車) の頁の text に所要時間・距離・通る道が出る。 直線 1.2 km が、 幹線道路まで回り込む徒歩 3.5 km・50 分になった (実測) = 直線距離だけで「歩ける」 と書かない。
+- **OpenStreetMap (Overpass API) は補助**。 新しく開発された住宅地では店が 1 件も tag されておらず、 地図サイトには数軒出た (実測) = OSM の 0 件を「店が無い」 と書かない。 公開の Overpass は混むと 502 (「at capacity」) を返し、 mirror が db の誤りを返すこともある = 別の endpoint を順に試す (`z.overpass-api.de` で通った、 実測)。
+- **品揃え (その商品を置いているか) は地図からは分からない** = 「その店にあるかは未確認」 と書く。 価格は [#stale-third-party-prices](#stale-third-party-prices)。
