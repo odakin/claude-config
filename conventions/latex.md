@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: LaTeX を含むリポで作業するとき + revtex で 1 頁の文書 (正誤表など) を組むとき (#revtex-short-document) + TeXShop がどの PDF を表示しているかを script や hook で見分けるとき (#texshop-shown-pdf-lsof) + 組んだ PDF で列挙や段落が何行に収まったかを確かめるとき (#rendered-line-count) + 図を足す・大きくした原稿を組んだ後に、 頁からはみ出す図が無いかを確かめるとき (#float-too-large) + 表の caption を表の上と下のどちらに置くか決めるとき (#table-caption-position) + 選んだ見出しの番号にだけ印 (飛ばしてよい節など) を付けるとき (#mark-after-heading-number) + 原稿の型 (class)・engine を替える、 cleveref を外すときに、 本文が変わっていないかを確かめるとき (#class-conversion-body-check) + 英文だけを直した候補 (今 → 案 の組を当てた写し) の PDF を確かめるとき (#prose-pass-pdf-word-diff) + TeXShop で保存した原稿の JIS の外の文字が `\UTF{…}` の形に書き換わったとき (#texshop-ptex-utf-output) + 数式の書体 (math alphabet) を替える候補を作って見せるとき (#typeface-candidate) + pdfLaTeX で組んでいた文書を LuaLaTeX に移すとき (#from-pdflatex) + 本文の幅に入らない式 (大きな行列) を横置きの頁にして送るとき・背の高い式の前の頁が白く残るとき (#landscape-display-page) + 書き下した式を TeX に写した後に照合するとき (#typeset-formula-readback) + 表の文や列を変えた原稿の差分 (latexdiff) を作るとき (#latexdiff-tables-side-by-side) + 刷って手で書き込む版の行間を広げるとき (#writein-double-spacing)
+when: LaTeX を含むリポで作業するとき + revtex で 1 頁の文書 (正誤表など) を組むとき (#revtex-short-document) + TeXShop がどの PDF を表示しているかを script や hook で見分けるとき (#texshop-shown-pdf-lsof) + 組んだ PDF で列挙や段落が何行に収まったかを確かめるとき (#rendered-line-count) + 図を足す・大きくした原稿を組んだ後に、 頁からはみ出す図が無いかを確かめるとき (#float-too-large) + 表の caption を表の上と下のどちらに置くか決めるとき (#table-caption-position) + 選んだ見出しの番号にだけ印 (飛ばしてよい節など) を付けるとき (#mark-after-heading-number) + 原稿の型 (class)・engine を替える、 cleveref を外すときに、 本文が変わっていないかを確かめるとき (#class-conversion-body-check) + 英文だけを直した候補 (今 → 案 の組を当てた写し) の PDF を確かめるとき (#prose-pass-pdf-word-diff) + TeXShop で保存した原稿の JIS の外の文字が `\UTF{…}` の形に書き換わったとき (#texshop-ptex-utf-output) + 数式の書体 (math alphabet) を替える候補を作って見せるとき (#typeface-candidate) + pdfLaTeX で組んでいた文書を LuaLaTeX に移すとき (#from-pdflatex) + 本文の幅に入らない式 (大きな行列) を横置きの頁にして送るとき・背の高い式の前の頁が白く残るとき (#landscape-display-page) + 書き下した式を TeX に写した後に照合するとき (#typeset-formula-readback) + 表の文や列を変えた原稿の差分 (latexdiff) を作るとき (#latexdiff-tables-side-by-side) + 刷って手で書き込む版の行間を広げるとき (#writein-double-spacing) + ルビ付きの長い語を区切りの所でだけ行で割り、 行の中では区切りの無いときと同じ見た目にしたいとき (#luatexja-ruby-breakable-unified)
 category: paper
 summary: LaTeX 固有規約（物理リポで参照）
 -->
@@ -585,6 +585,17 @@ source は名前の頭に印の命令 (`\section{\skipmark 題}`・`\begin{proof
 - 寸法と JFM はクラスの和文に合わせる (`\Cjascale`・`jfm=min`)。 合わせないと字の大きさと詰めが本文と変わる。 太さは字の file 名だけで替わる (TeX Live の haranoaji / haranoaji-extra に明朝・ゴシックの太さ違いがある)。 欧文の字は `\bfseries` のまま。
 - ⚠️ 横組み (JY3) だけ宣言すると、 縦組み (JT3) の font shape が無いという警告が出る (実測)。 縦組みを使わない文書でも、 上のように JT3 を `ssub` で既定の字体に置き換えて添える。
 - 替えたら同じ原稿で前と後を組み比べる。 変わる頁がその命令のある頁とちょうど一致し、 字と頁割りが動かないことを確かめる ([#variant-comparison-images](#variant-comparison-images))。
+
+## <a id="luatexja-ruby-breakable-unified"></a>ルビ付きの長い語を区切りの所でだけ行で割り、 行の中では区切りの無いときと同じ 1 本に見せる (luatexja-ruby)
+
+ルビ (ふりがな・訳語) を語全体に 1 本で振った長い語 (グループルビ) は 1 つの割れない箱になり、 行末に来ると前の行が大きく開くか、 行からはみ出す。 luatexja-ruby の可動グループルビ (`\ruby{語|語}{るび|るび}`、 説明書 `texdoc luatexja-ruby` の 1.3 節) は区切りで割れるが、 そのまま使うと行の中の見た目が区切りの無いときと変わる。
+
+- **そのまま使ったときの 2 つの違い**: (1) どの区切りでもルビが親文字以下だと、 luatexja-ruby は区切りごとの別々のルビ (モノルビ) にする。 行の中でもルビが区切りごとに離れて出て、 区切りの間には行と一緒に伸び縮みする和文の空きが入る (語の幅が区切りの無いときと変わる)。 (2) 行の中の形のルビは区切りごとのルビの箱をつないだもの。 区切りごとに真ん中に置いたルビは、 語全体に 1 本で真ん中に置いたルビと位置が違う (ふりがなが区切りの所で離れる、 など)。
+- **形**: (a) option の `epsilon` を負の大きな値 (`epsilon=-100` = 親文字の全角の -100 倍) にする。 モノルビにする条件は「全部の区切りでルビ ≤ 親文字 + epsilon」 なので、 いつも 1 つの可動グループルビになる (区切りの間の glue は伸び縮みしない固定の幅)。 (b) 区切りごとのルビには中身の無い幅だけの箱を渡し、 行の割り方と親文字の開き方は luatexja-ruby に任せる。 行を割った後に、 行に乗った形 (行末の形 = 前から i 個・行頭の形 = i 個目から後ろ・行の中の形) の中の幅だけの箱の並びを、 その並びのルビを組んだ箱に置き換える。 行の中の形には、 区切りの無いときに luatexja-ruby が作るルビの箱の中身そのものを入れる (画素まで同じになる、 実測)。 (c) 幅だけの箱の幅の合計を、 区切りの無いときのルビの幅にする (行の中の形の幅が同じになる)。 部分の幅は足し算ではそろわない (割れた所で語間の空白が落ちる) ので、 区切りの間の空白の幅の半分ずつを両側の部分に持たせる = 部分のルビがその部分の親文字より長いときだけ、 行末・行頭の形が空白の半分だけ広くなる。
+- **箱の見分け方**: 幅だけの箱に属性 (`\newattribute`) で「その語の番号 × 256 + 何番目の区切りか」 を持たせ、 Lua で読む。 luatexja-ruby が作る形の箱 (vlist) は親文字の箱の属性を受け継ぐので、 区切りの無いときの属性で動く仕掛け (ルビの深さなど) はそのまま効く。
+- **callback の順**: ltluatex の `luatexbase.add_to_callback` に優先度の引数は無い (luatexja-ruby は 4 つ目の引数を渡すが捨てられる)。 指定の callback の直後に入れるには、 その後ろの callback を `remove_from_callback` で外し、 自分のものを足してから足し直す。 lua-ul を読む文書では、 luatexja-ruby は行を割った後の処理を lua-ul の `pre_append_to_vlist_filter` に置き (`ltj.ruby.post_break`)、 lua-ul の帯の処理 (`add underlines to list`) がその後に走る = 置き換えはこの 2 つの間に入れる。 行を割らない hbox の中は `hpack_filter` の `ltj.ruby` の後。
+- **扱えない形**: 1 つの語が 3 行にまたがり、 真ん中の部分だけが 1 行に乗る形 (luatexja-ruby にその形が無い)。
+- **確かめ**: 区切りの有無だけが違う 2 つの文書の頁を画素で比べる (行の中の形)。 割れた形の位置を PDF の字の箱 (PyMuPDF の rawdict など) で測るときの 2 つの罠: (i) jfm で半角に組む約物 (「・」 など) で終わる部分は、 字の送り幅 (全角) が TeX の箱より外に出るので、 部分の真ん中がずれて見える (実測: 10pt の本文で 1pt 余り) = TeX の形の箱の幅 (置き換えた箱の幅を log に書く) から真ん中を取って比べる。 (ii) 英語の下端と次の行のルビの上端の空きは、 字の枠 (ascender・descender) が TeX の高さ・深さより大きいので、 行の箱どうしが接する行でも負に出る (実測) = 区切りの無い同じ語の行と同じ値かで判断する。
 
 ## <a id="symbol-width-repagination"></a>記号幅の変わる一括置換は、 総頁数が同じまま頁割りだけ動かす — `.aux` の label→頁 で見る (2026-09-12)
 
