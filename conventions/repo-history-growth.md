@@ -88,7 +88,7 @@ GitHub の上限 (公式 docs: [About large files on GitHub](https://docs.github
 - 前例 (前の回と同じ置き場所) を写すときは、 大きさも前例と比べる — 置き場所が同じでも、 大きさが 1 桁違えば別の判断になる
 - 100 MiB を超える file をどうしても版管理するなら Git LFS (保存量と転送量に別の上限がある)。 まず「git に置く必要があるか」 を問う
 
-## <a id="slow-round-trip"></a>repo は小さいのに fetch・push が遅い — 時間は握手と復号にある
+## <a id="slow-round-trip"></a>repo は小さいのに fetch・push が遅い — 時間は握手と復号と、 道具の全件の読み直しにある
 
 履歴の大きさより先に、 1 回の操作の時間がどこに出ているかを測る (`time git ls-remote origin <branch>` と、 道具の段ごとの時間)。
 
@@ -112,6 +112,10 @@ GitHub の上限 (公式 docs: [About large files on GitHub](https://docs.github
   拒否された push は「他の書き手が先に入った」 なので、 fetch して検証し直してから作り直す。 実装例 = ai-collaboration [`board/board_transport.py`](../../ai-collaboration/board/board_transport.py)。
 - ⚠️ repo の subdir を対象にする plumbing は、 repo の top で root からの path を渡す — `git -C <subdir>` だと pathspec・`ls-tree` の出力・
   `hash-object --path` が cwd 相対になり、 黙って空や別の path になる (実測)。 `ls-tree` は `--full-tree` も付ける。
+- <a id="tool-time-vs-network-time"></a>**握手と復号を直しても遅いなら、 道具が操作のたびに全件を読み直していないかを測る** — 台帳の event を 1 本足すたびに、 道具が全件を読み直し (1 件ずつの検査を含む)、 head が動くたびに全件の木を組み直す作りだと、 時間は件数に比例して伸び、 回線の往復 (1 秒前後) より大きくなる (実測: 件数の多い台帳で、 読み直し 1 回 約 6 秒、 木の組み直し 1 回 8〜17 秒、 回線は 1 投稿あたり 1〜4 秒。 木の組み直しは file の link と削除なので sys の時間に出る)。 分けて測る手:
+  - **回線を外した鏡で回す** = `git clone --bare --no-local <checkout> <鏡.git>` で手元の bare remote を作り、 checkout は `cp -cR` (APFS の写し) で .git ごと写して `git remote set-url origin <鏡.git>`、 道具の cache の dir も写して道具をそこへ向ける (cache の dir の名を remote の URL から作る道具は、 新しい URL の名の dir に写す)。 鏡で回した時間が道具の分で、 本物との差が回線の分。 鏡は本物の data の写しなので、 一時 dir に置き、 測り終えたら消す
+  - **段ごとの時間は、 道具の関数を時刻で包む runner で取る** (道具を module として読み込み、 主な関数を wall の時間を数える関数で包んでから main を呼ぶ)。 `cProfile` は時間を 1.5〜2 倍に膨らませ、 子 process (git) の待ちを 1 つの select に畳む = 割合を見るだけに使う。 git の子 process の時間は `GIT_TRACE2_PERF=<file>` で全部取れる
+  - 直す向き = 読み直しを同じ process の中で使い回す、 1 件ずつの検査の結果を blob の id で覚える、 木を全件組み直さずに親の木 + 増えた分で作る。 待ちを手元の turn から外すだけなら、 保存した時点で返して送りを背景に回す形もある ([`multi-session-coordination.md#foreground-bash-outlives-turn`](multi-session-coordination.md#foreground-bash-outlives-turn))
 
 ## <a id="already-accumulated"></a>既に積まれた分 — 落とすのは所有者の判断
 
