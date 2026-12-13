@@ -125,6 +125,9 @@ sections:
     legacy: "1"
     level: 2
     title: "1 つの命令だけ和文の字の太さを替える (luatexja) — 和文の字体を 1 つ足し、 縦組みの宣言も添える"
+  - id: luatexja-ruby-breakable-unified
+    level: 2
+    title: "ルビ付きの長い語を区切りの所でだけ行で割り、 行の中では区切りの無いときと同じ 1 本に見せる (luatexja-ruby)"
   - id: symbol-width-repagination
     level: 2
     title: "記号幅の変わる一括置換は、 総頁数が同じまま頁割りだけ動かす — `.aux` の label→頁 で見る (2026-09-12)"
