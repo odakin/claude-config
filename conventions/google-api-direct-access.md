@@ -305,6 +305,17 @@ Calendar API の予定を読んで日付・時刻を出す・日ごとに数え�
   ⚠️ **日付を落として時刻だけを持つ写し** (開始日 + 開始・終了の時刻) を作ると、 終わりの日は戻らない。 その写しでは、 13:00〜翌日 13:00 の予定は開始 = 終了に見え、 長さ 0 の印として捨てられる。 写しを作る段で終わりの日を持たせる。
 
 実装例 = [`../scripts/calendar-events.py`](../scripts/calendar-events.py) の `last_day` / `event_days` / `day_busy` と、 `fetch` の `timeZone`。 最後の日を持たせた写し (1 件 = 開始日 `date` + 最後の日 `end_date` + 時刻) を日ごとの占有に割る例 = [`../scripts/calendar_conflicts.py`](../scripts/calendar_conflicts.py) の `event_last_day` / `event_occupancies` (規則 = [`calendar-conflict-detection.md#multi-day-events`](calendar-conflict-detection.md#multi-day-events))。
+持ち主が欠席 (declined) にした予定の扱い = 次節。
+
+## <a id="calendar-self-declined"></a>持ち主が欠席 (declined) にした予定を生きた予定として数えない
+
+**招待客の居る予定を持ち主が消すと、 予定は消えずに持ち主の欠席として残ることがある** (実測)。 残った予定は `status: "confirmed"` のままで、 `attendees` のうち `self: true` の人の `responseStatus` だけが `"declined"` になる。 `status` しか見ない道具は、 消したつもりの予定を一覧・空き・重なり・近い予定の知らせに生きた予定として出し、 人にも「重なっている」 と伝えた (実測)。
+
+- **予定を読む道具は、 持ち主が欠席の予定を生きた予定として数えない**: 重なり・空き時間・近い予定の知らせ・出欠の候補・その予定を前提にした案内 (定例の会の前日の投稿など) から外す。 **人が読む一覧からは消さず、 「(欠席)」 の印を付けて出す** (消したつもりの予定が残っていると分かるように。 黙って隠さない)。 重複探し・削除の対象選びのように予定の記録を扱う操作は、 記録としては在るので外さない (印だけ付ける)。
+- `self` は「その写しが載っている calendar」 を指す (同じ予定が別の calendar にも載っていれば、 その写しはその calendar の参加の状態で決まる)。 `status: "cancelled"` の予定は、 `events.list` が既定 (`showDeleted` 無し) では返さない。
+- **消すと欠席になる仕組みは未確認**。 有力な候補 = Mac の Calendar.app は主催者を本人と認めない予定を招待として扱い、 消しても不参加にするだけ ([`macos-calendar-write.md#android-davx5-organizer-invitation`](macos-calendar-write.md#android-davx5-organizer-invitation))。 Google の共有カレンダー (主催者 = そのカレンダーの address) の予定でも、 Mac の DB は同じ形 (自分の参加 = 不参加、 表示の写しに 0 行) だった (実測 1 件) が、 消す操作そのものは見ていない。 確かめるなら、 招待客を入れた試しの予定を作って Mac で消し、 API で読む。
+- **Mac の EventKit は、 持ち主が欠席の予定を返さないことがある**: Calendar.app の「欠席する予定を表示」 (`defaults` の `com.apple.iCal ShowDeclinedEvents`) が off の Mac で、 `EKEventStore.events(matching:)` はその予定を返さなかった (実測 1 件。 設定に従うのか、 いつも外すのかは未確認)。 EventKit の書き出しと Google の一覧を突き合わせる道具は、 持ち主が欠席の予定を「Mac に無い」 と数えない。 設定が on の Mac では欠席の予定が書き出しに出うるので、 書き出しに参加の状態を持たせない限り、 その写しを読む道具は見分けられない。
+- **判定は 1 か所の関数に寄せる** (道具ごとに `attendees` を読み直さない)。 実装例 = [`../scripts/lib/calendar_attendance.py`](../scripts/lib/calendar_attendance.py) の `counts_as_live` / `mark_title` (Google の event と、 正規化した写しの `self_status` の両方を読む)。 使う側 = [`../scripts/calendar-events.py`](../scripts/calendar-events.py) (`list` の印・`gaps` から外す・`fetch` の `self_status`) と [`../scripts/calendar_conflicts.py`](../scripts/calendar_conflicts.py) (`event_occupancies` と時刻の無い担当)。
 
 ## <a id="calendar-restore-deleted-event"></a>消した Calendar の予定をゴミ箱から戻す
 

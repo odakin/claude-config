@@ -104,6 +104,18 @@
       "pairs": [["    for k, c in fresh:\n        state[k] = c[\"date\"]\n", ""]],
       "expect_fail": ["T22 出した (段, 組) を記録する"],
       "expect_pass": ["T22 notifier に題名・本文・音を渡す"]
+    },
+    {
+      "name": "持ち主が欠席の予定・消された予定を占有に数える",
+      "pairs": [["            continue  # 持ち主が欠席の予定 (消したつもりの招待つきの予定) と消された予定は占有にしない", "            pass"]],
+      "expect_fail": ["T26 持ち主が欠席の予定は重なりに数えない", "T26 消された (cancelled) 予定"],
+      "expect_pass": ["T26 出席する予定と attendees の無い予定は今までどおり重なる"]
+    },
+    {
+      "name": "持ち主が欠席の終日の担当を ⏳ に出す",
+      "pairs": [["            continue  # 持ち主が欠席にした担当の予定は ⏳ に出さない", "            pass"]],
+      "expect_fail": ["T27 持ち主が欠席の終日の担当"],
+      "expect_pass": ["T26 持ち主が欠席の予定は重なりに数えない"]
     }
   ]
 }

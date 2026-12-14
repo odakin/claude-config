@@ -23,7 +23,9 @@ owner の枠表 (授業の時間割など) と学期の暦の読み方・予定�
 ## 判定 (detect、 既定 7 日先まで = 今日を含む days + 1 日)
 
 - 占有 = provider の枠 + 時刻のある予定。 予定のうち数えないもの = 終日 / 1 日の予定で開始と終了が同じ (目印) /
-  台帳の ignore_titles に当たる題名。 同じ日時・題名の予定が複数のカレンダーにあれば 1 つに数える。 「〜へ移動」 (乗換案内から
+  台帳の ignore_titles に当たる題名 / 持ち主が欠席 (declined) の予定と消された (cancelled) 予定 (判定 = lib/calendar_attendance.py
+  の counts_as_live。 予定の dict に Google の attendees か self_status を渡したときだけ効く = 招待客の居る予定を持ち主が消すと
+  消えずに欠席として残る、 conventions/google-api-direct-access.md#calendar-self-declined)。 同じ日時・題名の予定が複数のカレンダーにあれば 1 つに数える。 「〜へ移動」 (乗換案内から
   入る移動の予定) も占有 (kind = travel)。 複数日の予定 (end_date が date より後) は期間に入る日すべての占有 = 開始日は
   開始時刻から 24:00、 間の日は 1 日中、 最後の日は 0:00 から終了時刻 (開始と終了が同じ時刻でも目印にしない)。 表示は期間
   (`span`)。 end_date の無い予定で終了が開始より前のもの (古い写し) はその日の 24:00 まで
@@ -74,6 +76,9 @@ import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from calendar_attendance import counts_as_live  # noqa: E402  (持ち主が欠席の予定・消された予定の判定 = 1 か所)
 
 WINDOW_D = 7
 UNTIMED_WINDOW_D = 14   # 担当の時刻は 1〜2 週間前に届く (実測) = 重なりの 7 日より長く見る
@@ -179,6 +184,8 @@ def event_occupancies(events: list[dict], d: date, ignore: list | None = None, t
     seen: set = set()
     out: list[dict] = []
     for e in events:
+        if not counts_as_live(e):
+            continue  # 持ち主が欠席の予定 (消したつもりの招待つきの予定) と消された予定は占有にしない
         d0, d1 = str(e.get("date", ""))[:10], event_last_day(e)
         if not (d0 <= iso <= d1) or e.get("all_day"):
             continue
@@ -258,6 +265,8 @@ def untimed_duties(events: list[dict], today: date, days: int | None = None, led
     for e in events:
         if not (e.get("all_day") or mins(e.get("start")) is None or mins(e.get("end")) is None):
             continue
+        if not counts_as_live(e):
+            continue  # 持ち主が欠席にした担当の予定は ⏳ に出さない
         title = str(e.get("title") or "").strip()
         if not any(r.search(title) for r in duty) or any(r.search(title) for r in skip):
             continue
@@ -865,6 +874,32 @@ def _selftest() -> int:
         sp.write_text(json.dumps({"d1|2030-09-01|x|y": "2030-09-01"}), encoding="utf-8")
         post_notifications(res, today, sp, fake)
         check("d1|2030-09-01|x|y" not in json.loads(sp.read_text(encoding="utf-8")), "T22 14 日より古い記録は消す")
+
+    # 持ち主が欠席 (declined) の予定と消された予定 (= 招待客の居る予定を持ち主が消すと欠席として残る形、 実測)。
+    # 4 つの形 = 欠席 (attendees と self_status の 2 通りの渡し方) / 出席 / attendees 無し / cancelled
+    dec = [
+        E("2030-10-02", "10:00", "11:00", "欠席にした会",
+          attendees=[{"email": "g@example.com", "responseStatus": "needsAction"},
+                     {"email": "c@example.com", "self": True, "organizer": True, "responseStatus": "declined"}]),
+        E("2030-10-02", "10:30", "11:30", "出席する会",
+          attendees=[{"email": "c@example.com", "self": True, "responseStatus": "accepted"}]),
+        E("2030-10-02", "10:45", "11:15", "自分だけの予定"),
+        E("2030-10-02", "10:15", "10:50", "消された予定", status="cancelled"),
+        E("2030-10-02", "10:20", "10:40", "写しで欠席の予定", self_status="declined"),
+    ]
+    res_d = detect(dec, date(2030, 10, 1), days=3, ledger=empty_ledger())
+    titles_d = {t for c in res_d["conflicts"] for t in (c["a"]["title"], c["b"]["title"])}
+    check("欠席にした会" not in titles_d and "写しで欠席の予定" not in titles_d,
+          "T26 持ち主が欠席の予定は重なりに数えない (attendees でも self_status でも)")
+    check("消された予定" not in titles_d, "T26 消された (cancelled) 予定は重なりに数えない")
+    check(any({c["a"]["title"], c["b"]["title"]} == {"出席する会", "自分だけの予定"} for c in res_d["conflicts"]),
+          "T26 出席する予定と attendees の無い予定は今までどおり重なる")
+    led_d = dict(empty_ledger(), duty=[re.compile("担当")], duty_skip=[])
+    und_dec = untimed_duties([dict(date="2030-10-02", all_day=True, title="担当 (欠席)", calendar="カレンダー丙",
+                                   self_status="declined")] + dec, date(2030, 10, 1), ledger=led_d)
+    und_live = untimed_duties([dict(date="2030-10-02", all_day=True, title="担当 (出る)", calendar="カレンダー丙")] + dec,
+                              date(2030, 10, 1), ledger=led_d)
+    check(und_dec == [] and len(und_live) == 1, "T27 持ち主が欠席の終日の担当は ⏳ に出さない (出る担当は出す)")
 
     print(f"\ncalendar_conflicts (engine) selftest: {npass} passed, {nfail} failed")
     return 0 if nfail == 0 else 1

@@ -21,6 +21,11 @@ MCP の create_event が使えない session (= server 未接続 / bulk) と、
   - **API は時刻を calendar の timeZone で返す** ので、 timeZone が UTC の calendar
     (import した calendar など) では時刻も日付も UTC のまま出る (= 実測、 9 時間ずれ、
     朝の予定は前の日に載る)。 読むときも CLAUDE_CALENDAR_TZ を timeZone として渡す
+  - **招待客の居る予定を持ち主が消すと、 消えずに持ち主の欠席 (declined) として残る**
+    ことがあり、 status だけを見ると消したつもりの予定を生きた予定として出す (= 実測)。
+    list と add の前の同じ日の一覧は「(欠席)」 の印を付けて出し、 gaps は空きの計算に
+    入れず見出しの下に出す。 dups と delete は予定の記録として扱う (印だけ付ける)。
+    判定 = lib/calendar_attendance.py (conventions/google-api-direct-access.md#calendar-self-declined)
 
 ⚠️ **layer 1 なので calendar id も token path も持たない**。 呼び出し側 (= 個人層) が
    env で渡す。 個人の calendar id は layer 3 の SoT に置く (= 公開 repo に焼かない)。
@@ -60,6 +65,9 @@ import re
 import sys
 import warnings
 from pathlib import Path
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+from calendar_attendance import counts_as_live, mark_title  # noqa: E402  (自分が欠席の予定の判定 = 1 か所)
 
 def _yaml_safe_load(stream):  # yaml.safe_load と同じ結果を C 版 (libyaml) で返す = 約 10 倍速 (2026-09-23)
     import yaml
@@ -164,19 +172,26 @@ def day_busy(items: list[dict]) -> tuple[dict[str, list[tuple[int, int]]], dict[
     時刻つきの予定は掛かる日すべてで busy にする (開始日は開始時刻から 24:00、 間の日は 1 日中、
     最後の日は 0:00 から終了時刻)。 終日の予定は busy に入れない (= 会期・学年暦などの印で窓を
     埋めない) が、 掛かる日すべてに期間つきの見出しを返す = 「空き」 と並べて見せる。
+    持ち主が欠席 (declined) の時刻つきの予定も busy に入れず、 「(欠席)」 の印つきの見出しで返す
+    (= 消したつもりの予定が窓を埋めない。 黙って消さない)。
     """
     busy: dict[str, list[tuple[int, int]]] = {}
     allday: dict[str, list[str]] = {}
     for e in items:
         st, en = e.get("start", ""), e.get("end", "")
         days = event_days(st, en)
-        if "T" in st:
+        if "T" in st and not counts_as_live(e):
+            when = f"{st[11:16]}-{en[11:16]}" if last_day(st, en) == st[:10] else span_head(st, en)
+            label = f"{when} {mark_title((e.get('summary') or '').strip(), e)}"
+            for d in days:
+                allday.setdefault(d, []).append(label)
+        elif "T" in st:
             for d in days:
                 b0 = hhmm_to_min(st[11:16]) if d == st[:10] else 0
                 b1 = hhmm_to_min(en[11:16]) if d == en[:10] else 24 * 60
                 busy.setdefault(d, []).append((b0, b1))
         else:
-            label = f"{span_head(st, en)} {(e.get('summary') or '').strip()}"
+            label = f"{span_head(st, en)} {mark_title((e.get('summary') or '').strip(), e)}"
             for d in days:
                 allday.setdefault(d, []).append(label)
     return busy, allday
@@ -235,7 +250,7 @@ def same_day_existing(specs: list[dict], existing: list[dict]) -> list[tuple[str
     by_day: dict[str, list[str]] = {}
     for e in existing:
         st, en = e.get("start", ""), e.get("end", "")
-        label = f"{span_head(st, en)} {(e.get('summary') or '').strip()}"
+        label = f"{span_head(st, en)} {mark_title((e.get('summary') or '').strip(), e)}"
         for day in event_days(st, en):
             by_day.setdefault(day, []).append(label)
     out = []
@@ -398,6 +413,10 @@ def fetch(svc, cal: str, frm: str, to: str) -> list[dict]:
                 "location": e.get("location") or "",
                 "description": e.get("description") or "",
                 "created": e.get("created") or "",
+                # この calendar の持ち主の参加の状態 (attendees の self の responseStatus、 無ければ None)。
+                # 読む側は lib/calendar_attendance.py の counts_as_live / mark_title で判定する
+                "self_status": next((a.get("responseStatus") for a in e.get("attendees") or []
+                                     if isinstance(a, dict) and a.get("self")), None),
             })
         token = r.get("nextPageToken")
         if not token:
@@ -422,7 +441,8 @@ def desc_lines(e: dict) -> list[str]:
 def cmd_list(a) -> int:
     svc = get_service()
     for e in fetch(svc, _cfg("CLAUDE_CALENDAR_ID"), a.frm, a.to):
-        print(f"{format_when(e['start'], e['end'])}  {e['location'][:22]:<22} {e['summary'][:62]}")
+        # 持ち主が欠席の予定は題の頭に「(欠席)」 (行の形 = 日時欄・場所・題の並びは変えない)
+        print(f"{format_when(e['start'], e['end'])}  {e['location'][:22]:<22} {mark_title(e['summary'], e)[:62]}")
         if a.ids:
             print(f"{'':>17}  id={e['id']}")
         if a.desc:
@@ -532,10 +552,10 @@ def cmd_delete(a) -> int:
     kill, keep = select_for_delete(items, a.match, a.protect, a.frm if "T" in a.frm else None)
     print("=== 残すもの ===")
     for e, why in keep:
-        print(f"  {span_head(e['start'], e['end']):>5}  {e['summary'][:56]}   [{why}]")
+        print(f"  {span_head(e['start'], e['end']):>5}  {mark_title(e['summary'], e)[:56]}   [{why}]")
     print("\n=== 消すもの ===")
-    for e in kill:     # 日をまたぐ予定は期間も出す (= 前の日から続く予定を消すと気づける)
-        print(f"  {span_head(e['start'], e['end']):>5}  {e['summary'][:56]}")
+    for e in kill:     # 日をまたぐ予定は期間も出す (= 前の日から続く予定を消すと気づける)。 欠席の予定も記録なので対象のまま、 印だけ付ける
+        print(f"  {span_head(e['start'], e['end']):>5}  {mark_title(e['summary'], e)[:56]}")
     if not a.apply:
         print(f"\n(dry-run: {len(kill)} 件が対象。 --apply で実行)")
         return 0
@@ -716,6 +736,35 @@ def selftest() -> int:
           "T40: list --desc は作られた時刻と説明欄の空でない行を、 字下げした続きの行で出す")
     check(desc_lines({"description": "", "created": ""}) == [], "T41: 説明欄も時刻も無ければ行を足さない")
     check(all(ln.startswith(" ") for ln in dl), "T42: --desc の行はどれも字下げで始まる (予定の行の形を読む呼び元が拾わない)")
+
+    # 持ち主が欠席 (declined) の予定 (= 招待客の居る予定を持ち主が消した形、 実測)。 4 つの形 = 欠席 / 出席 / attendees 無し /
+    # cancelled (cancelled は events.list が既定で返さない = fetch の段で既に無い。 ここでは来ても数えないことだけ見る)
+    fe = _Svc()
+    fe.execute = lambda: {"items": [
+        {"id": "d", "status": "confirmed", "summary": "収録", "start": {"dateTime": "2030-01-14T21:00:00+09:00"},
+         "end": {"dateTime": "2030-01-14T22:00:00+09:00"},
+         "attendees": [{"email": "guest@example.com", "responseStatus": "needsAction"},
+                       {"email": "cal@example.com", "self": True, "organizer": True, "responseStatus": "declined"}]},
+        {"id": "a", "status": "confirmed", "summary": "会議", "start": {"dateTime": "2030-01-14T10:00:00+09:00"},
+         "end": {"dateTime": "2030-01-14T11:00:00+09:00"},
+         "attendees": [{"email": "cal@example.com", "self": True, "responseStatus": "accepted"}]},
+        {"id": "n", "status": "confirmed", "summary": "自分だけ", "start": {"dateTime": "2030-01-14T13:00:00+09:00"},
+         "end": {"dateTime": "2030-01-14T14:00:00+09:00"}},
+    ]}
+    got = fetch(fe, "cal", "2030-01-14", "2030-01-15")
+    st = {e["id"]: e["self_status"] for e in got}
+    check(st == {"d": "declined", "a": "accepted", "n": None}, "T43: fetch は持ち主の参加の状態 (self_status) を持たせる")
+    busy, allday = day_busy(got + [{"id": "c", "status": "cancelled", "summary": "消した予定",
+                                    "start": "2030-01-14T15:00:00+09:00", "end": "2030-01-14T16:00:00+09:00"}])
+    check(sorted(busy.get("2030-01-14", [])) == [(600, 660), (780, 840)],
+          "T44: gaps の busy に欠席・cancelled の予定は入らず、 出席と attendees 無しは入る")
+    check(allday.get("2030-01-14") == ["21:00-22:00 (欠席) 収録", "15:00-16:00 消した予定"],
+          "T45: 欠席の予定は「(欠席)」 の印つきの見出しで、 空きの計算に入れていない側に出る")
+    sd = same_day_existing([{"summary": "新しい予定", "start": "2030-01-14T18:00", "end": "2030-01-14T19:00"}], got)
+    check(sd and "21:00 (欠席) 収録" in sd[0][1] and "10:00 会議" in sd[0][1],
+          "T46: add の前の同じ日の一覧は欠席の予定を消さずに印を付けて出す")
+    check([mark_title(e["summary"], e) for e in got] == ["(欠席) 収録", "会議", "自分だけ"],
+          "T47: list の題は欠席の予定にだけ「(欠席)」 が付く")
 
     print(f"\n==== RESULT: PASS={ok} FAIL={fail} ====")
     return 1 if fail else 0
