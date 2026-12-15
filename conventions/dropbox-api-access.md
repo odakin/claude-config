@@ -65,7 +65,8 @@ file でも folder でも同じ。 返る URL は `https://www.dropbox.com/scl/�
 - **雲内検索**: `POST /2/files/search_v2` `{"query": …, "options": {"file_status": "active"}}` (`"deleted"` で削除済みも)。⚠️ **同期エラーで upload に失敗した file は雲に痕跡ゼロ** — search でも list でも出ない。「雲に無い」は「どのマシンにも無い」を意味しない (実体は作成元マシンのローカルにだけある)
   - **本文も引ける**: 既定で file の中身も検索し、 結果の `match_type` が `filename`・`file_content`・`filename_and_content` のどれかで返る (実測)。 online-only の file を落とさずに中身で探せるので、 file 名が題名と違う論文の PDF はこれで見つかる。 file 名だけなら `"filename_only": true`
   - **範囲は `options.path` で絞る**: 付けないと全 file が対象になり、 機密のフォルダの file 名まで手元に返る。 探す先のフォルダを指定する
-  - **本文の一致は言及も拾う**: 上位の結果にその題を引用しているだけの file が並ぶ = 開いて確かめる。 `max_results` の外は見えない。 文字の層が無い scan が本文で掛かるかは未確認
+  - **本文の一致は言及も拾う**: 上位の結果にその題を引用しているだけの file が並ぶ = 開いて確かめる。 `max_results` の外は見えない
+  - <a id="author-search-misses"></a>**著者名で引いて出ないのを「写しが無い」 と読まない**: file 名に著者名が無い PDF は本文の一致だけが頼りで、 次の 3 つの形が落ちた (実測) = 文字の層が無い scan / 文字の層の誤読 (姓の 1 字が別の字になっている) / 組版で姓名の字の間に空白が入った和文。 題の語・巻と頁でも引き、 最後は候補のフォルダの PDF の 1 頁目を順に見る (文字の層が空の PDF は画像で)
 
 ## <a id="shared-folder-quota"></a>共有フォルダが相手の容量にどう数えられるか・大きさと誰が入れたかの量り方
 

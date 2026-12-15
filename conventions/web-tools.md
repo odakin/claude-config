@@ -430,7 +430,7 @@ manual transcribe で snapshot を作る方針は (a) transcription error、(b) 
 - **Crossref の `query.bibliographic` の total-results は関連度の母集団** (数百万件になる) = ヒット数として書かない。 上位だけを見る
 - **Crossref の `issued` は最初の公開 (online-first) の年** = 巻の年と 1 違うことがある。 書誌の照合は年の差 1 までを一致と数え、 entry には巻の年を書く。 記事番号 (`page` / `article-number`) は誌によって内部の id や `n/a` を返す = 推測で埋めず空欄にする
 - 出版社の PDF (Wiley/AGU の `pdfdirect`、 AMS の `downloadpdf`、 MDPI) は curl に 403 か空の応答を返す (ボット検出、 実測)。 迂回しない = arXiv・機関リポジトリの OA 版 (OpenAlex の `best_oa_location`、 arXiv API の題名・著者の検索) を探し、 無ければ要旨止まりと記録する
-- **日本語の文献**: CiNii Research の OpenSearch (`cir.nii.ac.jp/opensearch/articles?q=…&format=json`、 app ID なし) と J-STAGE WebAPI (`api.jstage.jst.go.jp/searchapi/do?service=3&text=…`、 Atom の XML)。 J-STAGE に載らない学会誌 (学会の頁に PDF を置く誌) は J-STAGE の検索では出ない = CiNii も引く
+- **日本語の文献**: CiNii Research の OpenSearch (`cir.nii.ac.jp/opensearch/articles?q=…&format=json`、 app ID なし) と J-STAGE WebAPI (`api.jstage.jst.go.jp/searchapi/do?service=3&text=…`、 Atom の XML)。 J-STAGE に載らない学会誌 (学会の頁に PDF を置く誌) は J-STAGE の検索では出ない = CiNii も引く。 Crossref は和文誌の記事の題を空で返すことがある (巻・号・頁・DOI は入っている、 実測) = 題と著者は CiNii、 DOI と頁は Crossref で合わせる
 - **lookup の code を自分で書くなら**: 誤り応答 (4xx/5xx) を cache に残さない (残すと次の試行が cache の誤りを読み、 引き直したつもりで同じ失敗を見続ける、 実測)
 - **検索ログに残すもの**: 日付・DB・クエリ (そのまま)・API の総数・見た件数 (上位何件か、 題名の語で絞ったか)・採用した件数。 見た件数と総数を分ける = 総数を全部見たとは書かない。 被引用の多い起点から追うときは、 起点ごとに見た件数を書く (上位 N 件で切ったなら残りの件数も)
 

@@ -203,8 +203,9 @@ def _subst(p, env):
 
 
 def _vars_at(cmd, pos):
-    """cmd の pos より前で代入した変数 (順に当てる、 値の中の既知の変数も展開する)。"""
-    env = {}
+    """cmd の pos より前で代入した変数 (順に当てる、 値の中の既知の変数も展開する)。 $HOME は代入が無くても展開する
+    (実測: `cd "$HOME/…" && …` の後の相対 path を `<cwd>/$HOME/…` と読み、 在る PDF を何十件も「もう無い」 と出した)。"""
+    env = {"HOME": os.path.expanduser("~")}
     for m in ASSIGN_RE.finditer(cmd[:pos]):
         env[m.group(1)] = _subst(m.group(3), env)
     return env
@@ -653,6 +654,9 @@ def selftest():
         cd_cmd = 'D=/a; cd "$D/b"; cat > f'
         check(_cwd_at(cd_cmd, cd_cmd.index("cat >"), "/x") == "/a/b", "cd 先の変数も同じ command の代入で展開する")
         check(_cwd_at("cd $(mktemp -d); cat > f", 18, "/x") == "/x", "cd $(…) は辿らない")
+        home_cmd = 'cd "$HOME/a b"; cat > f'
+        check(_cwd_at(home_cmd, home_cmd.index("cat >"), "/x") == os.path.expanduser("~/a b") and
+              _subst("$HOME/z", _vars_at("HOME=/h; cat", 9)) == "/h/z", "cd 先の $HOME は代入が無くても展開する (代入があればその値)")
         check(file_status(_expand("f", _cwd_at('cd "$NOPE" && cat > f', 15, repo)))[0] == "⚠️",
               "展開できない変数の cd 先に書いた相対 path も ❌ (もう無い) でなく ⚠️")
         sp_cmd ='R=/a; SP="$R/b"; mkdir -p $SP/t; cat > $SP/t/x.py <<\'EOF\'\nprint(1)\nEOF'
