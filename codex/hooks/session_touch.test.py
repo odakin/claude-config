@@ -1121,10 +1121,25 @@ class AttributionTests(unittest.TestCase):
         self.finished_call()
         self.write("foreign a", "other a\n")
         (self.repo / "new from elsewhere").write_text("x\n")
-        result = self.nudge()
-        self.assertNotEqual(result.get("decision"), "block", result)
-        self.assertIn("were not counted", result.get("systemMessage", ""))
-        self.assertEqual(self.nudge(), {})   # one notice a day
+        # Nothing is shown: the app draws a message as a warning box, and an owner read it as a Git error.
+        self.assertEqual(self.nudge(), {})
+        self.assertIn(f"not counted: {self.repo.name} 2", self.uncounted())
+        self.assertEqual(self.nudge(), {})
+
+    def uncounted(self):
+        """What the last Stop kept about other sessions' changes."""
+        return "".join(p.read_text() for p in (self.root / "state").glob("*.foreign"))
+
+    def test_other_sessions_change_is_not_shown_after_a_reported_path_either(self):
+        start = time.time()
+        self.track("python3 tool.py")
+        self.write("ours", "script wrote this\n")
+        self.rollout([(start - 0.05, time.time() + 0.05)])
+        self.blocked("changed during its tool calls")
+        time.sleep(0.5)
+        self.write("foreign a", "other a\n")
+        self.assertEqual(self.nudge(), {})   # the path of this thread was reported once; the state is kept
+        self.assertIn(f"not counted: {self.repo.name} 1", self.uncounted())
 
     def test_a_write_during_a_call_holds(self):
         start = time.time()
@@ -1457,6 +1472,7 @@ class AttributionTests(unittest.TestCase):
         self.committed(push=False)
         reason = self.blocked("local HEAD")
         self.assertIn("`git push origin <branch>` alone", reason)
+        self.assertIn("`git -C <repository>` on each `git add` and `git commit`", reason)
         self.assertNotIn("same command chain", reason)
         self.track("git push origin main")
         self.git("push", "-q", "origin", "main")

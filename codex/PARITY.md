@@ -322,8 +322,11 @@ the other session wrote it through a script: the ctime falls inside one of that 
 that session had already named the file (by full path, or by name in a call made in or about this
 repository), and this thread had not. A commit counts when
 its `Agent-Session:` trailer names the thread, or it has no such trailer and its committer
-time falls inside a window. Other sessions' paths and commits never hold the turn; they get
-one notice a day, and old ones without an owner are listed by
+time falls inside a window. Other sessions' paths and commits never hold the turn and
+nothing about them is shown: the app draws a Stop hook's `systemMessage` as a warning box over
+the composer even when the turn ends normally, and an owner read that box as a Git error
+(measured). The count is kept in a `.foreign` file beside the thread's state, and old ones
+without an owner are listed by
 [`scripts/stale-worktree-changes.py`](../scripts/stale-worktree-changes.py). A path the thread
 leaves uncommitted is resolved by commit, revert, or a disposition on its current content in
 that ledger (`keep`, `handoff`, `revert-ok`), which the gate reads. State written before calls
@@ -569,8 +572,9 @@ verified repository. Check the effective push URL(s), destination ref and
 outgoing changes against the owner's workflow. On local `main` tracking the
 authorized `origin/main`, commit first, then run `git push origin main` in the
 very next call, as the whole command; use the corresponding spelling above for
-another supported default branch or a detached HEAD. Keep any absolute `git -C`
-required by the add/commit hooks on those commands. The rule matches the whole
+another supported default branch or a detached HEAD. Write `git -C <absolute
+repository path>` on each `git add` and `git commit`: their hook is not given the
+shell tool's working directory and stops them without it (measured). The rule matches the whole
 command only: a chain that ends with the push, a push with another option
 (`-q`), a bare `git push` and `git -C <repo> push` do not match it. They run
 inside the sandbox, which has no network, or go to the approval reviewer, which

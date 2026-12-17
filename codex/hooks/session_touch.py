@@ -984,25 +984,18 @@ RETIRED_ACK = ("The owner acknowledgement (git-gate-ack) is retired: the gate co
                "(scripts/stale-worktree-changes.py). Nothing was recorded.")
 
 
-def foreign_notice(path: Path, counts: dict[str, int]) -> str:
-    """One line a day per thread about other sessions' dirt it did not count (a file beside the state survives the
-    state's removal on a clean Stop)."""
+def record_foreign(path: Path, counts: dict[str, int]) -> None:
+    """Keep beside the state what this Stop did not count (other sessions' changes), and show nothing. The Codex app
+    draws a Stop hook's systemMessage as a warning box over the composer even when the turn ends normally, and an
+    owner read that box as a Git error. Old changes without an owner are listed by scripts/stale-worktree-changes.py."""
     if not counts:
-        return ""
-    marker = path.with_suffix(".foreign")
-    today = datetime.datetime.now().astimezone().date().isoformat()
+        return
+    now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    detail = ", ".join(f"{Path(root).name} {n}" for root, n in sorted(counts.items()))
     try:
-        if marker.read_text(encoding="utf-8").strip() == today:
-            return ""
+        path.with_suffix(".foreign").write_text(f"{now} not counted: {detail}\n", encoding="utf-8")
     except OSError:
         pass
-    try:
-        marker.write_text(today + "\n", encoding="utf-8")
-    except OSError:
-        return ""
-    detail = ", ".join(f"{Path(root).name} {n}" for root, n in sorted(counts.items()))
-    return ("Completion Git gate: uncommitted paths that changed outside this thread's tool calls were not counted "
-            f"({detail}). Old ones without an owner are listed by scripts/stale-worktree-changes.py.")
 
 
 def review(event: dict[str, Any]) -> int:
@@ -1607,8 +1600,8 @@ def nudge(event: dict[str, Any]) -> int:
                     if not issues and not keep:
                         if not has_notice:
                             path.unlink(missing_ok=True)
-                            notice_line = foreign_notice(path, foreign_counts)
-                            emit({"systemMessage": notice_line} if notice_line else {})
+                            record_foreign(path, foreign_counts)
+                            emit({})
                             return 0
                         state["repos"] = {}
                     if digest(state) != before:
@@ -1618,15 +1611,16 @@ def nudge(event: dict[str, Any]) -> int:
             issues.append("Git gate state could not be verified")
     issues = [issue for issue in issues if issue not in duplicates]
     if not issues:
-        notice = foreign_notice(path, foreign_counts)
-        emit({"systemMessage": notice} if notice else {})
+        record_foreign(path, foreign_counts)
+        emit({})
         return 0
 
     detail = " | ".join(issues)
     reason = (
         "Completion Git gate found unresolved repository state: "
         f"{detail}. Before reporting completion, inspect dirty/ahead/behind state, "
-        "commit the authorized task paths, and push in the very next call with "
+        "commit the authorized task paths (`git -C <repository>` on each `git add` and `git commit`), "
+        "and push in the very next call with "
         "`git push origin <branch>` alone (the installed push rule matches no longer command: "
         "codex/PARITY.md#normal-git-push-rule); then "
         "verify local HEAD equals the live remote branch head. Only paths this thread wrote "
