@@ -17,6 +17,8 @@ ci-red-streak.py との分担: あちらは赤の起点の 1 回と、 それを
 
 読み方:
   - 打ち切りの回には集計の行が無い = 落ちた検査の名が出ない。 その数は別に出す (多ければ、 先に時間の上限を疑う)
+  - 新しい打ち切り 5 回は log も読み、 検査に届いていたか (最後に始まった検査)・準備の段で止まっていたか (そのとき動いていた段) を出す。
+    後者は検査の速さと関係が無い (外からの取得の詰まりなど) = その段だけに短い上限と取り直しを付ける
   - 終わった回の所要時間の中央値は、 上限より短く済んだ回だけの中央値 (打ち切りの回が入らない分、 実際より短い)
   - 「とびとび」 = 間に通った回がある = いつも落ちる検査とは別の原因 (順序・時刻・負荷) を疑う
   - 所要秒は runner の速さで 2 割ほど揺れる (実測) = 前後を比べるなら、 変えていない検査の合計も並べる
@@ -96,6 +98,18 @@ def parse(blob: bytes, label_re=LABEL_RE, summary_re=SUMMARY_RE, fail_re=FAIL_RE
             marks.append((end, None))
         timings += [(marks[i + 1][0] - t, n) for i, (t, n) in enumerate(marks[:-1]) if n is not None]
     return {"fails": fails, "summaries": n_sum, "timings": timings}
+
+
+def where_cut(blob: bytes, label_re=LABEL_RE, summary_re=SUMMARY_RE) -> list[str]:
+    """打ち切られた回の job のうち、 集計の行に届かなかったものが、 どこで止まっていたか。"""
+    lab, summ, out = re.compile(label_re), re.compile(summary_re), []
+    for rows in job_logs(blob):
+        if any(summ.search(s) for _, s in rows):
+            continue
+        checks = [m[1] for _, s in rows for m in [lab.match(s)] if m]
+        steps = [s[len("##[group]Run "):] for _, s in rows if s.startswith("##[group]Run ")]
+        out.append(f"検査 {len(checks)} 件目の途中 ({checks[-1]})" if checks else f"検査に届かず、 準備の段で ({steps[-1] if steps else '?'})")
+    return out
 
 
 def timeline(runs: list[tuple[str, list[str]]]) -> list[dict]:
@@ -196,6 +210,10 @@ def main(argv=None) -> int:
     if done:
         print(f"  終わった回の所要: 中央値 {done[len(done) // 2]:.1f} 分・最長 {done[-1]:.1f} 分"
               + (f" / 打ち切り {len(cut)} 回 (最長 {max(cut):.1f} 分) = 落ちた検査の名は出ていない" if cut else ""))
+    for r in [r for r in runs if r["conclusion"] in ("cancelled", "timed_out")][-5:]:
+        b = fetch(a.repo, r["id"], cache)
+        for w in (where_cut(b, a.label_re, a.summary_re) if b else ["log を取れない"]):
+            print(f"    打ち切り {r['run_started_at'][:16]} {r['head_sha'][:8]}: {w[:150]}")
     want = [r for r in runs if r["conclusion"] in ("success", "failure")]
     with ThreadPoolExecutor(WORKERS) as ex:
         blobs = list(ex.map(lambda r: fetch(a.repo, r["id"], cache), want))
@@ -240,6 +258,10 @@ def selftest() -> int:
     expect("所要秒 = 次の検査の始まりまで、 最後の検査は集計の行まで (後始末を足さない)", [(round(s), n) for s, n in p["timings"]] == [(12, "a"), (58, "b")])
     cut = parse(blob([(0, "── a"), (5, "── b"), (900, "##[error]The operation was canceled.")]))
     expect("打ち切りの log = 落ちた検査の名が無い、 集計の行も無い", cut["fails"] == [] and cut["summaries"] == 0)
+    expect("打ち切りの回は、 最後に始まった検査を言う", where_cut(blob([(0, "── a"), (5, "── b"), (900, "##[error]The operation was canceled.")])) == ["検査 2 件目の途中 (b)"])
+    stuck = blob([(0, "##[group]Run checkout"), (3, "##[group]Run apt-get install x"), (912, "##[error]The operation was canceled.")],
+                 [(0, "── a"), (3, "run-all-checks: PASS=1 FAIL=0")])
+    expect("検査に届かなかった job は準備の段の名を言い、 終わった job は並べない", where_cut(stuck) == ["検査に届かず、 準備の段で (apt-get install x)"])
     two = parse(blob([(0, "── a"), (3, "run-all-checks: PASS=1 FAIL=0")], [(0, "── c"), (4, "run-all-checks: PASS=0 FAIL=1"), (4, "  ✗ c")]))
     expect("job が複数の回は、 全部の job の分を合わせる", two["fails"] == ["c"] and two["summaries"] == 2 and len(two["timings"]) == 2)
     tl = timeline([("r1", ["x"]), ("r2", ["x", "y"]), ("r3", ["x"]), ("r4", ["x", "y", "z"])])
