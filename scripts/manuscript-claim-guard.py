@@ -7177,7 +7177,9 @@ def guard_state_path(p: Path) -> bool:
 
 
 def write_exemptions(session: tuple[str, str] | None) -> bool:
-    """通った追記を additive-log に足す (同じ file × 内容 × 種類は 1 行)。 書けなければ False = 呼び元が止める。"""
+    """通った追記を additive-log に足す (同じ file × 内容 × 種類は 1 行)。 書けなければ False = 呼び元が止める。
+    足す行が無い (全部もう記録に在る) ときは file を書き込みで開かない: Codex の窓の git の hook は sandbox の中で走って
+    ここに書けないが、 同じ commit の命令を PreToolUse の hook が先に (sandbox の外で) 記録している。"""
     LAST_WRITTEN.clear()
     if not PENDING_EXEMPTIONS:
         return True
@@ -7186,22 +7188,25 @@ def write_exemptions(session: tuple[str, str] | None) -> bool:
         rows = load_additive_log()
         cutoff = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=ADDITIVE_KEEP_DAYS)
         kept = [e for e in rows if (_utc(str(e.get("at", ""))) or cutoff) >= cutoff]
-        if len(kept) != len(rows):  # 30 日より古い記録を落とす (機械用の記録。 伝えるのは返事)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in kept), encoding="utf-8")
-            os.replace(tmp, path)
         seen = {(e.get("repo"), e.get("file"), e.get("sha"), e.get("kind"), e.get("zone")) for e in kept}
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "a", encoding="utf-8") as fh:
-            for e in PENDING_EXEMPTIONS:
-                key = (e["repo"], e["file"], e["sha"], e["kind"], e.get("zone"))
-                if key in seen:
-                    continue
-                seen.add(key)
-                row = {**e, "session": f"{session[0]}:{session[1]}" if session else "",
-                       "at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")}
-                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
-                LAST_WRITTEN.append(row)
+        fresh = []
+        for e in PENDING_EXEMPTIONS:
+            key = (e["repo"], e["file"], e["sha"], e["kind"], e.get("zone"))
+            if key in seen:
+                continue
+            seen.add(key)
+            fresh.append({**e, "session": f"{session[0]}:{session[1]}" if session else "",
+                          "at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")})
+        if fresh:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if len(kept) != len(rows):  # 30 日より古い記録を落とす (機械用の記録。 伝えるのは返事)
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in kept), encoding="utf-8")
+                os.replace(tmp, path)
+            with open(path, "a", encoding="utf-8") as fh:
+                for row in fresh:
+                    fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+                    LAST_WRITTEN.append(row)
     except OSError:
         return False
     PENDING_EXEMPTIONS.clear()
@@ -13237,6 +13242,19 @@ def selftest() -> int:
         protected_changes("conventions/mail.md", rules, rules + "宛先も読む。\n", rr, {})
         check("通った追記を記録に書く (同じ内容は 1 行)",
               write_exemptions(("claude", "sess-1")) and len(load_additive_log()) == 1 and not PENDING_EXEMPTIONS)
+        _log, _row = state_dir() / ADDITIVE_LOG, {k: v for k, v in load_additive_log()[0].items() if k not in ("session", "at")}
+        os.chmod(_log, 0o444)
+        _held = _log.read_bytes()
+        PENDING_EXEMPTIONS[:] = [dict(_row)]
+        check("記録に書けない窓 (Codex の sandbox の中の commit) でも、 足す行がもう記録に在れば通す",
+              write_exemptions(("codex", "sess-1")) and not PENDING_EXEMPTIONS and not LAST_WRITTEN
+              and _log.read_bytes() == _held)
+        PENDING_EXEMPTIONS[:] = [dict(_row), {**_row, "sha": "f" * 64}]
+        check("記録に書けない窓で、 記録に無い変更が 1 つでも在れば止める (何も消さない)",
+              os.geteuid() == 0 or (not write_exemptions(("codex", "sess-1")) and len(PENDING_EXEMPTIONS) == 2
+                                    and _log.read_bytes() == _held))
+        PENDING_EXEMPTIONS.clear()
+        os.chmod(_log, 0o644)
         import contextlib
         import io
 

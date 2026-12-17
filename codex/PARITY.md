@@ -307,7 +307,9 @@ turn-end guard. The fifth limit is attribution within a shared checkout, handled
 thread's tool calls ran (a `PreToolUse` opens a call; the next hook event closes it) and, at
 `Stop`, narrows those windows with the thread's own rollout (the event's `transcript_path`,
 else the rollout named by the session id): a tool call's timestamp to its output's. A call
-without an output yet, or whose output names a process still running, stays open; a command
+without an output yet stays open; a call whose output names a process still running (a yielded
+exec session) ends when the rollout records that process's exit, and stays open without that
+record; a command
 that leaves work running (`&`, `nohup`, `setsid`, `disown`, `launchctl`, `open`, `osascript`,
 `screen`, `tmux`) keeps the window open until the thread ends. A dirty path counts for the
 thread when the tracker saw the thread write it, or its ctime (for a deleted path, its parent
@@ -315,7 +317,10 @@ directory's) falls inside a window; ctime rather than mtime, because `cp -p`, `m
 extraction keep an old mtime and nothing a user runs sets ctime back. A path counted only by
 time is dropped when another session's transcript names it in a tool call within ten seconds
 of its ctime while the thread's own calls do not (read from the end of recently written
-transcripts within a time budget; what is not read stays the thread's). A commit counts when
+transcripts within a time budget; what is not read stays the thread's). It is also dropped when
+the other session wrote it through a script: the ctime falls inside one of that session's calls,
+that session had already named the file (by full path, or by name in a call made in or about this
+repository), and this thread had not. A commit counts when
 its `Agent-Session:` trailer names the thread, or it has no such trailer and its committer
 time falls inside a window. Other sessions' paths and commits never hold the turn; they get
 one notice a day, and old ones without an owner are listed by
