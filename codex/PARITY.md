@@ -1002,6 +1002,7 @@ The managed hook-code inventory is
 [`first_turn_stamp_check.py`](hooks/first_turn_stamp_check.py),
 [`manuscript_claim_guard.py`](hooks/manuscript_claim_guard.py),
 [`board_surface.py`](hooks/board_surface.py),
+[`board_worker_model.py`](hooks/board_worker_model.py),
 [`parent_wrap_observe.py`](hooks/parent_wrap_observe.py),
 [`session_touch.py`](hooks/session_touch.py), and
 [`worker_record_context.py`](hooks/worker_record_context.py); its regression suite is
@@ -1021,6 +1022,12 @@ found, or when the checker fails.
 local checkouts and only inside the workspace, it passes the board's
 actionable threads on as `additionalContext`; it is silent when the engine is
 absent or nothing waits. Reading the board is otherwise only an instruction.
+
+`board_worker_model.py` runs at UserPromptSubmit. It calls `check_prompt` in
+[`codex-app-launch.py`](../scripts/codex-app-launch.py): a prompt entered
+directly into a board worker's thread is blocked when the active model or
+effort is not the one the board's launch record asks for, or cannot be read.
+A standalone wrap command and its hand-off prompt pass.
 
 ## <a id="machine-local-provenance"></a>Machine-local provenance
 
