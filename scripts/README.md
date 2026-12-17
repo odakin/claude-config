@@ -265,6 +265,7 @@
 - **[intersect-sync.py](intersect-sync.py)** — 遅れているだけの clone で、 未 commit の変更が upstream の変更と同じ file に当たって最新化できない形を、 相手の変更を保ったまま解く道具 (--trial = 読むだけ・結果を machine-local の記録に / --apply = 手で / --report = 記録の集計、 --selftest)
 - **[jps-program-talks.py](jps-program-talks.py)** — 日本物理学会 (JPS) 年次大会 / 春季大会の Web program を機械で読む。
 - **[kakenhi-preflight.py](kakenhi-preflight.py)** — 科研費 研究計画調書の「機関事務が必ず突く点」を提出前に機械検出（様式骨格の生存 / 埋め込み指示の抽出 / 表記 lint / 経費明細の粒度・費目帰属、kakenhi-proposal.md#office-review-loop）
+- **[keynote-compare.py](keynote-compare.py)** — Keynote の書類 2 つ (.key) の、 全部の段落の文と字ごとの書式・発表者ノート・レイアウト・入れ子を、 頁ごとに比べる (頁を組み直した後に、 本人の直しが古い文に戻っていないかを見る)。
 - **[keynote-iwa-text.py](keynote-iwa-text.py)** — Extract a text inventory from Keynote .key slide IWA archives (layout/order not reconstructed).
 - **[keynote-structure.py](keynote-structure.py)** — Keynote の書類 (.key) の「論理のまとまり」 を調べ、 台紙と図をグループにし、 式の絵を本文の行内に入れる (画面の操作なし)。
 - **[latex-float-placement.py](latex-float-placement.py)** — 本文の図・表が付録の頁に流れていないかと、 頁より高い図・表が無いかを、 組版後の .aux と .log で確かめる。

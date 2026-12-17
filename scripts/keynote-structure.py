@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Keynote の書類 (.key) の「論理のまとまり」 を調べ、 台紙と図をグループにし、 式の絵を本文の行内に入れる (画面の操作なし)。
 
-  keynote-structure.py check  <書類.key> [--page 3 か 題の一部] [--outline]                    # ずれている頁を番号つきで出す (読むだけ)
+  keynote-structure.py check  <書類.key> [--page 3 か 題の一部] [--outline]                    # ずれている頁を番号つきで出す (読むだけ)。 --outline = 全頁の題を、 一覧の入れ子の段だけ下げて並べる
   keynote-structure.py list   <書類.key> --page 3                                              # 頁の物に番号を付けて並べる (読むだけ)
   keynote-structure.py group  <書類.key> --page 3 --items 3,4,5        [--out 新.key --apply]  # 物を 1 つのグループに
   keynote-structure.py inline <書類.key> --page 5 --image eq.pdf --marker QFORMULA [--out 新.key --apply]   # 絵を、 本文の目印の語の所へ
@@ -609,7 +609,7 @@ def main():
                 if a.page and (s["no"] != int(a.page) if a.page.isdigit() else a.page not in t): continue
                 n += 1
                 bad = check(deck, s, a.gap, a.blank)
-                if bad or a.outline: print(f"{s['no']:3d}{'' if s['shown'] else ' (飛ばす)'} {t[:60]}")
+                if bad or a.outline: print(f"{s['no']:3d}{'' if s['shown'] else ' (飛ばす)'} {'    ' * (s['level'] - 1) if a.outline else ''}{t[:60]}")
                 for k, x in bad: print(f"      {k} {x}"); hit.setdefault(k, []).append(s["no"])
             if not n: raise Stop(f"「{a.page}」 に当たる頁が無い (全 {len(S)} 頁。 一覧の番号か、 題の一部で指す)")
             print(f"全 {len(S)} 頁のうち {n} 頁を見た。 " + (" / ".join(f"{k}: {', '.join(map(str, dict.fromkeys(v)))}" for k, v in sorted(hit.items())) or "所見なし")); return 1 if hit else 0
