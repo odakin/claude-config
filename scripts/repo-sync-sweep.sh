@@ -59,6 +59,10 @@
 #   CLAUDE_SYNC_SWEEP_ROOT         --root の既定
 #   CLAUDE_SYNC_AUTOSTASH=0        tracked-dirty を stash しない (A 行のみ)
 #   CLAUDE_SYNC_SWEEP_LOCK_STALE   lock を古いとみなす秒数 (既定 300)
+#   CLAUDE_SYNC_SWEEP_FRESH_MIN    この分のうちに別の sweep が fetch し終えた repo は、 fetch し直さない (既定 0 = いつも fetch。
+#                                  分類と最新化は毎回する)。 session の開始のたびに回す呼び出し側が渡す = 窓がいくつも続けて始まると、
+#                                  全 repo の fetch が窓の数だけ重なり、 1 本を使い回す SSH の接続の上限に当たって、 ほかの git まで遅く
+#                                  なった (実測: ほとんどが、 直近の 10 分に取り終えた repo の取り直しだった)
 #   CLAUDE_SYNC_SWEEP_BG=0         timeout した repo の裏 fetch を投げない (kill switch)
 #   CLAUDE_SYNC_SWEEP_FOLLOWER     diverged を中身で揃える engine の path (既定 = 同じ dir の git-rewrite-follow.py、
 #                                  無ければ <root>/claude-config/scripts/ の同名。 存在しない path を渡すと従来の A 行だけ)
@@ -147,7 +151,7 @@ _bg_fetch() {
   [ -n "$_FETCHOK" ] && : > "$_FETCHOK/.bg-$(basename "$_bgrepo")" 2>/dev/null
   nohup sh -c '
     cd "$1" 2>/dev/null || { rmdir "$2" 2>/dev/null; exit 0; }
-    if [ -n "$3" ]; then "$3" 900 git fetch -q 2>/dev/null; else git fetch -q 2>/dev/null; fi
+    if [ -n "$3" ]; then "$3" 900 git fetch -q 2>/dev/null; else git fetch -q 2>/dev/null; fi && : > .git/claude-sync-sweep.fetched
     rmdir "$2" 2>/dev/null
   ' _ "$_bgrepo" "$_bglock" "$_TIMEOUT_BIN" >/dev/null 2>&1 &
   return 0
@@ -178,6 +182,8 @@ trap 'exit 130' INT
 # 重い機械の session 開始で fetch がほぼ全部打ち切られるのは、 並列の fetch 同士でなく session 開始の hook 群・
 # 並走 session を含む機械全体の負荷による (同じ機械で負荷が引いた後は同じ repo 群が数秒で全部終わる) =
 # 並列数に上限を付けても直らず、 平常時を遅くするだけ。 取り残しは fetch 未完了として出る → 手で pull-all。
+_FRESH_MIN="${CLAUDE_SYNC_SWEEP_FRESH_MIN:-0}"
+case "$_FRESH_MIN" in ''|*[!0-9]*) _FRESH_MIN=0 ;; esac
 for gd in "$ROOT"/*/.git; do
   [ -e "$gd" ] || continue
   repo="${gd%/.git}"
@@ -188,6 +194,12 @@ for gd in "$ROOT"/*/.git; do
     # 片方が即失敗する (multi-session-coordination.md#concurrent-fetch-ref-lock)。 timeout 以外の
     # 失敗は 1 秒おいて 1 回だけ取り直す (= 相手の fetch はその間に終わっている)。
     _ok=0
+    # 取り終えた時だけ付ける印 (FETCH_HEAD は失敗した fetch でも新しくなるので使えない)
+    _stamp="$(git rev-parse --git-common-dir 2>/dev/null)/claude-sync-sweep.fetched"
+    if [ "$_FRESH_MIN" -gt 0 ] && [ -n "$(find "$_stamp" -maxdepth 0 -mmin "-$_FRESH_MIN" 2>/dev/null)" ]; then
+      [ -n "$_FETCHOK" ] && : > "$_FETCHOK/$(basename "$repo")" 2>/dev/null
+      exit 0
+    fi
     if _t 8 git fetch -q 2>/dev/null; then _ok=1
     else
       case "$?" in
@@ -198,6 +210,7 @@ for gd in "$ROOT"/*/.git; do
            fi ;;
       esac
     fi
+    [ "$_ok" = 1 ] && : > "$_stamp" 2>/dev/null
     [ "$_ok" = 1 ] && [ -n "$_FETCHOK" ] && : > "$_FETCHOK/$(basename "$repo")" 2>/dev/null
   ) &
 done

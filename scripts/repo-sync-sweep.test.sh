@@ -502,6 +502,28 @@ line_of "$out" A repoLK2 | grep -q "lock が新しい" && [ -e "$ROOT/repoLK2/.g
   && ok "新しい lock は触らない (A 行に理由)" || ng "expected A repoLK2 (got: $out)"
 rm -f "$ROOT/repoLK2/.git/index.lock"
 
+echo "=== 直前に別の sweep が取り終えた repo は fetch し直さない (CLAUDE_SYNC_SWEEP_FRESH_MIN) ==="
+FR="$TMP/fresh"; mkdir -p "$FR"
+RF="$(mk_remote repoFR)"; git_quiet clone -q "$RF" "$FR/repoFR" 2>/dev/null
+runf() { CLAUDE_SYNC_SWEEP_TEST=1 CLAUDE_SYNC_SWEEP_FRESH_MIN="$1" bash "$ENGINE" --root "$FR" --all; }
+STAMP="$FR/repoFR/.git/claude-sync-sweep.fetched"
+runf 5 >/dev/null
+[ -e "$STAMP" ] && ok "取り終えた repo に印を付ける" || ng "印が無い"
+advance_remote "$RF" repoFR
+out="$(runf 5)"
+line_of "$out" P repoFR | grep -q . && ng "印が新しいのに取り直した (got: $out)" || ok "印が新しければ取り直さない"
+line_of "$out" A repoFR | grep -q . && ng "取り直さないのを「fetch 未完了」 と言う (got: $out)" || ok "取り直さなくても、 未完了とは言わない"
+out="$(runf 0)"
+line_of "$out" P repoFR | grep -q . && ok "0 (既定) なら、 いつも取り直す" || ng "0 で取り直さない (got: $out)"
+advance_remote "$RF" repoFRb
+touch -t 202001010000 "$STAMP"
+out="$(runf 5)"
+line_of "$out" P repoFR | grep -q . && ok "印が古ければ取り直す" || ng "古い印で取り直さない (got: $out)"
+rm -f "$STAMP"; mv "$RF" "$RF.away"
+out="$(CLAUDE_SYNC_SWEEP_BG=0 runf 5)"
+[ ! -e "$STAMP" ] && line_of "$out" A repoFR | grep -q . && ok "取れなかった repo には印を付けず、 次の回に取り直す" || ng "失敗で印が付いた (got: $out)"
+mv "$RF.away" "$RF"
+
 echo
 echo "==== RESULT: PASS=$PASS FAIL=$FAIL ===="
 [ "$FAIL" -eq 0 ]
