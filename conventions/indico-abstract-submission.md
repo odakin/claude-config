@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: Indico (CERN 等) の会議に abstract 投稿・参加登録・支払いを進めるとき、会議の実績やアカウント重複を確認するとき + 自分の講演・座長の枠の日時を時間割で確かめるとき・運営から時間割の更新の便が来たとき (#timetable-json-export)
+when: Indico (CERN 等) の会議に abstract 投稿・参加登録・支払いを進めるとき、会議の実績やアカウント重複を確認するとき + 自分の講演・座長の枠の日時を時間割で確かめるとき・運営から時間割の更新の便が来たとき (#timetable-json-export) + 講演の資料 (スライドの PDF) を Indico に載せるとき・login できずに載せられないとき (#upload-slides)
 category: office
 summary: Indico (indico.cern.ch 系) の abstract 投稿で実際に踏んだ機構と落とし穴 (= CERN SSO の login 経路選択 〔guest 登録の確認 mail が来ない / 外部 ID = Google 等で入り既存 profile に紐付ける〕 / 所属は SSO 同期を切らないと編集不可 / 別 mail で profile が二重化したら merge 依頼 / abstract form の Authors 〔= 発表者を含む著者〕 と順序は手動並べ替え 〔alphabetical は自分で〕 / 受理通知 mail に abstract ID / reminder 分単位 〔1 週間 = 10080〕 / 本文は plain text 寄り / 参加費を主催側の販売サイトで払う場合の区分既定値・手数料・決済代行だけの checkout・請求通貨で払う・未払い注文の取消 = #external-checkout / 研究費精算の費目・宛名つき領収書・購入日 TTM 換算 〔scripts/fx-ttm-jpy.py〕 = #fee-reimbursement / 発表の証明に Contribution の公開ページ・推測 URL は別 event を返す = #presentation-proof)。 jps-talk-submission.md / paper-submission.md の sibling (会議 abstract 側)
 -->
@@ -13,7 +13,7 @@ summary: Indico (indico.cern.ch 系) の abstract 投稿で実際に踏んだ機
 
 - login ボタンは CERN SSO に飛ぶ。 選択肢は概ね (a) CERN account / (b) **guest (external) account を新規作成** / (c) **外部 ID provider (Google 等) でサインイン**。
 - (b) は **確認 mail が届かない・遅れることがある** (実測: 待っても来ない)。 先に (c) を試す。 Google で入ると、 **同じ mail address の既存 Indico profile があればそこに紐付く** (= 過去に登録した profile がそのまま使える)。
-- 「Google で入る経路が無いように見える」 時は、 SSO 画面の **"Sign in with …" / "link account"** 系の導線を探す — 初見で見えにくい位置にある。
+- <a id="sso-password-field-is-staff"></a>**SSO 画面の最初の Username / Password の欄は CERN account 用** (email は受け付けない)。 外部 ID で作った profile に CERN の password は無いので、 "Forgot Password?" を回しても直らない。 **"Sign in with a social account" の段の Google** を押す = 窓が広ければ右の列、 狭ければ下へ送った先に出る (= 「Google で入る経路が無い」 と見えるとき)。 "Email - Guest Access" は別の profile になりうるので選ばない。
 - 一度外部 ID で入れたら、 以後もその ID で入る (= 別の mail で guest を作ると profile が二重化する)。
 
 ## 2. profile と所属
@@ -73,6 +73,13 @@ summary: Indico (indico.cern.ch 系) の abstract 投稿で実際に踏んだ機
 - 採択の通知メールも PDF にして一緒に出すと、 まだ timetable が公開されていない時期でも発表が確定していることを示せる。
 - ⚠️ **URL の数字は event 内の連番ではなく site 全体の通し番号** (ページ `/page/<id>-<slug>`、 contribution など)。 推測で組んだ URL は **別の event のページ**を返すことがあるので、
   取得したら `<title>` の event 名を確かめる。 リンクは event の Overview から辿る (実測)。
+
+## <a id="upload-slides"></a>6c. 講演の資料 (スライドの PDF) を載せる
+
+- 載せる所 = 自分の講演の個別ページ (`/event/<id>/contributions/<contribution id>/`) の資料の欄。 **speaker の profile で login してから**でないと、 足す口が出ない。 contribution id は時間割の JSON ([#timetable-json-export](#timetable-json-export)) の `contributionId` で引く。
+- login できない・急ぐときは、 運営に PDF をメールで渡して載せてもらえるかを案内の便で確かめる (「送れば代わりに載せる」 と書く会議がある)。 送る相手は会議の運営で、 Indico の運営 (2 の merge 依頼の宛先) ではない。 メールで渡すときは、 大きすぎる PDF を先に軽くする = [`scripts/pdf-shrink-images.py`](../scripts/pdf-shrink-images.py) ([`gmail-sending.md#oversize-silent-failure`](gmail-sending.md#oversize-silent-failure))。
+- **載ったかは login なしで確かめられる**: 時間割の JSON の、 その講演の `material` の `files` / `folders` (載る前は空)。 運営に頼んだときは、 日を決めて 1 回見る。
+- 載せると誰でも読める。 載せる前に、 話していない頁 (バックアップ・外した頁)・未公表の図・発表者ノートが PDF に入っていないかを全頁で見る。
 
 ## <a id="conference-evidence"></a>7. 会議の実体と参加価値を分けて評価する
 
