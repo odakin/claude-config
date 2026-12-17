@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: script や git hook の実行が SIGKILL で止まるとき (exit 137 / "Killed: 9" / git の "hook ... died of signal 9"。 しばらく走ってから止まったならメモリ不足の jetsam を先に = #jetsam-not-exec-policy) + 同じ中身の script が場所によって kill されたりされなかったりするとき + syspolicyd が重い・メモリが膨らんでいるとき + 別のアプリの起動失敗が大量に続いた後に手元の script が動かなくなったとき
+when: script や git hook の実行が SIGKILL で止まるとき (exit 137 / "Killed: 9" / git の "hook ... died of signal 9"。 しばらく走ってから止まったならメモリ不足の jetsam を先に = #jetsam-not-exec-policy) + 同じ中身の script が場所によって kill されたりされなかったりするとき + syspolicyd が重い・メモリが膨らんでいるとき + 別のアプリの起動失敗が大量に続いた後に手元の script が動かなくなったとき + 時間の制限のある試験が、 作りたての偽の command でたまに落ちるとき (#first-run-scan)
 category: macos
 summary: macOS は exec 時の malware 判定を file (inode) ごとに覚える。 syspolicyd が詰まって scan に失敗すると、 その判定が kill として残り、 以後その file の exec は即 SIGKILL になる。 中身は無関係なので、 同じ bytes・同じ mode の新しい inode に作り直すと scan し直されて通る (同じ inode への上書きでは直らない)。 診断 = scripts/macos-exec-kill-triage.py、 git hook の直し方 = hook-authoring.md#killed-hook-stub
 -->
@@ -47,6 +47,8 @@ python3 ~/Claude/claude-config/scripts/macos-exec-kill-triage.py --minutes 120 <
 - <a id="copied-system-binary"></a>**system の実行 file を写すと、 写しは起動した瞬間に kill される** (`cp /bin/sleep <tmp>/<名前>` → `Killed: 9`)。
   試験で「名前の決まった偽の process」 を作るのに写しを使わない。 本物を一意の引数で起動し (例 = `sleep 9<pid>`)、
   `pgrep -f '<command の全体>'` で探す (見張る側に照合の方法を切り替える env を持たせる)。
+- <a id="first-run-scan"></a>**作りたての実行 file は、 1 回目の実行だけ遅い** (判定を覚える前の scan を待つ)。 実測: 空いた機械で 1 回目が 0.7〜3.1 秒のことがあり、 40 本を同時に作ると scan が順番待ちになって約 20 秒、 2 回目からは 0.02 秒以下。
+  時間の制限を確かめる試験が偽の command (PATH の前に置く `git` など) をその場で作るなら、 **時間を測る前に 1 回動かしておく** (副作用の無い引数で)。 しないと、 機械が混んだときだけ 1 本落ちる試験になる。
 
 ## <a id="inferred"></a>推定 (未確認)
 
