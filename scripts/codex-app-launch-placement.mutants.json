@@ -1,0 +1,117 @@
+{
+ "_comment": "codex-app-launch.py の --app-project と check-self --folder-read-only の検査に歯があることを、 検査を 1 つずつ外した版で selftest が落とすかで確かめる spec (check-foil-teeth.py が読む)。",
+ "target": "codex-app-launch.py",
+ "run": "python3 {} --selftest",
+ "pass_marker": "PASS ",
+ "fail_marker": "FAIL ",
+ "mutants": [
+  {
+   "name": "作った窓の権限を読み戻さない",
+   "pairs": [
+    [
+     "            if wrong:\n                s.close()",
+     "            if False:\n                s.close()"
+    ]
+   ],
+   "expect_fail": [
+    "作った窓が登録フォルダに書けるなら"
+   ]
+  },
+  {
+   "name": "封じた sandbox を断らない",
+   "pairs": [
+    [
+     "        why = (\"封じた sandbox は登録フォルダの外に置く\" if a.sealed else",
+     "        why = ("
+    ]
+   ],
+   "expect_fail": [
+    "封じた sandboxなら窓を作らない"
+   ]
+  },
+  {
+   "name": "daemon の書き手を断らない",
+   "pairs": [
+    [
+     "\"アプリが書き手の窓だけ\" if writer != \"app\"\n               else",
+     ""
+    ]
+   ],
+   "expect_fail": [
+    "書き手が daemonなら窓を作らない"
+   ]
+  },
+  {
+   "name": "規則が入らないときに daemon へ替える",
+   "pairs": [
+    [
+     "            if not daemon_reason(a) or getattr(a, \"app_project\", None):",
+     "            if not daemon_reason(a):"
+    ]
+   ],
+   "expect_fail": [
+    "掲示板の規則が入らなければ"
+   ]
+  },
+  {
+   "name": "入力欄の経路へ落ちる",
+   "pairs": [
+    [
+     "        if a.sealed or project:",
+     "        if a.sealed:"
+    ]
+   ],
+   "expect_fail": [
+    "CLI が無ければ入力欄の経路へ落ちず"
+   ]
+  },
+  {
+   "name": "作る前の印を残さない",
+   "pairs": [
+    [
+     "                update_record(a, creating_at=",
+     "                dict(creating_at="
+    ]
+   ],
+   "expect_fail": [
+    "報告と記録に表示先"
+   ]
+  },
+  {
+   "name": "止まった窓の id を残さない",
+   "pairs": [
+    [
+     "            if a.record:\n                record_app_worker(a, tid, \"app\", res.get(\"model\") or \"?\")\n            wrong",
+     "            wrong"
+    ]
+   ],
+   "expect_fail": [
+    "作った窓が登録フォルダに書けるなら"
+   ]
+  },
+  {
+   "name": "登録の一覧の 1 頁目だけを読む",
+   "pairs": [
+    [
+     "        if not cursor:\n            return rows",
+     "        if True:\n            return rows"
+    ]
+   ],
+   "expect_fail": [
+    "窓は登録フォルダ"
+   ]
+  },
+  {
+   "name": "登録フォルダに書ける turn を通す",
+   "pairs": [
+    [
+     "    if cp.folder_writable(folder, write):",
+     "    if False:"
+    ]
+   ],
+   "expect_fail": [
+    "登録フォルダ全体に書ける turn"
+   ]
+  }
+ ]
+}

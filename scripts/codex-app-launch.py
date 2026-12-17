@@ -24,7 +24,7 @@ daemon は固定した network を保つ代わりに、 走っている間アプ
 subcommand:
   start --cwd DIR --prompt-file FILE [--model M] [--effort E] [--sandbox MODE] [--approval POLICY] [--network]
         [--writable-root DIR]... [--name TITLE] [--host HOST] [--sealed] [--no-reveal] [--writer app|daemon]
-        [--daemon-reason WHY] [--allow-board-engine BOARD_PY] [--record FILE] [--json]
+        [--daemon-reason WHY] [--allow-board-engine BOARD_PY] [--app-project NAME] [--record FILE] [--json]
       既定 (--writer app) = 上の (1)〜(3)。 --writer daemon (理由つき) は daemon を確かめ、 無ければ
       `codex app-server daemon start`、 thread を作って最初の turn を始め、 アプリに開かせる。 --no-reveal も daemon が書き手。
       --host: この機械の名前と違えば何もせず止める (別の機械で起こす仕事を先に起こさない)。
@@ -39,6 +39,12 @@ subcommand:
         締めで worker の記録 (codex-wrap-inventory.py --section commands) を見ることで受ける = 起動の出力にそう出す。
       --allow-board-engine: 掲示板の worker 用。 その engine の worker の subcommand を sandbox の外で走らせる Codex の
         規則 (setup-codex-board-rule.py) がこの機械に無ければ入れる。
+      --app-project: アプリのローカルプロジェクト NAME の下に並べる。 アプリは作業フォルダが登録フォルダと完全に同じ窓だけを
+        その下に出すので、 窓は登録フォルダで起こし、 --cwd は「仕事をする dir」 として書ける場所にだけ入れる (登録フォルダ
+        自体は読むだけ。 書ける場所 = --cwd と --writable-root。 lib/codex_placement.py)。 NAME の登録がこの機械に無い・
+        2 つある・書ける場所が無いときは窓を作る前に止める (exit 7)。 作った窓の作業フォルダ・権限が頼んだ値と違えば起動文を
+        送らない (exit 8、 窓の id は --record に残す)。 アプリが書き手のときだけ。 --sealed とは組まない (封じた sandbox は
+        登録フォルダの外に置く)。
       --record: 掲示板の launch 記録 (json) に thread id・機械・時刻・書き手を書き足す。
       Codex の CLI が無い・app-server に繋がらなければ、 アプリの新規 thread の入力欄に起動文を入れて開く deep link
       (`codex://threads/new?path=…&prompt=…`、 本人が送信を押す) を出して exit 4。
@@ -51,12 +57,14 @@ subcommand:
       daemon に JSON-RPC を 1 回送って結果を出す (起動がおかしいときに daemon の状態を読む。 例 = `rpc thread/loaded/list`
       = いま daemon が読み込んでいる thread。 実測 = 誰も見ていない idle の thread は turn の終わりから 40〜60 秒で外れ、
       `thread/unsubscribe` では外れなかった)。 型の一覧 = `codex app-server generate-json-schema --out <dir>`。
-  check-self --model M [--effort E]
+  check-self --model M [--effort E] [--folder-read-only]
       worker の 0 段目: 自分の thread ($CODEX_THREAD_ID) の model と effort を状態 DB で読む。 model は同じ系統で頼んだ版と
       同じか新しければ通す (新しい版なら ✅ に「頼まれた X より新しい Y」 の 1 行 = worker は掲示板の note に 1 回書いて続ける)。
       系統が違う (Astra と Sol の取り違え)・古い版・記録が読めない・effort が違う、 のときは exit 1。 M が系統の語だけ
       (`astra`) なら、 その系統のどの版でも通す。 版つきの id の形 (`gpt-<版>-<系統>`) でない model は完全一致だけ。
       判断 = 同じ系統の新しい版は止めずに使う (実測: 起動の後にアプリの既定が新しい版に上がり、 後の turn で完全一致の検査が止めた)。
+      --folder-read-only (--app-project で起こした窓): いまの turn が窓の作業フォルダ自体に書けるなら exit 1 = 権限が付け
+      直された (実測: 本人が入力欄から送った turn は承認の設定が変わった。 書ける場所は保たれた)。
   wrap-route {wrap,wrap-close} --family F --effort E [--after-turn ID [--queued]]
       実行中のターンと締めのモデルを照合し、開始・モデル付き引継ぎ・予約・保留の経路を JSON で返す。
   best-model --family F [--json]
@@ -95,6 +103,10 @@ try:
     import codex_threads as ct  # noqa: E402
 except Exception:  # pragma: no cover - partial checkout
     ct = None
+try:
+    import codex_placement as cp  # noqa: E402
+except Exception:  # pragma: no cover - partial checkout
+    cp = None
 
 CLIENT = {"name": "codex-app-launch", "title": "codex-app-launch", "version": "1"}
 EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max")
@@ -466,11 +478,17 @@ def launch(a) -> int:
     if a.sealed and a.sandbox == "workspace-write":
         os.makedirs(sealed_tmp(cwd), exist_ok=True)
     writer, rule = writer_of(a), ""
+    if getattr(a, "app_project", None):
+        why = ("封じた sandbox は登録フォルダの外に置く" if a.sealed else "アプリが書き手の窓だけ" if writer != "app"
+               else "lib/codex_placement.py が無い" if cp is None else "")
+        if why:
+            print(f"⛔ --app-project: {why} = 起こさない", file=sys.stderr)
+            return 2
     if getattr(a, "allow_board_engine", None):
         ok, rule = ensure_board_rule(os.path.realpath(os.path.expanduser(a.allow_board_engine)))
         if not ok and writer == "app":
             # An app-run board worker without the rule cannot reach the board (the app's sandbox has no network).
-            if not daemon_reason(a):
+            if not daemon_reason(a) or getattr(a, "app_project", None):
                 print(f"⛔ 掲示板の許可規則が入らない ({rule}) = アプリの worker は掲示板に届かない。 規則を入れ直す"
                       " (setup-codex-board-rule.py) か、 アプリに出ない形でよい理由を --daemon-reason に書く", file=sys.stderr)
                 return 2
@@ -493,9 +511,11 @@ def launch(a) -> int:
 def launch_app(a, cwd: str, prompt: str, rule: str) -> int:
     """(1) a one-shot stdio app-server makes, names and seeds the thread, (2) the prompt is queued, (3) the app opens it
     and runs the queued prompt as the thread's writer."""
+    project, placement = getattr(a, "app_project", None), None
+
     def fall_back(why: str) -> int:
-        if a.sealed:  # the compose link would start a thread nobody checked
-            print(f"⛔ 封じた sandbox の検査ができない ({why}) = 起こさない", file=sys.stderr)
+        if a.sealed or project:  # the compose link would start a thread nobody checked
+            print(f"⛔ {'封じた sandbox の検査' if a.sealed else '表示先と権限の確認'}ができない ({why}) = 起こさない", file=sys.stderr)
             return 4
         return compose_fallback(a, cwd, prompt, why)
 
@@ -508,8 +528,21 @@ def launch_app(a, cwd: str, prompt: str, rule: str) -> int:
         return fall_back(f"app-server を起こせない ({e})")
     residual: list[str] = []
     try:
-        s.call("initialize", {"clientInfo": CLIENT})
+        s.call("initialize", dict({"clientInfo": CLIENT}, **({"capabilities": {"experimentalApi": True}} if project else {})))
         s.send({"method": "initialized"})
+        if project:
+            try:
+                folder = cp.project_folder(all_projects(s), project, cwd)
+                write = cp.write_folders(folder, cwd, a.writable_root)
+            except ValueError as e:
+                s.close()
+                print(f"⛔ {e} = 窓を作らない", file=sys.stderr)
+                return 7
+            placement = {"project": project, "folder": folder, "work": cwd, "write": write}
+            if a.record:
+                # a retry after a lost answer must not make a second window: the board reads this mark (and the thread id
+                # written below) before it launches the request again
+                update_record(a, creating_at=_dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
         if a.sealed:
             pre = s.call("thread/start", thread_params(cwd, a.model, a.effort, a.sandbox, a.approval, a.network, ephemeral=True,
                                                        writable=a.writable_root, sealed=a.sealed))
@@ -519,9 +552,18 @@ def launch_app(a, cwd: str, prompt: str, rule: str) -> int:
                       " 無い場所へ): " + ", ".join(bad), file=sys.stderr)
                 s.close()
                 return 5
-        res = s.call("thread/start", thread_params(cwd, a.model, a.effort, a.sandbox, a.approval, a.network,
-                                                    writable=a.writable_root, sealed=a.sealed))
+        res = s.call("thread/start", cp.start_params(folder, write, a.model, a.effort, a.approval) if placement else
+                     thread_params(cwd, a.model, a.effort, a.sandbox, a.approval, a.network,
+                                   writable=a.writable_root, sealed=a.sealed))
         tid = res["thread"]["id"]
+        if placement:
+            if a.record:
+                record_app_worker(a, tid, "app", res.get("model") or "?")
+            wrong = cp.readback(res, folder, write)
+            if wrong:
+                s.close()
+                print(f"⛔ 作った窓 {tid} が頼んだ値と違う ({' / '.join(wrong)}) = 起動文は送らない", file=sys.stderr)
+                return 8
         if a.name:
             try:
                 s.call("thread/name/set", {"threadId": tid, "name": a.name})
@@ -549,7 +591,34 @@ def launch_app(a, cwd: str, prompt: str, rule: str) -> int:
         return 6
     revealed = open_in_app(reveal_url(tid))
     sources = res.get("instructionSources") or []
-    return report(a, tid, cwd, got_model, got_effort, sources, residual, revealed, "app", rule)
+    return report(a, tid, cwd, got_model, got_effort, sources, residual, revealed, "app", rule, placement)
+
+
+def all_projects(s) -> list[dict]:
+    """Every row of the app-server's `project/list` (it answers in pages)."""
+    rows, cursor = [], None
+    while True:
+        page = s.call("project/list", {"limit": 100, **({"cursor": cursor} if cursor else {})})
+        rows += page.get("data") or []
+        cursor = page.get("nextCursor")
+        if not cursor:
+            return rows
+
+
+def update_record(a, **fields):
+    path = Path(a.record)
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        record = {}
+    record.update(fields)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as out:
+        json.dump(record, out, ensure_ascii=False, indent=1)
+        temp = Path(out.name)
+    try:
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def governed_launch(a):
@@ -565,22 +634,17 @@ def record_app_worker(a, tid, writer, model):
     if governed_launch(a):
         record.setdefault("initial_model", record.get("model"))
         record["model"] = model
-    record.update(codex_thread=tid, launched_host=short_host(), surface="codex-app", writer=writer,
-                  launched_at=_dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as out:
-        json.dump(record, out, ensure_ascii=False, indent=1)
-        temp = Path(out.name)
-    try:
-        os.replace(temp, path)
-    finally:
-        temp.unlink(missing_ok=True)
+    update_record(a, **dict(record, codex_thread=tid, launched_host=short_host(), surface="codex-app", writer=writer,
+                            launched_at=_dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
 
 
-def report(a, tid, cwd, got_model, got_effort, sources, residual, revealed, writer, rule) -> int:
+def report(a, tid, cwd, got_model, got_effort, sources, residual, revealed, writer, rule, placement=None) -> int:
     cli = codex_cli() or "codex"
     out = {"thread_id": tid, "host": short_host(), "cwd": cwd, "writer": writer,
            "model": got_model, "effort": got_effort, "instruction_sources": sources, "residual_sources": residual,
            "revealed": revealed, "launched_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    if placement:
+        out["cwd"], out["placement"] = placement["folder"], placement
     if rule:
         out["board_rule"] = rule
     if getattr(a, "sealed", False) and a.sandbox == "workspace-write":
@@ -594,7 +658,10 @@ def report(a, tid, cwd, got_model, got_effort, sources, residual, revealed, writ
     want = " / ".join(x for x in (a.model, a.effort) if x)
     mismatch = (a.model and got_model != a.model) or (a.effort and got_effort != a.effort)
     print(f"→ Codex の仕事を起こした: thread {tid} (model {got_model} / effort {got_effort}"
-          + (f" ⚠️ 頼んだ値 {want} と違う" if mismatch else "") + f", cwd {cwd}, 書き手 = {'アプリ' if writer == 'app' else 'daemon'})")
+          + (f" ⚠️ 頼んだ値 {want} と違う" if mismatch else "") + f", cwd {out['cwd']}, 書き手 = {'アプリ' if writer == 'app' else 'daemon'})")
+    if placement:
+        print(f"  所属: 「{placement['project']}」 の中 (作業フォルダ = 登録フォルダ)。 仕事をする dir = {cwd}、"
+              f" 書ける場所 = {', '.join(placement['write'])}")
     if writer == "app":
         print(f"  アプリ: {'開かせた = アプリが予約した起動文を走らせ、 進行が出る。 その窓から話しかけられる' if revealed else '開かせていない = 予約はアプリで開いたときに走る:'}"
               f" open '{reveal_url(tid)}'")
@@ -898,13 +965,13 @@ def worker_selection(record):
     return chosen_model(mode, target, effort), effort, mode == "exact"
 
 
-def active_turn_context(tid):
-    """Read the active turn, independently of the thread's mutable settings row."""
+def active_turn_record(tid):
+    """The active turn's id and its whole `turn_context`, independently of the thread's mutable settings row."""
     home = models_cache_path().parent
     paths = list((home / "sessions").glob(f"*/*/*/rollout-*-{tid}.jsonl"))
     if len(paths) != 1:
         raise ValueError("この窓の実行中ターンの記録を一意に読めない")
-    turn, runtime = None, None
+    turn, context = None, None
     try:
         with paths[0].open(encoding="utf-8") as records:
             for line in records:
@@ -920,14 +987,20 @@ def active_turn_context(tid):
                 kind = payload.get("type")
                 event_turn = payload.get("turn_id")
                 if entry.get("type") == "event_msg" and kind == "task_started":
-                    turn, runtime = event_turn, None
+                    turn, context = event_turn, None
                 elif entry.get("type") == "event_msg" and kind in {"task_complete", "turn_aborted"} and event_turn == turn:
-                    turn, runtime = None, None
+                    turn, context = None, None
                 elif entry.get("type") == "turn_context" and turn and event_turn == turn:
-                    runtime = payload.get("model"), payload.get("effort") or payload.get("reasoning_effort")
+                    context = payload
     except OSError as ex:
         raise ValueError("この窓の実行中ターンの記録を読めない") from ex
-    if not runtime or not all(runtime):
+    return turn, context or {}
+
+
+def active_turn_context(tid):
+    turn, context = active_turn_record(tid)
+    runtime = context.get("model"), context.get("effort") or context.get("reasoning_effort")
+    if not all(runtime):
         raise ValueError("この窓の実行中ターンのモデル・effort を確認できない")
     return turn, *runtime
 
@@ -1066,7 +1139,25 @@ def check_self(a) -> int:
         print(("  " if m_ok else "  ⛔ ") + line)
     if m_ok and want_effort and effort != want_effort:
         print(f"  ⛔ effort が違う (頼まれた = {want_effort}、 記録 = {effort})")
+    if getattr(a, "folder_read_only", False):
+        ok = check_folder_read_only(tid) and ok
     return 0 if ok else 1
+
+
+def check_folder_read_only(tid) -> bool:
+    """A window placed under an app project must not be able to write the project folder itself in the current turn."""
+    try:
+        if cp is None:
+            raise LookupError("lib/codex_placement.py が無い")
+        folder, write = cp.turn_writes(active_turn_record(tid)[1])
+    except (ValueError, LookupError) as ex:
+        print(f"  ⛔ この turn の書ける場所を確かめられない ({ex}) = 仕事を始めず、 依頼元に 1 行言って止まる")
+        return False
+    if cp.folder_writable(folder, write):
+        print(f"  ⛔ この turn は作業フォルダ {folder} の全体に書ける = 権限が付け直された。 仕事を始めず、 依頼元に 1 行言って止まる")
+        return False
+    print(f"  作業フォルダ {folder} は読むだけ。 書ける場所 = {', '.join(write)}")
+    return True
 
 
 def best_model_cmd(a) -> int:
@@ -1157,6 +1248,16 @@ if sys.argv[1:2] == ["app-server"]:
             r = {"thread": {"id": "01cccccc-0000-7000-8000-000000000003"}, "model": p.get("model"),
                  "reasoningEffort": (p.get("config") or {}).get("model_reasoning_effort"),
                  "instructionSources": [x for x in [os.environ.get("CAL_FAKE_SOURCES")] if x]}
+            if p.get("permissions"):
+                roots = list(p["runtimeWorkspaceRoots"])
+                if os.environ.get("CAL_FAKE_WIDE"):
+                    roots.append(p["cwd"])
+                r.update(cwd=p["cwd"], activePermissionProfile={"id": p["permissions"]}, sandbox={"writableRoots": roots})
+        if m["method"] == "project/list":
+            names = json.loads(os.environ.get("CAL_FAKE_PROJECTS") or "[]")
+            at = int(p.get("cursor") or 0)   # one row per page
+            r = {"data": [{"name": n, "roots": [{"path": f}]} for n, f in names[at:at + 1]],
+                 "nextCursor": str(at + 1) if at + 1 < len(names) else None}
         print(json.dumps({"method": "note"}))
         print(json.dumps({"id": m["id"], "result": r}), flush=True)
     sys.exit(0)
@@ -1313,6 +1414,79 @@ def _selftest_launch() -> int:
         rc = launch(args(writer=None, sealed=True, network=False, daemon_reason=None))
     os.environ.pop("CAL_FAKE_SOURCES")
     checks.append(("封印 + app: sandbox の外の指示 file で止まる", rc == 5))
+    # a window placed under an app project: it starts in the registered folder and writes only the work dir and named dirs
+    top = os.path.dirname(os.path.realpath(cwd))
+    rec3 = os.path.join(tmp, "r3.launch.json")
+
+    def placed(projects, wide=False, **kw):
+        Path(flog).write_text("", encoding="utf-8")
+        Path(rec3).write_text('{"role": "role-x-y"}', encoding="utf-8")
+        os.environ["CAL_FAKE_PROJECTS"] = json.dumps(projects)
+        os.environ.pop("CAL_FAKE_WIDE", None)
+        if wide:
+            os.environ["CAL_FAKE_WIDE"] = "1"
+        o, e = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(o), contextlib.redirect_stderr(e):
+            rc = launch(args(**dict(dict(writer=None, record=rec3, app_project="P", daemon_reason=None), **kw)))
+        sent = [json.loads(x) for x in Path(flog).read_text(encoding="utf-8").splitlines()]
+        return rc, o.getvalue(), e.getvalue(), sent, json.loads(Path(rec3).read_text(encoding="utf-8"))
+
+    def made(sent):
+        return [m["params"] for m in sent if m.get("method") == "thread/start"]
+
+    rc, o, _, sent, kept = placed([["Q", tmp], ["P", top]])
+    out, ts = json.loads(o.strip().splitlines()[-1]) if rc == 0 else {}, (made(sent) or [{}])[0]
+    cache = os.path.realpath(os.path.expanduser("~/.cache/board-fixture"))
+    checks.append(("所属: 窓は登録フォルダ、 書ける場所は --cwd と名指した dir だけ、 旧い sandbox の欄は渡さない", rc == 0
+                   and ts.get("cwd") == top and ts.get("permissions") == ":workspace" and "sandbox" not in ts
+                   and ts.get("runtimeWorkspaceRoots") == [os.path.realpath(cwd), cache]
+                   and ts.get("config") == {"model_reasoning_effort": "xhigh"} and ts.get("approvalPolicy") == "never"))
+    checks.append(("所属: 報告と記録に表示先・仕事をする dir・書ける場所", out.get("cwd") == top
+                   and out.get("placement") == {"project": "P", "folder": top, "work": os.path.realpath(cwd),
+                                            "write": [os.path.realpath(cwd), cache]}
+                   and kept.get("codex_thread") == out.get("thread_id") and kept.get("creating_at") and kept["role"] == "role-x-y"))
+    checks.append(("所属: 起動文は 1 回だけ予約する", len([m for m in sent if "queue" in m]) == 1))
+    for nm, projects, kw, want in (
+            ("登録が無い", [["Q", top]], {}, 7), ("同じ名前が 2 つ", [["P", top], ["P", tmp]], {}, 7),
+            ("登録フォルダが無い", [["P", top + "/gone"]], {}, 7),
+            ("書ける場所が無い", [["P", cwd]], dict(writable_root=[]), 7),
+            ("封じた sandbox", [["P", top]], dict(sealed=True, network=False), 2),
+            ("書き手が daemon", [["P", top]], dict(writer="daemon", daemon_reason="x"), 2)):
+        rc, _, e, sent, kept = placed(projects, **kw)
+        checks.append((f"所属: {nm}なら窓を作らない", rc == want and not made(sent) and not [m for m in sent if "queue" in m]
+                       and "codex_thread" not in kept and "creating_at" not in kept and "⛔" in e))
+    rc, _, e, sent, kept = placed([["P", top]], wide=True)
+    checks.append(("所属: 作った窓が登録フォルダに書けるなら起動文を送らず、 窓の id を残す", rc == 8 and len(made(sent)) == 1
+                   and not [m for m in sent if "queue" in m] and str(kept.get("codex_thread")).startswith("01cccccc")))
+    tool0 = os.path.join(tmp, "rule-tool-0.py")
+    Path(tool0).write_text("import sys\nsys.exit(1)\n", encoding="utf-8")
+    os.environ["CODEX_APP_LAUNCH_BOARD_RULE_TOOL"] = tool0
+    rc, _, _, sent, _ = placed([["P", top]], daemon_reason="x", allow_board_engine=os.path.join(tmp, "board.py"))
+    checks.append(("所属: 掲示板の規則が入らなければ、 理由があっても daemon に替えない", rc == 2 and not made(sent)))
+    os.environ.pop("CODEX_APP_LAUNCH_BOARD_RULE_TOOL")
+    _cli_saved = os.environ["CODEX_CLI_PATH"]
+    os.environ["CODEX_CLI_PATH"] = os.path.join(tmp, "none")
+    _bundle, _path = ct.BUNDLE_PATHS if ct is not None else None, os.environ.get("PATH", "")
+    if ct is not None:
+        ct.BUNDLE_PATHS = ()
+    os.environ["PATH"] = os.path.join(tmp, "none")   # a machine without any Codex CLI
+    rc, o, e, sent, _ = placed([["P", top]])
+    checks.append(("所属: CLI が無ければ入力欄の経路へ落ちず止まる", rc == 4 and not made(sent) and "⛔" in e and not o))
+    os.environ["PATH"] = _path
+    if ct is not None:
+        ct.BUNDLE_PATHS = _bundle
+    os.environ["CODEX_CLI_PATH"] = _cli_saved
+    _record_saved = globals()["active_turn_record"]
+    for nm, write, want in (("作業先だけ", [cwd], True), ("登録フォルダ全体", [cwd, top], False)):
+        globals()["active_turn_record"] = lambda tid, w=write: ("t", {"cwd": top, "permission_profile": {"file_system": {"entries": [
+            {"path": {"type": "path", "path": x}, "access": "write"} for x in w]}}})
+        with contextlib.redirect_stdout(io.StringIO()):
+            got = check_folder_read_only("t")
+        checks.append((f"check-self --folder-read-only: {nm}に書ける turn → {'通す' if want else '止める'}", got is want))
+    globals()["active_turn_record"] = lambda tid: ("t", {})
+    with contextlib.redirect_stdout(io.StringIO()):
+        checks.append(("check-self --folder-read-only: 権限の記録が読めなければ止める", check_folder_read_only("t") is False))
+    globals()["active_turn_record"] = _record_saved
     _cli_saved = os.environ["CODEX_CLI_PATH"]
     os.environ["CODEX_CLI_PATH"] = os.path.join(tmp, "none")
     _bp = ct.BUNDLE_PATHS if ct is not None else None
@@ -1549,6 +1723,8 @@ def main(argv=None) -> int:
     s.add_argument("--daemon-reason", help="アプリに出ない形で起こす理由 (env CODEX_DAEMON_REASON でも可)")
     s.add_argument("--allow-board-engine", help="掲示板の worker: この board.py の worker の subcommand を sandbox の外で"
                    "走らせる Codex の規則が無ければ入れる (setup-codex-board-rule.py)")
+    s.add_argument("--app-project", metavar="NAME", help="アプリのローカルプロジェクト NAME の下に並べる: 窓は登録フォルダで"
+                   "起こし、 書ける場所は --cwd と --writable-root だけにする")
     s.add_argument("--record", help="掲示板の launch 記録 (json) に thread id・機械・時刻・書き手を書き足す")
     s.add_argument("--json", action="store_true")
     n = sub.add_parser("continue")
@@ -1572,6 +1748,8 @@ def main(argv=None) -> int:
     c.add_argument("--model", required=True)
     c.add_argument("--effort", choices=EFFORTS)
     c.add_argument("--board-root")
+    c.add_argument("--folder-read-only", action="store_true",
+                   help="--app-project で起こした窓: いまの turn が作業フォルダ自体に書けるなら止める")
     policy = c.add_mutually_exclusive_group()
     policy.add_argument("--latest-family")
     policy.add_argument("--exact-model", action="store_true")

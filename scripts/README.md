@@ -59,6 +59,7 @@
 - **[check-calendar-app-sync.py](check-calendar-app-sync.py)** — Mac の Calendar.app が各アカウントと同期できているかを **この機械で** 見る。
 - **[check-ci-red.py](check-ci-red.py)** — GitHub Actions の red 検出器（repo 横断で「default branch の最新 completed run が失敗中の workflow」 を列挙し、 連続失敗 run 数・継続時間・最後の success を印字、 長期 red を 🚨 で強調。 取得失敗は「検査不能」 行で明示 = 黙って緑にしない、 finding 0 件 silent、 --as-of で過去時点を再現、 --selftest 内蔵。 対象 = --repo / --owner / 個人層の repo 一覧 (--from-repos-md、 未 clone・remote 未設定も検査不能行に)、 呼び出し側 = 個人層 dashboard / session 開始 hook）
 - **[check-codex-integration.py](check-codex-integration.py)** — Codex SoT, session drift, Hook, and trigger-wiring gate.
+- **[check-codex-window-placement.py](check-codex-window-placement.py)** — この機械の Codex アプリで開いている窓のうち、 決めたプロジェクトの下に並ばないものを名指す (読むだけ)
 - **[check-confidential-leak.py](check-confidential-leak.py)** — 機密 pattern が remote 付き repo に commit されるのを止める。
 - **[check-cron-health.py](check-cron-health.py)** — launchd の無人ジョブの失敗を、 そのマシンで原因つきで出す horizon (= 「黙って全滅」 の再発防止)。
 - **[check-degenerate-text.py](check-degenerate-text.py)** — script 置換の暴走で壊れた text file (1 行の異常な繰り返し / HEAD 比の爆発的な増加) を commit で止める + fleet を走査して surface する。
@@ -157,6 +158,7 @@
 - **[clip-copy.sh](clip-copy.sh)** — 貼り付け用の文面をクリップボードに入れ、読み戻して一致を確かめる (macOS。 日本語などの非 ASCII も通す)
 - **[clipboard-cleaner.py](clipboard-cleaner.py)** — クリップボード一発整形 CLI（PDF コピーの段落内改行除去 + pbcopy 書き戻しで RTF 書式除去、明示発火のみ・常駐なし、--selftest 内蔵、hammerspoon ⌃⌥⌘V から呼ばれる、conventions/clipboard-cleaner.md）
 - **[close-pdf-form-boxes.py](close-pdf-form-boxes.py)** — Excel→PDF 出力で落ちたフォームの枠罫線を検出して閉じる。
+- **[codex-app-launch-placement.mutants.json](codex-app-launch-placement.mutants.json)** — codex-app-launch.py の --app-project と check-self --folder-read-only の検査に歯があることを、 検査を 1 つずつ外した版で selftest が落とすかで確かめる spec (check-foil-teeth.py が読む)。
 - **[codex-app-launch.py](codex-app-launch.py)** — Codex の仕事を Codex アプリで進行が見え、 その窓から話しかけられる形で起こす (アプリを書き手にする)。
 - **[codex-close-readback-wiring.mutants.json](codex-close-readback-wiring.mutants.json)** — Codex の窓を閉じる道具 (親) が、 退役の読み戻しに、 退役の記録を持つ owner の掲示板 1 枚の event を全部 (note だけの話題も) 渡す配線を外した版で、 配線の試験が落ちるか (unittest の -v の行で読む)
 - **[codex-headless-launch-check.py](codex-headless-launch-check.py)** — 掲示板の依頼の worker や盲検の判定 session を headless の `codex exec` で起こす Bash を止め、 Codex アプリに出る起こし方を出す (理由を書けば通す。 hook の engine)。
@@ -166,6 +168,7 @@
 - **[codex-wrap-tell.mutants.json](codex-wrap-tell.mutants.json)** — codex-thread-close.py の tell (頼んだ締めの終わりの知らせ) と window_of_label の試験に歯があることを、 要所を 1 か所ずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。
 - **[codex_mail_install.py](codex_mail_install.py)** — Install/audit only the owner-selected Codex mail skill and narrow prompt rule.
 - **[codex_personal_skills.py](codex_personal_skills.py)** — explicitly selected personal skills: install derived links, audit, and restore missing links (--selftest).
+- **[codex_placement.mutants.json](codex_placement.mutants.json)** — lib/codex_placement.py (Codex の窓をアプリのプロジェクトの下に置く値・読み戻し・所属の判定) の selftest に歯があることを、 検査を 1 つずつ外した版で確かめる spec (check-foil-teeth.py が読む)。
 - **[codex_threads.mutants.json](codex_threads.mutants.json)** — lib/codex_threads.py (Codex の thread の生存・状態 DB・一度も動いていない lock の読み) の selftest の foil に歯があることを、 直しの部品を 1 つずつ外した mutant で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[commit-from-origin-worktree.py](commit-from-origin-worktree.py)** — 自分の変更を origin/<branch> から切った使い捨て worktree で commit・push する (live checkout の未 commit 変更・未 push commit・index に一切触れず、 相手の未 push commit を巻き込んで公開しない)。 git-crypt repo も復号済みで扱い、 push 直前の再 fetch + rebase、 衝突時は push せず worktree を残す。--selftest 内蔵。
 - **[commit-hunk-anchors.py](commit-hunk-anchors.py)** — Where did each hunk of a commit land? file, new-side line and the nearest section anchor (Markdown <a id>) or Python def/class, without printing any changed text, so a cleanup or leak ledger can cite locations only; --selftest
@@ -545,6 +548,7 @@
 - **[lib/close_settlement.py](lib/close_settlement.py)** — Evidence for releasing one finished responsibility of a Codex worker.
 - **[lib/codex_owner_input.py](lib/codex_owner_input.py)** — Read direct composer input in one native desktop Codex rollout, read-only.
 - **[lib/codex_owner_input_test.py](lib/codex_owner_input_test.py)** — Synthetic regression tests for the native direct-input authorization reader.
+- **[lib/codex_placement.py](lib/codex_placement.py)** — where the Codex app lists a window: start one under a named local project without widening what it may write, and read which open windows are outside it.
 - **[lib/codex_thread_reader.py](lib/codex_thread_reader.py)** — Read explicitly addressed Codex threads through app-server; never list history.
 - **[lib/codex_threads.py](lib/codex_threads.py)** — Codex threads on this machine: which are live, their cwd / title / model, and the command that hands one a message.
 - **[lib/codex_worker_contract.py](lib/codex_worker_contract.py)** — Worker-side record contract for Codex-origin delegation. No command rewrites.

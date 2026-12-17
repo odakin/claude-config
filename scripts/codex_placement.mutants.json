@@ -1,0 +1,153 @@
+{
+ "_comment": "lib/codex_placement.py (Codex の窓をアプリのプロジェクトの下に置く値・読み戻し・所属の判定) の selftest に歯があることを、 検査を 1 つずつ外した版で確かめる spec (check-foil-teeth.py が読む)。",
+ "target": "lib/codex_placement.py",
+ "run": "python3 {} --selftest",
+ "pass_marker": "PASS ",
+ "fail_marker": "FAIL ",
+ "mutants": [
+  {
+   "name": "同じ名前の 2 つ目を見ない",
+   "pairs": [
+    [
+     "    if len(found) != 1:",
+     "    if not found:"
+    ]
+   ],
+   "expect_fail": [
+    "同じ名前が 2 つなら断る"
+   ]
+  },
+  {
+   "name": "登録フォルダの実在を見ない",
+   "pairs": [
+    [
+     "    folders = [f for f in folders if os.path.isdir(f)]\n",
+     ""
+    ]
+   ],
+   "expect_fail": [
+    "登録フォルダがこの機械に無ければ断る"
+   ]
+  },
+  {
+   "name": "登録フォルダ自体を書ける場所に入れる",
+   "pairs": [
+    [
+     " and not (folder + os.sep).startswith(p.rstrip(os.sep) + os.sep)",
+     ""
+    ]
+   ],
+   "expect_fail": [
+    "登録フォルダ自体とその上は書ける場所に入れない"
+   ]
+  },
+  {
+   "name": "書ける場所が無くても進む",
+   "pairs": [
+    [
+     "    if not out:\n        raise ValueError(\"書ける",
+     "    if False:\n        raise ValueError(\"書ける"
+    ]
+   ],
+   "expect_fail": [
+    "書ける場所が無ければ断る"
+   ]
+  },
+  {
+   "name": "作業フォルダを読み戻さない",
+   "pairs": [
+    [
+     "    if real(response.get(\"cwd\") or \"/\") != folder:",
+     "    if False:"
+    ]
+   ],
+   "expect_fail": [
+    "読み戻し: 作業フォルダの違い"
+   ]
+  },
+  {
+   "name": "権限の名を読み戻さない",
+   "pairs": [
+    [
+     "    if profile != PERMISSION:",
+     "    if False:"
+    ]
+   ],
+   "expect_fail": [
+    "読み戻し: 権限の違い"
+   ]
+  },
+  {
+   "name": "書ける場所は足りるかだけを見る",
+   "pairs": [
+    [
+     "    if got != set(write):",
+     "    if not got >= set(write):"
+    ]
+   ],
+   "expect_fail": [
+    "読み戻し: 書ける場所が広い"
+   ]
+  },
+  {
+   "name": "全部書ける turn を見落とす",
+   "pairs": [
+    [
+     "            write.append(os.sep)\n",
+     "            pass\n"
+    ]
+   ],
+   "expect_fail": [
+    "全部書けるのも見つける"
+   ]
+  },
+  {
+   "name": "権限の欄の無い記録を通す",
+   "pairs": [
+    [
+     "    if not context.get(\"cwd\") or not isinstance(entries, list):",
+     "    entries = entries or []\n    if False:"
+    ]
+   ],
+   "expect_fail": [
+    "権限の欄が無ければ読めない"
+   ]
+  },
+  {
+   "name": "親フォルダまで遡って中と言う",
+   "pairs": [
+    [
+     "    if real(cwd) in folders:",
+     "    if any((real(cwd) + os.sep).startswith(f + os.sep) for f in folders):"
+    ]
+   ],
+   "expect_fail": [
+    "開いている窓だけを判定"
+   ]
+  },
+  {
+   "name": "閉じた窓も数える",
+   "pairs": [
+    [
+     " and archived=0 ",
+     " "
+    ]
+   ],
+   "expect_fail": [
+    "開いている窓だけを判定"
+   ]
+  },
+  {
+   "name": "登録が読めなくても空で返す",
+   "pairs": [
+    [
+     "    if not folders or not ids:",
+     "    if False:"
+    ]
+   ],
+   "expect_fail": [
+    "登録の無い名前は"
+   ]
+  }
+ ]
+}
