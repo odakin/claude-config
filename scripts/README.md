@@ -327,6 +327,7 @@
 - **[overleaf-push-file.sh](overleaf-push-file.sh)** — GitHub 側で commit 済みの file を、 指定した分だけ Overleaf に載せる。
 - **[owner-ask-validate.py](owner-ask-validate.py)** — 本人への問いを立てる前の関門: その変更に本人の裁定が要るかを、 書く時の守りの道具と同じ述語で判定する
 - **[owner-window-notice.py](owner-window-notice.py)** — 別の session へ message・掲示板の投稿を送る前に、 宛先が user の直接話している session なら 1 行知らせる (止めない。 PreToolUse hook の engine)
+- **[owner-words-in-record.py](owner-words-in-record.py)** — ある session で本人が打った発言が、 記録の file に逐語で在るかを数え、 無い発言を出す (引き継ぎ・締めの一覧の漏れ探し)。
 - **[pack-pii-dirs.sh](pack-pii-dirs.sh)** — 個人情報が file 名に出る dir を、1 個の暗号化 tar に畳む (汎用)。
 - **[page-screenshot.py](page-screenshot.py)** — web ページ全体を、 スマホや PC の画面幅で 1 枚 (か縦に分けた数枚) の PNG に撮る。 --selftest 内蔵。
 - **[page-text.py](page-text.py)** — 公式の頁・PDF の原文を、 要約を通さずに見える文だけの text にして出す (HTML の comment を除く・frameset の中身の頁まで読む・PDF は PyMuPDF で頁ごと。 標準ライブラリだけで動き、 PDF のときだけ PyMuPDF が要る)
