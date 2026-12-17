@@ -7,6 +7,9 @@
 #     inline code と fenced block の中 / 強調で包んだ式 / `{-}i` / 通貨の `$5` / CLI の session。
 # §C fail-open: stop_hook_active で続きの形が分からない / transcript 不在 / 空入力 = 沈黙。
 #    (差し戻しの後の判定・追記の文・数式でない `$`・表示の hook は chat-math-display-fix.test.sh)
+# §D アプリの部品に描かせた正解 (chat-math-render-guard.truth.json) との突き合わせ = 見落とし 0・余計 0。
+# §E 返事が link した md: 生で出る式があれば 1 回止める / 同じ中身は別の窓でも 2 度止めない / 中身が変われば見直す /
+#    7 日より前・規則の文書・印のある file・link でない path・無い file は見ない / 自分の差し戻しの後は止めない / `--check-md`。
 
 set -uo pipefail
 
@@ -109,6 +112,57 @@ assert "C1 stop_hook_active で差し戻しの行が無い (続きの形が分�
 assert "C2 transcript 不在は沈黙" 0 "$(mkpayload "$TMP/nope.jsonl")"
 assert "C3 空入力は沈黙" 0 ""
 assert "C4 壊れた JSON は沈黙" 0 "{not json"
+
+# ---- §D 実物の表示との突き合わせ -------------------------------------------------------------------
+out="$(python3 - "$HOOK" "$HERE/chat-math-render-guard.truth.json" <<'PY'
+import importlib.util, json, sys
+sp = importlib.util.spec_from_file_location("g", sys.argv[1]); g = importlib.util.module_from_spec(sp); sp.loader.exec_module(g)
+d = json.load(open(sys.argv[2], encoding="utf-8")); miss, extra = [], []
+for src, (in_file, in_reply) in d["cases"].items():
+    for drawn, kw in ((in_file, {"in_file": True}), (in_reply, {})):
+        hit = [f for f in g.scan(d["head"] + src, **kw) if f["line"] and f["code"] != "CODE_SPAN"]
+        if not drawn and not hit: miss.append(src)
+        if drawn and hit: extra.append((src, hit[0]["code"]))
+print("cases=%d miss=%d extra=%d %s" % (len(d["cases"]), len(miss), len(extra), (miss + extra)[:5]))
+PY
+)"
+okng() { if [ "$1" = 0 ]; then pass=$((pass+1)); results+=("✅ $2"); else fail=$((fail+1)); results+=("❌ $2 :: $(printf '%s' "${3:-}" | head -c 300)"); fi; }
+grep -qE '^cases=[0-9]{3,} miss=0 extra=0 ' <<< "$out"; okng $? "D1 アプリの表示を正解にした突き合わせ ($(cut -c1-60 <<< "$out"))" "$out"
+
+# ---- §E 返事が link した md -----------------------------------------------------------------------
+N="$TMP/notes"; mkdir -p "$N/conventions"
+{ printf '# n\n\n| a | b |\n|---|---|\n'
+  printf '%s\n' '| 和 | $\alpha_{1}+\alpha_{2}+\alpha_{3}+\alpha_{4}+\alpha_{5}+\alpha_{6}+\alpha_{7}\,\beta$ |'; } > "$N/a.md"
+# variant name suffix = a.md に 1 行足した別の中身の file (同じ中身では 2 度止めないので、 試験ごとに中身を変える)
+variant() { cp "$N/a.md" "$N/$1"; printf '\n%s\n' "$1" >> "$N/$1"; }
+case_ "E1 link した md に描けない式" $D 1 "a.md (1 箇所)" "できました: [a]($N/a.md)"
+case_ "E2 同じ中身は別の窓でも 2 度止めない" $D 0 "" "もう一度: [a]($N/a.md#sec)"
+printf '\n%s\n' '語 $E_I$ と $x$m' >> "$N/a.md"
+case_ "E3 中身が変われば見直し、 直した形を添える" $D 1 'DL_NOSYM: $E_I$ → $E_{I}$' "直しました: [a]($N/a.md:3)"
+variant e4.md
+case_ "E4 長い式の直し方は md 用 (GitHub で描けない \\( を勧めない)" $D 1 '別の行に `$$` で置く' "[x]($N/e4.md)"
+printf '%s\n' 'どの画面でも描ける $\lvert x\rvert$ と $(X, P)$ 。' > "$N/ok.md"
+case_ "E5 描ける md は止めない" $D 0 "" "[ok]($N/ok.md)"
+variant old.md; touch -t 202001010000 "$N/old.md"
+case_ "E6 7 日より前に変わった md は見ない" $D 0 "" "[old]($N/old.md)"
+variant conventions/r.md; variant CLAUDE.md
+case_ "E7 悪い例を書く規則の文書は見ない" $D 0 "" "[r]($N/conventions/r.md) と [c]($N/CLAUDE.md)"
+variant ex.md; echo '<!-- math-check: examples -->' >> "$N/ex.md"
+case_ "E8 印のある file は見ない" $D 0 "" "[ex]($N/ex.md)"
+variant b.md
+case_ "E9 link でない path・code block の中の link・無い file・URL は見ない" $D 0 "" "file = $N/b.md"$'\n```\n[b]('"$N/b.md"$')\n```\n[n]('"$N/none.md) [u](https://example.com/b.md)"
+case_ "E10 CLI の session は見ない" cli 0 "" "[b]($N/b.md)"
+t="$TMP/e11.jsonl"
+{ jq -nc --arg c "$N" '{type:"user", entrypoint:"claude-desktop", cwd:$c, message:{content:"q"}}'
+  jq -nc '{type:"assistant", message:{content:[{type:"text", text:"[b](b.md)"}]}}'; } > "$t"
+assert "E11 相対 path は session を始めたフォルダから探す" 1 "$(mkpayload "$t")" "b.md"
+variant c.md; t="$TMP/e12.jsonl"; mktranscript "$t" $D "[c]($N/c.md)"
+jq -nc '{type:"user", message:{content:"Stop hook feedback:\nchat-math-render-guard: x"}}' >> "$t"
+jq -nc --arg t "[c]($N/c.md)" '{type:"assistant", message:{content:[{type:"text", text:$t}]}}' >> "$t"
+assert "E12 自分の差し戻しの後は md も止めない" 0 "$(mkpayload "$t" true)"
+out="$(python3 "$HOOK" --check-md "$N/a.md" "$N/ok.md")"; rc=$?
+[ $rc -eq 1 ] && grep -qF 'a.md: アプリのファイル欄で生の文字になる式 3 箇所' <<< "$out" && ! grep -qF 'ok.md' <<< "$out"; okng $? "E13 --check-md" "rc=$rc $out"
+grep -q '"kind": "md_block"' "$CHAT_MATH_STATE_DIR/chat-math-events.jsonl"; okng $? "E14 止めた数を計器に足す"
 
 for r in "${results[@]}"; do echo "$r"; done
 echo "pass=$pass fail=$fail"

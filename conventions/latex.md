@@ -1618,11 +1618,13 @@ hook に除外機構が無く、 ある repo に arXiv の LaTeX ソースを ve
 - **コピペ用**の LaTeX / コード / `_` を含むパス → **code block**（保全優先）
 - chat 上で**読ませるだけ**の数式（コピペ不要）は、[chat-math-rendering.md#by-surface](chat-math-rendering.md#by-surface) を読んで、返事を読む画面の既定を適用する。Codex app と Claude の Code タブの区切り・制約は、それぞれの節を使う。
 
-## <a id="md-math-preview"></a>数式入りの Markdown を人に見せるときは HTML にして browser で開く (右パネルは数式を描かない)
+## <a id="md-math-preview"></a>数式入りの Markdown を人に見せるときは、 検査を通し、 HTML にして browser で開く
 
-Claude Code の desktop app の右パネルは、 Markdown の中の TeX 数式 (`\( \)` / `\[ \]` / `$ $`) を描かず、 source のまま表示する。 数式を含む設計ノートや試稿の `.md` を link で渡しても、 読む側には式が読めない。
+Claude Code の desktop app のファイル欄 (右パネル) は、 Markdown の中の TeX 数式を描くが、 描かない式がある (`$…$` の中身が 60 文字を超える式など)。 browser では描けるので、 browser だけで確かめると気づかない。 人は返事の link からファイル欄でも読む = **どちらで開いても読める状態で渡す**。
 
-- 対策: [`scripts/preview-md-math.sh`](../scripts/preview-md-math.sh) で MathJax つきの HTML に変換して browser で開く (pandoc が必要。 出力は repo の `build/preview/` で、 git の管理外に置く)。
+- 書き方 = [`chat-math-rendering.md#math-in-md-files`](chat-math-rendering.md#math-in-md-files) の 3 行 (どの画面でも描ける形)。
+- 見せ方: [`scripts/preview-md-math.sh`](../scripts/preview-md-math.sh) で MathJax つきの HTML に変換して browser で開く (pandoc が必要。 出力は repo の `build/preview/` で、 git の管理外に置く)。 変換のついでに、 ファイル欄では生の文字になる行が出る = 直してから見せる。 返事に md の link を付けるのは、 直した後。
+- 「式が崩れている」 と言われて直したら、 検査を通してから「直した」 と言う (見えた記号を消しただけでは、 式は描かれないままのことがある = 実測)。
 - 変換した HTML はその時点の写しで、 `.md` を直しても更新されない。 **`.md` を編集した turn では、 変換し直してから見せる** (人に「もう一度実行して」 と頼まない。 repo の指示 file に「見せるとき・直したときは Claude が変換する」 と 1 行書いておくと、 次の session にも伝わる)。
 - MathJax は CDN から読むので、 offline では数式が描かれない。
 - `.tex` の原稿は対象外 (PDF を組んで見せる)。

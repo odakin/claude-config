@@ -7,15 +7,19 @@
   `(x_{2},\\dots,x_{N})` が `(x{2},\\dots,x{N})` のような生の文字列になる (赤字にならないので書いた側は気づけない)。
   規則を CLAUDE.md と memory に書いても、 1 つの返事に数十個の式を書く turn では守れなかった (実測) ので、 返事を機械で見る網を置く。
 
-述語 = 本体 2.31226.1 の描画 chunk の判定式をそのまま写す (conventions/hook-authoring.md#imitate-target-predicate):
-  - 走査 (`c19e90103-*.js` の `Z`): backtick の code span の中は見ない。 `\\(` は同じ行の `\\)` で閉じる (`Yd`)。
+述語 = 本体 19.9903.1 の描画 chunk (`c0a9c3d5f-*.js`) の判定式をそのまま写す (conventions/hook-authoring.md#imitate-target-predicate)。
+  写しが実物と合うかは、 アプリの部品に描かせた正解 (chat-math-render-guard.truth.json = 一般の式 800 余り) との突き合わせで見る (test の §D)。
+  下の関数名 (`Yd` `cn` など) は、 最初に写した 2.31226.1 のもの。 19.9903.1 の名前は関数ごとの注釈に書いた:
+  - 走査: backtick の code span の中は見ない。 `\\(` は同じ行の `\\)` で閉じる (`Yd`)。
     `$` は同じ行の、 直前が空白でなく直後が数字でない `$` で閉じる (`Jd`)。 guard に落ちた `$` は文字として
     1 つ進むので、 閉じの `$` が次の式の開きになる。 guard に落ちた `\\(` は `(` の文字になる。
-  - `\\(…\\)` の guard (`cd535dee8-*.js` の `Kt`): (1) `\\(` の直前 (`*` `_` `~` は飛ばす) が 空白・タブ・改行・`(`・`[` か
+  - `\\(…\\)` の guard (`tp`): (1) `\\(` の直前 (`*` `_` `~` は飛ばす) が 空白・タブ・改行・`(`・`[` か
     文頭。 (2) 中身 200 文字以内。 (3) 中身に `$`・backtick・`\\(`・`\\` + `| . + * ? 数字` が無い。
     (4) 中身が `-x` / `--x` (空白か文頭の直後) で始まる語を持つなら `\\英字` か `^` も要る (CLI の flag と区別)。
-    (5) 中身に `\\ ^ { } = < > | ! +` のどれか、 または `x_1` 形 (英字 `_` 数字、 前後が英数字でない) の添字が要る。
-  - `$…$` の guard (同 chunk の `cn`): 中身 60 文字以内・前後に空白なし・(3)(4) と同じ・末尾が演算子や開き括弧でない・
+    (5) 中身から「`\\` + 記号」 (`\\,` `\\{` など) を除いた残りに、 `\\ ^ { } = < > | ! +` のどれか、 または `x_1` 形 (英字 `_` 数字、
+    前後が英数字でない) の添字が要る (`\\(x\\,y\\)` は落ちる)。
+  - `$…$` の guard (`K7`): 隣の字 = 開きの前は文頭・空白・`(`・`[`・半角でない字、 閉じの後は行末・空白・`.,;:!?)]*_~|-` など・
+    半角でない字 (`$x$m` `$x$/2` `a$x$` は落ちる)。 中身 60 文字以内・前後に空白なし・(3)(4) と同じ・末尾が演算子や開き括弧でない・
     code らしい並び (`=~` `&&` `@` `#` `"` `\\\\` 空白の後の `'` 末尾の `!`) でない・`**` `__` `~~` `](` HTML tag でない・
     括弧と `{}` が釣り合う・`|` が偶数個か末尾でない。 その上で「英字 1 文字」 か「数と四則の式 (先頭が数字でない)」 か
     「`\\ ^ { } = < > | ! +` か `a_b` / `x_{` 形の添字を含み、 `{}` の外に英字 4 連続・CJK 2 連続・`%` が無い」。
@@ -23,17 +27,17 @@
   - 数字で始まる `$…$` は閉じの探索 (`Jd` → `Wd`) で別に絞る: 「数と四則の式 (120 文字以内、 × − · ÷ ≤ ≥ ≠ ≈ とギリシャ
     文字も可)」 か「`\\ { } ^ _ = < >` を含み `{}` の外に英字 4 連続・CJK 2 連続・`%` が無い」。 `5 dollars` 形 (数の後に
     空白と文字) と末尾が演算子の形は不可。 その上で `cn` を通る (= `$1/q$` は閉じは見つかるが `cn` の記号条件で落ちる)。
-  - `\\[…\\]` は本体が数式にしない (常に生表示)。 表の行 (`|` で始まる行) の数式の中の `|` はセルの区切りに取られる。
+  - `\\[…\\]` は、 1 行に収まって別の行に在り、 中身に記号があるときだけ描かれる (`mx`)。 文の途中・行をまたぐものは生表示。
+  - `$$…$$` は別の行に置く。 1 行に収めたものは記号が要り、 文の途中に置いたもの・前後の文の行とくっついたもの (ファイル欄) は生表示。 表の行 (`|` で始まる行) の数式の中の `|` はセルの区切りに取られる。
   - 返事全体の gate (`ri`): `\\(`+`\\)` が無く、 `$…$` も `ti` の形 (記号を含む等) で 1 つも無い返事では KaTeX 自体を
     読まないので、 その返事の `$…$` は全部生表示。
   本体に無い検査 (`CODE_SPAN`): inline code (backtick) の中身が丸ごと 1 つの `\\(…\\)` で、 code の外に書けば描かれる式
     (中身が `…` だけの書き方の言及は除く) なら報告する。 本体は code の中を見ないので、 式は生の TeX のまま出る
     (実測: 規則の例の ` \\( … \\)` を backtick ごと写した返事)。 `$…$` の code は見ない (TeX の source の引用が多い)。
-  写していないもの: 1 行の `$$…$$` と複数行の `$$` block は見ない (block 側の判定 `an`/`Yt`/`Zt` は読み切れておらず、
-  実測では `\\\\0` を含む 1 行の pmatrix も描かれた = 止めると誤検出になる)。 数式を含む行の Markdown の
+  写していないもの: 複数行の `$$` block と ```math の中身は見ない (本体も記号を問わず描く)。 数式を含む行の Markdown の
   構造 (見出し・箇条書き・引用) は本体も inline parser に同じ文字列を渡すので区別しない。 guard に落ちた `$` の閉じが
   次の式の開きになって落ちる連鎖は、 本体と同じに走査するが報告はしない (直すのは元の 1 箇所)。 app の式は版で変わる
-  = 読んだ版は上に書いた。
+  = 読んだ版は上に書いた。 見落とす形が 2 つある = 規則の文書の #math-in-md-files の「検査」 の段。 版が上がって合わなくなったら、 正解を作り直して判定式を直す (作り方 = truth.json の `how`)。
 
 fire = session の entrypoint が claude-desktop / claude-desktop-3p (右パネルの Code タブ = KaTeX で描く画面)
      ∧ 今の turn の最終発話 (fenced code block の外) に上の guard に落ちる式が 1 つ以上ある。
@@ -49,23 +53,32 @@ fire = session の entrypoint が claude-desktop / claude-desktop-3p (右パネ�
   後に残った式・表示で直した式の数。 2 MB で書くのをやめる。 test は CHAT_MATH_STATE_DIR で置き場を替える)。
   fail-open: transcript の不在・JSON の壊れ・例外は沈黙。 部品は持たない (単一 file。 Windows の copy 配線でも動く。
   表示の hook はこの file を部品として読む)。
-校正: `--check FILE` (Markdown file を検査して列挙) / `--calibrate DAYS` (desktop の会話記録 〔全ての設定フォルダ
+窓ごとに 1 回: 表示の hook が全部直した返事は止めない。 ただし、 その窓で最初の 1 回だけは止める。 直るのは画面に送る文だけで、 会話記録は
+  元の形のまま残り、 知らせなければ Claude は同じ形で書き続けるため (実測: 直した回の 4 分の 3 は、 同じ窓で 2 回目以降)。
+返事が link した md: 返事の本文の link が指す md のうち、 7 日以内に変わったものを同じ判定式で見る (アプリのファイル欄の描画器は返事と同じ)。
+  生で出る式があれば、 行・理由・直した形を並べて 1 回止める。 同じ file の同じ中身では、 どの窓でも 2 度は止めない
+  (~/.claude/state/chat-math-md-seen.json)。 悪い例をわざと書く file (conventions/・hooks/・scripts/・examples/ の中、 CLAUDE.md・AGENTS.md・
+  MEMORY.md、 中に `<!-- math-check: examples -->` がある file) は見ない。 自分の差し戻しの後は md も止めない。
+校正: `--check FILE` (返事の下書きを検査して列挙) / `--check-md FILE...` (md の file を検査して、 直した形つきで列挙。
+  scripts/preview-md-math.sh が変換のついでに呼ぶ) / `--calibrate DAYS` (desktop の会話記録 〔全ての設定フォルダ
   ~/.claude*/projects〕 の、 画面に出た全ての版 = 各 turn の最後の文と差し戻された版に当てて、 発火数と内訳を出す)。
 test = hooks/chat-math-render-guard.test.sh / 直す部品・追記・差し戻しの後の判定・数式でない `$` = hooks/chat-math-display-fix.test.sh
 """
 from __future__ import annotations
 
 import glob
+import hashlib
 import json
 import os
 import re
 import sys
 import tempfile
 import time
+import urllib.parse
 
 DESKTOP_ENTRYPOINTS = {"claude-desktop", "claude-desktop-3p"}
 
-# ---- 本体の定数 (cd535dee8-*.js、 2.31226.1) ---------------------------------------------------
+# ---- 本体の定数 (c0a9c3d5f-*.js、 19.9903.1) ---------------------------------------------------
 MT = re.compile(r"[\\^{}=<>|!+]")
 FT = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]_\d(?![A-Za-z0-9_])")
 NT = re.compile(r"(?<![A-Za-z0-9_])(?:[a-z]_[A-Za-z0-9]|[A-Z]_[a-z0-9])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])[A-Za-z]_\{")
@@ -81,6 +94,8 @@ _TN = r"(?: ?[-+*/:] ?|, )"
 _NN = rf"(?:{_V}|\({_V}(?:{_TN}{_V})*\))"
 RN_ARITH = re.compile(rf"^{_NN}(?:(?:{_TN}|(?=\()){_NN})*$", re.I)
 HT_BEFORE_BS = {" ", "\t", "\n", "(", "["}
+PUNCT_ESC = re.compile(r"\\[!-/:-@\[-`{-~]")         # 本体 `w6`: `\` + 記号 (`\,` `\{` `\%`)
+QN_AFTER_DOLLAR = set(" \t\r\n.,;:!?)]*_~|-`[<")     # 本体 `QN`: 閉じ `$` の直後に来てよい半角の字
 ZT_MARKERS = {"*", "_", "~"}
 IT_DOLLAR_MAX = 60
 R_MAX = 1024
@@ -224,7 +239,7 @@ def char_before(text: str, pos: int):
 # ---- `\(…\)` ----------------------------------------------------------------------------------
 
 def backslash_guard(text: str, open_at: int, body: str) -> str | None:
-    """本体 `Kt`。 通れば None、 落ちれば理由コード。"""
+    """本体 `tp`。 通れば None、 落ちれば理由コード。"""
     if len(body) > R_MAX or len(body) > 200:
         return "BS_LONG"
     prev = char_before(text, open_at)
@@ -234,7 +249,8 @@ def backslash_guard(text: str, open_at: int, body: str) -> str | None:
         return "BS_BAD_ESC"
     if flag_like(body):
         return "BS_FLAG"
-    if not (MT.search(body) or FT.search(body)):
+    core = PUNCT_ESC.sub(" ", body)       # `\(x\,y\)` は記号の無い式と見なされる (`$x\,y$` は通る)
+    if not (MT.search(core) or FT.search(core)):
         return "BS_NOSYM"
     return None
 
@@ -259,8 +275,39 @@ def find_backslash_close(text: str, open_at: int):
 
 # ---- `$…$` ------------------------------------------------------------------------------------
 
+def _after_ok(text: str, pos: int) -> bool:
+    """本体 `MB`: 閉じ `$` (か引用符) の直後の字。 半角は空白・句読点など `QN` だけ、 半角でない字はよい。"""
+    if pos >= len(text):
+        return True
+    if text[pos] == "\\":
+        return pos + 1 >= len(text) or text[pos + 1] in "\r\n"
+    return text[pos] in QN_AFTER_DOLLAR or text[pos] > "\x7f"
+
+
+def dollar_neighbors(text: str, open_at: int, close_at: int) -> str | None:
+    """本体 `K7` の前半 (`ES`・`D_`・`MB`): `$…$` のすぐ隣の字。 通れば None。
+    前 = 文頭・空白・`(`・`[`・半角でない字 (`*` `_` `~` は飛ばして見る)。 `"$x^2$"` の形は、 引用符が両側で揃い、
+    その外側が空白か半角でない字 (前) ・`_after_ok` (後) のとき。 引用符の中の 1 文字 (`"$x$"`) は落ちる。"""
+    q = text[open_at - 1] if open_at > 0 else ""
+    if q == '"' or q == "'":
+        prev = char_before(text, open_at - 1)
+        if prev is not None and prev not in " \t\n" and prev <= "\x7f":
+            return "DL_PREV"
+        if text[close_at + 1:close_at + 2] != q or not _after_ok(text, close_at + 2):
+            return "DL_NEXT"
+        return "DL_PREV" if close_at - open_at == 2 else None
+    prev = char_before(text, open_at)
+    if prev is not None and prev not in HT_BEFORE_BS and prev <= "\x7f":
+        return "DL_PREV"
+    return None if _after_ok(text, close_at + 1) else "DL_NEXT"
+
+
 def dollar_guard(text: str, open_at: int, close_at: int) -> str | None:
-    """本体 `cn`。 通れば None、 落ちれば理由コード。"""
+    """本体 `K7`。 通れば None、 落ちれば理由コード (中身の理由を先に見る = 直し方が変わるため)。"""
+    return _dollar_body_guard(text, open_at, close_at) or dollar_neighbors(text, open_at, close_at)
+
+
+def _dollar_body_guard(text: str, open_at: int, close_at: int) -> str | None:
     body = text[open_at + 1:close_at]
     if len(body) > R_MAX:
         return "DL_LONG"
@@ -352,22 +399,37 @@ def find_dollar_close(text: str, open_at: int):
 # ---- 走査 ---------------------------------------------------------------------------------------
 
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-DISPLAY_ONE_LINE = re.compile(r"^ {0,3}\$\$(.+?)\$\$\s*$")
-DISPLAY_FENCE = re.compile(r"^ {0,3}\$\$\s*$")
+DISPLAY_ONE_LINE = re.compile(r"^\s*(?:>\s?)*\s*\$\$(.+?)\$\$\s*$")     # 引用と箇条書きの中の別の行も含む
+DISPLAY_FENCE = re.compile(r"^\s*(?:>\s?)*\s*\$\$\s*$")
+BRACKET_LINE = re.compile(r"^\s*\\\[(.+)\\\]\s*$")
+DD_SPAN = re.compile(r"\$\$(?!\$)([^$\n]+?)\$\$(?!\$)")
+
+
+def bracket_line_drawn(line: str) -> bool:
+    """本体 `mx`: 1 行に収まって別の行に在る `\\[…\\]` が描かれる形か (`\\` + 記号 を除いた中身に記号が要る)。"""
+    m = BRACKET_LINE.match(line)
+    if not m or len(m.group(1)) > R_MAX or "\\]" in m.group(1):
+        return False
+    body = m.group(1)
+    return not has_bad_escape(body) and not flag_like(body) and bool(L_DISPLAY.search(PUNCT_ESC.sub(" ", body)))
 
 HINT = {
     "BS_PREV": "`\\(` の直前に半角空白を 1 つ入れる (読点・句点・括弧・日本語の直後は不可)",
-    "BS_NOSYM": "中身に記号が無い: 添字は `{}` を付ける (`\\(E_{I}\\)`)、 1 文字は `$x$`、 `K(t)` 形・数は地の文の文字",
+    "BS_NOSYM": "中身に記号が無い (`\\,` `\\{` は数えない): 添字は `{}` を付ける (`\\(E_{I}\\)`)、 1 文字と `x\\,y` は `$…$`、 `K(t)` 形・数は地の文の文字",
     "BS_FLAG": "空白の後の `-x` は CLI の flag と見なされる: `{-}x` と書くか `\\英字` を中に入れる",
     "BS_BAD_ESC": "中身に `$`・backtick・`\\(`・`\\|` `\\.` `\\+` `\\*` `\\?` `\\数字` を入れない (ノルムは `\\lVert v\\rVert`)",
     "BS_LONG": "中身が 200 文字超: 分けるか `$$…$$` に出す",
     "BS_NOCLOSE": "同じ行に `\\)` が無い: 1 行に収める",
     "BS_EMPTY": "中身が空",
-    "BRACKET": "`\\[…\\]` は描かれない: `$$…$$` にする",
+    "BRACKET": "`\\[…\\]` は、 1 行に収まって別の行に在り、 記号を含むときしか描かれない: `$$…$$` にする",
     "DL_OPEN": "開き `$` の直後が空白・`$`・行末 (`$ x $` は不可)",
     "DL_SPACE": "`$` の内側に空白を置かない",
     "DL_NOCLOSE": "同じ行に閉じ `$` が無い",
-    "DL_NEXT": "閉じ `$` の直後に数字 (数字始まりなら英字も) を置かない",
+    "DL_PREV": "開き `$` のすぐ前に半角の英数字・`/` `=` `>` などがある (前は空白・`(`・`[`・日本語の字だけ): 前に半角空白を入れる",
+    "DL_NEXT": "閉じ `$` のすぐ後に半角の英数字・`/` `=` `(` などがある (後は空白・句読点・`-`・日本語の字だけ): 後に半角空白を入れる",
+    "DD_INLINE": "文の途中の `$$…$$` は描かれない: `\\(…\\)` か `$…$` にするか、 別の行に出す",
+    "DD_NOSYM": "別の行の `$$…$$` に記号が無い: `$x$` と書くか、 3 行 (`$$`・式・`$$`) に分ける",
+    "DD_PARA": "`$$…$$` の行が、 前後の文の行とくっついている (ファイル欄では描かれない): 前後に空行を置く",
     "DL_DIGIT": "数字で始まる `$…$` は「数と四則の式」 か「`\\ { } ^ _ = < >` を含む式」 だけ (`$5 dollars$` 形・末尾演算子は不可): `\\(…\\)` に",
     "DL_SHEET": "`$A$1` 形は表の参照と見なされる",
     "DL_LONG": "中身が 60 文字超: `\\(…\\)` にする",
@@ -390,8 +452,9 @@ def _is_table_row(line: str) -> bool:
     return line.lstrip().startswith("|")
 
 
-def scan(text: str) -> list[dict]:
-    """返事の Markdown を本体の順で走査し、 生表示になる式を列挙する。"""
+def scan(text: str, in_file: bool = False) -> list[dict]:
+    """Markdown を本体の順で走査し、 生表示になる式を列挙する。 in_file = ファイル欄で開く md (別の行の `$$…$$` が
+    前後の文の行とくっついていると描かれない。 返事の本文では描かれる)。"""
     findings: list[dict] = []
     lines = text.split("\n")
     in_fence: str | None = None
@@ -413,11 +476,20 @@ def scan(text: str) -> list[dict]:
             continue
         if in_display:
             continue
-        if DISPLAY_ONE_LINE.match(line):
+        m = DISPLAY_ONE_LINE.match(line)
+        if m and "$$" not in m.group(1):
+            near = [lines[k].strip() for k in (lineno - 2, lineno) if 0 <= k < len(lines)]
+            if not L_DISPLAY.search(m.group(1)):
+                findings.append({"line": lineno, "at": start, "code": "DD_NOSYM", "span": line.strip()})
+            elif in_file and any(n and not n.startswith(("#", "|", "```", "~~~", "$$", "---", "***", ">")) for n in near):
+                findings.append({"line": lineno, "at": start, "code": "DD_PARA", "span": line.strip()})
             continue
-        _scan_inline(text, start, start + len(line), lineno, _is_table_row(line), findings)
-    # 本体 `ri`: `\(`+`\)` も display (`$$` の対・1 行の `$$…$$`・```math) も `ti` 形の `$…$` も無い返事は KaTeX を読まない
-    if (not ("\\(" in text and "\\)" in text) and not _has_display(text) and not TI_MSG.search(text)
+        if bracket_line_drawn(line):
+            continue
+        _scan_inline(text, start, start + len(line), lineno, _is_table_row(line), findings, in_file)
+    # 本体 `oR`: `\(`+`\)` も `\[`+`\]` も display (`$$` の対・1 行の `$$…$$`・```math) も `KI` 形の `$…$` も無い返事は KaTeX を読まない
+    if (not ("\\(" in text and "\\)" in text) and not ("\\[" in text and "\\]" in text)
+            and not _has_display(text) and not TI_MSG.search(text)
             and any(f["code"].startswith("DL_") for f in findings)):
         findings.append({"line": 0, "code": "MSG_NO_KATEX", "span": ""})
     return findings
@@ -446,7 +518,19 @@ def code_span_math(content: str):
     return core, content[:1] == " "
 
 
-def _scan_inline(text: str, lo: int, hi: int, lineno: int, table: bool, findings: list[dict]) -> None:
+WRAP_TEX = re.compile(r"\\[A-Za-z]|[\^_]")
+
+
+def _wraps(text: str, u: int, hi: int) -> bool:
+    """閉じの無い `$` が、 次の行の `$` で閉じるつもりの数式か (行をまたぐ式は描かれない)。"""
+    tail = text[u + 1:hi]
+    if not tail or tail[0].isspace() or "`" in tail or not WRAP_TEX.search(tail):
+        return False
+    end = text.find("\n", hi + 1)
+    return "$" in text[hi + 1:end if end != -1 else len(text)]
+
+
+def _scan_inline(text: str, lo: int, hi: int, lineno: int, table: bool, findings: list[dict], in_file: bool = False) -> None:
     u = lo
     skip_bs_until = -1          # 本体 `p`: この行で閉じの無い `\(` を見た後は `\(` を見ない
     remembered_close = -1       # 本体 `v`: guard に落ちた `\(` の閉じを次の `\(` が再利用する
@@ -472,6 +556,12 @@ def _scan_inline(text: str, lo: int, hi: int, lineno: int, table: bool, findings
             u = close + len(run) if close != -1 else k
             continue
         if ch == "$":
+            m = DD_SPAN.match(text, u, hi) if (u == lo or text[u - 1] != "$") else None
+            if m:          # 文の途中の `$$…$$` (別の行に在るものは scan が先に見ている)
+                if MATHY.search(m.group(1)) or "=" in m.group(1):
+                    findings.append({"line": lineno, "at": u, "code": "DD_INLINE", "span": m.group(0)})
+                u = m.end()
+                continue
             chained = u in rejected_closes
             r = find_dollar_close(text, u)
             if isinstance(r, tuple):
@@ -487,7 +577,8 @@ def _scan_inline(text: str, lo: int, hi: int, lineno: int, table: bool, findings
                     continue
                 if open_space or (not chained and not digit_open and not shell_var
                                   and (r[1] in ("DL_SPACE", "DL_NEXT")
-                                       or (r[1] == "DL_NOCLOSE" and _looks_like_math_open(text, u, hi)))) \
+                                       or (r[1] == "DL_NOCLOSE" and (_looks_like_math_open(text, u, hi)
+                                                                     or (in_file and _wraps(text, u, hi)))))) \
                         or (not chained and r[1] == "DL_DIGIT"):
                     findings.append({"line": lineno, "at": u, "code": r[1], "span": text[u:min(hi, u + 40)]})
                 u += 1
@@ -624,7 +715,7 @@ def _non_math_dollar(text: str, u: int, hi: int, close=None) -> bool:
 
 NUMBER_ONLY = re.compile(r"-?\d+(?:[.,]\d+)*")
 SCRIPT_ONE = re.compile(r"(?<!\\)([_^])([A-Za-z0-9])")
-FIXABLE = {"DL_LONG", "DL_NOSYM", "DL_SPACE", "DL_OPEN", "DL_NEXT", "DL_PROSE", "DL_PAREN", "DL_BRACE", "DL_TAIL",
+FIXABLE = {"DL_LONG", "DL_NOSYM", "DL_SPACE", "DL_OPEN", "DL_NEXT", "DL_PREV", "DD_INLINE", "DL_PROSE", "DL_PAREN", "DL_BRACE", "DL_TAIL",
            "DL_UNBAL", "BS_PREV", "BS_NOSYM", "BS_FLAG", "BRACKET", "TABLE_PIPE", "CODE_SPAN"}
 MATHY = re.compile(r"[\\^_]")
 
@@ -669,7 +760,8 @@ def _fix_candidates(line: str, f: dict):
         cands = []
         if NUMBER_ONLY.fullmatch(core):
             cands.append(core)
-        cands += [sp + "\\(" + b2 + "\\)", sp + "\\(" + body + "\\)", "$" + brace_scripts(core) + "$"]
+        cands += [sp + "\\(" + b2 + "\\)", sp + "\\(" + body + "\\)", "$" + brace_scripts(core) + "$",
+                  "$" + re.sub(r",(?=\S)", ", ", brace_scripts(core)) + "$"]
         return at, at + len(span), cands
     if code == "BRACKET":
         if not span.endswith("\\]"):
@@ -684,6 +776,14 @@ def _fix_candidates(line: str, f: dict):
             return at, at + len(span), ["$" + inner.replace("\\|", "\\Vert ").replace("|", "\\vert ") + "$"]
         inner = span[2:-2]
         return at, at + len(span), ["\\(" + inner.replace("\\|", "\\Vert ").replace("|", "\\vert ") + "\\)"]
+    if code == "DD_INLINE":
+        body = span[2:-2].strip()
+        return at, at + len(span), [space_before(at) + "\\(" + brace_scripts(body) + "\\)", "$" + brace_scripts(body) + "$"]
+    if code == "DL_PREV":
+        # 引用符の中の式は、 引用符の外側の字も条件に入る = 中身を `\\(…\\)` に替えても引用符がすぐ前に在って落ちるので触らない
+        if at > 0 and line[at - 1] in "\"'":
+            return None
+        return at, at, [" "]
     if not code.startswith("DL_"):
         return None
     closed = len(span) >= 2 and span.startswith("$") and span.endswith("$") and code not in ("DL_OPEN", "DL_NEXT")
@@ -703,7 +803,7 @@ def _fix_candidates(line: str, f: dict):
     cands = []
     if NUMBER_ONLY.fullmatch(core):
         cands.append(core)
-    cands += ["$" + b2 + "$", space_before(start) + "\\(" + b2 + "\\)"]
+    cands += ["$" + b2 + "$", "$" + re.sub(r",(?=\S)", ", ", b2) + "$", space_before(start) + "\\(" + b2 + "\\)"]
     return start, end, cands
 
 
@@ -891,6 +991,179 @@ def display_hook_ran(session_id: str) -> bool:
     return bool(p) and os.path.exists(p)
 
 
+def first_time_in_window(session_id: str) -> bool:
+    """表示の hook が全部直した返事を、 この窓で初めて止めるか (印を置いて True)。 印が置けなければ False (= 止めない)。"""
+    p = display_marker_path(session_id)
+    if not p or os.path.exists(p + ".told"):
+        return False
+    try:
+        with open(p + ".told", "w", encoding="utf-8") as f:
+            f.write("1")
+        return True
+    except OSError:
+        return False
+
+
+# ---- 返事が link した md (アプリのファイル欄で開く file) -------------------------------------------------
+MD_LINK = re.compile(r"\]\(<?([^()<>\s]+?\.(?:md|markdown))(?::\d+(?:-\d+)?)?(?:#[^)>\s]*)?>?\)", re.I)
+MD_MAX_AGE_DAYS = 7
+MD_MAX_BYTES = 2_000_000
+MD_SEEN_MAX = 500
+# md は GitHub でも読まれる (`\\(…\\)` を描かず、 「`\\` + 記号」 の `\\` を落とす) ので、 直し方は返事と違う
+MD_HINT = {
+    "DL_LONG": "中身が 60 文字を超えている: 別の行に `$$` で置く。 表の中なら、 セルには式の名前を書き、 式は表のすぐ後に置く",
+    "BS_LONG": "中身が 200 文字を超えている: 別の行に `$$` で置く",
+    "DL_NOCLOSE": "式が行をまたいでいる: 1 行に収めるか、 別の行に `$$` で置く",
+    "DL_NOSYM": "記号が無い: 添字は `$E_{I}$`、 組は `$(X, P)$` (コンマの後に空白)、 1 文字は `$x$`、 数は地の文",
+    "BS_NOSYM": "記号が無い: `$x$`・`$E_{I}$`・`$(X, P)$` (コンマの後に空白) の形にする。 数は地の文",
+    "DL_PAREN": "`(` で始まる式: 組は `$(X, P)$` (コンマの後に空白)。 `(N-1)` のような式は地の文の文字",
+    "DL_BAD_ESC": "`\\|` などの「`\\` + 記号」 がある: ノルムは `\\lVert v\\rVert`",
+    "BS_BAD_ESC": "`\\|` などの「`\\` + 記号」 がある: ノルムは `\\lVert v\\rVert`",
+    "DD_INLINE": "文の途中の `$$…$$` は描かれない: `$…$` にするか、 別の行に出す",
+    "BRACKET": "`\\[…\\]` は描かれないことがある: 別の行に `$$` で置く",
+}
+
+
+def md_suggestion(line: str, f: dict):
+    """md の直した形 (どの画面でも描ける `$…$` に収まるときだけ)。 無ければ None。"""
+    cand = _fix_candidates(line, f)
+    span = f["span"]
+    body = span[2:-2] if span.startswith(("\\(", "$$", "\\[")) else span[1:-1]
+    options = list(cand[2]) if cand else []
+    if cand and span[:1] in "$\\" and len(span) > 2 and f["code"] not in ("DL_PREV", "DL_NEXT"):
+        options.insert(0, "$" + brace_scripts(body.strip()) + "$")
+    before = len([x for x in scan(line) if x["line"]])
+    for new in options:
+        if "\\(" in new:
+            continue
+        new_line = line[:cand[0]] + new + line[cand[1]:]
+        if len([x for x in scan(new_line) if x["line"]]) < before:
+            s, e = max(0, cand[0] - 12), cand[0] + len(new) + 12
+            return new if new.strip() else new_line[s:e].strip()
+    return None
+
+
+def md_findings(text: str) -> list[dict]:
+    """ファイル欄で生になる式 (直した形 `fix` つき)。 code の中の式は、 file では書き方の引用が多いので見ない。"""
+    lines = text.split("\n")
+    out = [f for f in scan(text, in_file=True) if f["line"] and f["code"] != "CODE_SPAN"]
+    for f in out:
+        line = lines[f["line"] - 1]
+        start = sum(len(x) + 1 for x in lines[:f["line"] - 1]) if "at" in f else 0
+        f["fix"] = md_suggestion(line, dict(f, at=f["at"] - start)) if "at" in f else None
+    return out
+
+
+def md_lines(findings: list[dict], limit: int = 12) -> list[str]:
+    out = []
+    for f in findings[:limit]:
+        span = f["span"].replace("\n", " ")
+        out.append("  - L%d %s: %s%s" % (f["line"], f["code"], span if len(span) <= 70 else span[:67] + "…",
+                                         " → " + f["fix"] if f.get("fix") else ""))
+    if len(findings) > limit:
+        out.append("  - … ほか %d 箇所 (全部 = python3 %s --check-md <file>)" % (len(findings) - limit, os.path.abspath(__file__)))
+    for code in dict.fromkeys(f["code"] for f in findings):
+        out.append("  直し方 %s: %s" % (code, MD_HINT.get(code) or HINT.get(code, "")))
+    return out
+
+
+def linked_md(text: str, entries: list[dict], cwd) -> list[str]:
+    """返事の本文の link が指す、 実在する md の絶対 path。 相対 path は、 session を始めたフォルダ → 今のフォルダの順に探す。"""
+    bases = [e.get("cwd") for e in entries if isinstance(e.get("cwd"), str)][:1] + ([cwd] if isinstance(cwd, str) else [])
+    out: list[str] = []
+    for raw in MD_LINK.findall(CODE_FENCED.sub("", text)):
+        if re.match(r"[a-z][a-z0-9+.-]+:", raw, re.I):
+            continue
+        p = os.path.expanduser(urllib.parse.unquote(raw))
+        for q in [p] if os.path.isabs(p) else [os.path.join(b, p) for b in bases]:
+            if os.path.isfile(q):
+                q = os.path.realpath(q)
+                if q not in out:
+                    out.append(q)
+                break
+    return out
+
+
+CODE_FENCED = re.compile(r"^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[ \t]*$|\Z)", re.M | re.S)
+
+
+# 悪い例をわざと書く file (規則の文書・道具の索引・見本) は見ない。 ほかの file は、 中に `<!-- math-check: examples -->` を書けば見ない
+MD_EXEMPT_DIRS = {"conventions", "hooks", "scripts", "examples"}
+MD_EXEMPT_NAMES = {"CLAUDE.md", "AGENTS.md", "MEMORY.md"}
+MD_EXEMPT_MARK = "<!-- math-check: examples -->"
+
+
+def md_exempt(path: str, text: str = "") -> bool:
+    return (os.path.basename(path) in MD_EXEMPT_NAMES or bool(MD_EXEMPT_DIRS & set(path.split(os.sep)[:-1]))
+            or MD_EXEMPT_MARK in text)
+
+
+def _md_seen_path():
+    d = os.environ.get("CHAT_MATH_STATE_DIR") or os.path.expanduser("~/.claude/state")
+    return os.path.join(d, "chat-math-md-seen.json") if os.path.isdir(d) else None
+
+
+def new_md_problems(paths: list[str], now: float) -> list[tuple[str, list[dict]]]:
+    """(path, 生になる式)。 7 日以内に変わった file だけ。 同じ file の同じ中身は 1 回だけ (機械全体で覚える)。"""
+    store = _md_seen_path()
+    if not store:
+        return []
+    try:
+        with open(store, encoding="utf-8") as f:
+            seen = json.load(f)
+        if not isinstance(seen, dict):
+            seen = {}
+    except Exception:
+        seen = {}
+    out = []
+    for p in paths:
+        try:
+            st = os.stat(p)
+            if now - st.st_mtime > MD_MAX_AGE_DAYS * 86400 or st.st_size > MD_MAX_BYTES:
+                continue
+            with open(p, "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        if b"\0" in raw[:64]:
+            continue
+        digest = hashlib.sha256(raw).hexdigest()[:16]
+        if seen.get(p) == digest:
+            continue
+        body = raw.decode("utf-8", "replace")
+        fs = [] if md_exempt(p, body) else md_findings(body)
+        if fs:
+            out.append((p, fs))
+            seen.pop(p, None)
+            seen[p] = digest
+    if out:
+        try:
+            tmp = store + ".%d.tmp" % os.getpid()
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(dict(list(seen.items())[-MD_SEEN_MAX:]), f, ensure_ascii=False)
+            os.replace(tmp, store)
+        except OSError:
+            return []           # 覚えられないなら止めない (同じ file で止め続けないため)
+    return out
+
+
+def build_md_reason(problems: list[tuple[str, list[dict]]]) -> str:
+    n = sum(len(fs) for _, fs in problems)
+    out = ["%s この返事が link した md に、 アプリのファイル欄で数式として描かれず、 生の文字で出る式が %d 箇所ある "
+           "(本体 19.9903.1 の判定式で検査。 ブラウザで開く表示では描ける)。 自分が直してよい file なら直し、 返事には "
+           "「どの file の何を直したか」 を 1 行だけ足す。 直す担当でない窓・検収中の file なら直さず、 "
+           "生で出る行があることを 1 行足せば通る。 そのとき user がいま読む返事なら、 ブラウザにも開く (claude-config の "
+           "scripts/preview-md-math.sh。 そちらでは描ける)。 user が見ていない窓 (依頼で動く子など) では開かない。 返事の全文は出し直さない:"
+           % (OWN_MARK, n)]
+    for p, fs in problems:
+        out.append("%s (%d 箇所)%s" % (p, len(fs), " = 数が多い。 今回書いた行・直した行だけ直し、 残りがあることを 1 行足す"
+                                        if len(fs) > 15 else ""))
+        out += md_lines(fs)
+    out.append("md の式の書き方の正本 = claude-config/conventions/chat-math-rendering.md#math-in-md-files。 "
+               "同じ中身の file では、 もう止めない。")
+    return "\n".join(out)
+
+
 def record_event(session_id: str, kind: str, n: int) -> None:
     """計器: 差し戻し・差し戻しの後に残った式・表示で直した式の数を足す (効いたかの前後比較に使う)。 失敗は黙る。"""
     try:
@@ -907,10 +1180,17 @@ def record_event(session_id: str, kind: str, n: int) -> None:
         pass
 
 
-def build_reason(findings: list[dict], suggestions: dict | None = None) -> str:
+def build_reason(findings: list[dict], suggestions: dict | None = None, told_once: bool = False) -> str:
     suggestions = suggestions or {}
-    lines = ["%s この返事の数式のうち次の %d 箇所は Code タブで生の TeX のまま表示された (本体 2.31226.1 の判定式で検査)。 "
-             "返事の全文は出し直さない。 崩れた式だけを、 どの文の式かを添えて直した形で並べる短い追記を書く:" % (OWN_MARK, len(findings))]
+    if told_once:
+        head = ("%s この返事の数式のうち次の %d 箇所は、 描けない形で書かれている (本体 19.9903.1 の判定式で検査)。 画面には表示の "
+                "hook が直した文を送ったが、 会話記録は元の形のままで、 窓を開き直すと元の形で出る見込みがある。 この窓で知らせるのは "
+                "この 1 回だけ = 以後の返事は、 下の直した形で書く。 返事の全文は出し直さない。 崩れた式だけを、 どの文の式かを添えて"
+                "直した形で並べる短い追記を書く:")
+    else:
+        head = ("%s この返事の数式のうち次の %d 箇所は Code タブで生の TeX のまま表示された (本体 19.9903.1 の判定式で検査)。 "
+                "返事の全文は出し直さない。 崩れた式だけを、 どの文の式かを添えて直した形で並べる短い追記を書く:")
+    lines = [head % (OWN_MARK, len(findings))]
     by_code: dict[str, int] = {}
     for f in findings[:40]:
         span = f["span"].replace("\n", " ")
@@ -961,17 +1241,35 @@ def hook_main() -> int:
             return 0
         shown, fixes, _, _ = fix_text(text)
         # 表示の hook がこの session で走っていれば、 画面に出たのは直した文 = 直した文で判定する
-        findings = scan(shown if display_hook_ran(sid) else text)
+        displayed = display_hook_ran(sid)
+        findings = scan(shown if displayed else text)
+        told_once = False
+        if displayed and not findings and not (active and own):
+            # 全部直った返事でも、 この窓で最初の 1 回は止める (会話記録と、 この後の書き方を直すため)
+            raw = scan(text)
+            if raw and first_time_in_window(sid):
+                findings, told_once = raw, True
     except Exception:
         return 0
-    if not findings:
+    problems: list[tuple[str, list[dict]]] = []
+    if not (active and own):            # 自分の差し戻しの後は md も見ない (差し戻しは 1 回まで)
+        try:
+            problems = new_md_problems(linked_md(text, entries, payload.get("cwd")), time.time())
+        except Exception:
+            problems = []
+    if not findings and not problems:
         return 0
     if active and own:
         record_event(sid, "after_own_block", len(findings))
         return 0
-    record_event(sid, "block", len(findings))
-    suggestions = {fx["span"]: fx["new"] for fx in fixes}
-    print(json.dumps({"decision": "block", "reason": build_reason(findings, suggestions)}, ensure_ascii=False))
+    reasons = []
+    if findings:
+        record_event(sid, "block_once" if told_once else "block", len(findings))
+        reasons.append(build_reason(findings, {fx["span"]: fx["new"] for fx in fixes}, told_once))
+    if problems:
+        record_event(sid, "md_block", sum(len(fs) for _, fs in problems))
+        reasons.append(build_md_reason(problems))
+    print(json.dumps({"decision": "block", "reason": "\n\n".join(reasons)}, ensure_ascii=False))
     return 0
 
 
@@ -1038,6 +1336,16 @@ if __name__ == "__main__":
             print("L%d %s: %s" % (f["line"], f["code"], f["span"].replace("\n", " ")[:100]))
         print("findings=%d" % len(fs))
         sys.exit(1 if fs else 0)
+    if argv[:1] == ["--check-md"] and len(argv) >= 2:
+        total = 0
+        for path in argv[1:]:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                fs = md_findings(f.read())
+            total += len(fs)
+            if fs:
+                print("%s: アプリのファイル欄で生の文字になる式 %d 箇所 (本体 19.9903.1 の判定式)" % (path, len(fs)))
+                print("\n".join(md_lines(fs, 10 ** 6)))
+        sys.exit(1 if total else 0)
     if argv[:1] == ["--calibrate"] and len(argv) in (2, 3):
         calibrate(float(argv[1]), int(argv[2]) if len(argv) == 3 else 40)
         sys.exit(0)

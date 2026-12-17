@@ -1,9 +1,11 @@
 #!/bin/bash
 # preview-md-math.sh — 数式入りの Markdown を MathJax つき HTML にして browser で開く。
 #
-# Claude Code の desktop app の右パネルは、 Markdown の中の TeX 数式
-# (\( \) / \[ \] / $ $) を描かない。 数式を含む .md を人に見せるときは、
-# この script で HTML に変換して browser で開く (pandoc が必要)。
+# Claude Code の desktop app のファイル欄 (右パネル) は Markdown の中の TeX 数式を
+# 描くが、 描かない式がある ($…$ の中身が 60 文字を超える式など)。 browser では描ける
+# ので、 数式を含む .md を人に見せるときは、 この script で HTML にして開く (pandoc が必要)。
+# 変換のついでに、 ファイル欄では生の文字になる式を stderr に出す (変換は止めない)。
+# 人は link からファイル欄でも読む = 出た行は直してから見せる。 判定 = hooks/chat-math-render-guard.py。
 #
 # usage:
 #   preview-md-math.sh [--out DIR] [--no-open] FILE.md [FILE.md ...]
@@ -26,12 +28,15 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --out) out="$2"; shift 2 ;;
     --no-open) open_after=0; shift ;;
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) files+=("$1"); shift ;;
   esac
 done
 [ ${#files[@]} -gt 0 ] || { echo "usage: $0 [--out DIR] [--no-open] FILE.md ..." >&2; exit 2; }
 command -v pandoc >/dev/null || { echo "pandoc が見つからない" >&2; exit 3; }
+
+self="$(python3 -c 'import os,sys; print(os.path.dirname(os.path.realpath(sys.argv[1])))' "$0" 2>/dev/null || dirname "$0")"
+guard="$self/../hooks/chat-math-render-guard.py"
 
 first_dir="$(cd "$(dirname "${files[0]}")" && pwd)"
 root="$(git -C "$first_dir" rev-parse --show-toplevel 2>/dev/null || true)"
@@ -49,6 +54,7 @@ for f in "${files[@]}"; do
     -s --mathjax --toc --metadata title="$rel" \
     -V lang=ja -V maxwidth=46em -o "$out/$name"
   echo "$out/$name"
+  [ -f "$guard" ] && { python3 "$guard" --check-md "$abs" >&2 || true; }
   if [ "$open_after" = 1 ]; then
     if command -v open >/dev/null; then open "$out/$name"; elif command -v xdg-open >/dev/null; then xdg-open "$out/$name"; fi
   fi

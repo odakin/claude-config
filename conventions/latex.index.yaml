@@ -319,7 +319,7 @@ sections:
     title: "転記用の LaTeX ソースを渡すときは code block で（コピペ保全）"
   - id: md-math-preview
     level: 2
-    title: "数式入りの Markdown を人に見せるときは HTML にして browser で開く (右パネルは数式を描かない)"
+    title: "数式入りの Markdown を人に見せるときは、 検査を通し、 HTML にして browser で開く"
   - id: md-tex-source-and-copy
     level: 2
     title: "同じノートを Markdown と TeX の両方で持つときは、 片方を正本、 片方を写しにする"

@@ -128,7 +128,8 @@ t="$TMP/b12.jsonl"; mkt "$t" '定義を残す: $E_I$ の件。 積 $xy$ も。'
 mkdir -p "$TMPDIR/chat-math-display-fix" && : > "$TMPDIR/chat-math-display-fix/sess-shown"
 stop "B12 表示の印がある session では直らない式だけで止める" 1 "$t" false 'DL_NOSYM: $xy$' sess-shown
 t="$TMP/b13.jsonl"; mkt "$t" '定義を残す: $E_I$ の件。'
-stop "B13 表示の印がある session で全部直るなら止めない" 0 "$t" false "" sess-shown
+stop "B13 表示で全部直る返事でも、 窓で最初の 1 回は止めて直した形を知らせる" 1 "$t" false 'この 1 回だけ' sess-shown
+stop "B13b 同じ窓の 2 回目からは止めない" 0 "$t" false "" sess-shown
 # 校正 = 画面に出た全ての版 (差し戻された版も) を数える
 mkdir -p "$TMP/home/.claude-x/projects/p" "$TMP/home/.claude/projects/q"
 mkt "$TMP/home/.claude-x/projects/p/s1.jsonl" '定義: $E_I$' "$own" '定義: $E_{I}$'
