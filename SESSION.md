@@ -5,7 +5,7 @@
 > 📌 **このファイル = 案件ごとの現在地 + Open items**。 entry は案件 (状態が進む単位) ごとに 1 つ、 進んだら置き換える。 経緯・commit・実測は正本 (DESIGN.md / conventions / docs) が持ち、 過去の索引は [`SESSION-archive.md`](SESSION-archive.md) (grep 専用)。 契約 = [CONVENTIONS.md#session-no-durable-record](CONVENTIONS.md#session-no-durable-record)、 止められたら [memory-file-slimming.md#session-shape-gate](conventions/memory-file-slimming.md#session-shape-gate)。
 
 ## 現在地
-- **Codex の表の数式** — 書き方と見本を規約に入れた段階。残り = Codex app の通常の会話画面での照合。次は [表の見本](docs/examples/codex-chat-math.md#table-math-in-chat) を会話の返事として出し、結果を [規約の確認範囲](conventions/chat-math-rendering.md#codex-table-math) に書く。
+- **Codex の表の数式** — 通常の会話画面での照合を終え、[規約の確認範囲](conventions/chat-math-rendering.md#codex-table-math) に反映した。表示が崩れたときは [表の見本](docs/examples/codex-chat-math.md#table-math-in-chat) を会話の返事として出して再確認する。
 - **通常の Git push** — 共通規律と起動時の参照を通常運用に移した。次の変更作業では [継続許可の適用](CONVENTIONS.md#completion-git-gate) と [Codex の実行手順](codex/PARITY.md#normal-git-push-rule) から確認する。
 - **研究の対話係の記録を共有 repo に写す網** — 規則 ([`multi-session-coordination.md#dialogue-record-split`](conventions/multi-session-coordination.md#dialogue-record-split)・[`closing-sweep.md#dialogue-list-intake`](conventions/closing-sweep.md#dialogue-list-intake))・判定の部品 [`scripts/lib/dialogue_record.py`](scripts/lib/dialogue_record.py)・受け取りの直後の 1 行 (`child-wrap-check.py --hook-accept`)・返事の知見の照合の Codex の読み口 (`session-reply-knowledge-report.py --codex` / `--owner-verbatim`) が入った段階。 残り = 途中で記録したかの網は当てていない (誤検出の数え上げの後、 採否は利用者の判断待ち)。
 - **PDFプレビューの日本語欠落** — 表示面を分ける切り分けと、原本を保った図形化コピーの手順を通常利用へ移す段階。次は [PDFのフォント描画互換性](conventions/office-automation.md#pdf-preview-font-compatibility) から、正常な描画元と対象ビューアの表示を照合する。
