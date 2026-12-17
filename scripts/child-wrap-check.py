@@ -969,7 +969,9 @@ def parent_sends(parent_path: str, child: dict, as_of: str = "") -> list[str]:
             except ValueError:
                 continue
             ts = _ts(e) if isinstance(e, dict) else ""
-            if not isinstance(e, dict) or (as_of and ts[:19] > as_of[:19]):
+            # the transcript may repeat a call in a row without a time (a saved request body): it is the same call, and
+            # taking its empty time hid every send of the parent (measured)
+            if not ts or not isinstance(e, dict) or (as_of and ts[:19] > as_of[:19]):
                 continue
             for b in (e.get("message") or {}).get("content") or []:
                 if not isinstance(b, dict):
@@ -4490,6 +4492,11 @@ def selftest() -> int:
             with contextlib.redirect_stdout(buf):
                 rc = wait_stalled("local_me", 5, probe=lambda: True, sleep=later)
             stw.running = saved_run
+            call = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "SendMessage", "input": {"to": "local_kid"}}]}}
+            with open(os.path.join(td, "sends.jsonl"), "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(dict(call, timestamp="2030-01-01T00:00:00Z")) + "\n" + json.dumps(dict(call, type="api-request")) + "\n")
+            ok("parent_sends: 同じ呼び出しが時刻の無い行でもう 1 度書かれていても、 送った時刻を失わない",
+               parent_sends(os.path.join(td, "sends.jsonl"), {"local": "local_kid", "cli": kid}) == ["2030-01-01T00:00:00Z"])
             ok("--wait-stalled: 1 つの窓に 2 本目は始めない", rc == 0 and "4242" in buf.getvalue() and "📶" not in buf.getvalue())
         finally:
             ds.find, sm.transcript_path, sm.live_sessions, g["children_of"], g["STALL_LIST_S"] = saved_fn
