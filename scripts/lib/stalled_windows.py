@@ -15,6 +15,8 @@ Why (実測): API に届かずに turn が切れた窓は、 回線が戻って�
 起こすのは、 窓の最後の会話の行がその誤りで、 turn の途中でなく (registry の status)、 止まって GRACE_S 秒たち、 回線の照会が
 続けて 2 回通ったときだけ。 同じ窓の同じ止まりは 2 回まで (2 回目は AGAIN_S 秒の後 = 送っても動かなかった)。
 照会 = API の host への TCP の接続だけ (中身は送らない)。
+同じ 1 本の見張りに、 呼ぶ側が別の知らせ (頼んだ締めの終わり など) を足せる (wait の also。 回線の照会を待たずに起こし、 1 回だけ言う)。
+1 つの窓の見張りは 1 本 = 動いている見張りの pid を記録の隣に置き、 2 本目は始めない (running)。
 """
 from __future__ import annotations
 
@@ -23,6 +25,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -147,11 +150,11 @@ class Told:
 
     @staticmethod
     def key(row: dict) -> str:
-        return f"{row['cli']}@{int(row['at'])}"
+        return (row["what"] + ":" if row.get("what") else "") + f"{row['cli']}@{int(row['at'])}"
 
     def due(self, row: dict, now: float) -> bool:
         said = self.said.get(self.key(row), [])
-        return not said or (len(said) < MAX_TELLS and now - said[-1] >= AGAIN_S)
+        return not said or (not row.get("what") and len(said) < MAX_TELLS and now - said[-1] >= AGAIN_S)
 
     def mark(self, rows: list[dict], now: float) -> None:
         for r in rows:
@@ -168,6 +171,33 @@ class Told:
             pass  # at worst the same line comes once more
 
 
+def _pid_file(owner: str) -> str:
+    return Told(owner).path[:-len(".json")] + ".pid"
+
+
+def running(owner: str) -> int:
+    """The pid of the window's own watch when one is alive, else 0."""
+    try:
+        with open(_pid_file(owner), encoding="utf-8") as fh:
+            pid = int(fh.read().strip() or 0)
+        if pid <= 0 or pid == os.getpid():
+            return 0
+        cmd = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True, timeout=5).stdout
+        return pid if "--wait-stalled" in cmd else 0
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0
+
+
+def claim(owner: str) -> None:
+    """Record this process as the window's watch."""
+    try:
+        os.makedirs(os.path.dirname(_pid_file(owner)), exist_ok=True)
+        with open(_pid_file(owner), "w", encoding="utf-8") as fh:
+            fh.write(str(os.getpid()))
+    except OSError:
+        pass
+
+
 def line(row: dict) -> str:
     name = "この窓" if row.get("me") else (row.get("title") or row["cli"][:8])
     move = ("この turn で続きから" if row.get("me")
@@ -176,12 +206,18 @@ def line(row: dict) -> str:
 
 
 def wait(list_windows, owner: str, max_minutes: float, interval: float = 30.0, probe=network_up,
-         clock=time.time, sleep=time.sleep) -> tuple[int, list[dict]]:
-    """Block until a window stopped by a lost connection can be resumed; (0, rows) or (3, []) on time-out."""
+         clock=time.time, sleep=time.sleep, also=None) -> tuple[int, list[dict]]:
+    """Block until a window stopped by a lost connection can be resumed, or `also(windows)` gives a row of its own kind
+    ({what, cli, at, …}, said once, no network check); (0, rows) or (3, []) on time-out."""
     told, deadline, up = Told(owner), clock() + max_minutes * 60, 0
     while True:
         now = clock()
-        rows = [r for r in stalled(list_windows(), now) if told.due(r, now)]
+        windows = list_windows()
+        more = [r for r in (also(windows) if also else []) if told.due(r, now)]
+        if more:
+            told.mark(more, now)
+            return 0, more
+        rows = [r for r in stalled(windows, now) if told.due(r, now)]
         up = up + 1 if rows and probe() else 0
         if rows and up >= 2:
             told.mark(rows, now)
@@ -267,6 +303,27 @@ def selftest() -> int:
             ok("新しい止まりは、 また言う",
                wait(lambda: [w2], "me", 5, 30, lambda: True, lambda: clk[0], lambda s: clk.__setitem__(0, clk[0] + s))[0] == 0)
             ok("foil: 回線が戻らなければ起こさずに終わる", run([False], 5)[0] == 3)
+            wrap = {"what": "wrap", "cli": "bbbbbbbb-1", "at": t0}
+
+            def also_run() -> tuple[int, list[dict]]:
+                return wait(lambda: [], "me", 1, 30, lambda: False, lambda: clk[0],
+                            lambda s: clk.__setitem__(0, clk[0] + s), also=lambda ws: [wrap])
+            ok("足した知らせは、 回線の照会を待たずに起こす", also_run() == (0, [wrap]))
+            clk[0] += AGAIN_S * 3
+            ok("foil: 足した知らせは 1 回だけ", also_run()[0] == 3)
+            ok("foil: 見張りの記録が無ければ、 回っていない", running("me") == 0)
+            p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--wait-stalled"])
+            try:
+                with open(_pid_file("me"), "w", encoding="utf-8") as fh:
+                    fh.write(str(p.pid))
+                ok("見張りの process が生きていれば、 回っている", running("me") == p.pid)
+            finally:
+                p.kill()
+                p.wait()
+            ok("foil: 終わった見張りの記録は、 回っていない", running("me") == 0)
+            with open(_pid_file("me"), "w", encoding="utf-8") as fh:
+                fh.write(str(os.getppid()))
+            ok("foil: 同じ pid の別の process は見張りでない", running("me") == 0)
         finally:
             if saved is None:
                 os.environ.pop("STALLED_WINDOWS_STATE_DIR", None)

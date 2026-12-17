@@ -129,9 +129,12 @@ Usage:
   child-wrap-check.py --wait-stalled [--max-minutes N]
         上の窓が出て、 回線が戻るまで待って、 その行を出す (既定 1440 分、 時間切れ = exit 3)。 親が run_in_background で 1 本だけ回す =
         背景の Bash は回線が切れても生き続け、 その終わりが親の新しい turn を始めるので、 親の窓自身が止まっていても動き出す。
-        後から起こした子も拾う (一覧を回しながら読み直す)。 同じ止まりを言うのは 2 回まで
+        後から起こした子も拾う (一覧を回しながら読み直す)。 同じ止まりを言うのは 2 回まで。
+        同じ 1 本が、 親が wrap を頼んだ子の turn の終わりも拾い、 --wait と同じ照合を出す (子ごとの --wait は要らない)。
+        2 本目は始めずに、 もう回っていると言って終わる
   child-wrap-check.py --hook-sendmessage [--rule <参照>]  PostToolUse(SendMessage) の hook 用: 自分の子 (切り離した
-        session は子でない) に wrap を頼んだ message (wrap_kind) なら、 同じ turn に --wait の見張りを出す 1 行を
+        session は子でない) に wrap を頼んだ message (wrap_kind) なら、 同じ turn に見張り (--wait-stalled) を出す 1 行を、 この窓の
+        見張りがまだ回っていないときだけ
         additionalContext で返す (それ以外は何も出さない)
   child-wrap-check.py --hook-presend [--rule <参照>]  PreToolUse(SendMessage) の hook 用: 自分の子への締めの頼み (締め・仕上げ・
         片づけ + 頼みの形 = close_ask) に wrap skill の名が無ければ 1 回目を止め (deny)、 送る文 (WRAP_ASK_TEXT) を返す。 同じ子への
@@ -1450,12 +1453,12 @@ def hook_sendmessage(inp: dict, rule: str) -> str:
     me, child = ds.find(str(inp.get("session_id") or "")), ds.find(to)
     if not me or not child or child.get("parent") != me.get("local_id") or child.get("detached"):
         return ""  # a detached session (the chore conductor) is no longer the parent's child (measured: nudged for it)
-    if _watch_running(to):
+    if _watch_running(to) or stw.running(str(me.get("cli_id") or "")):
         return ""
     return ("🧺 child-wrap-check: 子 (" + (child.get("title") or to) + ") に wrap を頼んだ。 ほかの子が動いている間は、 子の turn の終わりで"
             " app はこの session を起こさない (知らせは本人の次の発言まで待たされる、 実測)。 この turn のうちに Bash を"
-            f" run_in_background で `python3 ~/Claude/claude-config/scripts/child-wrap-check.py --wait {to}`"
-            " を出す (--since は要らない = 道具が子の窓に届いた依頼の時刻から数える。 同じ turn で複数の子に頼んだら id を並べた 1 本。 どれか 1 つが終わると見張りは終わり、 残りを続けて見張る 1 行が出る)。 子の turn が終わるとこの session が起こされ、 畳んでよいかの照合が出る。"
+            " run_in_background で `python3 ~/Claude/claude-config/scripts/child-wrap-check.py --wait-stalled`"
+            " を出す (この窓に 1 本で足りる = 締めを頼んだ子の全部と、 通信が切れて止まった窓を見る。 id は要らない)。 子の turn が終わるとこの session が起こされ、 畳んでよいかの照合が出る。"
             + (f" 規則 = {rule}" if rule else ""))
 
 
@@ -1991,19 +1994,55 @@ def with_status(rows: list[dict]) -> list[dict]:
     return [dict(r, status=live.get(r["cli"], "")) for r in rows]
 
 
+def wrap_ended(windows: list[dict], cache: dict) -> list[dict]:
+    """The children whose turn ended after the parent's last wrap request: [{what, cli, local, title, at}]. `cache` keeps the
+    answer per child until its transcript or its status changes (a transcript can exceed 100 MB)."""
+    out = []
+    for w in windows:
+        if w["me"] or not w["path"] or w.get("status") in ("busy", "waiting"):
+            continue
+        try:
+            st = os.stat(w["path"])
+        except OSError:
+            continue
+        sig = (st.st_size, st.st_mtime, w.get("status"))
+        if cache.get(w["cli"], (None, None))[0] != sig:
+            req = last_parent_wrap(w["local"])
+            done = bool(req) and turn_done_after(w["local"], _epoch(req))[0]
+            cache[w["cli"]] = (sig, _epoch(req) if done else None)
+        at = cache[w["cli"]][1]
+        if at:
+            out.append({"what": "wrap", "cli": w["cli"], "local": w["local"], "title": w["title"], "at": at})
+    return out
+
+
 def wait_stalled(parent: str, max_minutes: float, interval: float = 30.0, **kw) -> int:
-    """Run in the parent's background: ends when a window of `stall_windows` can be resumed after a lost connection."""
+    """Run in the parent's background, one per window: ends when a window of `stall_windows` can be resumed after a lost
+    connection, or when a child's turn ended after the parent asked it to wrap."""
+    rec = ds.find(parent)
+    owner = rec["cli_id"] if rec else parent
+    pid = stw.running(owner)
+    if pid:
+        print(f"👀 この窓の見張りはもう回っている (pid {pid}) = 2 本目は要らない")
+        return 0
+    stw.claim(owner)
     seen: dict = {"at": 0.0, "rows": []}
+    cache: dict = {}
 
     def listing() -> list[dict]:
         if time.time() - seen["at"] >= STALL_LIST_S:
             seen.update(at=time.time(), rows=stall_windows(parent))
         return with_status(seen["rows"])
-    rc, rows = stw.wait(listing, parent, max_minutes, interval, **kw)
+    rc, rows = stw.wait(listing, owner, max_minutes, interval, also=lambda ws: wrap_ended(ws, cache), **kw)
     again = "`python3 ~/Claude/claude-config/scripts/child-wrap-check.py --wait-stalled`"
     if rc:
-        print(f"⌛ 通信で止まった窓は出なかった ({max_minutes:.0f} 分)。 続けて見張る (run_in_background): {again}")
+        print(f"⌛ 通信で止まった窓も、 締めの終わった子も出なかった ({max_minutes:.0f} 分)。 続けて見張る (run_in_background): {again}")
         return rc
+    if rows[0].get("what") == "wrap":
+        print(f"🧺 頼んだ締めの turn が終わった子 {len(rows)} 件 ({time.strftime('%H:%M')})。 照合:")
+        print(render([check_child(r["local"], "", True, _iso(r["at"])) for r in rows]))
+        print(f"→ 畳み終えたら、 続けて見張る (run_in_background): {again}")
+        return 0
     print(f"📶 通信が切れて止まった窓 {len(rows)} つ ({time.strftime('%H:%M')}):")
     print("\n".join(stw.line(r) for r in rows))
     print(f"→ 1 行ずつ送ったら、 続けて見張る (run_in_background): {again}")
@@ -3341,11 +3380,20 @@ def selftest() -> int:
         ok("fix: --wait without --since → done, and the check counts this wrap (not 'no wrap')", rc_s == 0 and got.get(sf_l) == req
            and not any(x.startswith("wrap の記録が無い") for x in check_child(sf_l, wrap_since=_iso(got[sf_l]))["reasons"]))
         ok("a --since earlier than the request is kept", since_for(sf_l, req - 600, st) == req - 600)
+        win = [{"cli": sf_c, "local": sf_l, "title": "子", "me": False, "path": sm.transcript_path(sf_c), "status": "idle"}]
+        wcache: dict = {}
+        ok("--wait-stalled: the child's turn ended after the parent's wrap request → its row, counted from the request",
+           [(r["what"], r["local"], r["at"]) for r in wrap_ended(win, wcache)] == [("wrap", sf_l, req)])
+        ok("foil --wait-stalled: a busy child is not raised", wrap_ended([dict(win[0], status="busy")], {}) == [])
+        ok("foil --wait-stalled: this window itself is not a child", wrap_ended([dict(win[0], me=True)], {}) == [])
+        wcache[sf_c] = (wcache[sf_c][0], None)
+        ok("--wait-stalled: an unchanged transcript is not read again", wrap_ended(win, wcache) == [])
         # a later job after the previous job's wrap: the child wrote (00:58), then the parent asks for the wrap
         later_job = [peer("2026-01-01T00:57:00Z", "次は表を直して", parent_l), wr_edit("2026-01-01T00:58:00Z"), stop("2026-01-01T00:59:00Z")]
         transcript(sf_c, prev_job + later_job + [peer("2026-01-01T01:00:00Z", "wrap して", parent_l)])
         ok("previous job: its turn end does not count for the new request (not done yet)",
            not turn_done_after(sf_l, since_for(sf_l, None, st))[0])
+        ok("foil --wait-stalled: the request landed but its turn has not ended → not raised", wrap_ended(win, {}) == [])
         ok("previous job: its wrap run does not count when the child wrote after it, and no '--since too late' hint",
            [x for x in check_child(sf_l, wrap_since="2026-01-01T01:00:00")["reasons"] if x.startswith("wrap の記録")] == ["wrap の記録が無い"])
         # the child wrapped on its own a turn before the parent asked, and wrote nothing after (measured, 2026-11-07 ×2)
@@ -3389,8 +3437,8 @@ def selftest() -> int:
                        "messagingSocketPath": "/tmp/cc-socks/77.sock"}, fh)
         hk = {"tool_name": "SendMessage", "session_id": parent_c, "tool_input": {"to": "uds:/tmp/cc-socks/77.sock", "message": "wrap して"}}
         out_h = hook_sendmessage(hk, "")
-        ok("hook: a wrap request to the child's uds address → the nudge with the child's id and no --since",
-           "--wait " + sf_l in out_h and "--since " not in out_h.split("`")[1])
+        ok("hook: a wrap request to the child's uds address → the nudge with the window's one watch (no id, no --since)",
+           out_h.split("`")[1].endswith("child-wrap-check.py --wait-stalled"))
         ok("after --wait, an earlier wrap with nothing written after it still counts (as the plain check does); the busy"
            " child stays kept for being busy (a write after the wrap = the 'previous job' case above = not counted)",
            not check_child(ids("busy")[0], wrap_since="2026-01-01T02:00:00")["ok"]
@@ -3437,8 +3485,11 @@ def selftest() -> int:
         ok("missing child → not found", not check_child("local_99999999-0000-4000-8000-000000000000")["found"])
         hook = {"tool_name": "SendMessage", "session_id": parent_c,
                 "tool_input": {"to": ids("answered")[0], "message": "wrap skill で仕上げて"}}
-        ok("hook: wrap request to own child → nudge with --wait and the id", ids("answered")[0] in hook_sendmessage(hook, "R")
-           and "--wait" in hook_sendmessage(hook, "R"))
+        ok("hook: wrap request to own child → nudge with the window's one watch and the rule",
+           "--wait-stalled`" in hook_sendmessage(hook, "R") and "規則 = R" in hook_sendmessage(hook, "R"))
+        saved_run, stw.running = stw.running, lambda owner: 4242 if owner == parent_c else 0
+        ok("hook: the window's watch is already running → silent", hook_sendmessage(hook, "R") == "")
+        stw.running = saved_run
         hook["tool_input"] = {"to": ids("answered")[0], "message": "終わったので wrapして"}
         ok("hook: 'wrap' followed by kana still counts", "--wait" in hook_sendmessage(hook, ""))
         hook["tool_input"] = {"to": ids("answered")[0], "message": "進み具合は? unwrapped な値も見て"}
@@ -4276,7 +4327,7 @@ def selftest() -> int:
         os.environ.update(CLAUDE_CODE_SESSION_ID=me, STALLED_WINDOWS_STATE_DIR=os.path.join(td, "state"))
         ds.find = lambda t: {"local_id": "local_me", "cli_id": me, "title": "親"} if t in (me, "local_me") else None
         sm.transcript_path = lambda cli, cwd=None: os.path.join(td, cli + ".jsonl")
-        sm.live_sessions = lambda: [{"sessionId": kid, "status": "idle"}]
+        sm.live_sessions = lambda: [{"sessionId": kid, "status": "idle", "host": "local_kid", "name": "", "address": ""}]
         g["children_of"] = lambda local: list(kids)
         try:
             for cli in (me, kid, "old", "free"):
@@ -4285,7 +4336,7 @@ def selftest() -> int:
             ok("--stalled: 自分の窓と、 畳んでも切り離してもいない子だけを見る", [r["cli"] for r in got] == [me, kid])
             ok("--stalled: 自分の窓の行に印が付く", [r["me"] for r in got] == [True, False])
             ok("--stalled: app の記録の無い窓 (terminal) は、 自分だけを見る", [r["cli"] for r in stall_windows("terminal-1")] == ["terminal-1"])
-            sm.live_sessions = lambda: [{"sessionId": kid, "status": "busy"}]
+            sm.live_sessions = lambda: [{"sessionId": kid, "status": "busy", "host": "local_kid", "name": "", "address": ""}]
             ok("foil --stalled: 子が turn の途中なら数えない", [r["cli"] for r in stw.stalled(with_status(stall_windows(me)))] == [me])
             for cli in (me, kid):
                 os.remove(os.path.join(td, cli + ".jsonl"))
@@ -4303,6 +4354,11 @@ def selftest() -> int:
                 rc = wait_stalled(me, 5, probe=lambda: True, sleep=later)
             ok("--wait-stalled: 見張りの後に起こした子も拾い、 送る相手と続ける 1 行を出す",
                rc == 0 and "local_new" in buf.getvalue() and "--wait-stalled" in buf.getvalue())
+            buf, saved_run, stw.running = io.StringIO(), stw.running, lambda owner: 4242 if owner == me else 0
+            with contextlib.redirect_stdout(buf):
+                rc = wait_stalled("local_me", 5, probe=lambda: True, sleep=later)
+            stw.running = saved_run
+            ok("--wait-stalled: 1 つの窓に 2 本目は始めない", rc == 0 and "4242" in buf.getvalue() and "📶" not in buf.getvalue())
         finally:
             ds.find, sm.transcript_path, sm.live_sessions, g["children_of"], g["STALL_LIST_S"] = saved_fn
             for k, v in saved_env.items():

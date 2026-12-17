@@ -145,8 +145,8 @@
    "name": "回数の上限を外す",
    "pairs": [
     [
-     "(len(said) < MAX_TELLS and now - said[-1] >= AGAIN_S)",
-     "(now - said[-1] >= AGAIN_S)"
+     "(not row.get(\"what\") and len(said) < MAX_TELLS and",
+     "(not row.get(\"what\") and"
     ]
    ],
    "expect_fail": [
@@ -154,6 +154,36 @@
    ],
    "expect_pass": [
     "10 分たっても動かなければ、 もう 1 回だけ言う"
+   ]
+  },
+  {
+   "name": "足した知らせも 2 回言う",
+   "pairs": [
+    [
+     "(not row.get(\"what\") and len(said) < MAX_TELLS",
+     "(len(said) < MAX_TELLS"
+    ]
+   ],
+   "expect_fail": [
+    "foil: 足した知らせは 1 回だけ"
+   ],
+   "expect_pass": [
+    "足した知らせは、 回線の照会を待たずに起こす"
+   ]
+  },
+  {
+   "name": "pid が生きていれば見張りと読む",
+   "pairs": [
+    [
+     "return pid if \"--wait-stalled\" in cmd else 0",
+     "return pid if cmd.strip() else 0"
+    ]
+   ],
+   "expect_fail": [
+    "foil: 同じ pid の別の process は見張りでない"
+   ],
+   "expect_pass": [
+    "見張りの process が生きていれば、 回っている"
    ]
   }
  ]
