@@ -26,7 +26,13 @@
 # push 前に scripts/with-gnu-userland.sh で手元再現できる。
 # 正本 = conventions/hook-authoring.md#set-e-test-failure-report
 #
-# bash 3.2 compatible。 exit 1 = いずれかの検査が fail。
+# 分けて回す: CHECKS_SHARD=<i>/<N> (i は 0 から) を渡すと、 宣言の順の番号を N で割った余りが i の検査だけを回す。
+# 0/N から (N-1)/N までの全部で、 渡さないとき (= 全部を 1 回で回す) と同じ検査がちょうど 1 回ずつ回る。 CI は 1 つの
+# job だと job の時間の上限に当たって打ち切られるので、 runner を分けて回す (割り当ては checks.yml の matrix が決める)。
+# 読めない値は exit 2 で止まる (= 検査を 1 つも回さずに緑にしない)。 CHECKS_LIST=1 は検査を回さず名前だけを並べて
+# exit 3 で終わる (分け方の抜け・重なりを確かめる run-all-checks.test.sh が使う。 回していないので 0 にしない)。
+#
+# bash 3.2 compatible。 exit 1 = いずれかの検査が fail / 2 = CHECKS_SHARD が読めない / 3 = 回していない (CHECKS_LIST)。
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -34,9 +40,27 @@ cd "$ROOT"
 
 PASS=0; FAIL=0; FAILED_NAMES=""
 
+SHARD_I=0; SHARD_N=1; SEQ=0; LISTED=0
+if [ -n "${CHECKS_SHARD:-}" ]; then
+    if [[ "$CHECKS_SHARD" =~ ^([0-9]{1,3})/([0-9]{1,3})$ ]]; then
+        SHARD_I=$((10#${BASH_REMATCH[1]})); SHARD_N=$((10#${BASH_REMATCH[2]}))
+    else
+        SHARD_N=0
+    fi
+    if [ "$SHARD_I" -ge "$SHARD_N" ]; then
+        echo "run-all-checks: CHECKS_SHARD=$CHECKS_SHARD が読めない (書き方 = <i>/<N>、 i は 0 から N-1)" >&2
+        exit 2
+    fi
+fi
+
 run() {
-    # $1 = label, 残り = command
-    local label="$1"; shift
+    # $1 = label, 残り = command。 CHECKS_SHARD の受け持ちでない検査は飛ばす (番号は飛ばしても進める)
+    local label="$1" mine=$((SEQ % SHARD_N)); shift
+    SEQ=$((SEQ+1))
+    [ "$mine" -eq "$SHARD_I" ] || return 0
+    if [ "${CHECKS_LIST:-}" = 1 ]; then
+        echo "── $label"; LISTED=$((LISTED+1)); return 0
+    fi
     echo ""
     echo "── $label"
     if "$@"; then
@@ -167,9 +191,15 @@ run "fast YAML loader (no bare yaml.safe_load)" check_fast_yaml
 run "mktemp template (X は末尾 = conventions/hook-authoring.md#mktemp-template-suffix)" \
     python3 scripts/check-mktemp-template.py .
 
+if [ "${CHECKS_LIST:-}" = 1 ]; then
+    echo " run-all-checks: $LISTED / $SEQ 件 (CHECKS_LIST=1 = 名前だけ、 検査は回していない)"
+    exit 3
+fi
+
 echo ""
 echo "════════════════════════════════════"
 echo " run-all-checks: PASS=$PASS FAIL=$FAIL"
+[ "$SHARD_N" -gt 1 ] && echo " (CHECKS_SHARD=$SHARD_I/$SHARD_N = 全 $SEQ 件のうち受け持ちの $((PASS+FAIL)) 件)"
 [ -n "$FAILED_NAMES" ] && echo "$FAILED_NAMES"
 echo "════════════════════════════════════"
 exit $((FAIL > 0 ? 1 : 0))

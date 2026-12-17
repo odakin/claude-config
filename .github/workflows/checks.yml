@@ -20,8 +20,14 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    # 準備の apt が約 2 分・検査が 8 分弱 (実測) = 10 分では上限に当たって cancelled になった
+    # 検査は 1 本で回すと 13 分前後 (実測)。 検査が増えて上限の 15 分に当たり、 打ち切られた回 (cancelled) は落ちた検査の
+    # 名前も出さなかった。 それで job を分け、 1 本の受け持ちを上限の半分より短く保つ。 1 本が 8 分を越えてきたら、
+    # 上限を延ばさずに matrix の要素を足す (受け持ちの割り当ては job の数から決まる = 下の CHECKS_SHARD)
     timeout-minutes: 15
+    strategy:
+      fail-fast: false  # 1 本が落ちても残りを最後まで回し、 落ちた検査を 1 回で全部出す
+      matrix:
+        part: [a, b, c]
     steps:
       - uses: actions/checkout@v7
       - name: Install jq, ffmpeg, git-crypt and a Japanese font (ffmpeg = audio-finish-episode.py / audio-split-by-frames.py selftests, git-crypt = staged-conflict-markers T8/T9, fonts-noto-cjk = html-print-pdf.py / mail-to-pdf.py selftests render Japanese; without them those tests only SKIP)
@@ -32,4 +38,7 @@ jobs:
       - name: Install python deps (selftests exercise the office/PDF scripts)
         run: pip install -q -r requirements.txt
       - name: Run all checks
+        # i/N は matrix の数から作る (手で書くと、 要素を減らしたときに回らない検査が黙って出る)
+        env:
+          CHECKS_SHARD: ${{ strategy.job-index }}/${{ strategy.job-total }}
         run: bash scripts/run-all-checks.sh
