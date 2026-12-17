@@ -64,6 +64,10 @@ selftest に当てる mutant が試験を例外で止めると、 その後ろ�
 | mutant で exit 0 かつ FAIL 行 0 は `[NO-TEETH]` | どの foil も見ていない修正部分が在る |
 | 最後の行は `[RESULT]` = 全部 KILLED か、 外れた mutant の名前 | 外れた mutant の行が前にあり、 後ろの `[KILLED]` の行だけを末尾で読むと見落とす (実測)。 pipe で終了値も落としやすい |
 
+mutant は並べて回す (同時数 = env `FOIL_TEETH_JOBS`、 既定 = CPU の数と 4 の小さい方、 1 = 1 本ずつ)。 写しが mutant ごとに別なので
+判定は並べても変わらず、 行は宣言の順に出す。 集計検査の時間の 4 割弱がこの直列の待ちだった (実測)。 機械に 1 つしか無い物 (固定の
+port・固定の path) を使う試験に当てる spec を書くときは、 先に試験の側をその物から外す。
+
 写しは target の親 dir を丸ごと一時 dir に置く (同じ dir の module を import する selftest のため。 `.git` などは除く)。
 target は最初に実体の path に解決する。 repo root を前提にする selftest は写しの上では回らない
 (同じ制約 = [`apply-text-pairs.py`](apply-text-pairs.py) の docstring)。
@@ -79,6 +83,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 DEFAULT_FAIL = "[FAIL] "
@@ -171,6 +176,12 @@ def run_copy(target: Path, text: str, cmd: str, timeout: int, spec_dir: Path | N
         return r.returncode, (r.stdout + r.stderr).splitlines()
 
 
+def jobs(env: dict | None = None) -> int:
+    """同時に回す mutant の数。 FOIL_TEETH_JOBS が 1 以上の整数ならその値、 それ以外は CPU の数と 4 の小さい方。"""
+    v = (os.environ if env is None else env).get("FOIL_TEETH_JOBS", "")
+    return int(v) if v.isdigit() and int(v) >= 1 else min(4, os.cpu_count() or 1)
+
+
 def check_spec(spec_path: Path, timeout: int = TIMEOUT, out=print, system: str | None = None) -> int:
     try:
         spec = load_spec(spec_path)
@@ -225,9 +236,10 @@ def check_spec(spec_path: Path, timeout: int = TIMEOUT, out=print, system: str |
         return 2
     out(f"[BASE] {target.name}: exit 0, {len(base_passes)} PASS / 0 FAIL")
 
+    with ThreadPoolExecutor(max_workers=min(jobs(), len(mutants))) as pool:   # map は結果を宣言の順に返す
+        runs = list(pool.map(lambda mt: run_copy(target, mt[1], spec["run"], timeout, spec_dir), mutants))
     problems = []
-    for m, text in mutants:
-        rc, lines = run_copy(target, text, spec["run"], timeout, spec_dir)
+    for (m, _), (rc, lines) in zip(mutants, runs):
         fails = [ln for ln in lines if ln.startswith(fail_marker)]
         passes = [ln for ln in lines if ln.startswith(pass_marker)]
         missing_fail = [s for s in m["expect_fail"] if not any(s in ln for ln in fails)]
@@ -335,6 +347,30 @@ def selftest() -> int:
         log.clear()
         rc = check_spec(spec_file("good", [kill]), out=log.append)
         expect("all killed → the last line says so (exit 0)", rc == 0 and log[-1] == "[RESULT] tool.py: all 1 mutant(s) killed")
+
+        log.clear()
+        # 先に宣言した方を遅くする (2 本目の印が出るまで待つ) = 直列なら 1 本目が時間切れの文で落ち、 並べて回せば通る
+        flag = Path(td) / "second-ran"
+        wait = ("import os, time\n_end = time.time() + 20\nwhile not os.path.exists(%r):\n    assert time.time() < _end, 'alone'\n"
+                "    time.sleep(0.05)\n" % str(flag))
+        head = "import sys\nfrom helper import LOW\n"
+        slow = dict(kill, name="declared first, finishes last", pairs=kill["pairs"] + [[head, head + wait]])
+        fast = dict(kill, name="declared second", pairs=kill["pairs"] + [[head, head + "open(%r, 'w').close()\n" % str(flag)]])
+        saved = os.environ.get("FOIL_TEETH_JOBS")
+        os.environ["FOIL_TEETH_JOBS"] = "2"
+        try:
+            rc = check_spec(spec_file("order", [slow, fast]), out=log.append)
+        finally:
+            os.environ.pop("FOIL_TEETH_JOBS")
+            if saved is not None:
+                os.environ["FOIL_TEETH_JOBS"] = saved
+        killed = [ln for ln in log if ln.startswith("[KILLED]")]
+        expect("mutants run side by side, and their lines stay in the declared order",
+               rc == 0 and len(killed) == 2 and "declared first" in killed[0] and "declared second" in killed[1])
+        (pkg / "order.mutants.json").unlink()
+        expect("FOIL_TEETH_JOBS sets how many run at once; 0, text or nothing falls back to the default",
+               jobs({"FOIL_TEETH_JOBS": "1"}) == 1 and jobs({"FOIL_TEETH_JOBS": "7"}) == 7
+               and jobs({"FOIL_TEETH_JOBS": "0"}) == jobs({"FOIL_TEETH_JOBS": "x"}) == jobs({}) >= 1)
 
         log.clear()
         both = {"name": "returns garbage", "pairs": [["def clamp(x):\n", "def clamp(x):\n    return -1\n"]],
