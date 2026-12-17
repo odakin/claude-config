@@ -253,6 +253,12 @@ not contain `git push`. At `Stop`, a changed repository is checked for:
 - exact equality between local `HEAD` and the branch head returned by live
   `git ls-remote`.
 
+The live query has the whole check's time limit (9.5 s, inside the hook's 12 s:
+a hook the client kills reports nothing). A query unanswered after 3 s, or
+failed, is repeated once on its own connection, because a shared SSH connection
+that hangs holds every Git command on it. No answer in time stays unresolved and
+the message names the command to run again.
+
 The head comparison is skipped when the upstream is a local non-bare checkout
 that has the tracked branch checked out and refuses a push to it (Git's default
 `receive.denyCurrentBranch`), because no push can land there; a review copy

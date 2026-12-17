@@ -12,12 +12,13 @@ in a shared checkout get one notice a day and never hold the turn
 (odakin-prefs plans/2026-12-09-codex-window-cannot-close-policy.md, measured:
 three windows could not close for other windows' untracked files). It then
 checks the repositories whose own state changed, compares local HEAD with the
-configured upstream's live remote head, and asks Codex for one continuation
-when unresolved Git state remains. The head comparison is skipped when the
-upstream is a local non-bare checkout that has the tracked branch checked out
-and refuses a push to it (Git's default), because no push can land there; a
-review copy cloned from a local working tree is the usual case. Task-created
-dirt is still reported.
+configured upstream's live remote head (a slow query gets a second connection;
+no answer within the check's own time limit is unresolved, never a pass), and
+asks Codex for one continuation when unresolved Git state remains. The head
+comparison is skipped when the upstream is a local non-bare checkout that has
+the tracked branch checked out and refuses a push to it (Git's default), because
+no push can land there; a review copy cloned from a local working tree is the
+usual case. Task-created dirt is still reported.
 
 Semantic rule: CONVENTIONS.md#completion-git-gate.
 Codex coverage: codex/PARITY.md#completion-git-gate-hook.
@@ -34,6 +35,7 @@ import os
 import re
 import secrets
 import shlex
+import signal
 import stat
 import subprocess
 import sys
@@ -58,6 +60,8 @@ TRANSCRIPT_TAIL_BYTES = 4 * 1024 * 1024  # read from the end of each recently wr
 BACKGROUND_RE = re.compile(r"(?:^|[\s;(|])(?:nohup|setsid|disown|launchctl|osascript|screen|tmux|open)\s"
                            r"|(?<![&>|<0-9])&(?![&>])")
 SNAPSHOT_BYTES = 16 * 1024 * 1024
+STOP_SECONDS = 9.5           # all of one Stop check; hooks.json kills the hook at 12 s, and a killed hook checks nothing
+HEDGE_SECONDS = 3.0          # a live remote query still unanswered after this gets a second, unshared connection
 # A simple argv or a chain of simple Git commands only. Shell expansions,
 # redirects, variables, and unfamiliar forms cannot establish path ownership.
 SHELL_SPECIAL = re.compile(r"[\n\r;&|<>$`*?{}()~#\\]")
@@ -1006,17 +1010,83 @@ def upstream_info(root: Path) -> tuple[str, str, str] | None:
     return branch, remote_result.stdout.strip(), merge_result.stdout.strip()
 
 
-def live_remote_head(root: Path, remote: str, merge_ref: str) -> tuple[str | None, str | None]:
-    result = run_git(root, "ls-remote", "--exit-code", remote, merge_ref, timeout=8)
-    if result is None:
-        return None, "remote query timed out or could not start"
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip().splitlines()
-        return None, detail[-1] if detail else f"git ls-remote exited {result.returncode}"
-    fields = result.stdout.split()
-    if not fields:
-        return None, f"remote ref {merge_ref} was not found"
-    return fields[0], None
+def direct_ssh_environment(root: Path) -> dict[str, str]:
+    """The environment for a query on its own connection: a shared SSH connection (ControlMaster) that hangs holds
+    every Git command on it (conventions/repo-history-growth.md#stalled-control-master)."""
+    environment = dict(os.environ)
+    base = environment.get("GIT_SSH_COMMAND")
+    if not base and not environment.get("GIT_SSH"):
+        configured = run_git(root, "config", "--get", "core.sshCommand", timeout=1)
+        base = configured.stdout.strip() if configured is not None and configured.returncode == 0 else ""
+        base = base or "ssh"
+    if base:
+        environment["GIT_SSH_COMMAND"] = base + " -o ControlMaster=no -o ControlPath=none"
+    return environment
+
+
+def stop_queries(queries: list[subprocess.Popen[str]]) -> None:
+    """End every query with its children (each is its own process group), all at once: at most half a second.
+    ls-remote takes no lock."""
+    for sign in (signal.SIGTERM, signal.SIGKILL):
+        for query in queries:
+            with contextlib.suppress(OSError):
+                os.killpg(query.pid, sign) if hasattr(os, "killpg") else query.send_signal(sign)
+        until = time.monotonic() + 0.25
+        while time.monotonic() < until and any(query.poll() is None for query in queries):
+            time.sleep(0.01)
+    for query in queries:
+        for stream in (query.stdout, query.stderr):
+            if stream is not None:
+                stream.close()
+
+
+def live_remote_head(root: Path, remote: str, merge_ref: str,
+                     deadline: float | None = None) -> tuple[str | None, str | None]:
+    """The branch head the remote reports now. A query unanswered after HEDGE_SECONDS, or failed, gets a second one
+    on its own connection; the first good answer counts. No answer before the deadline is an error, never a pass."""
+    deadline = time.monotonic() + STOP_SECONDS if deadline is None else deadline
+    command = ["git", "-C", str(root), "ls-remote", "--exit-code", remote, merge_ref]
+    if deadline - time.monotonic() < 1:
+        return None, "no time was left in this Stop check to ask the remote"
+    hedge = time.monotonic() + HEDGE_SECONDS
+    queries: list[subprocess.Popen[str]] = []
+    stuck: list[subprocess.Popen[str]] = []   # ended, but a child still holds the output
+    error = None
+
+    def ask(environment: dict[str, str] | None) -> None:
+        queries.append(subprocess.Popen(command, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, text=True, errors="surrogateescape",
+                                        start_new_session=True))
+
+    asked = 1
+    try:
+        ask(None)
+        while time.monotonic() < deadline:
+            for query in [q for q in queries if q.poll() is not None]:
+                queries.remove(query)
+                try:   # a child that still holds the output must not hold this check past the hook's limit
+                    stdout, stderr = query.communicate(timeout=max(0.1, min(1.0, deadline - time.monotonic())))
+                except subprocess.TimeoutExpired:
+                    stuck.append(query)
+                    error = "the query ended but its output did not"
+                    continue
+                fields = stdout.split()
+                if query.returncode == 0 and fields:
+                    return fields[0], None
+                detail = (stderr or stdout).strip().splitlines()
+                error = detail[-1] if detail else (f"git ls-remote exited {query.returncode}" if query.returncode
+                                                   else f"remote ref {merge_ref} was not found")
+            if asked == 1 and (not queries or time.monotonic() >= hedge):
+                ask(direct_ssh_environment(root))
+                asked = 2
+            if not queries:
+                return None, error
+            time.sleep(0.02)
+    except OSError:
+        return None, "remote query could not start"
+    finally:
+        stop_queries(queries + stuck)
+    return None, "remote query timed out" + (f"; the other attempt said: {error}" if error else "")
 
 
 def tracking_counts(root: Path, revision_range: str = "HEAD...@{u}") -> tuple[int, int] | None:
@@ -1104,7 +1174,8 @@ def push_refused_by_checkout(root: Path, remote: str, merge_ref: str) -> bool:
 
 def repo_issues(root: Path, entry: dict[str, Any], session: str = "",
                 observation: dict[str, Any] | None = None,
-                windows: list[tuple[float, float]] | None = None) -> list[str]:
+                windows: list[tuple[float, float]] | None = None,
+                deadline: float | None = None) -> list[str]:
     current = repo_signature(root, with_identity=observation is not None or "receipt" in entry)
     if observation is not None:
         observation["snapshot"] = current
@@ -1225,11 +1296,13 @@ def repo_issues(root: Path, entry: dict[str, Any], session: str = "",
         and not had_receipt and not issues and initial_paths == paths == {}
         and notice_baseline_valid(baseline)):
         remote_url = fetch_url_digest(root, remote)
-    remote_head, remote_error = live_remote_head(root, remote, merge_ref)
-    if remote_error:
-        issues.append(f"{root}: live remote head could not be verified ({remote_error})")
-        return issues
+    remote_head, remote_error = live_remote_head(root, remote, merge_ref, deadline)
     local_head = str(current.get("head", ""))
+    if remote_error:
+        issues.append(f"{root}: live remote head could not be verified ({remote_error}); ask again with "
+                      f"`git -C {shlex.quote(str(root))} ls-remote --exit-code {remote} {merge_ref}` and compare it "
+                      f"with HEAD {local_head[:12]}")
+        return issues
     if local_head == remote_head:
         return finish(upstream)
 
@@ -1375,6 +1448,7 @@ def nudge(event: dict[str, Any]) -> int:
     # The remote query can take time. Never hold the tracker lock while
     # probing it; if a tracker changed the state meanwhile, leave it intact.
     before = digest(state)
+    deadline = time.monotonic() + STOP_SECONDS
     windows = call_windows(state, time.time(), event)
     inspection_context(event, state["repos"])
     foreign_counts: dict[str, int] = {}
@@ -1382,7 +1456,8 @@ def nudge(event: dict[str, Any]) -> int:
         if isinstance(root_value, str) and isinstance(entry, dict):
             root = Path(root_value)
             observation: dict[str, Any] = {}
-            found = repo_issues(root, entry, session if isinstance(session, str) else "", observation, windows)
+            found = repo_issues(root, entry, session if isinstance(session, str) else "", observation, windows,
+                                deadline)
             if observation.get("foreign_paths"):
                 foreign_counts[root_value] = len(observation["foreign_paths"])
             issues.extend(found)

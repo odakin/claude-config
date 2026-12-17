@@ -1243,6 +1243,102 @@ class AttributionTests(unittest.TestCase):
                                                  "output": "done"}}) + "\n")
         self.blocked("dirty")
 
+    # -- the live remote query --
+
+    def slow_remote(self, shared, direct):
+        """A git on PATH whose ls-remote behaves per connection: seconds to wait, or None = fail at once."""
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        real = next(str(Path(d) / "git") for d in os.environ["PATH"].split(os.pathsep)
+                    if d != str(bin_dir) and (Path(d) / "git").exists())
+
+        def act(value):
+            return "echo 'fixture: connection closed' >&2; exit 128" if value is None else f"sleep {value}"
+        (bin_dir / "git").write_text(
+            "#!/bin/bash\ncase \" $* \" in *' ls-remote '*)\n"
+            f"  echo x >> '{self.root}/asked'\n"
+            f"  case \"${{GIT_SSH_COMMAND:-}}\" in *ControlPath=none*) {act(direct)};; *) {act(shared)};; esac;;\n"
+            f"esac\nexec '{real}' \"$@\"\n")
+        (bin_dir / "git").chmod(0o755)
+        original = getattr(self, "query", None) or gate.live_remote_head
+        self.query = original
+
+        def asked(*args, **kwargs):
+            # Only the remote query sees the slow git: the gate's local reads have a 1 s limit of their own.
+            with patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}):
+                return original(*args, **kwargs)
+        patcher = patch.object(gate, "live_remote_head", side_effect=asked)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def committed(self, push):
+        self.bare_remote()
+        start = time.time()
+        self.track("git commit -m mine")
+        self.write("ours", "mine\n")
+        self.git("commit", "-qam", "mine\n\nAgent-Session: codex:" + self.event["session_id"])
+        if push:
+            self.git("push", "-q", "origin", "main")
+        self.rollout([(start - 0.05, time.time() + 0.05)])
+
+    def released(self):
+        result = self.nudge()
+        self.assertNotEqual(result.get("decision"), "block", result)
+
+    def test_a_stuck_shared_connection_is_asked_again_directly(self):
+        self.committed(push=True)
+        for shared in (30, None):
+            with self.subTest(shared=shared), patch.object(gate, "HEDGE_SECONDS", 0.3):
+                self.slow_remote(shared=shared, direct=0)
+                began = time.monotonic()
+                head, error = gate.live_remote_head(self.repo, "origin", "refs/heads/main")
+                self.assertEqual((head, error), (self.git("rev-parse", "HEAD").strip(), None))
+                self.assertLess(time.monotonic() - began, 8)
+        self.released()
+
+    def test_a_slow_but_answering_remote_is_waited_for(self):
+        self.committed(push=True)
+        self.slow_remote(shared=1.5, direct=30)
+        with patch.object(gate, "HEDGE_SECONDS", 0.3):
+            self.released()
+
+    def test_an_undelivered_commit_still_holds_on_a_slow_remote(self):
+        self.committed(push=False)
+        self.slow_remote(shared=30, direct=0)
+        with patch.object(gate, "HEDGE_SECONDS", 0.3):
+            self.blocked("local HEAD")
+
+    def test_no_answer_holds_within_the_stop_check_and_leaves_no_query_behind(self):
+        self.committed(push=True)
+        wait = f"31.{os.getpid()}"   # one value per test process: pgrep sees every process on the machine
+        self.slow_remote(shared=wait, direct=wait)
+        began = time.monotonic()
+        with patch.object(gate, "HEDGE_SECONDS", 0.3), patch.object(gate, "STOP_SECONDS", 3.0):
+            reason = self.blocked("live remote head could not be verified (remote query timed out)")
+        self.assertIn("ls-remote --exit-code origin refs/heads/main", reason)
+        self.assertLess(time.monotonic() - began, 8)
+        self.assertEqual(len((self.root / "asked").read_text().split()), 2)
+        left = subprocess.run(["pgrep", "-f", f"sleep {wait}"], capture_output=True, text=True).stdout
+        self.assertEqual(left, "")
+
+    def test_an_answer_whose_output_never_ends_does_not_hang_the_check(self):
+        """A child that keeps the output open after the query exits: the check ends in its own time, unresolved."""
+        self.committed(push=True)
+        wait = f"32.{os.getpid()}"
+        leaves_a_child = f"0; sleep {wait} & echo \"$(printf 'a%.0s' {{1..40}}) refs/heads/main\"; exit 0"
+        self.slow_remote(shared=leaves_a_child, direct=leaves_a_child)
+        began = time.monotonic()
+        with patch.object(gate, "HEDGE_SECONDS", 0.3):
+            self.blocked("the query ended but its output did not")
+        self.assertLess(time.monotonic() - began, 8)
+        left = subprocess.run(["pgrep", "-f", f"sleep {wait}"], capture_output=True, text=True).stdout
+        self.assertEqual(left, "")
+
+    def test_no_time_left_is_not_a_pass(self):
+        self.committed(push=True)
+        with patch.object(gate, "STOP_SECONDS", 0.0):
+            self.blocked("no time was left in this Stop check")
+
     def test_owner_acknowledgement_is_retired(self):
         self.assertEqual(self.call(gate.review)[0], 2)
         _, body = self.call(gate.acknowledge, hook_event_name="UserPromptSubmit",
