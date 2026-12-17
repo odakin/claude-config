@@ -47,9 +47,14 @@ receipt. The supported desktop composer receipt has a version-4 UUID client
 id; a user role or `provenance=user` alone does not establish authorship.
 Repository instructions paired with environment context in the Desktop bootstrap
 are recognized by their native provenance before the first composer message.
+An environment context that Desktop refreshes later in the window (date, time
+zone, sandbox) is recognized the same way; neither record carries authority.
 Queue-started turns, tool creation prompts, relay envelopes and known
 scheduled heartbeat envelopes provide no owner authority. An agent-created thread can still receive later direct
-composer input. Missing, malformed, conflicting or unsupported records return
+composer input. Desktop labels such a window, and the windows its user opens,
+in the session metadata. A window that another program made through the app
+server has no label and returns unknown, also when its user types in it later.
+Missing, malformed, conflicting or unsupported records return
 unknown. Unreadable directory walks, duplicate rollouts, and changes to
 the rollout during a read also return unknown.
 

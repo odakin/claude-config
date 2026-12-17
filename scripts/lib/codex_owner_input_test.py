@@ -204,6 +204,54 @@ class OwnerInputs(unittest.TestCase):
             self.assertIsNone(self.read(entries[:2] + [altered] + entries[2:]))
         self.assertIsNone(self.read(entries + [injected]))
 
+    def test_environment_refresh_between_turns_has_no_authority_and_hides_nothing(self):
+        entries = fixture()
+        refresh = {
+            "type": "response_item", "metadata": {"client_authored": False},
+            "payload": {"type": "message", "role": "user", "id": "refresh",
+                        "content": [{"type": "input_text", "text": "Direct input"}],
+                        "internal_chat_message_metadata_passthrough": {
+                            "turn_id": TURN, "content_item_kinds": ["environments.environment_context"],
+                            "content_item_metadata": [{"provenance": {"type": "harness", "hook": False}}]}},
+        }
+        for position in (2, 4):
+            got = self.read(entries[:position] + [refresh] + entries[position:])
+            self.assertEqual([x["message_id"] for x in got], ["msg-a"])
+        self.assertEqual(self.read(entries[:2] + [refresh]), [])
+        # A composer message recorded under this kind still has its receipt, so it is never dropped in silence.
+        self.assertIsNone(self.read(entries + [refresh, entries[3]]))
+        carrier = "internal_chat_message_metadata_passthrough"
+        mutations = (
+            lambda r: r["metadata"].update(client_authored=True),
+            lambda r: r["metadata"].pop("client_authored"),
+            lambda r: r["metadata"].update(retained_source={}),
+            lambda r: r["payload"]["content"].append({"type": "input_text", "text": "more"}),
+            lambda r: r["payload"]["content"][0].update(type="input_image"),
+            lambda r: r["payload"]["content"][0].update(text=None),
+            lambda r: r["payload"][carrier].update(turn_id="other-turn"),
+            lambda r: r["payload"][carrier].update(content_item_kinds=["user.text"]),
+            lambda r: r["payload"][carrier].update(content_item_kinds=["agents_md.instructions"]),
+            lambda r: r["payload"][carrier].update(content_item_metadata=[{"provenance": {"type": "user"}}]),
+        )
+        for mutate in mutations:
+            altered = copy.deepcopy(refresh)
+            mutate(altered)
+            with self.subTest(altered=altered):
+                self.assertIsNone(self.read(entries + [altered]))
+        self.assertIsNone(self.read(entries[:1] + [refresh] + entries[1:]))
+        unowned = copy.deepcopy(refresh)
+        unowned["payload"][carrier].pop("turn_id")
+        self.assertIsNone(self.read(entries[:1] + [unowned] + entries[1:]))
+
+    def test_unlabelled_window_started_by_another_program_is_refused(self):
+        # Desktop labels the windows its user opens. A window that another program
+        # made through the app server has no label, even when its user types in it later.
+        entries = fixture()
+        entries[0]["payload"].pop("thread_source")
+        self.assertIsNone(self.read(entries))
+        entries[0]["payload"]["thread_source"] = None
+        self.assertIsNone(self.read(entries))
+
     def test_resolution_missing_duplicate_symlink_and_malformed(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(reader, "codex_home", return_value=Path(directory)):
             self.assertIsNone(reader.owner_inputs(SID))

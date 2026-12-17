@@ -180,6 +180,18 @@ def _owner_records(lines, session_id):
                 and all(isinstance(part, dict) and part.get("type") == "input_text"
                         and isinstance(part.get("text"), str) for part in content)):
             continue
+        # Desktop refreshes the environment context (date, time zone, sandbox)
+        # on its own. The record is harness output: it names no retained user
+        # source and no receipt follows it. A composer receipt after it is an
+        # orphan and makes the evidence unknown.
+        if (carrier.get("turn_id") == turn_id and turn_id is not None
+                and meta.get("client_authored") is False and "retained_source" not in meta
+                and kinds == ["environments.environment_context"]
+                and infos == [{"provenance": {"type": "harness", "hook": False}}]
+                and isinstance(content, list) and len(content) == 1
+                and isinstance(content[0], dict) and content[0].get("type") == "input_text"
+                and isinstance(content[0].get("text"), str)):
+            continue
         retained = meta["retained_source"]
         message_id, timestamp = payload.get("id"), entry.get("timestamp")
         if (not isinstance(message_id, str) or not message_id or message_id in messages
