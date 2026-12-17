@@ -75,12 +75,14 @@ RED = frozenset({"failure", "timed_out", "startup_failure"})
 GREEN = frozenset({"success"})
 PR_EVENTS = frozenset({"pull_request", "pull_request_target"})
 # Dependabot Updates (GitHub 管理の dynamic workflow) は 1 workflow に ecosystem ごとの
-# update job が相乗りする (display_title = "<ecosystem> in <dir> - Update #N")。 job ごとに
+# update job が相乗りする (display_title = "<ecosystem> in <dir> - Update #N"。 依存の一覧の更新
+# (Dependency Graph) は "Graph Update: <ecosystem> in <dir> #N")。 末尾の番号は回ごとに変わるので
+# job の名から外す (外し損ねると、 直った後も最初の失敗が別の job として残り続ける、 実測)。 job ごとに
 # success / failure が交互に並ぶので workflow 単位の streak は意味を持たない → 別枠で job 単位に
 # 最新 run を読む (= CI red ではなく「依存更新が止まっている」 signal として出す)。
 DEPENDABOT_PREFIX = "dynamic/dependabot/"
 DEPENDABOT_CFG = ".github/dependabot.yml"
-_DEP_TITLE_RE = re.compile(r"^(.*?) - Update #\d+$")
+_DEP_TITLE_RE = re.compile(r"^(.*?)(?: - Update)? #\d+$")
 # job の最新 run が workflow の最新 run よりこれ以上古ければ、 config から消えた job とみなす
 # (= monthly 間隔までは cover。 quarterly 等の長い間隔を他と混ぜた job は run の合間に消える)
 STALE_JOB_DAYS = 40
@@ -650,8 +652,12 @@ def selftest() -> int:
                 # config から消えた job (最新 run が他より 50 日古い) → 出さない
                 R("failure", 60 - 24 * 50, rid=600, title="bundler in /. - Update #0")],
     }
+    # 依存の一覧の更新 (Dependency Graph) = 末尾の番号が回ごとに違う
+    history["graph"] = [R("success", 58, rid=611, title="Graph Update: pip in /fixed #1706"),
+                        R("failure", 57, rid=610, title="Graph Update: uv in /broken #1705"),
+                        R("failure", 52, rid=609, title="Graph Update: pip in /fixed #1673")]
     history["blocked"] = [R("failure", 70, rid=77), R("success", 69, rid=76)]
-    wf_ids = {1: "red150", 2: "red1200", 3: "green", 4: "short", 5: "red150", 6: "dep", 7: "blocked"}
+    wf_ids = {1: "red150", 2: "red1200", 3: "green", 4: "short", 5: "red150", 6: "dep", 7: "blocked", 8: "graph"}
     blocked_runs = {77}  # GitHub が起動しなかった run (runner 無し・steps 0)
     calls = []
 
@@ -730,6 +736,9 @@ def selftest() -> int:
        len(deps) == 1 and [(j, r["id"]) for j, r in deps[0]["jobs"]]
        == [("npm_and_yarn in /.", 604), ("npm_and_yarn in /. for lodash", 608),
            ("pip in /.", 606)])
+    ck("依存の一覧の更新も末尾の番号を外して job 単位で読む: 後の回で直った dir は出さず、 最新が失敗の dir は出す",
+       [(j, r["id"]) for j, r in dependabot_failures("o/r", {"id": 8}, "main", None)[0]]
+       == [("Graph Update: uv in /broken", 610)])
     ck("disabled workflow は対象外", "off" not in byname)
     ck("job が runner に載らなかった red は not_started", byname.get("billing", {}).get("not_started") is True
        and byname["long"]["not_started"] is False)
