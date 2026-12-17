@@ -12,8 +12,8 @@ Why (実測): Codex の子を `<登録フォルダ>/<repo>` で起こすと、 �
   check-codex-window-placement.py (--project NAME | --board DIR) [--all | --surface]
     既定・--surface  外に在る窓だけ。 無ければ何も出さず exit 0、 在れば 1 行と exit 1
     --all            開いている窓の全部と判定
-    --board DIR      掲示板の控えから、 その窓を起こした依頼の id を添える。 --project が無ければ、 その掲示板の board.json の
-                     codex_app_project から名前を読む (設定が無い・この機械が hosts に無いなら何も出さず exit 0)
+    --board DIR      掲示板の控えから、 その窓を起こした依頼の id を添える。 --project が無ければ、 その掲示板の設定 (board.json か
+                     board.options.json) の codex_app_project から名前を読む (設定が無い・この機械が hosts に無いなら何も出さず exit 0)
   封じた review の sandbox (作業フォルダに REVIEW-SPEC.md が在る) は外に在るのが正しいので数えない。
   Codex の手元の記録が読めない機械 (アプリが無い・登録が無い) は、 --surface では黙って exit 0、 ほかは exit 2。
   --selftest
@@ -56,7 +56,9 @@ def requests_of(board) -> dict:
 
 def board_project(board) -> str | None:
     """The project this machine's workers open under, as the board itself decides it."""
-    cfg = json.loads((Path(board).expanduser() / "board.json").read_text(encoding="utf-8")).get("codex_app_project") or {}
+    board = Path(board).expanduser()
+    files = [board / "board.json"] + [p for p in (board / "board.options.json",) if p.is_file()]   # the setting stands in one of the two
+    cfg = next((c for c in (json.loads(p.read_text(encoding="utf-8")).get("codex_app_project") for p in files) if c), {})
     hosts = {str(h).lower().split(".")[0].replace(" ", "-") for h in cfg.get("hosts") or []}
     here = (os.environ.get("CODEX_PLACEMENT_HOST") or socket.gethostname()).lower().split(".")[0].replace(" ", "-")
     return cfg.get("name") if not hosts or here in hosts else None
@@ -150,8 +152,13 @@ def _selftest() -> int:
         for cfg in ({}, {"name": "P"}, {"name": "P", "hosts": ["Fixture-Mac"]}, {"name": "P", "hosts": ["other"]}):
             (board / "board.json").write_text(json.dumps({"codex_app_project": cfg}), encoding="utf-8")
             got.append(board_project(board))
+        (board / "board.json").write_text("{}", encoding="utf-8")
+        (board / "board.options.json").write_text(json.dumps({"codex_app_project": {"name": "Q", "hosts": ["Fixture-Mac"]}, "later": 1}), encoding="utf-8")
+        got.append(board_project(board))
+        (board / "board.options.json").unlink()
         os.environ.pop("CODEX_PLACEMENT_HOST")
-        checks.append(("名前を掲示板の設定から読む (設定なし・別の機械なら None)", got == [None, "P", "P", None]))
+        checks.append(("名前を掲示板の設定から読む (設定なし・別の機械なら None、 board.options.json に在ればそこから)",
+                       got == [None, "P", "P", None, "Q"]))
         known = sorted(cp.RULE_VERSIONS)[0]
         text = line(stray, "P", found, known)
         checks.append(("1 行に窓の id・題・依頼・表示先", all(w in text for w in ("011aaaaa", "窓 1", "依頼 req-1", "「P」 の外")) and "\n" not in text))
