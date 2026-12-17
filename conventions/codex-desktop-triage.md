@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: ChatGPT app (Codex desktop) の task が 401 / auth error で止まったとき + 「Incorrect API key provided: sk-svcacct…」 が出たとき + Codex の hook が走らない・監査が untrusted と言うとき + app の更新で Codex の binary の path が変わったとき + 承認 CLI が「本人の発言が無い」 と言うとき + task の結果の要約が見当たらず最後の message が完了 gate への返事のとき + ChatGPT desktop の不具合を公式フィードバックへ送るとき + script や別の session から起こした Codex の仕事がアプリの一覧に出ないとき (#thread-not-in-app) + sandbox の中の git が `.git` に書けないとき (#sandbox-git-dir-readonly) + 承認を出さない Codex の worker が作業場所の外の dir に書けずに止まったとき (#writable-root-relaunch) + Codex の worker の sandbox の中から別の Codex の thread (封じた判定役など) を起こせないとき (#launch-from-inside-sandbox) + 端末で `codex` が command not found のとき (#cli-on-path)
+when: ChatGPT app (Codex desktop) の task が 401 / auth error で止まったとき + 「Incorrect API key provided: sk-svcacct…」 が出たとき + Codex の hook が走らない・監査が untrusted と言うとき + app の更新で Codex の binary の path が変わったとき + 承認 CLI が「本人の発言が無い」 と言うとき + task の結果の要約が見当たらず最後の message が完了 gate への返事のとき + ChatGPT desktop の不具合を公式フィードバックへ送るとき + script や別の session から起こした Codex の仕事がアプリの一覧に出ないとき (#thread-not-in-app) + sandbox の中の git が `.git` に書けないとき (#sandbox-git-dir-readonly) + 承認を出さない Codex の worker が作業場所の外の dir に書けずに止まったとき (#writable-root-relaunch) + Codex の worker の sandbox の中から別の Codex の thread (封じた判定役など) を起こせないとき (#launch-from-inside-sandbox) + 端末で `codex` が command not found のとき (#cli-on-path) + 承認を出さない thread で `git fetch` だけが SSH の接続で落ちるとき (#fetch-vs-ls-remote) + Codex のアプリの画面に何が出たか・出なかったかを確かめるとき (#check-on-screen)
 category: harness-core
 summary: Codex desktop の auth error は client の鍵でなく backend 側のことが多い (= 手元に sk-svcacct は無い、 status page を見る、 再ログインしない) / 切り分けの読み方 (auth.json の auth_mode、 logs_2.sqlite の feedback_tags、 rollout の task_complete) / hook の信頼は hooks.json の定義 hash に束縛され TUI の /hooks で付け直す (agent は書かない) / app 同梱 binary の path は更新で動く = process から探す / 承認の引用元は生成文を除く / 結果が見当たらないときは rollout で gate の差し戻しの直前を読む / 公式フィードバックは操作ツールの制約とアプリの機能を分け、本人への貼付本文・添付範囲・送信識別子を引き継ぐ
 -->
@@ -30,6 +30,7 @@ zsh -lic 'echo ${OPENAI_API_KEY:+set}'; launchctl getenv OPENAI_API_KEY
 - 保存場所 = `~/.codex/config.toml` の `[hooks.state."<hooks.json の path>:<event>:<group>:<idx>"] trusted_hash`。 **hooks.json の定義 (command 文字列) が変わると、 その entry の信頼は落ちる** = hook は走らない (PreToolUse の gate は効いていても Stop の報告が効かない、 という片落ちが起きる)。 script の中身が変わっても定義が同じなら信頼は残る (実測)。
 - 読み方 = `scripts/audit-codex-hook-runtime.py --codex auto` (app-server の `hooks/list` を読み、 必要な面 = PreToolUse の Bash / apply_patch + Stop、 設定に PostToolUse の Bash の行 (`--post` = Bash の後の網) があればそれも、 が trusted か。 `not_armed` + `missing` / 検査不能 = exit 3)。 発火面への載せ方 (dashboard が監査して cache、 SessionStart は cache を読むだけ) は owner の層で配線する。
 - 付け直しは本人の操作 = terminal で **app 同梱の binary** の TUI を起動 → 起動時の「Hooks can run outside the sandbox after you trust them」 の dialog か `/hooks` → trust all。 手順の正本 = [`codex/PARITY.md#restore-hook-trust`](../codex/PARITY.md#restore-hook-trust)。 **agent は信頼を書かない** (config の編集も trust の RPC も)。
+- **次に hooks.json の定義を変えるときは、 時間の見直しも同じ 1 回に入れる** (定義を変えるたびに本人の信頼し直しが要るため)。 今ある候補 = Stop の 12 秒。 終了の門の照会はその内側の 9.5 秒で打ち切る ([`codex/PARITY.md`](../codex/PARITY.md) の Stop の節) ので、 それより遅い回線では正しく push した窓も止まる。
 - ⚠️ 動いている task は信頼を読み直さないことがある = 付けた後は新しい task で確かめる。 実 Stop の発火は監査 (構成) と別の証拠。
 
 ## <a id="binary-path-moves"></a>app 同梱 binary の path は更新で動く
@@ -96,6 +97,8 @@ Git の通信とメタデータの書き込みは別々に検査する。たと�
 
 複数のリポジトリを書く依頼では、起動時に宣言した作業先と、受け取り直した依頼で実際に書ける作業先を全件照合する。追加の作業木・Git ディレクトリ・通信に不足があれば、その対象を編集する前に依頼元が正規の配送を手配する。[対象ごとのGit配送の契約](../../ai-collaboration/board/CONTRACT.md#codex-git-delivery)
 
+<a id="fetch-vs-ls-remote"></a>**承認を出さない thread では、 同じ remote への `git ls-remote` が通って `git fetch` が SSH の接続で落ちることがある** (実測)。 許可の規則 (`~/.codex/rules/`) に当たる command は sandbox の外で走り、 当たらない command は通信の無い sandbox の中で走るため。 remote の壊れや鍵の問題と読む前に、 2 つの argv を `codex execpolicy check --rules <規則の file> -- <command>` で照らす。 規則は機械ごとの file なので、 別の機械では `ls-remote` も落ちうる。 リモートの先端の照合は `git ls-remote` で足り、 取り込みが要る仕事は起動する側が先に最新にしてから渡す。
+
 ## <a id="managed-worktree-git-crypt"></a>管理 worktree の Git フィルタと片付け
 
 管理 worktree で対象パスだけを指定した `git status` が通っても、`git add` が index の更新中に別の追跡ファイルを検査し、`git-crypt: Error: Unable to open key file` で止まることがある。git-dir と common git-dir を確かめ、既存の [git-crypt 対応の worktree 手順](multi-session-coordination.md#foreign-wip-scratch-worktree) に従って worktree の Git メタデータから既存フィルタの参照を確立する。対象パスと staged 差分を検査してから commit する。
@@ -115,6 +118,13 @@ Codex の worker の turn から起動の道具 (`codex-app-launch.py start`、 
 - **起動は sandbox の外の依頼元に回す**: 判定役などを起こす段を持つ spec は、 worker に「起動文の file を sandbox の中に書き、 起こす前に記録するもの (盲検の対応表の hash など) を記録してから、 起動文の path を blocker で依頼元に渡す」 と書く。 worker に迂回 (別の起こし方・再試行) をさせない。
 - **依頼元は起こす前に起動文と入力を読む** (盲検なら model 名・実験の目的の語が無いかを grep する)。 起こした thread の id を blocker への答えに書く。
 - **終わったら worker に知らせる**: 起こした thread の turn の終わりは rollout (`~/.codex/sessions/<日付>/rollout-*-<thread id>.jsonl`) の `"type":"task_complete"` で分かる。 その印が出たら worker の thread に `codex queue` で続きを頼む (worker は判定役を見張れない)。
+
+## <a id="check-on-screen"></a>Codex のアプリの画面に何が出たかを確かめる
+
+- **記録に残らないものがある**: hook が返した `systemMessage` は画面に警告の箱で出るが、 rollout には残らない (実測。 箱の見え方 = [`hook-authoring.md#codex-system-message-warning-box`](hook-authoring.md#codex-system-message-warning-box))。 「出なかった」 ことは rollout の 0 件では言えない = 画面を見るか、 hook の側が残した記録で、 文を返さなかったことまでを言う。
+- **見方**: user が使っている窓の表示を切り替えない。 アプリのメニュー「ファイル → 新しいウィンドウ」 で 2 枚目を開き、 その窓で会話を選び、 窓の id を指定して撮り、 その窓だけを閉じる (実測)。 2 枚目も user の画面に出る = 途中で閉じられたら開き直さず、 見ていないと書く。 user が打っている窓を撮り続けない。
+- **開いた直後で判定しない**: 会話を開いた直後の数式は TeX のまま見え、 1〜2 秒後に組まれる (実測)。 間を置いて 2 回撮る。
+- **確かめの順番待ちに worker を巻き込まない**: 画面を見るのが依頼元の仕事なら、 worker の分 (場面を作る・出力を返す) を先に受け取って放し、 画面は後で見る (実測: 見る機会を待って受け取りを遅らせ、 用の済んだ worker が止まったまま残った)。
 
 ## <a id="official-feedback-handoff"></a>アプリ内の公式フィードバックと本人操作への引き継ぎ
 

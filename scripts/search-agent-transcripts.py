@@ -67,11 +67,18 @@ repo に無くても、 会話そのものから発言者と時刻を確かめ�
   ⚠️ 入力の文字列に当てるので、 script の名前を grep / cat / 編集しただけの呼び出しも当たる (--context で読み分ける)。
   pattern は出力に見える形 (`"command": "…`) で書ける。
 
+--tool-outputs (道具の結果の中身を探す):
+  pattern を**道具の呼び出しの結果** (上と同じ 3 種) の全文に当て、 入力の冒頭と、 当たった所の前後を対にして出す (役割の欄 = `out` / `out(error)`)。
+  用途 = 「その窓は、 その文を読んだか・どの command で読んだか」 (間違った案内の出どころを探す = conventions/debugging-discipline.md
+  #fix-what-the-agent-read)。 --tool-runs は入力しか見ないので、 読んだ文では 0 件になる (実測)。
+  大きすぎて別の file に置かれた結果は、 記録に残った冒頭だけを見る。
+
 使い方:
   search-agent-transcripts.py 混ぜる
   search-agent-transcripts.py '重ね(る|て)' --regex --role any --since <YYYY-MM-DD>
   search-agent-transcripts.py 決めた --agent claude --session <session id の先頭> --context 200
   search-agent-transcripts.py --tool-runs 'some-client\\.py (search|get)' --regex --since <YYYY-MM-DD>
+  search-agent-transcripts.py --tool-outputs '古い案内の文' --agent codex --session <thread id の先頭>
   search-agent-transcripts.py --selftest
 
 出力: 1 件ごとに `時刻  agent  session先頭8文字  役割  本文の前後`。 --tool-runs は役割の欄が `run` / `run(error)` で、
@@ -472,6 +479,39 @@ def tool_runs(pattern: str, *, regex: bool, agent: str, since: str | None, until
     return runs[:limit] if limit else runs
 
 
+def tool_outputs(pattern: str, *, regex: bool, agent: str, since: str | None, until: str | None,
+                 session: str | None, context: int, claude_dir, codex_dir, limit: int, tally=None) -> list[tuple]:
+    """道具の呼び出しの結果の全文に pattern が当たるものを、 入力の冒頭と対にして返す (1 つの結果は最初の一致だけ)。 tally は search と同じ。"""
+    tally = collections.Counter() if tally is None else tally
+    rx = re.compile(pattern if regex else re.escape(pattern))
+    found: list[tuple] = []
+    for ag, files, label in iter_files(agent, claude_dir, codex_dir):
+        sid = _session_of(files[0], ag)
+        if session and not sid.startswith(session):
+            continue
+        calls: dict = {}
+        for line in _lines(files, tally):
+            if '"tool_use' not in line and '"tool_result"' not in line and '"call_id"' not in line:
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            ts = rec.get("timestamp") or ""
+            for kind, cid, text, is_err in _tool_items(ag, rec):
+                if kind == "call":
+                    calls[cid] = re.sub(r"\s+", " ", text).strip()[: max(context, 60)]
+                    continue
+                head = calls.pop(cid, "(入力なし)")
+                m = None if _out_of_range(ts, since, until) else rx.search(text)
+                if m is not None:
+                    snip = re.sub(r"\s+", " ", text[max(0, m.start() - context): m.end() + context])
+                    found.append((ts, _agent_shown(ag, label), sid[:8], "out(error)" if is_err else "out",
+                                  f"{head} → …{snip}…"))
+    found.sort()
+    return found[:limit] if limit else found
+
+
 def _bound_rejects(value: str) -> bool:
     try:
         _bound(value)
@@ -652,6 +692,13 @@ def selftest() -> int:
             check("--tool-runs: list 形の結果も読む", "# 3 docs" in tr[1][4]),
             check("--tool-runs: 結果の無い呼び出しは (結果なし)", "(結果なし)" in tr[2][4]),
             check("--tool-runs: Codex の function_call も拾う", tr[3][1] == "codex" and "# 1 docs" in tr[3][4]),
+            check("--tool-outputs: 結果の中身で Claude (list 形も) と Codex を拾い、 入力の冒頭と対にする",
+                  [(x[1], x[3], "fruit-client.py" in x[4]) for x in tool_outputs(r"# [13] docs", **{**tb, "regex": True})]
+                  == [("claude", "out", True), ("codex", "out", True)]),
+            check("--tool-outputs: error の結果に印", [x[3] for x in tool_outputs("再 login", **tb)] == ["out(error)"]),
+            check("--tool-outputs: 入力にだけ在る語は拾わない", tool_outputs("fruit-client", **tb) == []),
+            check("--tool-outputs: 期間と session で絞る", tool_outputs("docs", **{**tb, "since": "2199-01-01"}) == []
+                  and tool_outputs("docs", **{**tb, "session": "unrelated"}) == []),
             check("--tool-runs: --regex と --since", len(tool_runs(r"fruit-client\.py search", **{**tb, "regex": True, "since": "2099-02-02"})) == 2),
             check("--tool-runs: 本文の検索は道具の入力を拾わない", search("fruit-client", **{**base, "role": "any", "claude_dir": Path(td) / "claude-tools", "agent": "claude"}) == []),
         ]
@@ -849,6 +896,8 @@ def main(argv=None) -> int:
                     help="Codex の記録の dir (繰り返し可。 既定 = ~/.codex/sessions と ~/.codex/archived_sessions)")
     ap.add_argument("--tool-runs", action="store_true",
                     help="pattern を道具の呼び出しの入力に当て、 結果の冒頭と対にして出す (RCA で実行時刻と成否を拾う)")
+    ap.add_argument("--tool-outputs", action="store_true",
+                    help="pattern を道具の呼び出しの結果の全文に当て、 入力の冒頭と対にして出す (その窓が何を読んだかを探す)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
     if a.selftest:
@@ -858,8 +907,10 @@ def main(argv=None) -> int:
     codex_dirs = [Path(os.path.expanduser(d)) for d in (a.codex_dir or DEFAULT_CODEX_DIRS)]
     claude_dirs = [Path(os.path.expanduser(d)) for d in a.claude_dir] if a.claude_dir else None
     tally = collections.Counter()
-    if a.tool_runs:
-        hits = tool_runs(a.pattern, regex=a.regex, agent=a.agent, since=a.since, until=a.until,
+    if a.tool_runs and a.tool_outputs:
+        ap.error("--tool-runs と --tool-outputs は片方だけ")
+    if a.tool_runs or a.tool_outputs:
+        hits = (tool_outputs if a.tool_outputs else tool_runs)(a.pattern, regex=a.regex, agent=a.agent, since=a.since, until=a.until,
                          session=a.session, context=a.context, claude_dir=claude_dirs,
                          codex_dir=codex_dirs, limit=0, tally=tally)
     else:
