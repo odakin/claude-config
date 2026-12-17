@@ -53,6 +53,11 @@ subcommand:
   hold THREAD --turn TURN   明示保留を同じ窓の締めターンに結び付けて記録する。
   wait THREAD [--timeout SEC] [--board-root R]...   wrap の依頼の後の turn が終わるまで待ち (daemon が書き手なら手放すまで)、
       照合を出す。 Bash の run_in_background で出す (終わりが指揮役の turn を始める)。
+  tell [--board-root R]... [--fallback THREAD] [--dry-run]   Codex の窓が頼んだ締め (この道具の wrap と、 アプリの道具で送った締めの
+      依頼の両方) のうち、 turn が終わったものを、 頼んだ窓へ `codex queue` の 1 行で知らせる (照合の結果と次の 1 手つき)。 15 分たっても
+      終わらない締めは、 遅れていると 1 回知らせる。 残す理由が「最後の応答から N 分」 の時計だけなら、 その時刻を過ぎてから知らせる。
+      頼んだ窓の外から定期に回す = Codex の窓は、 自分の turn が終わった後は自分の背景の作業では起きない (実測: 待ちが時間切れになった
+      後、 締めの済んだ窓が、 本人に言われるまで開いたままだった)。 頼んだ窓が閉じていれば --fallback の窓 (後を継いだ指揮役) へ。
   archive THREAD [--board-root R]... [--evidence TEXT]   照合が通ったときだけ使い捨ての app-server の thread/archive を呼び
       (model は呼ばない)、 状態 DB で archived を確かめ、 台帳に書いて戻す 1 行を出す。 通らなければ理由を出して止める (exit 1)。
       アプリか daemon がその thread を開いている (書き手の lock) ときも止める = 開いている書き手は古い rollout の場所を持った
@@ -118,6 +123,7 @@ CLOSED_BOARD = {"accepted", "abandoned"}
 ROLE_PREFIXES = ("role-", "resident-")  # the board's role ids (board_workflow.ROLE_PREFIXES)
 NATIVE_ID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 NATIVE_IN_LABEL = re.compile(rf"(?<![0-9a-z-])({NATIVE_ID})(?![0-9a-z-])")
+SHORT_IN_LABEL = re.compile(r"(?<![0-9a-zA-Z-])([0-9a-f]{8})(?![0-9a-zA-Z-])")
 REQUEST_ID = re.compile(r"\d{8}T\d{6}Z-[a-z0-9][a-z0-9-]{5,63}")
 APP_DELEGATION = re.compile(
     rf"<codex_delegation>\n  <source_thread_id>({NATIVE_ID})</source_thread_id>\n"
@@ -135,6 +141,10 @@ def iso(ts) -> str:
     if not ts:
         return "?"
     return _dt.datetime.fromtimestamp(float(ts)).astimezone().strftime("%m-%d %H:%M")
+
+
+TELL_DAYS = 3  # cmd_tell looks at wraps asked for in these days
+TELL_LATE_S = 15 * 60  # a wrap not ended after this is reported once as late
 
 
 def grace_min() -> float:
@@ -1180,7 +1190,7 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
             current = [actual.get(k) or {} for k in ("waiting_on", "assigned_to", "reviewer")]
             active = actual.get("claim") or {}
             claimant = (active.get("actor") or {})
-            native = native_from_label(claimant.get("task") or "")
+            native = window_of_label(claimant.get("task") or "", claimant.get("instance") or "")
             if (not actual["errors"] and actual.get("request") and current[0].get("session_id")
                     and not any(a.get("session_id") in {tid, *roles} for a in current)
                     and active and (native or re.fullmatch(NATIVE_ID, claimant.get("session_id") or ""))
@@ -1224,6 +1234,26 @@ def _names_thread(actor: dict, tid: str) -> bool:
 def native_from_label(label: str) -> str:
     ids = set(NATIVE_IN_LABEL.findall(label))
     return next(iter(ids)) if len(ids) == 1 else ""
+
+
+def window_of_label(label: str, instance: str) -> str:
+    """The one window a claimant's session name stands for, for the mention rule only: the full id in it, or a leading
+    8 characters that belong to exactly one window of this machine (Codex threads and Claude transcripts together).
+    Measured: a Claude worker claims under a role with a name like `1a2b3c4d (opus)`, so its case, whose text named a
+    finished thread once, kept that thread from closing. Two windows with the same 8 characters (threads started close
+    together share them), a claim made on another machine, or no match = '' = the thread is kept as before."""
+    full = native_from_label(label)
+    if full:
+        return full
+    short = set(SHORT_IN_LABEL.findall(label))
+    if len(short) != 1 or instance.rpartition("@")[2] != socket.gethostname().split(".")[0]:
+        return ""
+    s = short.pop()
+    hits = {i for i in all_ids() if i.startswith(s)}
+    roots = [x for x in (os.environ.get("CLAUDE_PROJECTS_DIR") or "").split(os.pathsep) if x] or \
+        glob.glob(os.path.expanduser("~/.claude*/projects"))
+    hits |= {Path(f).stem for r in roots for f in glob.glob(os.path.join(r, "*", s + "-*.jsonl"))}
+    return hits.pop() if len(hits) == 1 else ""
 
 
 def accepted_children(parent: str, threads: list[dict], host: str, *, parent_agent: str = "codex",
@@ -2030,12 +2060,142 @@ def cmd_wrap(a) -> int:
         return 2
     ledger_append({"event": "wrap_asked", "thread": tid, "title": res["title"], "writer": a.writer, "how": msg,
                    "model_asked": model, "effort_asked": a.effort or "",
-                   "evidence": a.evidence, "asked_ts": now_ts()})
+                   "evidence": a.evidence, "asked_ts": now_ts(), "asked_by": asking_window()})
     if not (model or a.effort):
         print("  (model・effort の指定なし = thread の今の model で走る。 規則が wrap の model を決めていれば --model / --effort で渡す)")
     print(f"→ {tid[:8]} に wrap を頼んだ ({msg})")
     print(f"→ 同じ turn に Bash の run_in_background で: python3 {__file__} wait {tid}"
           + "".join(f" --board-root '{r}'" for r in (a.board_root or [])))
+    return 0
+
+
+def asking_window() -> dict:
+    """The window that asks for the wrap = the one to be told when it ends. Both ids in the environment (one product
+    started by the other) name no single window."""
+    codex, claude = os.environ.get("CODEX_THREAD_ID") or "", os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
+    if bool(codex) == bool(claude):
+        return {}
+    return {"agent": "codex", "id": codex} if codex else {"agent": "claude", "id": claude}
+
+
+def app_wraps(now: float) -> list[dict]:
+    """Wrap requests one Codex window sent to another with the app's own tool (they leave no ledger line): the latest
+    verified one of each open thread. Read from the thread itself, the sender checked by verified_wrap_turns."""
+    out = []
+    for row in state_rows(unarchived_interactive=True) or []:
+        tid = row["id"]
+        stamp = row.get("recency_at") or row.get("updated_at") or 0
+        if isinstance(stamp, (int, float)) and stamp and now - stamp > TELL_DAYS * 86400:
+            continue
+        try:
+            thread = read_thread(tid)
+            verified = verified_wrap_turns(tid, thread, read_thread)
+        except Exception:
+            continue  # unreadable now = read again in the next round
+        if not verified:
+            continue
+        turn = (thread.get("turns") or [])[max(verified)]
+        source = next((d[0] for d in map(wrap_delegation, turn.get("items") or []) if d), "")
+        if source:
+            out.append({"thread": tid, "title": row.get("title") or "", "asked_ts": turn["startedAt"],
+                        "asked_by": {"agent": "codex", "id": source}})
+    return out
+
+
+def open_wraps(now: float) -> list[dict]:
+    """The latest wrap request of each thread that a Codex window asked for, not yet reported as ended to that window:
+    the ledger's (cmd_wrap) and the app tool's (app_wraps). `told` = the states already reported for that request."""
+    p, last, told = ledger_path(), {}, {}
+    for line in p.read_text(encoding="utf-8").splitlines() if p.exists() else []:
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        t, ev = r.get("thread"), r.get("event")
+        if ev == "wrap_asked":
+            last[t] = r
+        elif ev == "wrap_told":
+            told.setdefault((t, int(float(r.get("asked_ts") or 0))), set()).add(r.get("state"))
+        elif ev in ("wrap_retry_reserved", "wrap_hold"):
+            last.pop(t, None)  # the held-turn recovery has its own steps and its own watch
+    for r in app_wraps(now):
+        if float(r["asked_ts"]) > float((last.get(r["thread"]) or {}).get("asked_ts") or 0):
+            last[r["thread"]] = r
+    out = []
+    for t, r in last.items():
+        at = float(r.get("asked_ts") or 0)
+        done = told.get((t, int(at)), set())
+        if (r.get("asked_by") or {}).get("agent") == "codex" and "ended" not in done and now - at < TELL_DAYS * 86400:
+            out.append(dict(r, told=done))
+    return out
+
+
+CLOCK_REASON = "本人と話している途中かもしれない"  # the reason that only time removes (judge)
+
+
+def tell_state(r: dict, roots, now: float) -> tuple[str, str]:
+    """('ended' | 'late' | '', the message) for one open wrap. '' = nothing to say yet."""
+    tid, asked = r["thread"], float(r["asked_ts"])
+    title = (str(r.get("title") or "").strip().splitlines() or [""])[0][:40]
+    name = f"「{title or tid[:8]}」 ({tid})"
+    engine = "python3 " + str(Path(__file__).resolve())
+    dirs = "".join(f" --board-root '{x}'" for x in roots)
+    turns = [t for t in read_thread(tid).get("turns") or [] if (t.get("startedAt") or 0) >= asked - 5]
+    if not turns or turn_running(turns[-1]) or queued_count(tid):
+        if now - asked < TELL_LATE_S or "late" in r["told"]:
+            return "", ""
+        waiting = queued_count(tid) or 0
+        what = ("まだ始まっていません" if not turns else "まだ終わっていません" if turn_running(turns[-1]) or
+                turns[-1].get("status") == "completed" else f"途中で止まったままです ({turns[-1].get('status')})")
+        return "late", (f"頼んだ締めが {int((now - asked) // 60)} 分たっても{what}: {name}。 "
+                        + (f"走らずに残った予約の message が {waiting} 件あります。 " if waiting else "")
+                        + "窓を開いて確かめてください。 終われば、 もう 1 度知らせます。")
+    res = evaluate(tid, board_roots(roots))
+    if res.get("archived"):
+        return "ended", ""
+    if not res["closable"] and [x for x in res["reasons"] if not x.startswith(CLOCK_REASON)] == []:
+        return "", ""  # only the clock holds it: say it when it can be closed
+    if res["closable"]:
+        return "ended", (f"頼んだ締めが終わりました: {name}。 照合は「閉じてよい」 です。 次の 1 手 = "
+                         f"`{engine} archive {tid}{dirs}` を打ち、 閉じたことを読み戻してください。")
+    return "ended", (f"頼んだ締めが終わりました: {name}。 まだ残す理由 = " + " / ".join(res["reasons"])[:600]
+                     + f"。 それぞれの相手に渡してから `{engine} check {tid}{dirs}` で読み直してください。")
+
+
+def cmd_tell(a) -> int:
+    """Tell each Codex window that asked for a wrap that the turn has ended (or is late), as its next turn. Run it from
+    outside the asking window (measured: a Codex window is not woken by its own background command after its turn)."""
+    now, sent = now_ts(), 0
+    for r in open_wraps(now):
+        try:
+            state, text = tell_state(r, a.board_root or [], now)
+        except Exception as e:  # one unreadable thread must not hide the others
+            print(f"⚠️ {r['thread'][:8]}: 締めの状態を読めない ({type(e).__name__}) = 次の回に読み直す", file=sys.stderr)
+            continue
+        if not state:
+            continue
+        to = r["asked_by"]["id"]
+        row = (state_rows([to]) or [{}])[0]
+        if not row or row.get("archived"):
+            to = a.fallback or ""
+        if text and not to:
+            print(f"⚠️ {r['thread'][:8]}: 締めを頼んだ窓が閉じていて、 知らせる相手が居ない: {text}")
+            continue
+        if text and a.dry_run:
+            print(f"(空回し) {to[:8]} へ: {text}")
+            continue
+        if text:
+            mod = _launch_module()
+            cli = mod.codex_cli()
+            ok, out = mod.queue_message(cli, to, text) if cli else (False, "codex の CLI が無い")
+            if not ok:
+                print(f"⚠️ {to[:8]} に知らせられない ({out[-160:]}) = 次の回にもう 1 度", file=sys.stderr)
+                continue
+            sent += 1
+            print(f"📨 {to[:8]} に知らせた: {r['thread'][:8]} の締め = {'終わった' if state == 'ended' else '遅れている'}")
+        if not a.dry_run:
+            ledger_append({"event": "wrap_told", "thread": r["thread"], "asked_ts": r["asked_ts"], "state": state,
+                           "to": to if text else ""})
     return 0
 
 
@@ -2745,9 +2905,12 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--selftest", action="store_true")
     sub = ap.add_subparsers(dest="cmd")
-    for name in ("list", "parent", "check", "wrap", "hold", "wait", "archive", "unarchive"):
+    for name in ("list", "parent", "check", "wrap", "hold", "wait", "tell", "archive", "unarchive"):
         p = sub.add_parser(name)
-        if name != "list":
+        if name == "tell":
+            p.add_argument("--dry-run", action="store_true", help="送らずに、 送る文を出す (記録もしない)")
+            p.add_argument("--fallback", default="", help="締めを頼んだ窓が閉じていたら知らせる Codex の窓の完全 ID")
+        if name not in ("list", "tell"):
             p.add_argument("thread")
         if name != "unarchive":
             p.add_argument("--board-root", action="append")
@@ -2775,7 +2938,7 @@ def main(argv=None) -> int:
     if a.selftest:
         return _selftest()
     fn = {"list": cmd_list, "parent": cmd_parent, "check": cmd_check, "wrap": cmd_wrap, "hold": cmd_hold_wrap,
-          "wait": cmd_wait, "archive": cmd_archive,
+          "wait": cmd_wait, "tell": cmd_tell, "archive": cmd_archive,
           "unarchive": cmd_unarchive}.get(a.cmd)
     if not fn:
         ap.print_help()

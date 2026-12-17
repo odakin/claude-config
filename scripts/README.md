@@ -160,6 +160,7 @@
 - **[codex-thread-close.mutants.json](codex-thread-close.mutants.json)** — codex-thread-close.py の selftest の掲示板の foil に歯があることを、 次の依頼の読み方の直しの一部を外した mutant 8 本で確かめる (7・8 本目 = 作業ツリーの現物の処置の門) spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[codex-thread-close.py](codex-thread-close.py)** — 仕事を終えた Codex のチャット (thread) を、 wrap させてから archive する (指揮役が使う)。 判定 (list / check)・wrap の依頼・wrap の turn の待ち・archive・戻し (unarchive)。 --selftest。
 - **[codex-wrap-inventory.py](codex-wrap-inventory.py)** — Codexの指定sessionの会話・道具・委譲先をread-onlyで集める。--selftest。
+- **[codex-wrap-tell.mutants.json](codex-wrap-tell.mutants.json)** — codex-thread-close.py の tell (頼んだ締めの終わりの知らせ) と window_of_label の試験に歯があることを、 要所を 1 か所ずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。
 - **[codex_mail_install.py](codex_mail_install.py)** — Install/audit only the owner-selected Codex mail skill and narrow prompt rule.
 - **[codex_personal_skills.py](codex_personal_skills.py)** — explicitly selected personal skills: install derived links, audit, and restore missing links (--selftest).
 - **[codex_threads.mutants.json](codex_threads.mutants.json)** — lib/codex_threads.py (Codex の thread の生存・状態 DB・一度も動いていない lock の読み) の selftest の foil に歯があることを、 直しの部品を 1 つずつ外した mutant で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
@@ -448,6 +449,7 @@
 - **[test_codex_close_settlement.py](test_codex_close_settlement.py)** — Regression cases for a review handoff, worker reassignment and a delivered shared-file row.
 - **[test_codex_mail_install.py](test_codex_mail_install.py)** — Installer tests run only below temporary directories, never real Codex home.
 - **[test_codex_worker_contract.py](test_codex_worker_contract.py)** — record-context boundaries and scoped observations (--selftest, --against OLD_HOOK).
+- **[test_codex_wrap_tell.py](test_codex_wrap_tell.py)** — codex-thread-close.py の tell (頼んだ締めの終わりを、 頼んだ Codex の窓に知らせる) と、 名札の頭 8 字から窓を 1 つに決める判定の試験。 合成の記録だけで、 本物の窓にも送り先にも触らない。
 - **[test_cross_product_child_close.py](test_cross_product_child_close.py)** — Isolated Claude parent roll call with Codex children. Native reads and writes are fakes.
 - **[test_keynote_structure.py](test_keynote_structure.py)** — keynote-structure.py を、 合成した小さな .key (zip + iwa) で試す。 Keynote は使わない。 通る例と、 止まる例の両方を見る。 使い方: python3 test_keynote_structure.py
 - **[test_reviewed_mail.py](test_reviewed_mail.py)** — Network-free adversarial checks of the reviewed-reply transaction.

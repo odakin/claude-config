@@ -1,0 +1,114 @@
+{
+ "_comment": "codex-thread-close.py の tell (頼んだ締めの終わりの知らせ) と window_of_label の試験に歯があることを、 要所を 1 か所ずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。",
+ "target": "codex-thread-close.py",
+ "run": "env AI_COLLABORATION_DIR={spec_dir}/../../ai-collaboration python3 -B -m unittest -v test_codex_wrap_tell",
+ "fail_marker": "FAIL: ",
+ "pass_marker": "test_",
+ "mutants": [
+  {
+   "name": "頭 8 字が 2 つの窓に当たっても 1 つに決める",
+   "pairs": [
+    [
+     "    return hits.pop() if len(hits) == 1 else \"\"\n\n\ndef",
+     "    return hits.pop() if hits else \"\"\n\n\ndef"
+    ]
+   ],
+   "expect_fail": [
+    "test_short_name_counts_only_when_it_is_one_window_of_this_machine"
+   ],
+   "expect_pass": [
+    "test_the_end_is_told_once_to_the_window_that_asked"
+   ]
+  },
+  {
+   "name": "別の機械の名札もこの機械の窓で読む",
+   "pairs": [
+    [
+     "if len(short) != 1 or instance.rpartition(\"@\")[2] != socket.gethostname().split(\".\")[0]:",
+     "if len(short) != 1:"
+    ]
+   ],
+   "expect_fail": [
+    "test_short_name_counts_only_when_it_is_one_window_of_this_machine"
+   ],
+   "expect_pass": [
+    "test_who_is_told"
+   ]
+  },
+  {
+   "name": "知らせた記録を残さない",
+   "pairs": [
+    [
+     "        if not a.dry_run:\n            ledger_append({\"event\": \"wrap_told\"",
+     "        if False:\n            ledger_append({\"event\": \"wrap_told\""
+    ]
+   ],
+   "expect_fail": [
+    "test_the_end_is_told_once_to_the_window_that_asked"
+   ],
+   "expect_pass": [
+    "test_reasons_to_keep_are_named"
+   ]
+  },
+  {
+   "name": "時計の待ちでも知らせる",
+   "pairs": [
+    [
+     "    if not res[\"closable\"] and [x for x",
+     "    if False and [x for x"
+    ]
+   ],
+   "expect_fail": [
+    "test_the_clock_alone_is_waited_out"
+   ],
+   "expect_pass": [
+    "test_reasons_to_keep_are_named"
+   ]
+  },
+  {
+   "name": "Claude の窓にも送る",
+   "pairs": [
+    [
+     "(r.get(\"asked_by\") or {}).get(\"agent\") == \"codex\" and \"ended\"",
+     "(r.get(\"asked_by\") or {}).get(\"agent\") and \"ended\""
+    ]
+   ],
+   "expect_fail": [
+    "test_who_is_told"
+   ],
+   "expect_pass": [
+    "test_the_clock_alone_is_waited_out"
+   ]
+  },
+  {
+   "name": "閉じた窓にも送る",
+   "pairs": [
+    [
+     "if not row or row.get(\"archived\"):",
+     "if not row:"
+    ]
+   ],
+   "expect_fail": [
+    "test_who_is_told"
+   ],
+   "expect_pass": [
+    "test_a_failed_send_and_a_dry_run_leave_no_record"
+   ]
+  },
+  {
+   "name": "アプリの道具で送った締めを拾わない",
+   "pairs": [
+    [
+     "    for r in app_wraps(now):\n",
+     "    for r in []:\n"
+    ]
+   ],
+   "expect_fail": [
+    "test_a_wrap_sent_with_the_apps_own_tool_is_told_too"
+   ],
+   "expect_pass": [
+    "test_who_is_told"
+   ]
+  }
+ ]
+}
