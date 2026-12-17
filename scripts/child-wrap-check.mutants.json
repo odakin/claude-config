@@ -182,6 +182,9 @@
      "pairs": [["    if rv.startswith(\"role-\"):\n        return f\"この窓が受け取るなら", "    if False:\n        return f\"この窓が受け取るなら"]],
      "expect_fail": ["receipt hand: a role-id reviewer"],
      "expect_pass": ["receipt hand: a standing request", "receipt hand: a request for a separate reviewer"]},
-    {"name": "書いた行が全部 HEAD に在る file も数える (別の窓の差分が残る共有の file で子を止め続ける)", "pairs": [["            if rc == 0 and all(x in head for x in lines):\n                continue\n", ""]], "expect_fail": ["foil: 書いた行が全部 HEAD に在る file は"], "expect_pass": ["この理由だけなら wrap を頼む側"]}
+    {"name": "書いた行が全部 HEAD に在る file も数える (別の窓の差分が残る共有の file で子を止め続ける)", "pairs": [["            if rc == 0 and all(x in head for x in lines):\n                continue\n", ""]], "expect_fail": ["foil: 書いた行が全部 HEAD に在る file は"], "expect_pass": ["この理由だけなら wrap を頼む側"]},
+    {"name": "「締めの〜」 を全部締めの頼みと読む", "pairs": [["(?:の(?!\\s*(?:作業|仕事|追記|続き|分))|で(?!す)|が|は", "(?:で(?!す)|が|は"]], "expect_fail": ["close_ask: not a closing request (later / about the word / a deadline / negated)"], "expect_pass": ["close_ask: closing requests without the skill's name"]},
+    {"name": "話題の「締めは」 の別の目的語を見ない", "pairs": [["if req and CLOSE_TOPIC.match(sentence) and \"を\" in sentence[:req.start()]:", "if False:"]], "expect_fail": ["close_ask: not a closing request (later / about the word / a deadline / negated)"], "expect_pass": ["close_ask: closing requests without the skill's name"]},
+    {"name": "「締めの追記」 も頼みでないと読む", "pairs": [["の(?!\\s*(?:作業|仕事|追記|続き|分))", "の"]], "expect_fail": ["close_ask: closing requests without the skill's name"], "expect_pass": ["close_ask: not a closing request (later / about the word / a deadline / negated)"]}
   ]
 }

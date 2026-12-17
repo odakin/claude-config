@@ -380,9 +380,12 @@ def _then(step: str) -> str:
 # followed in its sentence by a request form. wrap_kind() decides whether the skill is named; a message that names it passes.
 CLOSE_WORD = re.compile(r"締め(?!切)|〆(?!切)|仕上げ|片[づ付]け")  # not 締め切り・〆切 (a deadline)
 # not a request to close: about the word or a step around it (締めの前に / 締めが上げたもの / 締めは後で), negated, done
-CLOSE_NOT = re.compile(r"^[\s)）」』]*(?:の\s*(?:sweep|手順|話|語|仕様|前|後|あと|中|途中)|が|は\s*(?:後|あと|まだ|不要|要らな|いらな)"
+# or a noun / a place made from the word (「締めの監督」「締めの記録」「締めで見つけた」 = measured: a message about the
+# supervision of closings was stopped twice as a closing request)
+CLOSE_NOT = re.compile(r"^[\s)）」』]*(?:の(?!\s*(?:作業|仕事|追記|続き|分))|で(?!す)|が|は\s*(?:後|あと|まだ|不要|要らな|いらな)"
                        r"|ない|ず|る\s*(?:な|の\s*は)|済|終え|終わ)")
 CLOSE_REQ = re.compile(r"ください|下さい|お願い|終えて|おえて|進めて|やって|して(?:終|おわ|から|ね|$|。)|しといて|て終")
+CLOSE_TOPIC = re.compile(r"^[\s)）」』]*は")
 # the sentence puts the closing off (「仕上げ (wrap) も、 区切りが付いてからで構いません」 = measured, not a request now)
 CLOSE_LATER = re.compile(r"構いません|かまいません|後で|あとで|からで(?:いい|よい|結構)|待って|待機|しなくて|不要")
 # the skill named in any form (「wrap skill」「wrap の skill」「skill=wrap」「/wrap」「`wrap`」): such a request is not stopped
@@ -403,7 +406,10 @@ def close_ask(text: str) -> bool:
         if m.group(0).startswith("片") and t[:m.start()].rstrip().endswith("を"):
             continue  # 「TODO を片付けて」 = a job on an object, not the child's closing
         sentence = WRAP_SENTENCE_END.split(after, 1)[0]
-        if CLOSE_REQ.search(sentence) and not CLOSE_LATER.search(sentence):
+        req = CLOSE_REQ.search(sentence)
+        if req and CLOSE_TOPIC.match(sentence) and "を" in sentence[:req.start()]:
+            continue  # 「Codex の締めは、 … 流れを基準にそろえてください」 = the request has another object
+        if req and not CLOSE_LATER.search(sentence):
             return True
     return False
 # An ask only the person can answer: an approval that counts only in the window it is given in (a protected file's change,
@@ -3624,12 +3630,15 @@ def selftest() -> int:
            wrap_kind("さきほどの wrap は取り消します。 区切りが付いたら wrap をお願いします。") == "request")
         # R5: a closing request without the skill's name (shapes from the measured messages, words synthetic)
         unnamed = ["この窓は締め (見張りを止めて、 残りを結果の file に) をして終えてください",
-                   "締め (背景の見張りを止める) をして終えて", "仕上げてください", "片づけて終えて"]
+                   "締め (背景の見張りを止める) をして終えて", "仕上げてください", "片づけて終えて",
+                   "他に無ければ、 締めの追記 (今日の分) をして止まってください", "この窓の締めはここで進めてください"]
         named = [WRAP_ASK_TEXT, "締め (/wrap、背景の見張りを止めて空なのを確かめる) まで進めて終えてください",
                  "済んだら wrap の skill で締め直して、 知らせてください"]
         not_close = ["締めは後で。 先に表を直して", "締めの sweep の手順を読んで", "〆切は 11/20 です", "締めないでください",
                      "締めの前に、 SESSION の節を直してください", "仕上げ (wrap) も、 区切りが付いてからで構いません",
                      "前の子の締めが上げたものは重ねないでください", "〆切までに表を直してください",
+                     "続けて締めの監督の自動の登録へ進んでください", "検証した窓の締めで見つけた候補の検収をお願いします",
+                     "Codex の締めは、 本人の言葉のとおり Claude の流れを基準にそろえてください",
                      "締め切りが近いので、 先に表を直してください", "残りの TODO を片付けてください"]
         ok("close_ask: closing requests without the skill's name", all(close_ask(m) for m in unnamed))
         ok("close_ask: a request that names the skill is not one", not any(close_ask(m) for m in named))
