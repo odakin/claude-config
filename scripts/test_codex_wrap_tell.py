@@ -103,6 +103,58 @@ class Tell(unittest.TestCase):
         self.turns[0].update(startedAt=T0 + 105)
         self.assertEqual(len(self.tell()), 1, 'a new request is told again')
 
+    def rows(self, by=''):
+        return G['wrap_rows'](['/board'], by, self.now)
+
+    def test_not_closed_an_hour_after_the_report_is_told_once_more(self):
+        self.asked()
+        self.ended()
+        self.assertEqual(len(self.tell()), 1)
+        self.now += G['TELL_AGAIN_S'] - 60
+        self.assertEqual(self.tell(), [])
+        self.now += 120
+        self.assertIn('まだ閉じていません', self.tell()[0][1])
+        self.now += G['TELL_AGAIN_S'] * 3
+        self.assertEqual(self.tell(), [], 'only once more')
+
+    def test_the_asking_windows_own_list_needs_no_other_watch(self):
+        """No `tell` ever runs here (the watch that would run it is stopped): the owner, the time and the next move stay."""
+        self.asked()
+        row, = self.rows()
+        self.assertEqual((row['owner'], row['state'], row['overdue']), (PARENT, '始まっていない', False))
+        self.assertEqual(row['due'], G['iso'](T0 + G['TELL_LATE_S']))
+        self.now = T0 + G['TELL_LATE_S'] + 1
+        self.assertTrue(self.rows()[0]['overdue'])
+        self.ended()
+        self.result['held'] = False
+        self.assertIn('読み戻す', self.rows()[0]['next'])
+        self.send.assert_not_called()
+
+    def test_the_duty_ends_with_the_archive_not_with_the_report(self):
+        self.asked()
+        self.ended()
+        self.assertEqual(len(self.tell()), 1)
+        self.assertEqual(len(self.rows()), 1, 'reported, still owed')
+        self.archived = {OLD: 1}
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(self.tell(), [])
+
+    def test_list_by_asking_window_and_unreadable_rows(self):
+        self.asked()
+        self.assertEqual(self.rows(NEXT), [])
+        self.assertEqual(len(self.rows(PARENT)), 1)
+        with patch.dict(NS, {'read_thread': Mock(side_effect=RuntimeError('x'))}):
+            rows = self.rows()
+        self.assertEqual([r['overdue'] and '読めない' in r['state'] for r in rows], [True], 'unreadable is not settled')
+
+    def test_the_app_holding_the_window_changes_the_route_not_the_duty(self):
+        self.asked()
+        self.ended()
+        self.result['held'] = True
+        self.assertIn('アプリの中で archive', self.rows()[0]['next'])
+        self.result['held'] = None
+        self.assertIn('アプリの中で archive', self.rows()[0]['next'], 'an unreadable lock counts as held')
+
     def test_reasons_to_keep_are_named(self):
         self.asked()
         self.ended()
@@ -159,9 +211,10 @@ class Tell(unittest.TestCase):
     def test_closed_thread_and_unreadable_thread(self):
         self.asked()
         self.ended()
-        self.result = {'closable': False, 'reasons': [], 'archived': True}
+        self.archived = {OLD: 1}
         self.assertEqual(self.tell(), [], 'already closed: nothing to say')
         self.log.write_text('')
+        self.archived = {}
         self.asked()
         with patch.dict(NS, {'read_thread': Mock(side_effect=RuntimeError('x'))}):
             self.assertEqual(self.tell(), [])
@@ -181,6 +234,35 @@ class Tell(unittest.TestCase):
             self.assertEqual(f(), {'agent': 'claude', 'id': 'c'})
         with patch.dict('os.environ', {'CLAUDE_CODE_SESSION_ID': 'c', 'CODEX_THREAD_ID': OLD}, clear=True):
             self.assertEqual(f(), {}, 'one started by the other: no single window')
+
+
+class Archive(unittest.TestCase):
+    """A thread some writer still has open is not archived from outside; the close counts only when it reads back."""
+
+    def archive(self, held, after=1):
+        writer, row = Mock(), {'id': OLD, 'archived': 0}
+        writer.__enter__ = lambda s: writer
+        writer.__exit__ = lambda *a: False
+        writer.mutate.side_effect = lambda *a: row.update(archived=after)
+        result = {'archived': False, 'closable': True, 'reasons': [], 'held': held, 'title': 't', 'kind': 'work', 'cwd': '/x',
+                  'notes': [], 'board': []}
+        with patch.dict(NS, {'resolve': lambda t: OLD, 'evaluate': lambda *a: result, 'render': lambda r: '', 'ledger_append': Mock(),
+                             '_reader_cls': lambda: (None, lambda timeout: writer), 'state_rows': lambda ids: [row]}), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            rc = G['cmd_archive'](SimpleNamespace(thread=OLD, board_root=[], evidence=None))
+            return rc, writer.mutate.called, NS['ledger_append'].called
+
+    def test_held_by_the_app_is_left_alone(self):
+        self.assertEqual(self.archive(True), (1, False, False))
+
+    def test_an_unreadable_lock_counts_as_held(self):
+        self.assertEqual(self.archive(None), (1, False, False))
+
+    def test_released_is_archived_and_read_back(self):
+        self.assertEqual(self.archive(False), (0, True, True))
+
+    def test_not_read_back_is_not_a_close(self):
+        self.assertEqual(self.archive(False, after=0), (2, True, False))
 
 
 if __name__ == '__main__':

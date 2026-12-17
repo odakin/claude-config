@@ -69,8 +69,8 @@
    "name": "Claude の窓にも送る",
    "pairs": [
     [
-     "(r.get(\"asked_by\") or {}).get(\"agent\") == \"codex\" and \"ended\"",
-     "(r.get(\"asked_by\") or {}).get(\"agent\") and \"ended\""
+     "        if (r.get(\"asked_by\") or {}).get(\"agent\") != \"codex\":\n",
+     "        if False:\n"
     ]
    ],
    "expect_fail": [
@@ -108,6 +108,81 @@
    ],
    "expect_pass": [
     "test_who_is_told"
+   ]
+  },
+  {
+   "name": "終わりを知らせたら一覧から消す",
+   "pairs": [
+    [
+     "    if row.get(\"archived\"):\n        return None\n",
+     "    if row.get(\"archived\") or \"ended\" in r[\"told\"]:\n        return None\n"
+    ]
+   ],
+   "expect_fail": [
+    "test_the_duty_ends_with_the_archive_not_with_the_report"
+   ],
+   "expect_pass": [
+    "test_the_asking_windows_own_list_needs_no_other_watch"
+   ]
+  },
+  {
+   "name": "アプリが開いていても外から閉じる",
+   "pairs": [
+    [
+     "    if res.get(\"held\") is not False:\n",
+     "    if False:\n"
+    ]
+   ],
+   "expect_fail": [
+    "test_held_by_the_app_is_left_alone"
+   ],
+   "expect_pass": [
+    "test_released_is_archived_and_read_back"
+   ]
+  },
+  {
+   "name": "鍵が読めないのを放したと読む",
+   "pairs": [
+    [
+     "    if res.get(\"held\") is not False:\n",
+     "    if res.get(\"held\"):\n"
+    ]
+   ],
+   "expect_fail": [
+    "test_an_unreadable_lock_counts_as_held"
+   ],
+   "expect_pass": [
+    "test_held_by_the_app_is_left_alone"
+   ]
+  },
+  {
+   "name": "読み戻さずに閉じたと記録する",
+   "pairs": [
+    [
+     "    if row.get(\"id\") != tid or not row.get(\"archived\"):\n        print(f\"⛔ thread/archive",
+     "    if False:\n        print(f\"⛔ thread/archive"
+    ]
+   ],
+   "expect_fail": [
+    "test_not_read_back_is_not_a_close"
+   ],
+   "expect_pass": [
+    "test_released_is_archived_and_read_back"
+   ]
+  },
+  {
+   "name": "読めない窓を一覧から落とす",
+   "pairs": [
+    [
+     "        except Exception as e:  # unreadable now is not settled\n            row = {",
+     "        except Exception as e:  # unreadable now is not settled\n            row = None and {"
+    ]
+   ],
+   "expect_fail": [
+    "test_list_by_asking_window_and_unreadable_rows"
+   ],
+   "expect_pass": [
+    "test_the_duty_ends_with_the_archive_not_with_the_report"
    ]
   }
  ]

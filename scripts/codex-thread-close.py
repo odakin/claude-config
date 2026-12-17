@@ -58,6 +58,9 @@ subcommand:
       終わらない締めは、 遅れていると 1 回知らせる。 残す理由が「最後の応答から N 分」 の時計だけなら、 その時刻を過ぎてから知らせる。
       頼んだ窓の外から定期に回す = Codex の窓は、 自分の turn が終わった後は自分の背景の作業では起きない (実測: 待ちが時間切れになった
       後、 締めの済んだ窓が、 本人に言われるまで開いたままだった)。 頼んだ窓が閉じていれば --fallback の窓 (後を継いだ指揮役) へ。
+      終わりを知らせて 1 時間たっても閉じていなければ、 もう 1 回だけ知らせる。
+  wraps [--by THREAD] [--board-root R]... [--json]   頼んで、 まだ閉じていない締めの一覧 = 状態・担当 (頼んだ窓)・次の 1 手・期限。 閉じたのを
+      読み戻すまで残る。 この機械の記録だけを読む = 別の窓の見張り (tell を回すもの) が止まっていても、 頼んだ窓が自分の点呼で引ける。
   archive THREAD [--board-root R]... [--evidence TEXT]   照合が通ったときだけ使い捨ての app-server の thread/archive を呼び
       (model は呼ばない)、 状態 DB で archived を確かめ、 台帳に書いて戻す 1 行を出す。 通らなければ理由を出して止める (exit 1)。
       アプリか daemon がその thread を開いている (書き手の lock) ときも止める = 開いている書き手は古い rollout の場所を持った
@@ -145,6 +148,7 @@ def iso(ts) -> str:
 
 TELL_DAYS = 3  # cmd_tell looks at wraps asked for in these days
 TELL_LATE_S = 15 * 60  # a wrap not ended after this is reported once as late
+TELL_AGAIN_S = 60 * 60  # a wrap whose end was reported and whose thread is still open after this is reported once more
 
 
 def grace_min() -> float:
@@ -2103,8 +2107,9 @@ def app_wraps(now: float) -> list[dict]:
 
 
 def open_wraps(now: float) -> list[dict]:
-    """The latest wrap request of each thread that a Codex window asked for, not yet reported as ended to that window:
-    the ledger's (cmd_wrap) and the app tool's (app_wraps). `told` = the states already reported for that request."""
+    """The latest wrap request of each thread that is not settled: the ledger's (cmd_wrap) and the app tool's
+    (app_wraps). It stays here after its end was reported, until the thread reads back as archived. `told` = the states
+    already reported for that request, each with its time."""
     p, last, told = ledger_path(), {}, {}
     for line in p.read_text(encoding="utf-8").splitlines() if p.exists() else []:
         try:
@@ -2115,7 +2120,7 @@ def open_wraps(now: float) -> list[dict]:
         if ev == "wrap_asked":
             last[t] = r
         elif ev == "wrap_told":
-            told.setdefault((t, int(float(r.get("asked_ts") or 0))), set()).add(r.get("state"))
+            told.setdefault((t, int(float(r.get("asked_ts") or 0))), {})[r.get("state")] = float(r.get("told_ts") or 0)
         elif ev in ("wrap_retry_reserved", "wrap_hold"):
             last.pop(t, None)  # the held-turn recovery has its own steps and its own watch
     for r in app_wraps(now):
@@ -2124,18 +2129,81 @@ def open_wraps(now: float) -> list[dict]:
     out = []
     for t, r in last.items():
         at = float(r.get("asked_ts") or 0)
-        done = told.get((t, int(at)), set())
-        if (r.get("asked_by") or {}).get("agent") == "codex" and "ended" not in done and now - at < TELL_DAYS * 86400:
-            out.append(dict(r, told=done))
+        if now - at < TELL_DAYS * 86400:
+            out.append(dict(r, told=told.get((t, int(at)), {})))
     return out
+
+
+def wrap_row(r: dict, roots, now: float) -> dict | None:
+    """One asked wrap as a line of the asking window's own list: what state it is in, who moves next, by when. None =
+    the thread reads back as archived, which is the only end of the duty (a report of the end is not)."""
+    tid, asked = r["thread"], float(r["asked_ts"])
+    row = (state_rows([tid]) or [{}])[0]
+    if row.get("archived"):
+        return None
+    title = (str(r.get("title") or "").strip().splitlines() or [""])[0][:40]
+    out = {"view": "asked-wrap", "thread": tid, "title": title, "asked_at": iso(asked),
+           "owner": (r.get("asked_by") or {}).get("id") or "unknown"}
+    turns = [t for t in read_thread(tid).get("turns") or [] if (t.get("startedAt") or 0) >= asked - 5]
+    if not turns or turn_running(turns[-1]) or queued_count(tid):
+        due = asked + TELL_LATE_S
+        state = "始まっていない" if not turns else "走っている" if turn_running(turns[-1]) else f"途中で止まった ({turns[-1].get('status')})"
+        nxt = "終わるのを待つ" if now < due else "窓を開いて、 止まっている所を見る"
+    else:
+        due = max(float(turns[-1].get("completedAt") or asked), r["told"].get("ended") or 0) + TELL_AGAIN_S
+        res = evaluate(tid, board_roots(roots))
+        state = "終わった"
+        if res["closable"] and res.get("held") is False:
+            nxt = "archive して、 閉じたのを読み戻す"
+        elif res["closable"]:
+            nxt = "アプリがこの窓を開いている = アプリの中で archive するか、 放した後に archive して読み戻す"
+        elif all(x.startswith(CLOCK_REASON) for x in res["reasons"]):
+            nxt = "時計の待ちだけ = 過ぎたら archive"
+        else:
+            nxt = "残す理由をそれぞれの相手に渡す: " + " / ".join(res["reasons"])[:300]
+    return dict(out, state=state, next=nxt, due=iso(due), overdue=now >= due)
+
+
+def wrap_rows(roots, by: str = "", now: float | None = None) -> list[dict]:
+    """The asking window's list of wraps it still owes a close, read from this machine's records alone: it needs no
+    other window's watch, so the duty and its time survive when that watch is stopped (`by` = the asking window)."""
+    now = now_ts() if now is None else now
+    out = []
+    for r in open_wraps(now):
+        if by and (r.get("asked_by") or {}).get("id") != by:
+            continue
+        try:
+            row = wrap_row(r, roots, now)
+        except Exception as e:  # unreadable now is not settled
+            row = {"view": "asked-wrap", "thread": r["thread"], "title": str(r.get("title") or "")[:40],
+                   "asked_at": iso(float(r["asked_ts"])), "owner": (r.get("asked_by") or {}).get("id") or "unknown",
+                   "state": f"読めない ({type(e).__name__})", "next": "読み直す。 続くなら窓を開く", "due": iso(now), "overdue": True}
+        if row:
+            out.append(row)
+    return out
+
+
+def cmd_wraps(a) -> int:
+    rows = wrap_rows(a.board_root or [], a.by)
+    if a.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=1))
+    for r in [] if a.json else rows:
+        print(f"{'⏰' if r['overdue'] else '⏳'} {r['thread'][:13]} 「{r['title']}」 | {r['state']} | 担当 {r['owner'][:13]} | 期限 {r['due']} | {r['next']}")
+    if not rows and not a.json:
+        print("(頼んで閉じていない締めなし)")
+    return 1 if rows else 0
 
 
 CLOCK_REASON = "本人と話している途中かもしれない"  # the reason that only time removes (judge)
 
 
 def tell_state(r: dict, roots, now: float) -> tuple[str, str]:
-    """('ended' | 'late' | '', the message) for one open wrap. '' = nothing to say yet."""
+    """('ended' | 'late' | 'again' | '', the message) for one open wrap. '' = nothing to say yet."""
     tid, asked = r["thread"], float(r["asked_ts"])
+    if (state_rows([tid]) or [{}])[0].get("archived"):
+        return "", ""
+    if "again" in r["told"] or ("ended" in r["told"] and now - r["told"]["ended"] < TELL_AGAIN_S):
+        return "", ""
     title = (str(r.get("title") or "").strip().splitlines() or [""])[0][:40]
     name = f"「{title or tid[:8]}」 ({tid})"
     engine = "python3 " + str(Path(__file__).resolve())
@@ -2151,14 +2219,13 @@ def tell_state(r: dict, roots, now: float) -> tuple[str, str]:
                         + (f"走らずに残った予約の message が {waiting} 件あります。 " if waiting else "")
                         + "窓を開いて確かめてください。 終われば、 もう 1 度知らせます。")
     res = evaluate(tid, board_roots(roots))
-    if res.get("archived"):
-        return "ended", ""
+    ended, head = ("again", "まだ閉じていません") if "ended" in r["told"] else ("ended", "頼んだ締めが終わりました")
     if not res["closable"] and [x for x in res["reasons"] if not x.startswith(CLOCK_REASON)] == []:
         return "", ""  # only the clock holds it: say it when it can be closed
     if res["closable"]:
-        return "ended", (f"頼んだ締めが終わりました: {name}。 照合は「閉じてよい」 です。 次の 1 手 = "
+        return ended, (f"{head}: {name}。 照合は「閉じてよい」 です。 次の 1 手 = "
                          f"`{engine} archive {tid}{dirs}` を打ち、 閉じたことを読み戻してください。")
-    return "ended", (f"頼んだ締めが終わりました: {name}。 まだ残す理由 = " + " / ".join(res["reasons"])[:600]
+    return ended, (f"{head}: {name}。 まだ残す理由 = " + " / ".join(res["reasons"])[:600]
                      + f"。 それぞれの相手に渡してから `{engine} check {tid}{dirs}` で読み直してください。")
 
 
@@ -2167,6 +2234,8 @@ def cmd_tell(a) -> int:
     outside the asking window (measured: a Codex window is not woken by its own background command after its turn)."""
     now, sent = now_ts(), 0
     for r in open_wraps(now):
+        if (r.get("asked_by") or {}).get("agent") != "codex":
+            continue  # a Claude window has its own background watch
         try:
             state, text = tell_state(r, a.board_root or [], now)
         except Exception as e:  # one unreadable thread must not hide the others
@@ -2192,9 +2261,9 @@ def cmd_tell(a) -> int:
                 print(f"⚠️ {to[:8]} に知らせられない ({out[-160:]}) = 次の回にもう 1 度", file=sys.stderr)
                 continue
             sent += 1
-            print(f"📨 {to[:8]} に知らせた: {r['thread'][:8]} の締め = {'終わった' if state == 'ended' else '遅れている'}")
+            print(f"📨 {to[:8]} に知らせた: {r['thread'][:8]} の締め = {dict(ended='終わった', late='遅れている', again='閉じるのがまだ')[state]}")
         if not a.dry_run:
-            ledger_append({"event": "wrap_told", "thread": r["thread"], "asked_ts": r["asked_ts"], "state": state,
+            ledger_append({"event": "wrap_told", "thread": r["thread"], "asked_ts": r["asked_ts"], "state": state, "told_ts": now,
                            "to": to if text else ""})
     return 0
 
@@ -2905,12 +2974,15 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--selftest", action="store_true")
     sub = ap.add_subparsers(dest="cmd")
-    for name in ("list", "parent", "check", "wrap", "hold", "wait", "tell", "archive", "unarchive"):
+    for name in ("list", "parent", "check", "wrap", "hold", "wait", "tell", "wraps", "archive", "unarchive"):
         p = sub.add_parser(name)
+        if name == "wraps":
+            p.add_argument("--by", default="", help="締めを頼んだ窓の完全 ID (無し = 全部)")
+            p.add_argument("--json", action="store_true")
         if name == "tell":
             p.add_argument("--dry-run", action="store_true", help="送らずに、 送る文を出す (記録もしない)")
             p.add_argument("--fallback", default="", help="締めを頼んだ窓が閉じていたら知らせる Codex の窓の完全 ID")
-        if name not in ("list", "tell"):
+        if name not in ("list", "tell", "wraps"):
             p.add_argument("thread")
         if name != "unarchive":
             p.add_argument("--board-root", action="append")
@@ -2938,7 +3010,7 @@ def main(argv=None) -> int:
     if a.selftest:
         return _selftest()
     fn = {"list": cmd_list, "parent": cmd_parent, "check": cmd_check, "wrap": cmd_wrap, "hold": cmd_hold_wrap,
-          "wait": cmd_wait, "tell": cmd_tell, "archive": cmd_archive,
+          "wait": cmd_wait, "tell": cmd_tell, "wraps": cmd_wraps, "archive": cmd_archive,
           "unarchive": cmd_unarchive}.get(a.cmd)
     if not fn:
         ap.print_help()
