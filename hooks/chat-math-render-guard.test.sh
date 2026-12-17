@@ -2,8 +2,9 @@
 # chat-math-render-guard.test.sh — logic + incident-replay selftest
 #
 # §A incident replay (Code タブで生表示になった実測の形): 読点の直後の `\(` / 記号の無い `\(g\)` /
-#     `\(-i\,d/dx\)` (CLI flag 形) / `$P_D$` / `$ x $` / `\[…\]` / `\|` / 60 文字超の `$…$` / 表のセルの `|`。
-# §B 誤検出の regression: 空白の後の `\(…\)` (`\,` 入りを含む) / `$t$` / `$x-y$` / `$1/N^2$` / 1 行と複数行の `$$` /
+#     `\(-i\,d/dx\)` (CLI flag 形) / `$P_D$` / `$ x $` / `\[…\]` / `\|` / 60 文字超の `$…$` / 表のセルの `|` /
+#     開き・閉じの `$$` の行に式が続く block (`DD_FENCE_TEXT`) / 閉じの `$$` が来ない開き (`DD_NOCLOSE`、 後ろの行は検査を続ける)。
+# §B 誤検出の regression: 空白の後の `\(…\)` (`\,` 入りを含む) / `$t$` / `$x-y$` / `$1/N^2$` / 1 行の `$$…$$` と `$$` だけの行で開閉する block (開き・閉じの行に式が続く形と閉じの無い開きは §A) /
 #     inline code と fenced block の中 / 強調で包んだ式 / `{-}i` / 通貨の `$5` / CLI の session。
 # §C fail-open: stop_hook_active で続きの形が分からない / transcript 不在 / 空入力 = 沈黙。
 #    (差し戻しの後の判定・追記の文・数式でない `$`・表示の hook は chat-math-display-fix.test.sh)
@@ -89,6 +90,15 @@ case_ "B3 \$t\$ と \$x-y\$" $D 0 "" '時刻 $t$ と差 $x-y$ を取る。'
 case_ "B4 数字始まりで ^ を持つ \$1/N^2\$" $D 0 "" '展開は $1/N^2$ の次数で。'
 case_ "B5 1 行の \$\$…\$\$ (\\\\0 を含む)" $D 0 "" $'行列は\n$$D\\Phi=\\begin{pmatrix}a&b\\\\0&1\\end{pmatrix}$$\nである。'
 case_ "B6 複数行の \$\$ block" $D 0 "" $'次を示す。\n$$\n\\int_{\\mathbb R} b(\\omega)\\,g(\\omega)\\,\\mathrm d\\omega=\\iint a\\,g(h)\n$$\n以上。'
+case_ "A15 複数行の \$\$ block の開きの行に式 (\$\$\\begin{aligned})" $D 1 "DD_FENCE_TEXT" $'次の項を足す。\n\n$$\\begin{aligned}\nL &= -\\tfrac12\\left(M_3\\, \\tilde g \\tilde g\\right) \\\\\n&- m_{H_u}^2 H_u^* H_u\n\\end{aligned}$$\n\n以上。'
+case_ "A16 複数行の \$\$ block の閉じの行に式 (\\end{pmatrix}\$\$)" $D 1 "DD_FENCE_TEXT" $'行列は\n\n$$\nM = \\begin{pmatrix}\na & b \\\\\nc & d\n\\end{pmatrix}$$\n\nである。'
+case_ "A17 開きの \$\$ に式が続き閉じが式の末尾 (19.9903.1.0 で生表示)" $D 1 "DD_FENCE_TEXT" $'圧縮すると\n\n$$\\int \\frac{dp_{0}}{2\\pi}\\, \\frac{e^{-ip_{0}\\tau}}{p_{0}^{2}+\\omega^{2}} = \\frac{e^{-\\omega|\\tau|}}{2\\omega}\n\\quad\\Longrightarrow\\quad\nE_{0}\\, e^{-iP_{0}\\tau}\\, E_{0} = e^{-\\omega|\\tau|}\\, E_{0}$$\n\nになる。'
+case_ "A18 閉じの \$\$ が来ない開き" $D 1 "DD_NOCLOSE" $'次を示す。\n$$\n\\int f = g\n以上。'
+case_ "A19 閉じの \$\$ が来ない開きの後ろの行も検査する" $D 1 "BS_PREV" $'次を示す。\n$$\n\\int f = g\n開集合、\\( x=1 \\) とする。'
+case_ "A20 同じ行で閉じて文が続く \$\$…\$\$ の後ろの行も検査する" $D 1 "BS_NOSYM" $'$$E=mc^2$$ である。\n関数 \\( g \\) に対して'
+t="$TMP/a20n.jsonl"; mktranscript "$t" $D $'$$E=mc^2$$ である。\n関数 \\( g \\) に対して'
+out="$(mkpayload "$t" | python3 "$HOOK" 2>&1)" || true
+if grep -qF 'DD_FENCE_TEXT' <<< "$out"; then fail=$((fail+1)); results+=("❌ A20n 同じ行で閉じる \$\$ を block の開きにしない :: $(printf '%s' "$out" | head -c 300)"); else pass=$((pass+1)); results+=("✅ A20n 同じ行で閉じる \$\$ を block の開きにしない"); fi
 case_ "B7 inline code の中" $D 0 "" '例: `\(K\)` は生表示になる (規約の例示)。'
 case_ "B8 fenced block の中" $D 0 "" $'例:\n```\n\\(K\\) と $P_D$\n```\n以上。'
 case_ "B9 強調で包んだ式" $D 0 "" '結論は **\( b\in C_0^\infty \)** である。'
