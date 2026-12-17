@@ -5,8 +5,10 @@ This is a turn-end forcing function, not an auto-commit or auto-push engine.
 PreToolUse captures repository baselines before Bash/apply_patch work and
 records when each tool call ran. Stop counts only the dirty paths this thread
 could have written (a tracked write, or a file whose ctime falls inside one of
-its tool calls), drops a path another session's transcript names at that
-moment while this thread's does not, and counts a commit only when its
+its tool calls; a command that outlived its call ends when the rollout records
+its exit), drops a path another session's transcript names at that moment, or
+wrote through a script it ran then, while this thread's never names it, and
+counts a commit only when its
 Agent-Session trailer or its time is this thread's. Other sessions' changes
 in a shared checkout get one notice a day and never hold the turn
 (odakin-prefs plans/2026-12-09-codex-window-cannot-close-policy.md, measured:
@@ -54,6 +56,7 @@ ACK_RE = re.compile(r"git-gate-ack ([0-9a-f]{64})")
 GRACE_SECONDS = 5.0          # ctime and hook clocks on one machine; covers the write just before the hook returns
 MAX_INTERVALS = 4000         # tool-call intervals kept per thread (oldest dropped)
 OVERLAP_SECONDS = 10.0       # another session's call naming a path within this distance of its ctime
+CALL_SLACK_SECONDS = 1.0     # another session's call around a ctime (its transcript stamps the call, not the write)
 OVERLAP_BUDGET_SECONDS = 3.0 # transcript reading time per Stop; unread = the path stays this thread's
 TRANSCRIPT_TAIL_BYTES = 4 * 1024 * 1024  # read from the end of each recently written transcript
 # A command that leaves work running after the call returns: everything later counts until the thread ends.
@@ -62,6 +65,8 @@ BACKGROUND_RE = re.compile(r"(?:^|[\s;(|])(?:nohup|setsid|disown|launchctl|osasc
 SNAPSHOT_BYTES = 16 * 1024 * 1024
 STOP_SECONDS = 9.5           # all of one Stop check; hooks.json kills the hook at 12 s, and a killed hook checks nothing
 HEDGE_SECONDS = 3.0          # a live remote query still unanswered after this gets a second, unshared connection
+# An exec result inside a tool output that still names its session: the process outlived the call.
+EXEC_SESSION_RE = re.compile(r'\\*"session_id\\*":\s*(\d+)')
 # A simple argv or a chain of simple Git commands only. Shell expansions,
 # redirects, variables, and unfamiliar forms cannot establish path ownership.
 SHELL_SPECIAL = re.compile(r"[\n\r;&|<>$`*?{}()~#\\]")
@@ -272,29 +277,64 @@ def rollout_windows(event: dict[str, Any], since: float, now: float) -> list[tup
             lines = stream.read().decode("utf-8", errors="replace").splitlines()
     except OSError:
         return None
-    started: dict[str, float] = {}
-    out: list[tuple[float, float]] = []
+    return [(start, end) for start, end, _, _ in session_calls(lines, now) if start >= since - 60]
+
+
+def session_calls(lines: list[str], now: float) -> list[tuple[float, float, str, str]]:
+    """(start, end, input text, cwd) of every tool call in a Codex rollout or a Claude transcript. A Codex command
+    that outlived its call (the output names its exec session) ends when the rollout records its exit
+    (item_completed, process_id = session_id); without that record, or without an output yet, it runs to now."""
+    started: dict[str, tuple[float, str, str]] = {}
+    ended: list[tuple[str, float]] = []
+    exits: dict[str, float] = {}
+    sessions: dict[str, set[str]] = {}
+    done: list[tuple[float, float, str, str, str]] = []
     for line in lines:
+        if not any(mark in line for mark in ('"tool_use', '"tool_result"', '_call', '"CommandExecution"')):
+            continue
         try:
             record = json.loads(line)
         except ValueError:
             continue
-        payload = record.get("payload") if isinstance(record, dict) else None
-        if not isinstance(payload, dict) or record.get("type") != "response_item":
+        if not isinstance(record, dict):
             continue
         at = _iso_seconds(record.get("timestamp"))
-        call = payload.get("call_id")
-        if at is None or not isinstance(call, str) or at < since - 60:
+        payload, message = record.get("payload"), record.get("message")
+        if at is None:
             continue
-        kind = payload.get("type")
-        if kind in {"custom_tool_call", "function_call"}:
-            started[call] = at
-        elif kind in {"custom_tool_call_output", "function_call_output"} and call in started:
-            text = json.dumps(payload.get("output"), ensure_ascii=False)
-            running = '\\"session_id\\":' in text and '\\"exit_code\\"' not in text
-            out.append((started.pop(call), now if running else at))
-    out += [(start, now) for start in started.values()]
-    return out
+        if isinstance(message, dict) and isinstance(message.get("content"), list):
+            for part in message["content"]:
+                if not isinstance(part, dict):
+                    continue
+                if part.get("type") == "tool_use" and isinstance(part.get("id"), str):
+                    started[part["id"]] = (at, json.dumps(part.get("input"), ensure_ascii=False),
+                                           str(record.get("cwd") or ""))
+                elif part.get("type") == "tool_result" and part.get("tool_use_id") in started:
+                    ended.append((part["tool_use_id"], at))
+        if not isinstance(payload, dict):
+            pass
+        elif payload.get("type") == "item_completed":
+            item, stop = payload.get("item"), payload.get("completed_at_ms")
+            if isinstance(item, dict) and item.get("process_id") is not None and isinstance(stop, (int, float)):
+                exits[str(item["process_id"])] = stop / 1000
+        elif record.get("type") == "response_item" and isinstance(payload.get("call_id"), str):
+            call, kind = payload["call_id"], payload.get("type")
+            if kind in {"custom_tool_call", "function_call"}:
+                started[call] = (at, str(payload.get("input") or payload.get("arguments") or ""), "")
+            elif kind in {"custom_tool_call_output", "function_call_output"} and call in started:
+                text = json.dumps(payload.get("output"), ensure_ascii=False)
+                sessions[call] = set(EXEC_SESSION_RE.findall(text))
+                ended.append((call, at))
+        while ended:
+            call, at = ended.pop()
+            start, text, cwd = started.pop(call)
+            done.append((start, at, text, cwd, call))
+    out = []
+    for start, at, text, cwd, call in done:
+        stops = [exits.get(name) for name in sessions.get(call, ())]
+        running = any(stop is None or stop < start for stop in stops)
+        out.append((start, now if running else max([at, *stops]), text, cwd))
+    return out + [(start, now, text, cwd) for start, text, cwd in started.values()]
 
 
 def call_windows(state: dict[str, Any], now: float,
@@ -415,7 +455,54 @@ def other_writers(root: Path, changed: dict[str, float], session: str,
                 for rel, ctime in changed.items():
                     if abs(at - ctime) <= OVERLAP_SECONDS and (rel in text or str(root / rel) in text):
                         named[rel].add(who)
-    return {rel for rel, who in named.items() if who and "self" not in who}
+    found = {rel for rel, who in named.items() if who and "self" not in who}
+    left = {rel: ctime for rel, ctime in changed.items() if rel not in found and not named[rel]}
+    return found | script_writers(root, left, session, files, deadline)
+
+
+def script_writers(root: Path, changed: dict[str, float], session: str, files: list[Path],
+                   deadline: float) -> set[str]:
+    """Paths another session wrote through a script: the path's ctime falls inside one of that session's calls, the
+    session had named the file in that call or before it (writing the script, reading the file), and this thread had
+    not. The name is the full path, or the file name in a call made in or about this repository (SESSION.md alone
+    could be any repository's). Every file is read before anything is dropped: out of time, or a transcript that
+    cannot be read, drops nothing."""
+    if not changed:
+        return set()
+    names = {rel: re.compile(r"(?<![\w.-])" + re.escape(Path(rel).name) + r"(?![\w-])") for rel in changed}
+    about = re.compile(r"(?<![\w.-])" + re.escape(root.name) + r"(?![\w-])")
+    writers: set[str] = set()
+    own: set[str] = set()
+    for path in files:
+        mine = session in path.name
+        try:
+            size = path.stat().st_size
+            with path.open("rb") as stream:
+                stream.seek(max(0, size - TRANSCRIPT_TAIL_BYTES))
+                text = stream.read().decode("utf-8", errors="replace")
+        except OSError:
+            return set()
+        if time.monotonic() > deadline:
+            return set()
+        if not any(Path(rel).name in text for rel in changed):
+            continue
+        calls = session_calls(text.splitlines(), time.time())
+        if time.monotonic() > deadline:
+            return set()
+        for rel, ctime in changed.items():
+            here = str(root / rel)
+            known = [start for start, _, body, cwd in calls
+                     if here in body
+                     or (names[rel].search(body) and (mine or about.search(body) or cwd == str(root)
+                                                      or cwd.startswith(str(root) + os.sep)))]
+            if mine:
+                if any(start <= ctime + OVERLAP_SECONDS for start in known):
+                    own.add(rel)
+            elif (any(start <= ctime for start in known)
+                  and any(start - CALL_SLACK_SECONDS <= ctime <= end + CALL_SLACK_SECONDS
+                          for start, end, _, _ in calls)):
+                writers.add(rel)
+    return writers - own
 
 
 def own_commits(root: Path, base: str, head: str, session: str, windows: list[tuple[float, float]]) -> bool | None:

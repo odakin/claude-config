@@ -1243,6 +1243,157 @@ class AttributionTests(unittest.TestCase):
                                                  "output": "done"}}) + "\n")
         self.blocked("dirty")
 
+    # -- a command that outlived its tool call (a yielded exec session) --
+
+    def yielded(self, start, output_at, exit_at=None, finished_too=False):
+        """This thread's rollout: one call whose output names exec session 4242, and optionally that process's exit."""
+        body = '{"chunk_id":"a","session_id":4242,"output":""}'
+        if finished_too:
+            body += ' {"chunk_id":"b","exit_code":0,"output":""}'
+        lines = [{"timestamp": self.iso(start), "type": "response_item",
+                  "payload": {"type": "custom_tool_call", "call_id": "y", "input": "exec"}},
+                 {"timestamp": self.iso(output_at), "type": "response_item",
+                  "payload": {"type": "custom_tool_call_output", "call_id": "y",
+                              "output": [{"type": "input_text", "text": body}]}}]
+        if exit_at is not None:
+            lines.append({"timestamp": self.iso(exit_at), "type": "event_msg",
+                          "payload": {"type": "item_completed", "completed_at_ms": exit_at * 1000,
+                                      "item": {"type": "CommandExecution", "process_id": "4242", "exit_code": 0}}})
+        path = self.root / "rollouts" / f"rollout-2099-01-01T00-00-00-{self.event['session_id']}.jsonl"
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+
+    def test_a_yielded_command_that_exited_closes_its_window(self):
+        start = time.time()
+        self.track("python3 board.py inbox")
+        self.yielded(start - 0.1, start - 0.05, exit_at=time.time())
+        time.sleep(0.5)
+        self.write("foreign a", "another window\n")
+        self.assertNotEqual(self.nudge().get("decision"), "block")
+
+    def test_a_write_before_the_yielded_command_exits_holds(self):
+        start = time.time()
+        self.track("python3 slow-writer.py")
+        time.sleep(0.5)
+        self.write("ours", "written after the call returned\n")
+        self.yielded(start - 0.1, start - 0.05, exit_at=time.time())
+        self.blocked("changed during its tool calls")
+
+    def test_a_yielded_command_without_an_exit_record_stays_open(self):
+        for finished_too in (False, True):
+            with self.subTest(another_command_finished=finished_too):
+                start = time.time()
+                self.track("python3 slow-writer.py")
+                self.yielded(start - 0.1, start - 0.05, finished_too=finished_too)
+                time.sleep(0.5)
+                self.write("ours" if finished_too else "foreign-b", "written while it still runs\n")
+                self.blocked("dirty")
+
+    # -- another session writing through a script --
+
+    def claude_calls(self, name, calls, cwd=None):
+        """Another session's transcript: (start, end, command) calls."""
+        lines = []
+        for n, (start, end, command) in enumerate(calls):
+            lines.append({"timestamp": self.iso(start), "type": "assistant", "cwd": str(cwd or self.root),
+                          "message": {"role": "assistant", "content": [
+                              {"type": "tool_use", "id": f"t{n}", "name": "Bash", "input": {"command": command}}]}})
+            lines.append({"timestamp": self.iso(end), "type": "user",
+                          "message": {"role": "user", "content": [
+                              {"type": "tool_result", "tool_use_id": f"t{n}", "content": "ok"}]}})
+        (self.root / "transcripts" / name).write_text("".join(json.dumps(line) + "\n" for line in lines))
+
+    def overlapping_write(self, name):
+        """A path that changes while this thread's own (unrelated) call runs."""
+        start = time.time()
+        self.track("python3 slow-test.py")
+        self.write(name, "written by a script\n")
+        changed = time.time()
+        self.rollout([(start - 0.05, changed + 0.05)])
+        return changed
+
+    def test_a_path_another_session_wrote_through_a_script_is_not_counted(self):
+        for how, named, cwd in (("repository path", f"P = '{self.repo}/generated.json'", None),
+                                ("file name, working here", "P = 'generated.json'", self.repo)):
+            with self.subTest(how=how):
+                (self.repo / "generated.json").unlink(missing_ok=True)
+                at = self.overlapping_write("generated.json")
+                self.claude_calls("other-session.jsonl", [(at - 60, at - 59, f"cat > /tmp/patch.py: {named}"),
+                                                          (at - 0.3, at + 0.3, "python3 /tmp/patch.py")], cwd)
+                self.assertNotEqual(self.nudge().get("decision"), "block")
+
+    def test_a_script_write_needs_the_whole_evidence(self):
+        ran = "python3 /tmp/patch.py"
+        cases = {
+            "only the file name, about another repository": lambda at: [
+                (at - 60, at - 59, "edit /elsewhere/generated.json"), (at - 0.3, at + 0.3, ran)],
+            "named, but no call of its own at that time": lambda at: [
+                (at - 60, at - 59, f"write {self.repo}/generated.json")],
+            "a call at that time, but named only later": lambda at: [
+                (at - 0.3, at + 0.3, ran), (at + 20, at + 21, f"cat {self.repo}/generated.json")],
+        }
+        for n, (why, calls) in enumerate(cases.items()):
+            with self.subTest(why=why):
+                self.event["session_id"] = f"fixture-thread-100{n}"
+                self.state = gate.state_path(self.event)
+                (self.repo / "generated.json").unlink(missing_ok=True)
+                at = self.overlapping_write("generated.json")
+                self.claude_calls("other-session.jsonl", calls(at))
+                self.blocked("changed during its tool calls")
+
+    def test_a_script_write_stays_this_threads_when_it_named_the_file_or_time_ran_out(self):
+        for n, own in enumerate((True, False)):
+            with self.subTest(own_call_names_it=own):
+                self.event["session_id"] = f"fixture-thread-200{n}"
+                self.state = gate.state_path(self.event)
+                (self.repo / "generated.json").unlink(missing_ok=True)
+                at = self.overlapping_write("generated.json")
+                self.claude_calls("other-session.jsonl", [(at - 60, at - 59, f"P = '{self.repo}/generated.json'"),
+                                                          (at - 0.3, at + 0.3, "python3 /tmp/patch.py")])
+                if own:
+                    rollout = self.root / "rollouts" / f"rollout-2099-01-01T00-00-00-{self.event['session_id']}.jsonl"
+                    with rollout.open("a") as stream:
+                        stream.write(json.dumps({"timestamp": self.iso(at - 30), "type": "response_item",
+                                                 "payload": {"type": "custom_tool_call", "call_id": "own",
+                                                             "input": "cat > /tmp/mine.py: generated.json"}}) + "\n")
+                        stream.write(json.dumps({"timestamp": self.iso(at - 29), "type": "response_item",
+                                                 "payload": {"type": "custom_tool_call_output", "call_id": "own",
+                                                             "output": "done"}}) + "\n")
+                    self.blocked("changed during its tool calls")
+                else:
+                    with patch.object(gate.other_writers, "__defaults__", (0.0,)):
+                        self.blocked("changed during its tool calls")
+
+    def test_a_window_that_only_asked_for_help_is_not_held_for_a_parallel_window(self):
+        """Measured: the thread's one command here was a script's --help; two paths of another window held it."""
+        start = time.time()
+        self.track("python3 scripts/roll-call.py --help")
+        self.yielded(start - 0.1, start - 0.05, exit_at=time.time())
+        time.sleep(0.5)
+        self.write("after the help.json", "another window, between this thread's calls\n")
+        time.sleep(0.5)
+        begun = time.time()
+        self.track("python3 board.py note --summary done")
+        self.write("during a post.py", "another window, while this thread posts\n")
+        at = time.time()
+        rollout = self.root / "rollouts" / f"rollout-2099-01-01T00-00-00-{self.event['session_id']}.jsonl"
+        with rollout.open("a") as stream:
+            for when, kind, body in ((begun - 0.05, "custom_tool_call", {"input": "python3 board.py note"}),
+                                     (at + 0.05, "custom_tool_call_output", {"output": "posted"})):
+                stream.write(json.dumps({"timestamp": self.iso(when), "type": "response_item",
+                                         "payload": {"type": kind, "call_id": "post", **body}}) + "\n")
+        self.claude_calls("other-session.jsonl", [(at - 40, at - 39, "cat > /tmp/p.py: open('during a post.py', 'w')"),
+                                                  (at - 0.3, at + 0.3, "python3 /tmp/p.py")], self.repo)
+        self.assertNotEqual(self.nudge().get("decision"), "block")
+        at = time.time()
+        self.track("python3 tool.py")
+        self.write("ours", "this thread's own change\n")
+        with rollout.open("a") as stream:
+            for when, kind in ((at, "custom_tool_call"), (time.time() + 0.05, "custom_tool_call_output")):
+                stream.write(json.dumps({"timestamp": self.iso(when), "type": "response_item",
+                                         "payload": {"type": kind, "call_id": "own", "input": "python3 tool.py",
+                                                     "output": "done"}}) + "\n")
+        self.blocked("1 unacknowledged current path(s)")
+
     # -- the live remote query --
 
     def slow_remote(self, shared, direct):
