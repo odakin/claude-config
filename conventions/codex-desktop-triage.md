@@ -46,6 +46,14 @@ Codex の rollout では、 Stop hook の差し戻し文 (`<hook_prompt …>`) �
 
 <a id="turn-origin"></a>**発言の文が合っても、 その turn を誰が起こしたかは別に読む** — 検収で「本人の発言」 として引かれた文を rollout で確かめるときは、 文を探すだけでなく、 その turn の初めの `event_msg` (`type: task_started`) の `turn_attribution.turn_trigger` を見る。 `composer` = その thread の入力欄から打った turn、 `app_tool_send_message` = 別の thread・session が送った文で始まった turn (本人の発言に数えない)、 `queue` = `codex queue` で予約した文で始まった turn (本人の発言に数えない)。 ⚠️ **`turn_trigger` は turn を始めた入力だけを言う** — turn が走っている間に届いた queue の文・入力欄の文・Stop hook の差し戻しは、 その turn の中に続けて入る (実測) = 途中の入力の出どころは turn の起点では分からない。 入力ごとの来歴は user role の message の `internal_chat_message_metadata_passthrough.content_item_metadata[].provenance` にあるが、 入力欄の文も queue の文も `{"type": "user"}` で同じ (Stop hook の差し戻しは `{"type": "harness", "hook": true}`、 実測) = rollout の来歴だけでは本人の入力と他の session の知らせを分けられない。 入力ごとの `client_id` (`event_msg` の `item_completed` の `UserMessage`) は、 入力欄の文が UUIDv4、 queue の文が時刻順の UUIDv7 に分かれていた (実測。 文書に無い手元の形 = 裏付けにだけ使う)。 知らせと本人の入力を道具で分けたいときは、 送る側で送った文を記録しておき、 文の一致で照らす。 質問の画面への答えは、 user role の message の中の `<send_user_message_question_reply>` として入る (その turn の `turn_trigger` は `send_user_message_async_question` のことも、 前の turn の続きのこともある = 実測)。 archive した thread の rollout は `~/.codex/archived_sessions/` に移る = `~/.codex/sessions/` に無いことを「記録が無い」 と読まない。
 
+<a id="window-origin"></a>**窓 (thread) をだれが開いたかは、 rollout の 1 行目 (`session_meta`) の `thread_source` で読む** (実測。 文書に無い手元の形)
+
+- `user` = 利用者がアプリで開いた窓 (アプリは入力欄から作る thread にこの値を渡す)。 `agent_created_thread` = アプリの中の道具で agent が作った窓。 `guardian_review`・`subagent` = 自動の審査と内部の子
+- **欄が無い窓は、 アプリの外のプログラムが app-server で作った窓**。 [`codex-app-launch.py`](../scripts/codex-app-launch.py) は この欄を渡さない (この道具の窓なら、 最初の turn の前に `Launch record: codex-app-launch.py made this thread` の developer の記録が残る)
+- `source` (`vscode`) と `originator` (`Codex Desktop`) は、 利用者が開いた窓とプログラムが作った窓で同じになることがある = 見分けに使わない
+- 欄が無いのを「新しい版で記録の形が変わった」 と読む前に、 1 通目の turn の `turn_trigger` を並べる (利用者の窓は `composer`、 プログラムの窓は `queue`)。 一覧は `~/.codex/state_5.sqlite` の `threads.thread_source` でも引ける (断りの読み方の一般則 = [`debugging-discipline.md#refusal-population-split`](debugging-discipline.md#refusal-population-split))
+- 利用者の直接の入力だけを認める読取器 ([`../codex/PARITY.md`](../codex/PARITY.md#native-direct-input-evidence-for-downstream-authorization)) は、 欄の無い窓を、 後から利用者が入力欄に打った文があっても断る。 入力欄から始まった turn の途中に queue の文が入った窓も、 全体を読めないとする (実測) = 利用者の発言を根拠にする手続きがその窓で済むまで、 ほかの窓から知らせを送らない
+
 ## <a id="result-before-completion-gate"></a>結果の要約が見当たらず、 最後の message が完了 gate への返事
 
 症状 = task は終わっているのに、 画面の最後の message が「push してから終える」 型の差し戻しへの返事 (push できない理由の説明) で、 結果の要約が見当たらない。 表示が「作業中」 のまま残ることもある (実測。 表示の残りの原因が gate かは未確認)。
