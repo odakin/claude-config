@@ -3,7 +3,8 @@
 
 なぜ: 引き継ぎの「発言は全部記録にある」 を、 覚えている発言の何句かを記録で引いて確かめると、 思い出さなかった発言は引かれない
 (実測: 覚えている句を引いて「無いのはこれだけ」 と書いた一覧に、 別の漏れがあった)。 会話記録の側から全部を取り出して引く。
-逆の向き (記録に写した引用が原文どおりか) は check-attributed-quotes.py。 使う場面 = conventions/closing-sweep.md#dialogue-list-intake。
+使う場面 = 引き継ぎを受け取る側 (指揮所・検収係) の 1 行 (conventions/closing-sweep.md#dialogue-list-intake)。 渡す側の締めで、 候補ごとの処分の file と一緒に照らすのは
+session-reply-knowledge-report.py --owner-verbatim --check。 逆の向き (記録に写した引用が原文どおりか) は check-attributed-quotes.py。
 
 使い方:
   owner-words-in-record.py --session <id か id の頭 8 字> [--session …] --record <file> [--record <file> …]
