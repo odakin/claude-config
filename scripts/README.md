@@ -431,6 +431,7 @@
 - **[spawn-dispatch-dedupe.py](spawn-dispatch-dedupe.py)** — 同じ依頼に worker session を 2 つ起動させない検出 (chip の二重起票) の CLI。
 - **[stale-worktree-changes.mutants.json](stale-worktree-changes.mutants.json)** — stale-worktree-changes.py (持ち主の決まっていない未 commit の古さの台帳) の要所を 1 か所ずつ外した mutant で、 selftest の該当 check が落ち、 隣の check は通り続けることを確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[stale-worktree-changes.py](stale-worktree-changes.py)** — 持ち主の決まっていない未 commit の変更を、 path ごとに「この内容をいつから見ているか」 で測る台帳と網。
+- **[stalled_windows.mutants.json](stalled_windows.mutants.json)** — lib/stalled_windows.py の selftest の foil に歯があることを、 要所を 1 か所ずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。
 - **[subagent-reports.py](subagent-reports.py)** — ある session が使った agent (subagent) の最終報告を、 会話記録から読み出す。--selftest 内蔵。
 - **[substack-fetch.py](substack-fetch.py)** — Substack の公開一覧・記事本文・有料全文 (browser session 再利用)・購読メール整形を CLI で取る。
 - **[surface-discord-bot-dm.py](surface-discord-bot-dm.py)** — Discord bot DM channel の未記録 message surface engine（daily fetcher が吐く JSON と user 側 ledger（text/YAML 内 messageId）の diff で「bot DM に返事が来ても誰も読まない」 死角を埋める汎用 CLI、 個別環境への依存ゼロ＝引数で bot ID / json-dir / ledger-dir / counterpart map / title を渡す、 finding 0 件 silent、 --selftest 内蔵。 personal layer に thin wrapper を 1 つ置いて呼ぶ、 conventions/discord-bot.md#bot-dm-surface）
@@ -608,6 +609,7 @@
 - **[lib/staged-conflict-markers.sh](lib/staged-conflict-markers.sh)** — merge conflict marker の staged-content gate (sourceable lib)
 - **[lib/staged-conflict-markers.test.sh](lib/staged-conflict-markers.test.sh)** — staged-conflict-markers.sh の self-test (hermetic)
 - **[lib/staged_diff.py](lib/staged_diff.py)** — staged 追加行を読む helper (= pre-commit の warn 検査が binary を含む commit で落ちないように)。
+- **[lib/stalled_windows.py](lib/stalled_windows.py)** — 通信が切れて turn が終わったままの窓 (自分の子と自分) を、 回線が戻った後に見つける (child-wrap-check.py の --stalled / --wait-stalled の本体。 読むだけ)。
 - **[lib/stop_first.py](lib/stop_first.py)** — subprocess.run / check_output と同じ呼び方で、 時間切れの子を終了の合図 (SIGTERM) から止める部品。
 - **[lib/tcc_disclaim.py](lib/tcc_disclaim.py)** — macOS で、 子 process を「自分がプライバシー許可 (TCC) の責任者」 として起動する。
 - **[lib/test-err-trap.sh](lib/test-err-trap.sh)** — set -e の bash test で落ちた assertion の行とコマンドを stderr に出す ERR trap (sourceable lib)

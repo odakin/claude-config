@@ -122,6 +122,14 @@ Usage:
         asked も返る = 本人の答えは依頼元の窓に来るので、 見張っても早くならない) になるまで待って
         状態と、 残りの子を続けて見張る 1 行を出す (既定 720 分、 時間切れ = exit 3)。
         本人を待っている子に親が run_in_background で出す = 本人が子の窓で答えて子が終えたとき、 ほかの子が動いていても親が起こされる
+  child-wrap-check.py --stalled [--parent <local_…|transcript id>] [--json]
+        この窓の子 (畳んでいない・切り離していない) とこの窓のうち、 通信が切れて turn が終わったまま止まっている窓を、 止まってからの分・
+        外せる人・外す 1 手の 1 行で出す (exit 1 = ある)。 利用の上限・安全の断り・ログイン切れで止まった窓は出さない (人が決める)。
+        判定の本体と、 なぜ構造で分けるか = lib/stalled_windows.py
+  child-wrap-check.py --wait-stalled [--max-minutes N]
+        上の窓が出て、 回線が戻るまで待って、 その行を出す (既定 1440 分、 時間切れ = exit 3)。 親が run_in_background で 1 本だけ回す =
+        背景の Bash は回線が切れても生き続け、 その終わりが親の新しい turn を始めるので、 親の窓自身が止まっていても動き出す。
+        後から起こした子も拾う (一覧を回しながら読み直す)。 同じ止まりを言うのは 2 回まで
   child-wrap-check.py --hook-sendmessage [--rule <参照>]  PostToolUse(SendMessage) の hook 用: 自分の子 (切り離した
         session は子でない) に wrap を頼んだ message (wrap_kind) なら、 同じ turn に --wait の見張りを出す 1 行を
         additionalContext で返す (それ以外は何も出さない)
@@ -145,7 +153,7 @@ Usage:
         子を残したまま turn を終えると、 子ごとに 1 回だけ止める (observe = 記録だけ。 既定 = env CHILD_FINISHED_STOP か observe)
   --no-wrap-needed (wrap の記録を判定に入れない) / --json / --selftest
 env (test): CLAUDE_SESSIONS_DIR / CLAUDE_PROJECTS_DIR / CLAUDE_DESKTOP_SESSIONS_DIR / CHILD_WRAP_REPOS_GLOB /
-  CHILD_WRAP_BOARD_ROOTS / CHILD_WRAP_INSTANCE / CHILD_FINISHED_STATE_DIR
+  CHILD_WRAP_BOARD_ROOTS / CHILD_WRAP_INSTANCE / CHILD_FINISHED_STATE_DIR / STALLED_WINDOWS_STATE_DIR / STALLED_WINDOWS_PROBE
 """
 from __future__ import annotations
 
@@ -169,6 +177,7 @@ import desktop_sessions as ds  # noqa: E402
 import session_background_tasks as sbt  # noqa: E402
 import session_model as sm  # noqa: E402
 import model_versions as mv  # noqa: E402
+import stalled_windows as stw  # noqa: E402
 try:
     import owner_turn as _ot  # noqa: E402  (the person's prompts in the parent's window)
 except Exception:  # pragma: no cover - an older checkout without the module: the parent's window is not read
@@ -1963,6 +1972,44 @@ def wait_due(targets: list[str], roots: list[str], max_minutes: float, interval:
         time.sleep(interval)
 
 
+STALL_LIST_S = 300  # --wait-stalled re-reads the list of children this often (a child started later joins the watch)
+
+
+def stall_windows(parent: str) -> list[dict]:
+    """The parent's window and its children (not archived, not detached) as stalled_windows reads them. `parent` = a local_… or
+    transcript id; a window the app has no record of (a terminal session) is listed alone."""
+    rec = ds.find(parent)
+    cli, local = (rec["cli_id"], rec["local_id"]) if rec else ("" if parent.startswith("local_") else parent, "")
+    rows = [{"local": local, "cli": cli, "title": (rec or {}).get("title", ""), "me": bool(cli) and cli == self_id()}] if cli else []
+    rows += [{"local": c["local"], "cli": c["cli"], "title": c["title"], "me": False}
+             for c in (children_of(local) if local else []) if c["cli"] and not c["archived"] and not c["detached"]]
+    return [dict(r, path=sm.transcript_path(r["cli"]) or "") for r in rows]
+
+
+def with_status(rows: list[dict]) -> list[dict]:
+    live = {x["sessionId"]: x["status"] for x in sm.live_sessions()}
+    return [dict(r, status=live.get(r["cli"], "")) for r in rows]
+
+
+def wait_stalled(parent: str, max_minutes: float, interval: float = 30.0, **kw) -> int:
+    """Run in the parent's background: ends when a window of `stall_windows` can be resumed after a lost connection."""
+    seen: dict = {"at": 0.0, "rows": []}
+
+    def listing() -> list[dict]:
+        if time.time() - seen["at"] >= STALL_LIST_S:
+            seen.update(at=time.time(), rows=stall_windows(parent))
+        return with_status(seen["rows"])
+    rc, rows = stw.wait(listing, parent, max_minutes, interval, **kw)
+    again = "`python3 ~/Claude/claude-config/scripts/child-wrap-check.py --wait-stalled`"
+    if rc:
+        print(f"⌛ 通信で止まった窓は出なかった ({max_minutes:.0f} 分)。 続けて見張る (run_in_background): {again}")
+        return rc
+    print(f"📶 通信が切れて止まった窓 {len(rows)} つ ({time.strftime('%H:%M')}):")
+    print("\n".join(stw.line(r) for r in rows))
+    print(f"→ 1 行ずつ送ったら、 続けて見張る (run_in_background): {again}")
+    return 0
+
+
 def all_parents() -> list[str]:
     out, cutoff = set(), time.time() - CHILD_DAYS * 86400
     for p in glob.glob(os.path.join(ds.root(), "*", "*", "local_*.json")):
@@ -2615,6 +2662,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("targets", nargs="*")
     ap.add_argument("--wait", action="store_true")
     ap.add_argument("--wait-due", action="store_true")
+    ap.add_argument("--stalled", action="store_true")
+    ap.add_argument("--wait-stalled", action="store_true")
     # epoch seconds or ISO time (measured: a parent passed `date -u +%Y-%m-%dT%H:%M:%SZ` and the watch failed to start)
     ap.add_argument("--since", type=lambda s: float(s) if re.fullmatch(r"\d+(\.\d+)?", s) else float(_epoch(s.rstrip("Z"))))
     ap.add_argument("--max-minutes", type=float, default=180)
@@ -2647,6 +2696,16 @@ def main(argv: list[str]) -> int:
     ROOTS_FROM_CONFIG[:] = [] if given else list(RAW_ROOTS)
     roots_all = board_roots(RAW_ROOTS) if RAW_ROOTS else []
     CHECK_ROOTS[:] = roots_all  # the plain check reads the child's touches there
+    if a.stalled or a.wait_stalled:
+        parent = self_id(a.parent)
+        if not parent:
+            ap.error("--stalled / --wait-stalled は、 窓の中で打つか --parent を渡す")
+        if a.wait_stalled:
+            return wait_stalled(parent, a.max_minutes if a.max_minutes != 180 else 1440)
+        rows = stw.stalled(with_status(stall_windows(parent)))
+        print(json.dumps(rows, ensure_ascii=False, indent=1) if a.json
+              else "\n".join(stw.line(r) for r in rows) or "(通信で止まったままの窓なし)")
+        return 1 if rows else 0
     if a.wait_due:
         roots = roots_all
         if not a.targets or not roots:
@@ -4202,6 +4261,54 @@ def selftest() -> int:
         for k in ("CLAUDE_SESSIONS_DIR", "CLAUDE_PROJECTS_DIR", "CLAUDE_DESKTOP_SESSIONS_DIR", "CHILD_WRAP_REPOS_GLOB",
                   "CHILD_WRAP_INSTANCE", "CHILD_FINISHED_STATE_DIR"):
             os.environ.pop(k, None)
+    # --stalled / --wait-stalled: which windows are watched (the detector itself = lib/stalled_windows.py --selftest)
+    me, kid, new = "aaaaaaaa-0000", "bbbbbbbb-0000", "cccccccc-0000"
+    kids = [{"local": "local_kid", "cli": kid, "title": "子", "archived": False, "detached": False},
+            {"local": "local_old", "cli": "old", "title": "畳んだ子", "archived": True, "detached": False},
+            {"local": "local_free", "cli": "free", "title": "独立した子", "archived": False, "detached": True}]
+    g, saved_env = globals(), {k: os.environ.get(k) for k in ("CLAUDE_CODE_SESSION_ID", "STALLED_WINDOWS_STATE_DIR")}
+    saved_fn = (ds.find, sm.transcript_path, sm.live_sessions, g["children_of"], g["STALL_LIST_S"])
+    with tempfile.TemporaryDirectory() as td:
+        def dead(cli: str, age: float) -> None:
+            with open(os.path.join(td, cli + ".jsonl"), "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "assistant", "timestamp": _iso(time.time() - age) + "Z", "isApiErrorMessage": True,
+                                     "error": "server_error", "message": {"content": [{"type": "text", "text": "API Error: (ENOTFOUND)"}]}}))
+        os.environ.update(CLAUDE_CODE_SESSION_ID=me, STALLED_WINDOWS_STATE_DIR=os.path.join(td, "state"))
+        ds.find = lambda t: {"local_id": "local_me", "cli_id": me, "title": "親"} if t in (me, "local_me") else None
+        sm.transcript_path = lambda cli, cwd=None: os.path.join(td, cli + ".jsonl")
+        sm.live_sessions = lambda: [{"sessionId": kid, "status": "idle"}]
+        g["children_of"] = lambda local: list(kids)
+        try:
+            for cli in (me, kid, "old", "free"):
+                dead(cli, 600)
+            got = stw.stalled(with_status(stall_windows(me)))
+            ok("--stalled: 自分の窓と、 畳んでも切り離してもいない子だけを見る", [r["cli"] for r in got] == [me, kid])
+            ok("--stalled: 自分の窓の行に印が付く", [r["me"] for r in got] == [True, False])
+            ok("--stalled: app の記録の無い窓 (terminal) は、 自分だけを見る", [r["cli"] for r in stall_windows("terminal-1")] == ["terminal-1"])
+            sm.live_sessions = lambda: [{"sessionId": kid, "status": "busy"}]
+            ok("foil --stalled: 子が turn の途中なら数えない", [r["cli"] for r in stw.stalled(with_status(stall_windows(me)))] == [me])
+            for cli in (me, kid):
+                os.remove(os.path.join(td, cli + ".jsonl"))
+            g["STALL_LIST_S"], waits = 0, []
+
+            def later(_s: float) -> None:  # a child started after the watch began loses its connection
+                waits.append(1)
+                if len(waits) == 1:
+                    kids.append({"local": "local_new", "cli": new, "title": "後の子", "archived": False, "detached": False})
+                    dead(new, 600)
+            import contextlib
+            import io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = wait_stalled(me, 5, probe=lambda: True, sleep=later)
+            ok("--wait-stalled: 見張りの後に起こした子も拾い、 送る相手と続ける 1 行を出す",
+               rc == 0 and "local_new" in buf.getvalue() and "--wait-stalled" in buf.getvalue())
+        finally:
+            ds.find, sm.transcript_path, sm.live_sessions, g["children_of"], g["STALL_LIST_S"] = saved_fn
+            for k, v in saved_env.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+    ok("--wait-stalled は背景の見張りと数える (閉じる前に止めてよい)",
+       sbt.is_watch("bash", "python3 ~/x/child-wrap-check.py --wait-stalled"))
     ANSWERED_GRACE_MIN, BG_TASKS, ASKED_HOLD_H = saved_grace, saved_bg, saved_hold
     print("selftest:", "PASS" if not fails else f"{len(fails)} FAIL")
     return 1 if fails else 0

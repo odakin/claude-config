@@ -1,0 +1,160 @@
+{
+ "_comment": "lib/stalled_windows.py の selftest の foil に歯があることを、 要所を 1 か所ずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。",
+ "target": "lib/stalled_windows.py",
+ "run": "python3 {} --selftest",
+ "fail_marker": "NG: ",
+ "pass_marker": "ok: ",
+ "mutants": [
+  {
+   "name": "断りを stop_reason で見ない",
+   "pairs": [
+    [
+     "    if stop == \"refusal\" or err == \"invalid_request\":",
+     "    if err == \"invalid_request\":"
+    ]
+   ],
+   "expect_fail": [
+    "foil: 断りの stop_reason だけでも断り"
+   ],
+   "expect_pass": [
+    "接続の誤り 6 形は通信の切れ"
+   ]
+  },
+  {
+   "name": "状態番号の在るサーバ側の誤りも通信の切れと読む",
+   "pairs": [
+    [
+     "        if entry.get(\"apiErrorStatus\"):",
+     "        if False:"
+    ]
+   ],
+   "expect_fail": [
+    "foil: サーバ側の誤りは起こさない"
+   ],
+   "expect_pass": [
+    "foil: 知らない形は起こさない"
+   ]
+  },
+  {
+   "name": "知らない形も起こす",
+   "pairs": [
+    [
+     "return \"net\" if NET_TEXT.search(text) else \"other\"",
+     "return \"net\""
+    ]
+   ],
+   "expect_fail": [
+    "foil: 知らない形は起こさない"
+   ],
+   "expect_pass": [
+    "foil: 利用の上限は起こさない"
+   ]
+  },
+  {
+   "name": "turn の途中の窓も数える",
+   "pairs": [
+    [
+     "if w.get(\"status\") in (\"busy\", \"waiting\"):",
+     "if False:"
+    ]
+   ],
+   "expect_fail": [
+    "foil: turn の途中は数えない"
+   ],
+   "expect_pass": [
+    "最後の行が通信の切れなら止まっている"
+   ]
+  },
+  {
+   "name": "止まってすぐに数える",
+   "pairs": [
+    [
+     "now - s[\"at\"] >= GRACE_S",
+     "now - s[\"at\"] >= 0"
+    ]
+   ],
+   "expect_fail": [
+    "foil: 止まってすぐは数えない (app が自分でやり直す間)"
+   ],
+   "expect_pass": [
+    "foil: turn の途中は数えない"
+   ]
+  },
+  {
+   "name": "子の agent の行も読む",
+   "pairs": [
+    [
+     " and not e.get(\"isSidechain\"):",
+     ":"
+    ]
+   ],
+   "expect_fail": [
+    "foil: 子の agent の誤りは窓の止まりでない"
+   ],
+   "expect_pass": [
+    "foil: 誤りの後に発言が来ていれば数えない"
+   ]
+  },
+  {
+   "name": "末尾だけ読み、 会話の行が無ければ諦める",
+   "pairs": [
+    [
+     "        if not start or span >= TAIL_MAX:",
+     "        if True:"
+    ]
+   ],
+   "expect_fail": [
+    "誤りの後の会話でない行 (窓の状態の記録) は飛ばす"
+   ],
+   "expect_pass": [
+    "最後の行が通信の切れなら止まっている"
+   ]
+  },
+  {
+   "name": "照会が 1 回通れば起こす",
+   "pairs": [
+    [
+     "if rows and up >= 2:",
+     "if rows and up >= 1:"
+    ]
+   ],
+   "expect_fail": [
+    "回線の照会が続けて 2 回通るまで起こさない"
+   ],
+   "expect_pass": [
+    "foil: 回線が戻らなければ起こさずに終わる"
+   ]
+  },
+  {
+   "name": "言った回数を覚えない",
+   "pairs": [
+    [
+     "            self.said.setdefault(self.key(r), []).append(now)",
+     "            pass"
+    ]
+   ],
+   "expect_fail": [
+    "foil: 同じ止まりは、 すぐには 2 度言わない",
+    "foil: 3 回目は言わない"
+   ],
+   "expect_pass": [
+    "新しい止まりは、 また言う"
+   ]
+  },
+  {
+   "name": "回数の上限を外す",
+   "pairs": [
+    [
+     "(len(said) < MAX_TELLS and now - said[-1] >= AGAIN_S)",
+     "(now - said[-1] >= AGAIN_S)"
+    ]
+   ],
+   "expect_fail": [
+    "foil: 3 回目は言わない"
+   ],
+   "expect_pass": [
+    "10 分たっても動かなければ、 もう 1 回だけ言う"
+   ]
+  }
+ ]
+}
