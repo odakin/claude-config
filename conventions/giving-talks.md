@@ -253,6 +253,7 @@ Lessons from preparing and delivering a 2026 conference talk, kept separate from
   form as the title. A noun-phrase title ("the induced action and its five coefficients") can
   hide the absence of a point, and a "message" that only sets the stage (the model, the
   postulate, the previous work) belongs in the introduction's context, not among the three.
+  A verb alone is not enough: a sentence that could not turn out false is not an assertion.
   Test: someone who remembers only the three sentences should hold the essence of the talk.
 - **When every candidate set of messages comes back flat, stop rewording and re-cut from the
   reader's three questions.** "What is new, what is interesting, what is important" (the
