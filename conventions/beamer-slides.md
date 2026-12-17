@@ -203,7 +203,7 @@ file としての `.key` は直せないが、 Keynote に開かせて AppleScri
 近似の絵と機械の検査が全部通った pptx でも、 Keynote で開くと次の崩れが出た。 どれも組む script の側で直せる (最後の 2 つを除く)。
 
 - <a id="keynote-exact-line-pitch"></a>**行の間は固定の pt (`a:spcPts`) で書く** — 倍率 (`a:spcPct`) は、 Keynote が run の書体ごとの行の高さ (hhea の ascent + descent + lineGap: Hiragino Sans 1.5 em、 Optima 1.21 em、 STIX Two 1.25 em) に掛ける。
-  組みの計算 (行の高さ = 行送り × 字の大きさ) より 2 割ほど高くなり、 複数行の箱が下の箱に掛かった。 行に入る書体で行の高さも変わった。 段落ごとに組みの行の高さを pt で書き、 検査に「倍率の段落が 0」 を足す。
+  組みの計算 (行の高さ = 行送り × 字の大きさ) より 2 割ほど高くなり、 複数行の箱が下の箱に掛かった。 行に入る書体で行の高さも変わった。 段落ごとに組みの行の高さを pt で書き、 検査に「倍率の段落が 0」 を足す。 例外 = 式の絵を行内に入れる段落だけは倍率 (固定だと行が絵の高さに広がらない = [`keynote-slide-structure.md#steps`](keynote-slide-structure.md#steps))。 この検査は、 式を入れる段落を除いて数える。
 - <a id="keynote-baseline-shrinks-itself"></a>**上付き・下付きは位置 (`baseline`) だけを書く** — Keynote は位置の付いた run を自分で本文の 6〜7 割に縮める。 字の大きさも縮めると二重に小さい。
   検査 = 位置の付いた run の字が、 同じ段落の同じ書体の run より小さくない。 組みの計算は、 位置の付いた run の幅を少し大きめ (0.8 倍ほど) に見積もる。
 - <a id="keynote-split-runs-by-script"></a>**欧文と和文で書体を変えるなら run を分ける** — 1 つの run に 1 つの書体を書き、 `a:latin`・`a:ea`・`a:cs` の 3 つに同じ名前を書いた (全角の括弧・句読点・「＝」 は和文の側、 空白は前の run に付ける)。
