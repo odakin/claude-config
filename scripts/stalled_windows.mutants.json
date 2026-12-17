@@ -185,6 +185,81 @@
    "expect_pass": [
     "見張りの process が生きていれば、 回っている"
    ]
+  },
+  {
+   "name": "移した先を 1 段だけたどる",
+   "pairs": [
+    [
+     "    while states.get(cur, {}).get(\"moved\")",
+     "    if states.get(cur, {}).get(\"moved\")"
+    ]
+   ],
+   "expect_fail": [
+    "移した先 (2 段) が受け取られた → 先に相談に答える"
+   ],
+   "expect_pass": [
+    "foil: 問いが出ていれば、 本人を待つだけ = 出さない"
+   ]
+  },
+  {
+   "name": "検収中の印を読まない",
+   "pairs": [
+    [
+     "            if \"引き受けた\" in text[:12]:",
+     "            if False:"
+    ]
+   ],
+   "expect_fail": [
+    "foil: 検収中の印があれば出さない"
+   ],
+   "expect_pass": [
+    "提出に引き受けの印が無い → 検収係の番"
+   ]
+  },
+  {
+   "name": "待ちの行を読まない",
+   "pairs": [
+    [
+     "        if s[\"waits\"]:\n",
+     "        if False:\n"
+    ]
+   ],
+   "expect_fail": [
+    "foil: 先の依頼がまだなら出さない"
+   ],
+   "expect_pass": [
+    "引き受けたまま何も無い → 指揮役の番"
+   ]
+  },
+  {
+   "name": "差し戻しの後も受け取り済みと数える",
+   "pairs": [
+    [
+     "waits=\"\", accepted=False)",
+     "waits=\"\")"
+    ]
+   ],
+   "expect_fail": [
+    "foil: 受け取りの後に差し戻された先は、 済んだと数えない"
+   ],
+   "expect_pass": [
+    "相談に答えが無い → 検収役の番、 答えの後は担当に戻る"
+   ]
+  },
+  {
+   "name": "自分の試験を待つ窓にも出す",
+   "pairs": [
+    [
+     "if now - stopped < ASK_IDLE_S or busy_tasks:",
+     "if now - stopped < ASK_IDLE_S:"
+    ]
+   ],
+   "expect_fail": [
+    "foil: 自分の試験が背景で動いていれば出さない"
+   ],
+   "expect_pass": [
+    "foil: 10 分たっていなければ出さない"
+   ]
   }
  ]
 }

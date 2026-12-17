@@ -17,6 +17,13 @@ Why (実測): API に届かずに turn が切れた窓は、 回線が戻って�
 照会 = API の host への TCP の接続だけ (中身は送らない)。
 同じ 1 本の見張りに、 呼ぶ側が別の知らせ (頼んだ締めの終わり など) を足せる (wait の also。 回線の照会を待たずに起こし、 1 回だけ言う)。
 1 つの窓の見張りは 1 本 = 動いている見張りの pid を記録の隣に置き、 2 本目は始めない (running)。
+
+だれの番か (move_of、 起こさない参考の行): 掲示板の依頼を持ったまま止まった窓に、 何を待っていて・だれが・どの 1 手で動くかを
+  上から先に当たった 1 つだけ付ける。 待つのが正しいもの (本人の答え待ち・検収中・自分の試験が背景で動いている・先の依頼が
+  まだ済んでいない) には行を出さない。 掲示板の状態から読めない待ちは、 担当が依頼の thread に書く 1 行から読む:
+    待ち: 依頼 <request id> — 来たら <次にすること>     (先の依頼が受け取られるか取り下げられたら行が出る)
+    work-moved-to: <request id>                          (この依頼の仕事を移した印。 何段でもたどり、 最後の段が受け取られたら行が出る)
+  文の読み取りが入るので外れることがある = 窓を起こす側には使わず、 当たりを数えてから決める (observe)。
 """
 from __future__ import annotations
 
@@ -108,6 +115,131 @@ def stop_of(path: str) -> dict | None:
     e = last_row(path) if path else None
     k = kind_of(e) if e else ""
     return {"kind": k, "at": epoch(e.get("timestamp") or "")} if k else None
+
+
+REQ_ID = r"\d{8}T\d{6}Z-[a-z]+-[0-9a-f]{6}"
+MOVED = re.compile(r"work-moved-to:\s*(" + REQ_ID + ")")
+WAITS = re.compile(r"^\s*待ち:[^\n]*?(" + REQ_ID + ")", re.M)
+IDLE_S = 600    # a window is asked about after this many seconds without a turn
+ASK_IDLE_S = 300  # ... and after this many when its reply waits for the person (the question may not be out yet)
+PICKUP_S = 600  # a submission nobody has marked as picked up after this
+CLOSED_KINDS = ("accept", "abandoned")
+
+
+def last_say(path: str) -> tuple[str, float]:
+    """(the last reply's text, the time of the last conversation row) of a transcript, read from its end."""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as fh:
+            fh.seek(max(0, size - 4 * TAIL))
+            lines = fh.read().split(b"\n")
+    except OSError:
+        return "", 0.0
+    at = 0.0
+    for raw in reversed(lines):
+        if b'"user"' not in raw and b'"assistant"' not in raw:
+            continue
+        try:
+            e = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(e, dict) or e.get("type") not in ("user", "assistant") or e.get("isSidechain"):
+            continue
+        at = at or epoch(e.get("timestamp") or "")
+        body = (e.get("message") or {}).get("content") if e["type"] == "assistant" else None
+        text = " ".join(str(b.get("text") or "") for b in body or [] if isinstance(b, dict) and b.get("type") == "text")
+        if text.strip():
+            return text, at
+    return "", at
+
+
+def request_state(events: list[dict]) -> dict:
+    """One request's events in order → {st: 未引受 / 作業 / 提出 / 相談 / 手放し / 閉, at, picked (the reviewer's pickup mark),
+    accepted, waits (the request named by the last 待ち: line of this state), moved}."""
+    out = {"st": "未引受", "at": 0.0, "picked": False, "accepted": False, "waits": "", "moved": ""}
+    for e in sorted(events, key=lambda x: str(x.get("created_at") or "")):
+        k, at, text = e.get("kind"), epoch(e.get("created_at") or ""), str(e.get("summary") or "")
+        if k in ("claim", "revise") or (k == "update" and out["st"] == "相談"):
+            out.update(st="作業", at=at, picked=False, waits="", accepted=False)
+        elif k == "submit":
+            out.update(st="提出", at=at, picked=False, waits="")
+        elif k == "blocker":
+            out.update(st="相談", at=at)
+        elif k == "release":
+            out.update(st="手放し", at=at)
+        elif k in CLOSED_KINDS:
+            out.update(st="閉", at=at, accepted=k == "accept")
+        elif k == "note":
+            if "引き受けた" in text[:12]:
+                out["picked"] = True
+            for rx, key in ((WAITS, "waits"), (MOVED, "moved")):
+                m = rx.search(text)
+                if m:
+                    out[key] = m.group(1)
+    return out
+
+
+def final_of(rid: str, states: dict[str, dict]) -> str:
+    """The request the work of `rid` ended up in, following work-moved-to over every step ('' = not moved)."""
+    seen, cur = {rid}, rid
+    while states.get(cur, {}).get("moved") and states[cur]["moved"] not in seen:
+        cur = states[cur]["moved"]
+        seen.add(cur)
+    return cur if cur != rid else ""
+
+
+def moved_move(rid: str, st: str, end: str) -> tuple[str, str]:
+    """(who, the move) to settle a request whose work was accepted under another one, in the order the board needs."""
+    if st == "相談":
+        return "検収役", f"相談に「{end} で済んだ」 と update で答え、 その後に依頼元が取り下げる (依頼 {rid})"
+    if st == "提出":
+        return "検収係", f"提出を正式に受け取るか差し戻す (依頼 {rid})"
+    if st == "作業":
+        return "依頼元", f"残りが無いのを確かめ、 担当に手放してもらって取り下げる (依頼 {rid})"
+    return "依頼元", f"残りが無いのを確かめて取り下げる (依頼 {rid})"
+
+
+def move_of(held: list[str], states: dict[str, dict], asks: dict[str, dict], say: str, stopped: float, now: float,
+            busy_tasks: bool, owner_words: list[str]) -> tuple[str, str, str] | None:
+    """(what it waits for, who can release it, the one move) for an idle window that holds board requests; None = waiting is
+    right, or nothing to say. `asks` = per request {open, answered_at, sent} of the questions put to the person."""
+    if now - stopped < ASK_IDLE_S or busy_tasks:
+        return None
+    live = [(r, states[r]) for r in held if states.get(r, {}).get("st") in ("作業", "提出", "相談")]
+    wants_person = bool(owner_words) and bool(re.search(
+        "(?:" + "|".join(map(re.escape, owner_words)) + ")(?:さん)?[がのに][^。\n]{0,24}(?:答え|返事|承認|判断|見せ|聞)", say[-900:]))
+    if now - stopped < IDLE_S and not wants_person:
+        return None
+    for rid, s in live:
+        end = final_of(rid, states)
+        if end and states.get(end, {}).get("accepted"):
+            return (f"仕事は {end} に移って受け取り済み", *moved_move(rid, s["st"], end))
+    for rid, s in live:
+        if s["st"] == "相談":
+            return "相談に答えが無い", "検収役", f"update で答える (依頼 {rid})"
+    for rid, s in live:
+        q = asks.get(rid) or {}
+        if q.get("open"):
+            return None  # the person's turn: the question is out
+        if q.get("answered_at") and not q.get("sent"):
+            return "答えが出たのに届いていない", "指揮役", f"答えをそのまま note と SendMessage で送る (依頼 {rid})"
+    for rid, s in live:
+        # an answer from before the last reply settled an earlier question, not the one this reply waits for (measured)
+        if wants_person and epoch((asks.get(rid) or {}).get("answered_at") or "") <= stopped:
+            return "本人の答えが要るのに、 問いが台帳に無い", "指揮役", f"問いを出す (依頼 {rid})"
+        if s["st"] == "提出":
+            if not s["picked"] and now - s["at"] >= PICKUP_S:
+                return "提出に引き受けの印が無い", "検収係", f"検収所へ 1 行 (依頼 {rid})"
+            return None
+    for rid, s in live:
+        if s["waits"]:
+            first = states.get(s["waits"])
+            if first and first["st"] == "閉":
+                return f"待っていた依頼 {s['waits']} は済んだ", "指揮役", f"続きを頼む 1 行 (依頼 {rid})"
+            return None
+        return ("引き受けたまま、 提出も問いも背景の作業も無い", "指揮役",
+                f"「待つ相手を 1 行、 無ければ提出か手放し」 と送る (依頼 {rid})")
+    return None
 
 
 def network_up(target: tuple[str, int] | None = None, timeout: float = 3.0) -> bool:
@@ -332,6 +464,58 @@ def selftest() -> int:
         ok("行に、 待っているもの・外せる人・送る文が在る",
            all(x in line(dict(w, minutes=3)) for x in ("窓 A 3 分", "外せる人", "local_a", RESUME_TEXT)))
         ok("自分の窓の行は、 送る相手でなく続きを言う", "SendMessage" not in line(dict(w, minutes=3, me=True)))
+
+        # だれの番か: 掲示板の状態ごとの 1 手
+        A, B, C = ("20300101T000001Z-claude-aaaaaa", "20300101T000002Z-claude-bbbbbb", "20300101T000003Z-claude-cccccc")
+
+        def ev(kind: str, minute: int, text: str = "") -> dict:
+            return {"kind": kind, "created_at": f"2030-01-01T00:{minute:02d}:00Z", "summary": text}
+
+        def move(evs: dict[str, list[dict]], asks: dict | None = None, say: str = "", minute: int = 30, tasks: bool = False,
+                 held: list[str] | None = None):
+            st = {k: request_state(v) for k, v in evs.items()}
+            return move_of(held or [A], st, asks or {}, say, t0, t0 + minute * 60, tasks, ["持ち主"])
+
+        base = [ev("request", 0), ev("claim", 1)]
+        ok("引き受けたまま何も無い → 指揮役の番", move({A: base})[1] == "指揮役" and A in move({A: base})[2])
+        ok("foil: 10 分たっていなければ出さない", move({A: base}, minute=9) is None)
+        ok("foil: 自分の試験が背景で動いていれば出さない", move({A: base}, tasks=True) is None)
+        ok("foil: 手放した・受け取られた依頼では出さない",
+           move({A: base + [ev("release", 2)]}) is None and move({A: base + [ev("submit", 2), ev("accept", 3)]}) is None)
+        sub = base + [ev("submit", 5)]
+        ok("提出に引き受けの印が無い → 検収係の番", move({A: sub})[1] == "検収係")
+        ok("foil: 検収中の印があれば出さない", move({A: sub + [ev("note", 6, "引き受けた: 検収係が受け持つ")]}) is None)
+        ok("相談に答えが無い → 検収役の番、 答えの後は担当に戻る",
+           move({A: base + [ev("blocker", 3)]})[1] == "検収役"
+           and move({A: base + [ev("blocker", 3), ev("update", 4)]})[1] == "指揮役")
+        ask_say = "残りは持ち主さんの答えを待つ 1 件です。"
+        picked = sub + [ev("note", 6, "引き受けた: 検収係が受け持つ")]
+        ok("本人の答えが要るのに問いが無い → 指揮役が問いを出す", "問いを出す" in move({A: picked}, say=ask_say)[2])
+        ok("問いを出す番だけは 5 分から出す", move({A: picked}, say=ask_say, minute=6) is not None and move({A: picked}, say=ask_say, minute=4) is None)
+        ok("foil: 問いが出ていれば、 本人を待つだけ = 出さない", move({A: picked}, {A: {"open": True}}, ask_say) is None)
+        late, early = "2030-01-01T00:20:00Z", "2029-12-31T23:00:00Z"
+        ok("答えが出たのに送っていない → 指揮役の番",
+           "届いていない" in move({A: picked}, {A: {"answered_at": late, "sent": False}}, ask_say)[0])
+        ok("foil: 答えを送った後は、 問いの行を出さない", move({A: picked}, {A: {"answered_at": late, "sent": True}}, ask_say) is None)
+        ok("前の問いの答えは、 その後の返事が待つ問いの答えでない → 問いを出す番",
+           "問いを出す" in move({A: picked}, {A: {"answered_at": early, "sent": True}}, ask_say)[2])
+        waits = base + [ev("note", 3, f"待ち: 依頼 {B} の候補が当たること — 来たら載せ直す")]
+        ok("foil: 先の依頼がまだなら出さない", move({A: waits, B: base}) is None)
+        ok("先の依頼が済んだ → 指揮役が続きを頼む", "済んだ" in move({A: waits, B: sub + [ev("accept", 9)]})[0])
+        ok("待ちの行は、 次の差し戻しで消える", "何も" in "何も" and move({A: waits + [ev("submit", 4), ev("revise", 5)], B: base})[1] == "指揮役")
+        moved = base + [ev("blocker", 2), ev("note", 3, f"work-moved-to: {B}")]
+        hop = base + [ev("note", 3, f"work-moved-to: {C}")]
+        done = sub + [ev("accept", 9)]
+        ok("移した先 (2 段) が受け取られた → 先に相談に答える",
+           move({A: moved, B: hop, C: done})[1] == "検収役" and C in move({A: moved, B: hop, C: done})[0])
+        ok("相談に答えた後は、 依頼元が取り下げる", move({A: moved + [ev("update", 11)], B: hop, C: done})[1] == "依頼元")
+        ok("移した後に提出が残っていれば、 取り下げで代えない", moved_move(A, "提出", C)[0] == "検収係")
+        ok("foil: 最後の段がまだなら、 閉じろと言わない", C not in str(move({A: moved, B: hop, C: sub})))
+        ok("foil: 受け取りの後に差し戻された先は、 済んだと数えない", "受け取り済み" not in str(move({A: moved, B: done + [ev("revise", 10)]})))
+        ok("foil: 印が輪になっていても止まらない", final_of(A, {A: {"moved": B}, B: {"moved": A}}) == B)
+        p = put("say", [{"type": "assistant", "timestamp": "2030-01-01T00:01:00Z", "message": {"content": [{"type": "text", "text": "済んだ"}]}},
+                        dict(talk, timestamp="2030-01-01T00:02:00Z")])
+        ok("最後の返事の文と、 最後の行の時刻を読む", last_say(p) == ("済んだ", epoch("2030-01-01T00:02:00Z")))
     print("selftest:", "PASS" if not fails else f"{len(fails)} FAIL")
     return 1 if fails else 0
 

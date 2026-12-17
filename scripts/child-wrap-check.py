@@ -126,6 +126,9 @@ Usage:
         この窓の子 (畳んでいない・切り離していない) とこの窓のうち、 通信が切れて turn が終わったまま止まっている窓を、 止まってからの分・
         外せる人・外す 1 手の 1 行で出す (exit 1 = ある)。 利用の上限・安全の断り・ログイン切れで止まった窓は出さない (人が決める)。
         判定の本体と、 なぜ構造で分けるか = lib/stalled_windows.py
+        --all = 掲示板の依頼を持ったまま 10 分以上止まっている子と、 仕事を別の依頼に移して済んだこの窓の依頼も、 だれの番か・外す 1 手の
+        参考の行で出す (文の読み取りが入るので起こす側には使わない。 出した行は STATE_DIR の observe.jsonl に残す = 当たりを後で数える。
+        --wait-stalled が終わるときも、 同じ行を添える)。 本人を指す語は設定の owner_words (既定 = 本人)
   child-wrap-check.py --wait-stalled [--max-minutes N]
         上の窓が出て、 回線が戻るまで待って、 その行を出す (既定 1440 分、 時間切れ = exit 3)。 親が run_in_background で 1 本だけ回す =
         背景の Bash は回線が切れても生き続け、 その終わりが親の新しい turn を始めるので、 親の窓自身が止まっていても動き出す。
@@ -1994,6 +1997,86 @@ def with_status(rows: list[dict]) -> list[dict]:
     return [dict(r, status=live.get(r["cli"], "")) for r in rows]
 
 
+def owner_words() -> list[str]:
+    """The words the windows use for the person (the personal layer's config, `owner_words`), besides 本人."""
+    try:
+        with open(os.environ.get("CHILD_WRAP_CONFIG") or os.path.join(_personal_layer(), CONFIG_NAME), encoding="utf-8") as fh:
+            got = json.load(fh).get("owner_words")
+    except (OSError, ValueError, AttributeError, TypeError):
+        got = None
+    return ["本人"] + [str(x) for x in got or []]
+
+
+def waiting_rows(parent: str, roots: list[str], now: float | None = None) -> list[dict]:
+    """The lines that only inform: an idle child that still holds a board request (who can move it, by what), and this
+    window's own requests whose work was moved to another request that has been accepted."""
+    now = time.time() if now is None else now
+    windows = [w for w in with_status(stall_windows(parent)) if w.get("status") not in ("busy", "waiting")]
+    if not roots or not windows:
+        return []
+    events, inst = load_board(roots, _iso(now - CHILD_DAYS * 86400)), instance_name()
+    by: dict[str, list[dict]] = collections.defaultdict(list)
+    for e in events:
+        if e.get("request_id"):
+            by[e["request_id"]].append(e)
+    states = {r: stw.request_state(es) for r, es in by.items()}
+    ledgers, words, out = asks_ledgers(roots), owner_words(), []
+    prec = ds.find(parent)
+    parent_path = sm.transcript_path(prec["cli_id"]) if prec else ""
+    net = {r["cli"] for r in stw.stalled(windows, now)}
+    for w in windows:
+        if w["me"] or w["cli"] in net or (prec and w["cli"] == prec["cli_id"]):
+            continue
+        held = [r for r in board_state(w["cli"], events, inst)["open"] if r in states]
+        say, stopped = stw.last_say(w["path"])
+        if not held or not stopped:
+            continue
+        asks = {}
+        for a in tied_asks(ledgers, held):
+            q = asks.setdefault(a["request"], {"open": False, "answered_at": "", "sent": False})
+            q["open"] = q["open"] or a["status"] == "open"
+            q["answered_at"] = max(q["answered_at"], a["answered_at"])
+        for q in asks.values():
+            q["sent"] = bool(q["answered_at"]) and parent_path and any(
+                _epoch(t) > _epoch(q["answered_at"]) for t in parent_sends(parent_path, w))
+        tasks = [t for t in (BG_TASKS(w["cli"]) or []) if not t.get("watch")]
+        mv = stw.move_of(held, states, asks, say, stopped, now, bool(tasks), words)
+        if mv:
+            out.append({"cli": w["cli"], "local": w["local"], "title": w["title"], "minutes": int((now - stopped) // 60),
+                        "what": mv[0], "who": mv[1], "move": mv[2]})
+    for rid, s in states.items() if prec else []:
+        req = next((e for e in by[rid] if e.get("kind") == "request"), None)
+        end = stw.final_of(rid, states) if s["st"] != "閉" else ""
+        if req and end and states.get(end, {}).get("accepted") and _by_child(req, prec["cli_id"], inst) \
+                and not any(rid in r["move"] for r in out):
+            out.append({"cli": "", "local": "", "title": "依頼 " + rid, "minutes": int((now - states[end]["at"]) // 60),
+                        "what": f"仕事は {end} に移って受け取り済み",
+                        **dict(zip(("who", "move"), stw.moved_move(rid, s["st"], end)))})
+    return out
+
+
+def show_waiting(parent: str, roots: list[str]) -> str:
+    """The waiting rows as text, each kept in observe.jsonl so that hits can be counted later. '' = looked, none."""
+    if not roots:
+        return "(掲示板の場所が分からない = だれの番かは見ていない。 --board-root か個人層の child-wrap-check.json)"
+    try:
+        rows = waiting_rows(parent, roots)
+    except Exception as e:  # must not hide the main answer, and must not read as "none" either
+        return f"⚠️ だれの番かの照合が落ちた ({type(e).__name__}: {str(e)[:120]}) = 見ていない"
+    if not rows:
+        return ""
+    try:
+        path = os.path.join(os.path.dirname(stw.Told("x").path), "observe.jsonl")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            for r in rows:
+                fh.write(json.dumps(dict(r, at=_iso(time.time()), parent=parent), ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+    return "ほかに止まっている所 (参考。 読んで、 違えば何もしない):\n" + "\n".join(
+        f"⏸ {r['title'] or r['cli'][:8]} {r['minutes']} 分 | {r['what']} | 外せる人 = {r['who']} | {r['move']}" for r in rows)
+
+
 def wrap_ended(windows: list[dict], cache: dict) -> list[dict]:
     """The children whose turn ended after the parent's last wrap request: [{what, cli, local, title, at}]. `cache` keeps the
     answer per child until its transcript or its status changes (a transcript can exceed 100 MB)."""
@@ -2038,6 +2121,9 @@ def wait_stalled(parent: str, max_minutes: float, interval: float = 30.0, **kw) 
     if rc:
         print(f"⌛ 通信で止まった窓も、 締めの終わった子も出なかった ({max_minutes:.0f} 分)。 続けて見張る (run_in_background): {again}")
         return rc
+    also = show_waiting(owner, CHECK_ROOTS)
+    if also:
+        print(also)
     if rows[0].get("what") == "wrap":
         print(f"🧺 頼んだ締めの turn が終わった子 {len(rows)} 件 ({time.strftime('%H:%M')})。 照合:")
         print(render([check_child(r["local"], "", True, _iso(r["at"])) for r in rows]))
@@ -2702,6 +2788,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--wait", action="store_true")
     ap.add_argument("--wait-due", action="store_true")
     ap.add_argument("--stalled", action="store_true")
+    ap.add_argument("--all", action="store_true", help="--stalled に、 だれの番かの参考の行も足す")
     ap.add_argument("--wait-stalled", action="store_true")
     # epoch seconds or ISO time (measured: a parent passed `date -u +%Y-%m-%dT%H:%M:%SZ` and the watch failed to start)
     ap.add_argument("--since", type=lambda s: float(s) if re.fullmatch(r"\d+(\.\d+)?", s) else float(_epoch(s.rstrip("Z"))))
@@ -2744,6 +2831,8 @@ def main(argv: list[str]) -> int:
         rows = stw.stalled(with_status(stall_windows(parent)))
         print(json.dumps(rows, ensure_ascii=False, indent=1) if a.json
               else "\n".join(stw.line(r) for r in rows) or "(通信で止まったままの窓なし)")
+        if a.all and not a.json:
+            print(show_waiting(parent, roots_all) or "(ほかに、 だれかの 1 手で動く窓なし)")
         return 1 if rows else 0
     if a.wait_due:
         roots = roots_all
@@ -4340,6 +4429,49 @@ def selftest() -> int:
             ok("foil --stalled: 子が turn の途中なら数えない", [r["cli"] for r in stw.stalled(with_status(stall_windows(me)))] == [me])
             for cli in (me, kid):
                 os.remove(os.path.join(td, cli + ".jsonl"))
+            # --all: the child holds a board request and says nothing (a real board folder, the real readers)
+            sm.live_sessions = lambda: [{"sessionId": kid, "status": "idle", "host": "local_kid", "name": "", "address": ""}]
+            with open(os.path.join(td, kid + ".jsonl"), "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "assistant", "timestamp": _iso(time.time() - 1800) + "Z",
+                                     "message": {"content": [{"type": "text", "text": "待ちます"}]}}))
+            broot, host, t_req = os.path.join(td, "board"), instance_name(), time.time() - 7200
+            rq, rq2 = (time.strftime(f"%Y%m%dT%H%M0{n}Z-claude-", time.gmtime(t_req)) + x * 6 for n, x in ((1, "a"), (2, "b")))
+
+            def post(kind: str, rid: str, who: str, n: int, text: str = "") -> None:
+                d = os.path.join(broot, "events", "p", "t")
+                os.makedirs(d, exist_ok=True)
+                eid = rid if kind == "request" else rid[:-6] + f"{n:06x}"
+                with open(os.path.join(d, eid + ".json"), "w", encoding="utf-8") as fh:
+                    json.dump({"schema_version": 2, "kind": kind, "event_id": eid, "request_id": rid, "summary": text,
+                               "created_at": _iso(t_req + n) + "Z", "thread_id": "t", "assignee": {"session_id": "role-x"},
+                               "actor": {"agent": "claude", "session_id": "role-x" if who == kid else who,
+                                         "task": who[:8] + " (opus)", "instance": host}}, fh)
+            post("request", rq, me, 1)
+            post("claim", rq, kid, 2)
+            saved_g = {k: g[k] for k in ("tied_asks", "parent_sends", "BG_TASKS")}
+            g["BG_TASKS"] = lambda cli: []
+            try:
+                txt = show_waiting(me, [broot])
+                ok("--all: 依頼を持ったまま止まった子に、 だれの番かと 1 手を付ける", "子 30 分" in txt and "指揮役" in txt and rq in txt)
+                with open(os.path.join(td, "state", "observe.jsonl"), encoding="utf-8") as fh:
+                    ok("--all: 出した行を、 後で当たりを数える記録に残す", rq in fh.read())
+                ask = {"request": rq, "status": "answered", "answered_at": _iso(time.time() - 600) + "Z"}
+                g["tied_asks"], g["parent_sends"] = lambda ledgers, rids, as_of="": [ask], lambda path, child, as_of="": []
+                ok("--all: 本人が答えたのに送っていない → 送る番", "届いていない" in show_waiting(me, [broot]))
+                g["parent_sends"] = lambda path, child, as_of="": [_iso(time.time() - 60) + "Z"]
+                ok("foil --all: 送った後は、 送れと言わない", "届いていない" not in show_waiting(me, [broot]))
+                g["tied_asks"] = saved_g["tied_asks"]
+                post("note", rq, me, 3, "work-moved-to: " + rq2)
+                post("request", rq2, me, 4)
+                post("accept", rq2, me, 5)
+                txt = show_waiting(me, [broot])
+                ok("--all: 仕事を移した先が受け取られた → 依頼元の番", "依頼元" in txt and rq2 in txt)
+                g["BG_TASKS"] = lambda cli: 1 / 0
+                ok("--all: 照合が落ちたら、 「なし」 でなく落ちたと言う", "落ちた" in show_waiting(me, [broot]))
+                ok("--all: 掲示板の場所が無ければ、 見ていないと言う", "見ていない" in show_waiting(me, []))
+            finally:
+                g.update(saved_g)
+            os.remove(os.path.join(td, kid + ".jsonl"))
             g["STALL_LIST_S"], waits = 0, []
 
             def later(_s: float) -> None:  # a child started after the watch began loses its connection
