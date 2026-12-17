@@ -4,7 +4,7 @@
 規約 (症状・再現・直し方) = conventions/shell-env.md#pipefail-grep-q-sigpipe。
 由来 (実測): 公開 repo の漏洩検査の照合器がこの形で、 commit 1 本の差分 (小さい入力) では効き、 tree 全体を 1 回で渡す
 棚卸し (大きい入力) では一致を黙って落として「0 件」 と記録した。 小さい入力でも、 bash の printf / echo は 1 行ごとに書くので、
-先の行で一致すると負荷の高い時に 1〜2% で落ちる (実測)。 試験はほとんどの回で通るので、 commit で機械が止める。
+先の行で一致すると、 優先度を下げた process (zsh の `&` など) で 1% 前後落ちる (実測)。 前景の試験では通るので、 commit で機械が止める。
 
 対象の file (shell script = 拡張子 .sh .bash .zsh、 または拡張子の無い file で sh / bash / zsh の shebang) のうち:
   - その file が pipefail を立てる (`set -o pipefail` / `set -euo pipefail` のような旗の組 / zsh の `setopt pipefail`
