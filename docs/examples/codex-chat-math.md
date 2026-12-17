@@ -65,4 +65,6 @@ S_n = \sum_{k=1}^{n} k^2 = \frac{n(n+1)(2n+1)}{6}.
 
 ### Markdown パーサーでの補助試験
 
+リポジトリのルートで `python3 docs/examples/check-codex-table-math.py` を実行すると、[補助試験スクリプト](check-codex-table-math.py) が同じ見本を二つの Pandoc 入力形式で読み、列と数式の位置を照合する。
+
 上の二つの表と表外の式を `pandoc -f markdown+tex_math_single_backslash -t html --mathjax` に渡す。GFM で試すときは、数式区切りだけをインラインの `$…$` と別行の `$$…$$` に替え、`pandoc -f gfm -t html --mathjax` に渡す。生成された HTML で、表の各行の三セルと右端の文字列、文中式と独立式の位置を比較できる。
