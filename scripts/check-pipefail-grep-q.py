@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""check-pipefail-grep-q.py — pipefail の下の shell script で、 変数や file を `grep -q` に pipe で流す形 (`printf '%s' "$x" | grep -q …`) を見つける: commit gate の段 (--staged、 足した行の違反で exit 1) + fleet の棚卸し (--tree) (`grep -q` が最初の一致で読み終えると、 書き終わっていない書き手が閉じた pipe に書いて死に、 pipefail の下では一致したのに偽になる。 入力が pipe の容量 〔macOS で約 64 KB〕 を越えたときだけ起きる)。
+"""check-pipefail-grep-q.py — pipefail の下の shell script で、 変数や file を `grep -q` に pipe で流す形 (`printf '%s' "$x" | grep -q …`) を見つける: commit gate の段 (--staged、 足した行の違反で exit 1) + fleet の棚卸し (--tree) (`grep -q` が最初の一致で読み終えると、 書き終わっていない書き手が閉じた pipe に書いて死に、 pipefail の下では一致したのに偽になる。 改行を含む入力なら小さくても時々起き、 pipe の容量を越えると毎回起きる)。
 
 規約 (症状・再現・直し方) = conventions/shell-env.md#pipefail-grep-q-sigpipe。
 由来 (実測): 公開 repo の漏洩検査の照合器がこの形で、 commit 1 本の差分 (小さい入力) では効き、 tree 全体を 1 回で渡す
-棚卸し (大きい入力) では一致を黙って落として「0 件」 と記録した。 小さい入力の試験では通るので、 commit で機械が止める。
+棚卸し (大きい入力) では一致を黙って落として「0 件」 と記録した。 小さい入力でも、 bash の printf / echo は 1 行ごとに書くので、
+先の行で一致すると負荷の高い時に 1〜2% で落ちる (実測)。 試験はほとんどの回で通るので、 commit で機械が止める。
 
 対象の file (shell script = 拡張子 .sh .bash .zsh、 または拡張子の無い file で sh / bash / zsh の shebang) のうち:
   - その file が pipefail を立てる (`set -o pipefail` / `set -euo pipefail` のような旗の組 / zsh の `setopt pipefail`
@@ -19,8 +20,8 @@
   読む = `-eq` は pattern "q")・`--quiet`・`--silent` があるとき、 pipe の直前の段 (= 書き手) で分ける:
     BLOCK (止める) = 書き手が `printf` / `echo` / zsh の `print` で `$` を含む (変数・コマンドの置換) /
                      `cat` / `+` で始める位置か追従の `tail` (`tail -n +N` `tail -c +N` `tail -f`)
-    警告 (止めない) = それ以外のコマンド (`git diff …` `sed -n …` `jq …` `ls …` など)。 出力の大きさがコマンド次第で、
-                     小さい出力の行まで直させないため (2026-11-09 の方針で依頼元が決めた)
+    警告 (止めない) = それ以外のコマンド (`git diff …` `sed -n …` `jq …` `ls …` など)。 出力の大きさと書き方 (まとめて
+                     書くか、 `git log` のように少しずつ書くか) がコマンド次第で、 落ちない行まで直させないため (2026-11-09 の方針で依頼元が決めた)
     見ない = `head …` と `+` の無い `tail` (出力に上限がある) / `$` を含まない `printf 'abc'` `echo abc` (文字だけ)
   書き手の段の始まりは、 pipe と同じ入れ子の深さの区切り (`|` `&` `;` `(` `)` `{` `}` 改行 `` ` `` `! `) か、 入れ子の
   外に出た所。 `printf "$(cmd)" | grep -q` の `$(...)` の中の括弧は区切りにしない。
@@ -441,13 +442,13 @@ def format_hit(path: str, hit: Hit) -> str:
 
 def _print_block(findings: List[str], warns: List[str], stream) -> None:
     if findings:
-        print("%s pipefail の下で変数・file を `grep -q` に pipe で流す形 (入力が約 64 KB を越えると、 一致したのに偽になる)"
+        print("%s pipefail の下で変数・file を `grep -q` に pipe で流す形 (改行を含む入力だと、 一致したのに偽になることがある)"
               " — %d 件" % (BLOCK_HEADING, len(findings)), file=stream)
         for f in findings:
             print(f, file=stream)
         print("  規約 = %s / 直すと意味が変わる当たりだけ %s=0 で commit" % (DOC_ANCHOR, ENV_SKIP), file=stream)
     if warns:
-        print("%s (commit は止めない) コマンドの出力を `grep -q` に pipe で流す形 — 出力が約 64 KB を越えうるなら直す"
+        print("%s (commit は止めない) コマンドの出力を `grep -q` に pipe で流す形 — 何回かに分けて書くコマンド (`git log` など) か、 大きい出力なら直す"
               " — %d 件" % (WARN_HEADING, len(warns)), file=stream)
         for w in warns:
             print(w, file=stream)

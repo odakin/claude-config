@@ -469,6 +469,7 @@ trailer 不在は人手 commit だけでなく未導入/未対応 runtime も表
   - **2026-09-12 追記**: list を setup.sh 内の文字列から [`hooks/settings-entries.json`](hooks/settings-entries.json) へ出し、 配線の入口を [`scripts/sync-hook-settings.sh`](scripts/sync-hook-settings.sh) (無い symlink と entry を足すだけ・冪等・`--check`) に一本化した。 setup.sh / setup.sh が生成する post-merge hook / 個人層の bootstrap が同じ script を呼ぶ。 理由 = 新しい層1 hook (自己同定 stamp の UserPromptSubmit / Stop) を足した時、 setup.sh を再実行しない machine では settings に entry が入らず hook が走らなかった (post-merge は既存 symlink の更新しかしていなかった)。 退役 hook の掃除は引き続き setup.sh が持つ (sync は削除しない)。 setup.sh に list を文字列で戻すと `scripts/sync-hook-settings.test.sh` が落ちる。
 - **check-inbound-refs の偽陽性 3 クラスを informational 降格**: code file (.py/.sh) 由来 = selftest fixture / path 直後の「新規・未作成・却下」 marker = 構想言及 / 参照元 repo に同名 doc = local 解決が自然 (= §17 hierarchical-name-collision の機械対処)。 HARD = 真の壊れ参照のみに純化。
 - runner は ubuntu (public repo = Actions 無料)。 macOS 固有検査は SKIP 契約で吸収。
+- <a id="ci-job-split"></a>**CI は検査を 3 つの job に分けて回す** (2026-12-17): 1 本では検査が増えて 15 分の上限に当たり、 打ち切られた回は落ちた検査の名も出さなかった。 一覧は 1 本のまま、 受け持ちを `CHECKS_SHARD` (宣言の順の番号を job の数で割った余り) で決める。 捨てた案 = 上限を延ばす (次に同じ所へ当たるまでの先送り) / runner の中で検査どうしを並べる (500 本の検査が HOME や一時 dir を共有していないかを 1 本ずつ確かめる必要がある。 job を分ければ runner ごと別) / 種類ごとに job を分ける (selftest・shell・変異試験は増え方が違い、 偏りが戻る)。 読み方と一般形 = [`conventions/debugging-discipline.md#job-time-limit`](conventions/debugging-discipline.md#job-time-limit)。
 
 ### 効果 (初日実測)
 

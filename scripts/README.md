@@ -106,7 +106,7 @@
 - **[check-paper-prose.py](check-paper-prose.py)** — Prose gates for LaTeX manuscripts: appendix order by first main-text reference, italic section leads, sentence length, position words, strong-word inventory.
 - **[check-pii-filenames.py](check-pii-filenames.py)** — 個人情報が file 名に出ている追跡 file を検出する。
 - **[check-pipefail-grep-q.mutants.json](check-pipefail-grep-q.mutants.json)** — check-pipefail-grep-q.py の selftest の foil に歯があることを、 述語・伏せ方・段の切り方・終了値の一部を外した mutant 12 本で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
-- **[check-pipefail-grep-q.py](check-pipefail-grep-q.py)** — pipefail の下の shell script で、 変数や file を `grep -q` に pipe で流す形 (`printf '%s' "$x" | grep -q …`) を見つける: commit gate の段 (--staged、 足した行の違反で exit 1) + fleet の棚卸し (--tree) (`grep -q` が最初の一致で読み終えると、 書き終わっていない書き手が閉じた pipe に書いて死に、 pipefail の下では一致したのに偽になる。 入力が pipe の容量 〔macOS で約 64 KB〕 を越えたときだけ起きる)。
+- **[check-pipefail-grep-q.py](check-pipefail-grep-q.py)** — pipefail の下の shell script で、 変数や file を `grep -q` に pipe で流す形 (`printf '%s' "$x" | grep -q …`) を見つける: commit gate の段 (--staged、 足した行の違反で exit 1) + fleet の棚卸し (--tree) (`grep -q` が最初の一致で読み終えると、 書き終わっていない書き手が閉じた pipe に書いて死に、 pipefail の下では一致したのに偽になる。 改行を含む入力なら小さくても時々起き、 pipe の容量を越えると毎回起きる)。
 - **[check-preamble-aliases.py](check-preamble-aliases.py)** — flag raw notation where the preamble defines an alias.
 - **[check-public-marker.py](check-public-marker.py)** — Are the public-repo leak gates switched on? Lists local clones whose GitHub repo is public but lack .claude/public-repo.marker (no public pre-commit gate runs), clones marked public whose repo is private, and marked clones whose gate hooks are not installed on this machine; --fix-hooks installs them; --selftest.
 - **[check-remote-control-auth.py](check-remote-control-auth.py)** — Remote Control サーバーの auth を **この機械で** 診断する。
@@ -136,9 +136,12 @@
 - **[child-wrap-check.mutants.json](child-wrap-check.mutants.json)** — child-wrap-check.py の「hand-off の手順 0 で止まった turn は本人待ちに数えない」 と「依頼元の答えを数え、 本人だけが答えられる問いは残す」 の foil の歯 (修正の一部を外した mutant で、 その部分を見る check だけが落ちるか)。
 - **[child-wrap-check.py](child-wrap-check.py)** — 起こした子の session を畳んで (archive して) よいかを照合する。 `--wait` は子の turn が終わるまで待ってから照合する。 `--finished` は掲示板の依頼が全部受け取られたのに畳まれていない子を数える (desktop app の親 session 用、 読むだけ)。 `--close-plan` は窓が自分を閉じる前の一覧 (子を次の一手ごとに分け、 この窓が出して受け取っていない依頼と、 この窓の背景の作業・push していない commit を並べ、 閉じてよいかを言う = wrap-close の段 1 と 3)。
 - **[chromium-cookies.py](chromium-cookies.py)** — macOS の Chromium 系 browser (Brave / Chrome) の cookie を復号して取り出す。
+- **[ci-check-timeline.py](ci-check-timeline.py)** — 長く赤い GitHub Actions の回の log を全部読み、 落ちた検査ごとに「最初に落ちた回・最後に落ちた回・何回か・続けてか」 を 1 行ずつ出す (1 本の赤の上に別の原因の赤が積もっているときに、 原因を 1 つずつ分ける)。 打ち切りの回の数と、 検査ごとの所要時間・job に分けたときの見積もりも出す。 --selftest 内蔵
 - **[ci-local-repro.sh](ci-local-repro.sh)** — Linux CI だけで落ちる command を commit ごとに手元で再現する (使い捨て clone × native/GNU userland × 空の HOME の行列)
 - **[ci-local-repro.test.sh](ci-local-repro.test.sh)** — ci-local-repro.sh の fixture test (commit 行列の rc・空 HOME・元 repo 無変更・hook 非複製・使い方の誤り・GNU shim)
 - **[ci-red-streak.py](ci-red-streak.py)** — GitHub Actions の red streak を起点まで遡る (現状・最後の green・最初の red run・失敗行・原因 commit)。
+- **[ci-sibling-layout.sh](ci-sibling-layout.sh)** — 隣の repo を読む repo の CI の配置 (本体 + workflow が clone する隣の repo だけ + 空の HOME) を手元の一時 dir に作り、 その中で command を回す
+- **[ci-sibling-layout.test.sh](ci-sibling-layout.test.sh)** — ci-sibling-layout.sh が、 並べた repo だけが在る配置・空の HOME・重ねた file だけの差を作ることの検査 (合成の repo、 network なし)
 - **[class_meetings.mutants.json](class_meetings.mutants.json)** — lib/class_meetings.py の selftest の foil に歯があることを、 要所を 1 か所ずつ外した mutant 4 本で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[claude-app-account-mirror.mutants.json](claude-app-account-mirror.mutants.json)** — claude-app-account-mirror.py の selftest の foil に歯があることを、 要所を 1 か所ずつ外した mutant 6 本で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[claude-app-account-mirror.py](claude-app-account-mirror.py)** — Claude desktop app の session 一覧を account をまたいで見えるようにする: 別の account の session を、 app 公式のインポートと同じ形の「写し」 にして今の account の一覧にも置く (既定 dry-run、 --apply で書く、 常駐 = install-claude-app-account-mirror.sh)。

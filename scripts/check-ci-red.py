@@ -254,8 +254,9 @@ def walk(runs):
 
 
 def runs_path(repo, wf_id, branch, per_page, page, as_of):
+    # status=completed は渡さない: 渡すと、 終わっている回の一部が一覧から抜ける (実測)。 終わった回だけにするのは usable_runs
     q = (f"repos/{repo}/actions/workflows/{wf_id}/runs?branch={quote(branch, safe='')}"
-         f"&status=completed&exclude_pull_requests=true&per_page={per_page}&page={page}")
+         f"&exclude_pull_requests=true&per_page={per_page}&page={page}")
     if as_of is not None:
         stamp = as_of.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         q += "&created=" + quote("<=" + stamp, safe="")
