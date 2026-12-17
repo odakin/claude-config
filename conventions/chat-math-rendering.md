@@ -54,6 +54,19 @@ python3 scripts/claude-app-bundle.py --app /Applications/ChatGPT.app grep 'rende
 
 同じ `--app` で `asar-ls` と `slice --where asar` も使える。`renderer`・`i18n`・`engine` の既定の探索や `version` の engine 欄は Claude 向けなので、Codex の情報と見なさない。読んだ処理が実際の返事で使われるかは、上の画面の試験で確かめる。asar を読む使い捨ての code を繰り返し作らず、この道具を再利用する。
 
+### <a id="codex-table-math"></a>表の中の数式
+
+Markdown の列区切りには半角の `|` を使う。セル内の短い式は `\(` と `\)` で囲んで一行に収め、式中の縦棒は意味に合った LaTeX コマンドで書く。式中の生の `|` が列区切りに取られると、後続のセルがずれたり消えたりする。
+
+- 絶対値は `\lvert x\rvert`。
+- ノルムは `\lVert v\rVert`。
+- 条件付き確率は `P(A\mid B)`。
+- ブラケットは `\langle\psi\vert\phi\rangle`。
+
+長い式やセル内で組版できない式は、セルに式名を置き、表の直後の本文に `\[` と `\]` で囲んだ独立式を書く。[表の再試験用の見本](../docs/examples/codex-chat-math.md#table-math-in-chat) で、列の位置と数式の表示を確認する。
+
+表の確認範囲（macOS 26.6、インストール版 `26.1212.41730`）。Codex の通常の会話画面での描画は未確認。Pandoc 3.10 を使った補助試験では、GFM 入力の生の縦棒を含む行で右端の「保持」が落ちた。書き換えた四種の式、対照の行と表外の式は保持された。Pandoc の `markdown+tex_math_single_backslash` 入力では生の縦棒を含む行も保持された。
+
 ## <a id="code-tab-katex"></a>Claude の Code タブで LaTeX を書くときの規則
 
 <a id="code-tab-default-form"></a>**既定の書き方 (3 行)** — 書くときはこの形を使う。 下の関門のどれにも当たらない形で、 描かれ方は標準の LaTeX と同じ:
