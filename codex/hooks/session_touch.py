@@ -1626,7 +1626,9 @@ def nudge(event: dict[str, Any]) -> int:
     reason = (
         "Completion Git gate found unresolved repository state: "
         f"{detail}. Before reporting completion, inspect dirty/ahead/behind state, "
-        "commit the authorized task paths, and push in the same command chain; then "
+        "commit the authorized task paths, and push in the very next call with "
+        "`git push origin <branch>` alone (the installed push rule matches no longer command: "
+        "codex/PARITY.md#normal-git-push-rule); then "
         "verify local HEAD equals the live remote branch head. Only paths this thread wrote "
         "(tracked writes and files changed during its tool calls) and its own commits are "
         "counted; other sessions' changes are not. A file you changed and leave uncommitted "

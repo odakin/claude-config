@@ -1453,6 +1453,15 @@ class AttributionTests(unittest.TestCase):
         with patch.object(gate, "HEDGE_SECONDS", 0.3):
             self.released()
 
+    def test_a_commit_whose_push_is_its_own_next_call_is_released_and_a_missing_push_holds(self):
+        self.committed(push=False)
+        reason = self.blocked("local HEAD")
+        self.assertIn("`git push origin <branch>` alone", reason)
+        self.assertNotIn("same command chain", reason)
+        self.track("git push origin main")
+        self.git("push", "-q", "origin", "main")
+        self.released()
+
     def test_an_undelivered_commit_still_holds_on_a_slow_remote(self):
         self.committed(push=False)
         self.slow_remote(shared=30, direct=0)
