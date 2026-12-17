@@ -567,13 +567,21 @@ tag-publishing forms remain `decision = "prompt"`.
 For an authorized delivery, set the shell tool's working directory to the
 verified repository. Check the effective push URL(s), destination ref and
 outgoing changes against the owner's workflow. On local `main` tracking the
-authorized `origin/main`, end the add/commit chain with `git push origin main`;
-use the corresponding spelling above for another supported default branch or
-a detached HEAD. Keep any absolute `git -C` required by the add/commit hooks
-on those commands. A bare `git push` or `git -C <repo> push` does not match
-this managed rule. If tool approval is required, identify the standing grant,
-verified destination and outgoing changes in the request. A denial remains
-binding under the runtime's approval process. After an authorized push,
+authorized `origin/main`, commit first, then run `git push origin main` in the
+very next call, as the whole command; use the corresponding spelling above for
+another supported default branch or a detached HEAD. Keep any absolute `git -C`
+required by the add/commit hooks on those commands. The rule matches the whole
+command only: a chain that ends with the push, a push with another option
+(`-q`), a bare `git push` and `git -C <repo> push` do not match it. They run
+inside the sandbox, which has no network, or go to the approval reviewer, which
+can refuse them as an unannounced change of the default branch. Measured: in
+threads that cannot ask for approval, the push alone arrived every time, and a
+chained push almost never did. Do not end the turn between the commit and the
+push; the completion gate holds a commit that was not delivered. If tool approval
+is required, identify the standing grant, verified destination and outgoing
+changes in the request. A denial remains binding under the runtime's approval
+process: a refused chain is not split afterwards to get its push through; report
+it and ask the owner. After an authorized push,
 verify the live branch head under the [shared delivery rule](../CONVENTIONS.md#completion-git-gate).
 
 The installer also removes only the exact UI-generated `git push origin main` /
