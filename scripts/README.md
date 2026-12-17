@@ -266,6 +266,7 @@
 - **[jps-program-talks.py](jps-program-talks.py)** — 日本物理学会 (JPS) 年次大会 / 春季大会の Web program を機械で読む。
 - **[kakenhi-preflight.py](kakenhi-preflight.py)** — 科研費 研究計画調書の「機関事務が必ず突く点」を提出前に機械検出（様式骨格の生存 / 埋め込み指示の抽出 / 表記 lint / 経費明細の粒度・費目帰属、kakenhi-proposal.md#office-review-loop）
 - **[keynote-iwa-text.py](keynote-iwa-text.py)** — Extract a text inventory from Keynote .key slide IWA archives (layout/order not reconstructed).
+- **[keynote-structure.py](keynote-structure.py)** — Keynote の書類 (.key) の「論理のまとまり」 を調べ、 台紙と図をグループにし、 式の絵を本文の行内に入れる (画面の操作なし)。
 - **[latex-float-placement.py](latex-float-placement.py)** — 本文の図・表が付録の頁に流れていないかと、 頁より高い図・表が無いかを、 組版後の .aux と .log で確かめる。
 - **[latex-pdf-audit.py](latex-pdf-audit.py)** — Audit a LaTeX log and PDF, and optionally render numbered pages for visual review.
 - **[latex-sandbox-cache-probe.py](latex-sandbox-cache-probe.py)** — Compare LuaLaTeX cache layouts in an isolated, synthetic document build.
@@ -302,6 +303,7 @@
 - **[macos-input-sources.py](macos-input-sources.py)** — macOS の入力ソース (キーボード配列・IME とそのモード) を CLI で一覧・有効化・無効化・選択する
 - **[macos-notification-db.py](macos-notification-db.py)** — macOS 通知センターの DB から、ある app が出した通知 (題・副題・本文・時刻) を読む。
 - **[mail-to-pdf.py](mail-to-pdf.py)** — 受信したメールの本文 (text) を、 事務に出す添付書類の PDF にする (日本語可・秘密の値を伏せられる)。
+- **[make-keynote-sample.py](make-keynote-sample.py)** — keynote-structure.py を試すための、 合成した図と文だけの Keynote の書類を作る (PowerPoint の file を組んで、 Keynote に裏で読み込ませて保存する)。
 - **[make-review-sandbox.py](make-review-sandbox.py)** — [forwarder → ai-collaboration/scripts/make-review-sandbox.py] 封じた review sandbox (~/<sandbox-root>/<slug>/) を機械的に切る: 5 行の CLAUDE.md (= この dir 以外を読まない / 注入 reminder 無視 / git log 禁止 / 書くのは results と scratch のみ) + REVIEW-SPEC.md + 許可 file の copy
 - **[manuscript-candidate-regions.py](manuscript-candidate-regions.py)** — 候補の全文が原稿のどの保護領域に当たるかを、 書く前に engine の述語で出す。
 - **[manuscript-claim-guard-deadline.py](manuscript-claim-guard-deadline.py)** — 守りの道具 (PreToolUse) を自分の期限で打ち切り、 止める側に倒す部品
@@ -442,6 +444,7 @@
 - **[test_codex_mail_install.py](test_codex_mail_install.py)** — Installer tests run only below temporary directories, never real Codex home.
 - **[test_codex_worker_contract.py](test_codex_worker_contract.py)** — record-context boundaries and scoped observations (--selftest, --against OLD_HOOK).
 - **[test_cross_product_child_close.py](test_cross_product_child_close.py)** — Isolated Claude parent roll call with Codex children. Native reads and writes are fakes.
+- **[test_keynote_structure.py](test_keynote_structure.py)** — keynote-structure.py を、 合成した小さな .key (zip + iwa) で試す。 Keynote は使わない。 通る例と、 止まる例の両方を見る。 使い方: python3 test_keynote_structure.py
 - **[test_reviewed_mail.py](test_reviewed_mail.py)** — Network-free adversarial checks of the reviewed-reply transaction.
 - **[test_reviewed_mail_cli.py](test_reviewed_mail_cli.py)** — Offline checks: CLI authorization shape, pagination, full source extraction.
 - **[tex-display-punctuation.py](tex-display-punctuation.py)** — LaTeX 原稿の display 数式の末尾の句読点と、 直後の散文の頭が合わない所を挙げる (式は書き換えず、 散文の側を直すための候補)。

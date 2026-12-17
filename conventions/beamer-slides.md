@@ -149,7 +149,7 @@ for i, p in enumerate(d):
 **編集可能な形で渡す実務レシピ**(2026-08 実測。「PDF 各頁を画像で貼った pptx」は 100% 忠実だが編集ベースにならない):
 
 1. python-pptx 等で**ネイティブ text box の pptx を再構築**する(デザイン token = 色・階層・余白を移植)。フォントは TeX 専用書体(Fira/原ノ味)でなく **Mac ネイティブ(例: Hiragino Sans)を明示**。CJK は `a:latin` だけでなく `a:ea`/`a:cs` にも typeface を書く。
-2. **数式だけは画像**にする(standalone LaTeX → pdfcrop → PNG)。**LaTeX ソースを README 等に添える** — Keynote は 挿入 > 方程式 が LaTeX を受けるので、受け手がネイティブ数式に置換できる。
+2. **数式だけは画像**にする(standalone LaTeX → pdfcrop → PNG)。 Keynote の本文の行内に入れる・図と台紙をグループにする手順と道具 = [`keynote-slide-structure.md`](keynote-slide-structure.md)。**LaTeX ソースを README 等に添える** — Keynote は 挿入 > 方程式 が LaTeX を受けるので、受け手がネイティブ数式に置換できる。
 3. AppleScript で `.key` 化: `open (POSIX file …)` → `save d in POSIX file "….key"` → `export d to … as PDF`(この PDF が「Keynote が実際に描画した姿」= 視覚 QA の対象)。 別の書類の slide を AppleScript で写す (`duplicate … to … of document B`) と Keynote が落ちる = 写し先の書類の中で作り直す ([`macos-gui-app-automation.md#cross-document-command-crash`](macos-gui-app-automation.md#cross-document-command-crash))。
 
 **Keynote import の落とし穴 3 つ**(いずれも 2026-08 バイセクトで確定):
