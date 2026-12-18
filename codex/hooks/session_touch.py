@@ -1202,16 +1202,19 @@ RETIRED_ACK = ("The owner acknowledgement (git-gate-ack) is retired: the gate co
                "(scripts/stale-worktree-changes.py). Nothing was recorded.")
 
 
-def record_foreign(path: Path, counts: dict[str, int]) -> None:
+def record_foreign(path: Path, found: dict[str, list[str]]) -> None:
     """Keep beside the state what this Stop did not count (other sessions' changes), and show nothing. The Codex app
     draws a Stop hook's systemMessage as a warning box over the composer even when the turn ends normally, and an
-    owner read that box as a Git error. Old changes without an owner are listed by scripts/stale-worktree-changes.py."""
-    if not counts:
+    owner read that box as a Git error. Old changes without an owner are listed by scripts/stale-worktree-changes.py.
+    The second line names the files, so the check that closes a finished thread (scripts/codex-thread-close.py) does not
+    hold it for changes this check has already found to be another window's (measured: it did, 25 seconds later)."""
+    if not found:
         return
-    now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
-    detail = ", ".join(f"{Path(root).name} {n}" for root, n in sorted(counts.items()))
+    at = datetime.datetime.now().astimezone()
+    detail = ", ".join(f"{Path(root).name} {len(names)}" for root, names in sorted(found.items()))
+    names = json.dumps({"at": at.timestamp(), "paths": found})  # ASCII: a name that is not text must not stop the check
     try:
-        path.with_suffix(".foreign").write_text(f"{now} not counted: {detail}\n", encoding="utf-8")
+        path.with_suffix(".foreign").write_text(f"{at.isoformat(timespec='seconds')} not counted: {detail}\n{names}\n", encoding="utf-8")
     except OSError:
         pass
 
@@ -1769,7 +1772,7 @@ def nudge(event: dict[str, Any]) -> int:
     now = time.time()
     calls = rollout_calls(event, now)
     inspection_context(event, state["repos"])
-    foreign_counts: dict[str, int] = {}
+    foreign: dict[str, list[str]] = {}
     # A repository's remote is asked as soon as its local checks are done, while the next one's run: each query has
     # the rest of the time limit, whatever the others take.
     checks: list[tuple[Path, dict[str, Any], dict[str, Any], Any, Any]] = []
@@ -1796,7 +1799,7 @@ def nudge(event: dict[str, Any]) -> int:
                 except StopIteration as done:
                     found = done.value
             if observation.get("foreign_paths"):
-                foreign_counts[str(root)] = len(observation["foreign_paths"])
+                foreign[str(root)] = observation["foreign_paths"]
             issues.extend(found)
             observations.append((root, entry, observation, found))
     notice = (dirty_notice_manifest(session if isinstance(session, str) else "", observations)
@@ -1855,7 +1858,7 @@ def nudge(event: dict[str, Any]) -> int:
                     if not issues and not keep:
                         if not has_notice:
                             path.unlink(missing_ok=True)
-                            record_foreign(path, foreign_counts)
+                            record_foreign(path, foreign)
                             emit({})
                             return 0
                         state["repos"] = {}
@@ -1866,7 +1869,7 @@ def nudge(event: dict[str, Any]) -> int:
             issues.append("Git gate state could not be verified")
     issues = [issue for issue in issues if issue not in duplicates]
     if not issues:
-        record_foreign(path, foreign_counts)
+        record_foreign(path, foreign)
         emit({})
         return 0
 

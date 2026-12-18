@@ -1124,6 +1124,15 @@ class AttributionTests(unittest.TestCase):
         # Nothing is shown: the app draws a message as a warning box, and an owner read it as a Git error.
         self.assertEqual(self.nudge(), {})
         self.assertIn(f"not counted: {self.repo.name} 2", self.uncounted())
+        # The names too: the check that closes a finished thread reads them (scripts/codex-thread-close.py ended_foreign).
+        row = json.loads(self.uncounted().splitlines()[1])
+        self.assertEqual({Path(k).name: v for k, v in row["paths"].items()}, {self.repo.name: ["foreign a", "new from elsewhere"]})
+        self.assertLess(abs(time.time() - row["at"]), 60)
+
+    def test_a_name_that_is_not_text_is_recorded_too(self):
+        path = self.root / "x.json"
+        gate.record_foreign(path, {str(self.repo): ["bad\udcff"]})
+        self.assertEqual(json.loads(path.with_suffix(".foreign").read_text().splitlines()[1])["paths"], {str(self.repo): ["bad\udcff"]})
         self.assertEqual(self.nudge(), {})
 
     def uncounted(self):
