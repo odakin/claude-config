@@ -1110,7 +1110,11 @@ class WrapRetry(unittest.TestCase):
         passed = self.turn(self.first, 100, self.gate_item(1), self.gate_item(0))
         self.assertTrue(self.check([passed])["closable"])
         other = self.gate_item(0, **{"--request": "20261201T010000Z-codex-001122"})
-        self.assertEqual("unverified", self.check([self.turn(self.first, 100, self.gate_item(1), other)])["wrap"])
+        # One of two requests failed: the turn failed (it does not pass on the other request's answer).
+        self.assertEqual("gate_failed", self.check([self.turn(self.first, 100, self.gate_item(1), other)])["wrap"])
+        elsewhere = self.gate_item(0, **{"--session": "role-other-worker"})
+        self.assertEqual("unverified", self.check([self.turn(self.first, 100, self.gate_item(0), elsewhere)])["wrap"])
+
 
     def test_live_work_owner_wait_and_git_are_not_retryable(self):
         failed = self.turn(self.first, 100, self.gate_item(1))
@@ -1121,6 +1125,87 @@ class WrapRetry(unittest.TestCase):
                              (failed, {"queued": None}), (failed, {"queued": 1})]:
             with self.subTest(turn=turn, kwargs=kwargs):
                 self.assertFalse(self.check([turn], **kwargs)["wrap_retry"])
+
+
+class PlainWrap(unittest.TestCase):
+    """A wrap with open work, and the wraps that were not counted (CONTRACT.md#codex-worker-wrap-readiness).
+    Runs without the board engine beside this checkout (CI), unlike some WrapRetry tests."""
+    first, second, request = WrapRetry.first, WrapRetry.second, WrapRetry.request
+    setUp, gate_item, turn, check = WrapRetry.setUp, WrapRetry.gate_item, WrapRetry.turn, WrapRetry.check
+
+    WORK = {"type": "commandExecution", "command": "python3 /x/scripts/codex-wrap-inventory.py 10000001",
+            "status": "completed", "exitCode": 0}
+
+    def test_open_work_does_not_stop_a_wrap_that_did_wrap_work(self):
+        wrapped = self.turn(self.first, 100, self.gate_item(3), self.WORK, {"type": "agentMessage", "text": "wrapped"})
+        state = self.check([wrapped])
+        self.assertTrue(state["closable"], state["reasons"])
+        self.assertEqual("turn 1", state["wrap"])
+        for work in ({"type": "fileChange"}, dict(self.WORK, command="git -C /x commit -qm wrap"),
+                     dict(self.WORK, command="python3 board.py note --summary '締めの記録: moved'")):
+            with self.subTest(work=work):
+                self.assertTrue(self.check([self.turn(self.first, 100, self.gate_item(3), work)])["closable"])
+
+    def test_a_turn_that_only_read_the_check_is_not_a_wrap(self):
+        for extra in ((), ({"type": "commandExecution", "command": "sed -n 1,40p conventions/closing-sweep.md",
+                            "status": "completed", "exitCode": 0},)):
+            with self.subTest(extra=extra):
+                stopped = self.turn(self.first, 100, self.gate_item(3), *extra)
+                state = self.check([stopped])
+                self.assertFalse(state["closable"])
+                self.assertEqual("missing", state["wrap"])
+                self.assertTrue(state["wrap_only"])       # the parent may ask for the wrap
+                self.assertNotIn("gate_failed", state["wrap"])
+        later = self.turn(self.second, 200, self.gate_item(0))
+        self.assertTrue(self.check([self.turn(self.first, 100, self.gate_item(3)), later])["closable"])
+
+    def test_a_persons_bare_wrap_stopped_by_an_older_check_leaves_no_failure(self):
+        stopped = self.turn(self.first, 100, self.gate_item(1))
+        stopped["items"][0] = {"type": "userMessage", "content": "wrap"}
+        state = self.check([stopped, self.turn(self.second, 200, self.gate_item(0))])
+        self.assertTrue(state["closable"], state["reasons"])
+        slash = self.turn(self.first, 100, self.gate_item(1))     # the short /wrap keeps the retry rule
+        self.assertEqual("gate_failed", self.check([slash, self.turn(self.second, 200, self.gate_item(0))])["wrap"])
+
+    def test_an_open_wrap_cut_off_before_its_end_is_not_finished(self):
+        cut = dict(self.turn(self.first, 100, self.gate_item(3), {"type": "fileChange"}), status="interrupted",
+                   completedAt=None)
+        state = self.check([cut])
+        self.assertFalse(state["closable"])
+        self.assertEqual("unfinished", state["wrap"])
+
+    def test_a_window_holding_two_requests_passes_only_when_both_pass(self):
+        other = {"--request": "20261201T010000Z-codex-001122"}
+        both = self.turn(self.first, 100, self.gate_item(0), self.gate_item(0, **other))
+        self.assertTrue(self.check([both])["closable"])
+        for codes, wrap in (((0, 3), "turn 1"), ((3, 1), "gate_failed"), ((1, 0), "gate_failed")):
+            with self.subTest(codes=codes):
+                turn = self.turn(self.first, 100, self.gate_item(codes[0]), self.gate_item(codes[1], **other), self.WORK)
+                self.assertEqual(wrap, self.check([turn])["wrap"])
+
+    def test_wrap_after_board_work_is_stale_and_others_receipts_are_not_work(self):
+        wrap = self.turn(self.first, 100, self.gate_item(3), self.WORK)
+        for command, stale in (("python3 /x/board.py accept --request r", True), ("python3 /x/board.py submit --request r", True),
+                               ("python3 /x/board.py claim --request r", True), ("python3 /x/board.py note --summary x", False),
+                               ("python3 /x/board.py show --request r --sync", False)):
+            with self.subTest(command=command):
+                later = self.turn(self.second, 200, dict(self.WORK, command=command))
+                later["items"][0] = {"type": "userMessage", "content": "続けて"}
+                state = self.check([wrap, later])
+                self.assertEqual(stale, state["wrap"] == "stale", state["reasons"])
+
+
+class WrapInput(unittest.TestCase):
+    def test_the_wrap_request_is_read_with_any_spacing_and_the_bare_word(self):
+        is_wrap = G["is_wrap_input"]
+        text = G["WRAP_TEXT"]
+        squeezed = text.replace("SESSION を 整え", "SESSION を整え") if "SESSION を 整え" in text else text.replace(" ", "", 1)
+        self.assertNotEqual(text, squeezed)
+        for typed, expected in ((text, True), (squeezed, True), (text + "\n", True), ("wrap", True), ("Wrap", True),
+                                ("/wrap", True), ("$wrap", True), (text.replace("wrap skill", "wrap-close skill"), False),
+                                ("「wrap」 と書いて", False), ("wrapper", False), ("wrap-close", False)):
+            with self.subTest(typed=typed[:30]):
+                self.assertEqual(expected, is_wrap({"content": [{"type": "text", "text": typed}]}))
 
 
 if __name__=='__main__':

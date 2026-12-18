@@ -164,6 +164,7 @@
 - **[codex-close-one-pass.mutants.json](codex-close-one-pass.mutants.json)** — codex-thread-close.py が、 窓の残りでないものを残す理由に数えず、 本物の残りは残す所 (test_codex_close_one_pass.py) の試験に歯があることを、 要所を 1 か所ずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。
 - **[codex-close-readback-wiring.mutants.json](codex-close-readback-wiring.mutants.json)** — Codex の窓を閉じる道具 (親) が、 退役の読み戻しに、 退役の記録を持つ owner の掲示板 1 枚の event を全部 (note だけの話題も) 渡す配線を外した版で、 配線の試験が落ちるか (unittest の -v の行で読む)
 - **[codex-headless-launch-check.py](codex-headless-launch-check.py)** — 掲示板の依頼の worker や盲検の判定 session を headless の `codex exec` で起こす Bash を止め、 Codex アプリに出る起こし方を出す (理由を書けば通す。 hook の engine)。
+- **[codex-plain-wrap.mutants.json](codex-plain-wrap.mutants.json)** — codex-thread-close.py の締めの記録の読み方 (残りが在っても締めは回す = 確かめの終了値 3、 依頼を 2 つ持つ窓の確かめ、 手で書いた締めの文の空白、 記号の無い wrap、 締めの後の掲示板の仕事) の試験に歯があることを、 直しを 1 つずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。
 - **[codex-thread-close.mutants.json](codex-thread-close.mutants.json)** — codex-thread-close.py の selftest の掲示板の foil に歯があることを、 次の依頼の読み方の直しの一部を外した mutant 8 本で確かめる (7・8 本目 = 作業ツリーの現物の処置の門) spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[codex-thread-close.py](codex-thread-close.py)** — 仕事を終えた Codex のチャット (thread) を、 wrap させてから archive する (指揮役が使う)。 判定 (list / check)・wrap の依頼・wrap の turn の待ち・archive・戻し (unarchive)。 --selftest。
 - **[codex-wrap-inventory.py](codex-wrap-inventory.py)** — Codexの指定sessionの会話・道具・委譲先をread-onlyで集める。--selftest。

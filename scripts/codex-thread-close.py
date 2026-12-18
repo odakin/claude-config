@@ -129,7 +129,12 @@ RETRY_TOKEN = re.compile(r"[0-9a-f]{32}")
 # measured: three windows archived themselves and each read "no wrap record"). Just before archiving it posts a board
 # note headed this way on its request; that note is its wrap record (conventions/closing-sweep.md#wrap-close).
 WRAP_NOTE_HEAD = "締めの記録:"
-WRAP_RX = re.compile(r"[$/]wrap(?:\s+(?:please|してください|お願いします)[。.!！]?)?", re.I)
+WRAP_RX = re.compile(r"[$/]?wrap(?:\s+(?:please|してください|お願いします)[。.!！]?)?", re.I)  # the whole message only
+# Work only a wrap does: a turn whose board check reported open work (exit 3) counts as a wrap only with one of these.
+WRAP_WORK_RX = re.compile(r"codex-wrap-inventory|session-scripts-report|session-reply-knowledge-report"
+                          r"|\bgit\b[^\n|;&]*\b(?:commit|push)\b|締めの記録:")
+# Board work after a wrap is work the wrap did not cover (reading the board and posting a note are not).
+BOARD_WORK_RX = re.compile(r"\bboard\.py\s+(?:claim|submit|accept|revise|update|handover|pickup)\b")
 GIT_WRITE_RX = re.compile(r"\bgit\b[^\n|;&]*\b(?:commit|push|merge|rebase|cherry-pick|reset|revert)\b")
 QUESTION_TAIL = re.compile(r"[?？]\s*$|(?:ますか|でしょうか|ませんか|どうしますか|いかがですか|よいですか|いいですか)[。．]?\s*$"
                            r"|(?:ください|下さい|お願いします)[。．]?\s*$")
@@ -223,7 +228,10 @@ def is_wrap_input(item: dict) -> bool:
                                          for x in content):
         return True
     text = text_of(content).strip()
-    return text == WRAP_TEXT or bool(WRAP_RX.fullmatch(text)) or retry_prompt_token(text) is not None
+    # A conductor that types the wrap request by hand may space it differently (measured: one space less, and two
+    # finished wraps were not counted); a different word is still not the request.
+    return (re.sub(r"\s+", "", text) == re.sub(r"\s+", "", WRAP_TEXT) or bool(WRAP_RX.fullmatch(text))
+            or retry_prompt_token(text) is not None)
 
 
 def asked_by_parent(turn: dict, index: int, delegated) -> bool:
@@ -343,17 +351,35 @@ def wrap_gate_command(item, tid):
     code = item.get("exitCode")
     if type(code) is not int or item.get("status") not in {"completed", "failed"}:
         return "unverified", gate
+    if code == 3:
+        return "open", gate   # read, and work remains: the wrap goes on, the closing waits (CONTRACT.md#codex-worker-wrap-readiness)
     return ("passed" if code == 0 and item["status"] == "completed" else "failed"), gate
 
 
 def wrap_gate(turn, tid):
+    """The turn's board checks. A later check of the same request replaces an earlier one; checks of several requests
+    (a window holding two) must all be on one board and role, and the turn passes only when every request passed,
+    fails when one failed, and is open when one was open and none failed. The gate returned is the last one checked,
+    with the other requests listed (measured: a window that checked both of its requests could never pass)."""
     results = [result for item in (turn.get("items") or []) if (result := wrap_gate_command(item, tid))]
     if not results:
         return "missing", None
-    status, gate = results[-1]
-    if gate is None or any(other != gate for _, other in results):
+    if any(gate is None for _, gate in results) or len({(g["root"], g["role"]) for _, g in results}) != 1:
         return "unverified", None
+    latest = {}
+    for status, gate in results:
+        latest[gate["request"]] = status
+    status = next(s for s in ("unverified", "failed", "open", "passed") if s in latest.values())
+    gate = dict(results[-1][1])
+    if len(latest) > 1:
+        gate["requests"] = sorted(latest)
     return status, gate
+
+
+def wrap_work_done(turn) -> bool:
+    return any(item.get("type") == "fileChange"
+               or (item.get("type") == "commandExecution" and WRAP_WORK_RX.search(item.get("command") or ""))
+               for item in turn.get("items") or [])
 
 
 def possible_app_wrap(item):
@@ -375,6 +401,11 @@ def wrap_attempts(turns, tid, delegated, records):
         if not trusted and not any(possible_app_wrap(it) for it in items):
             continue
         gate_status, gate = wrap_gate(turn, tid) if trusted else ("unverified", None)
+        if gate_status == "open" and not wrap_work_done(turn):
+            continue   # the check answered and the turn stopped there: no wrap was done (an older launch text)
+        if (gate_status == "failed" and not wrap_work_done(turn) and index not in delegated
+                and [text_of(it.get("content")).strip().lower() for it in user] == ["wrap"]):
+            continue   # the person's bare `wrap`, stopped by an older check before any wrap work: nothing to retry
         turn_id = turn.get("id")
         attempts.append({"index": index, "turn": turn_id, "trusted": trusted,
                          "gate_status": gate_status, "gate": gate, "held": turn_id in holds,
@@ -626,7 +657,7 @@ def wrap_barrier(turns, attempts, delegated, records, completed_readback=None):
             return "retry_pending", None
         receipt = receipts[0]
         if (not receipt["trusted"] or not receipt["completed"] or receipt["held"]
-                or receipt["gate_status"] != "passed" or receipt["gate"] != reservation.get("gate")):
+                or receipt["gate_status"] not in ("passed", "open") or receipt["gate"] != reservation.get("gate")):
             return "retry_pending", receipt
         recovered.append(receipt)
 
@@ -639,6 +670,14 @@ def wrap_barrier(turns, attempts, delegated, records, completed_readback=None):
                             for later in recovered)):
             return "gate_failed", attempt
     return None, None
+
+
+def unwrapped_work(item) -> bool:
+    """Work after a wrap that the wrap did not cover: a file change, a commit or push, or moving a request on the board
+    (claiming, submitting, reviewing). Others' receipts are not this thread's work (no second wrap for them)."""
+    command = item.get("command") or "" if item.get("type") == "commandExecution" else None
+    return item.get("type") == "fileChange" or (command is not None and bool(GIT_WRITE_RX.search(command)
+                                                                             or BOARD_WORK_RX.search(command)))
 
 
 def turn_running(turn: dict) -> bool:
@@ -1796,11 +1835,10 @@ def judge(tid: str, thread: dict, row: dict | None, links: dict, evidence: str |
     else:
         if attempt is None and noted is not None:
             later = [it for tu in turns if float(tu.get("startedAt") or 0) > noted for it in tu.get("items") or []
-                     if it.get("type") == "fileChange" or (it.get("type") == "commandExecution"
-                                                            and GIT_WRITE_RX.search(it.get("command") or ""))]
+                     if unwrapped_work(it)]
             if later:
                 wrap_state, wrap_missing = "stale", True
-                reasons.append(f"締めの記録の後にこの thread が file を変えた・commit した ({len(later)} 件)")
+                reasons.append(f"締めの記録の後にこの thread が file を変えた・commit した・依頼を動かした ({len(later)} 件)")
             else:
                 wrap_state = f"締めの記録 {iso(noted)}"
         elif attempt is None:
@@ -1814,12 +1852,10 @@ def judge(tid: str, thread: dict, row: dict | None, links: dict, evidence: str |
             reasons.append(f"wrap の turn が終わっていない ({turns[wrap_turn].get('status')})")
         else:
             wrap_turn = attempt["index"]
-            later = [it for tu in turns[wrap_turn + 1:] for it in tu.get("items") or []
-                     if it.get("type") == "fileChange" or (it.get("type") == "commandExecution"
-                                                            and GIT_WRITE_RX.search(it.get("command") or ""))]
+            later = [it for tu in turns[wrap_turn + 1:] for it in tu.get("items") or [] if unwrapped_work(it)]
             if later:
                 wrap_state, wrap_missing = "stale", True
-                reasons.append("wrap の後にこの thread が file を変えた・commit した ("
+                reasons.append("wrap の後にこの thread が file を変えた・commit した・依頼を動かした ("
                                f"{len(later)} 件) = その分は wrap されていない")
             else:
                 wrap_state = f"turn {wrap_turn + 1}"
