@@ -17,6 +17,7 @@ setup.sh が `~/.claude/hooks/` に symlink する hook 群 (`*.sh` / `*.py` の
 - **[chat-math-display-fix.test.sh](chat-math-display-fix.test.sh)** — 表示の hook (MessageDisplay) と、 chat-math-render-guard の直す部品・追記・差し戻しの後の判定・数式でない `$` の selftest
 - **[chat-math-render-guard.py](chat-math-render-guard.py)** — Stop: 最終発話の数式 (`\(…\)` / `$…$` / `$$…$$` / `\[…\]`) のうち desktop の Code タブが生 TeX のまま出す形を、 本体の判定式を写して見つけ、 直した形を添えて追記させる
 - **[chat-math-render-guard.test.sh](chat-math-render-guard.test.sh)** — logic + incident-replay selftest
+- **[chat-math-render-guard.truth.json](chat-math-render-guard.truth.json)** — アプリの部品に描かせた数式の正解の表 — chat-math-render-guard.py の判定式を実物と突き合わせる試験 (chat-math-render-guard.test.sh の §D) が読む
 - **[chat-path-base-nudge.sh](chat-path-base-nudge.sh)** — PostToolUse(Bash): 作業ディレクトリが session を始めたフォルダから離れたとき、 chat の file 参照 (link の href・inline code の dir/file.ext) を右パネルが開く基準は変わらないことを、 session × 作業ディレクトリごとに 1 回だけ知らせる
 - **[chat-path-base-nudge.test.sh](chat-path-base-nudge.test.sh)** — logic selftest
 - **[cli-binary-read-nudge.py](cli-binary-read-nudge.py)** — Claude Code 本体 (CLI の binary・埋込 engine・app の bundle) を使い捨ての code で読む Bash に、 道具 claude-app-bundle.py を 1 session に 1 回知らせる PreToolUse の入口 (止めない)。 述語・本体・--selftest = scripts/cli-binary-read-check.py

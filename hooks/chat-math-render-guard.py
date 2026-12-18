@@ -54,7 +54,7 @@ fire = session の entrypoint が claude-desktop / claude-desktop-3p (右パネ�
   fail-open: transcript の不在・JSON の壊れ・例外は沈黙。 部品は持たない (単一 file。 Windows の copy 配線でも動く。
   表示の hook はこの file を部品として読む)。
 窓ごとに 1 回: 表示の hook が全部直した返事は止めない。 ただし、 その窓で最初の 1 回だけは止める。 直るのは画面に送る文だけで、 会話記録は
-  元の形のまま残り、 知らせなければ Claude は同じ形で書き続けるため (実測: 直した回の 4 分の 3 は、 同じ窓で 2 回目以降)。
+  元の形のまま残り、 知らせなければ Claude は同じ形で書き続けるため (実測: 直した回の多くは、 同じ窓で 2 回目以降)。
 返事が link した md: 返事の本文の link が指す md のうち、 7 日以内に変わったものを同じ判定式で見る (アプリのファイル欄の描画器は返事と同じ)。
   生で出る式があれば、 行・理由・直した形を並べて 1 回止める。 同じ file の同じ中身では、 どの窓でも 2 度は止めない
   (~/.claude/state/chat-math-md-seen.json)。 悪い例をわざと書く file (conventions/・hooks/・scripts/・examples/ の中、 CLAUDE.md・AGENTS.md・
