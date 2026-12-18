@@ -634,6 +634,7 @@
 - **[lib/transcript_turns.py](lib/transcript_turns.py)** — Claude Code の transcript (jsonl) を turn に分けて最終 assistant 発話を取り出す共通部品（Stop hook の「今の turn の最終発話」 と、 過去 transcript で句を校正する calibrate-final-message-pattern.py が同じ境界で読む。 引用の中かの判定 inside_quote と、 match を含む 1 文を返す sentence_around も持つ）
 - **[lib/unattended_stop.py](lib/unattended_stop.py)** — 無人の書き手が「正しく止めた回」 (関門で書かなかった・push できなかった) を machine-local に記録し、 定期実行の失敗の一覧 (check-cron-health.py) が数える部品。 --selftest 内蔵。
 - **[lib/web_driver.py](lib/web_driver.py)** — 「値の正本 → 画面に打つ操作列」 を決定的に生成する site 非依存 harness
+- **[lib/window_names.py](lib/window_names.py)** — read a window's name with the one part that makes it (the board's `window_name.py`).
 - **[lib/worker_observations.py](lib/worker_observations.py)** — Machine-local worker observations for a Codex parent; metadata, not authority.
 - **[lib/worker_record_clause.py](lib/worker_record_clause.py)** — Shared report contract text for vendor-specific delegation adapters.
 - **[lib/worker_safety_stop.py](lib/worker_safety_stop.py)** — Inspect typed refusal markers without emitting conversation or reasoning text.
