@@ -2,9 +2,11 @@
 """window_names.py — read a window's name with the one part that makes it (the board's `window_name.py`).
 
 The rule = conventions/multi-session-coordination.md#window-names. The maker lives with the board, in a checkout of
-ai-collaboration next to this repository (env `WINDOW_NAME_PART` = another path). Without it, the tags in front of a name
-are still dropped and the model at the end is read in its bracketed form, so a machine with this repository alone keeps
-the comparisons it had. `--selftest`.
+ai-collaboration next to this repository (env `WINDOW_NAME_PART` = another path). Without it (a machine or a CI checkout
+with this repository alone), the old forms are still read: the tags in front of a name and the model at the end, in its
+bracketed form or the old tail ` · <model> <effort>`, are dropped, so two names of the same work compare equal as with the
+part (measured: a CI checkout without the part read an old name with its tail and missed the owner naming that window).
+`--selftest`.
 """
 import importlib.util
 import os
@@ -15,6 +17,8 @@ _HERE = os.path.dirname(os.path.realpath(__file__))
 _PART = os.path.join(_HERE, '..', '..', '..', 'ai-collaboration', 'board', 'window_name.py')
 _FRONT = re.compile(r'^\s*(?:\[[^\]]*\]\s*)+')
 _END = re.compile(r'\s*\[(fable|opus|sonnet|haiku|sol|astra)\]\s*$', re.I)
+_OLD_TAIL = re.compile(r'\s*[·・]\s*(?:claude-[\w.-]+|gpt-[\w.-]+|(?:fable|opus|sonnet|haiku|sol|astra)(?:\s*\d+(?:\.\d+)*)?)'
+                       r'(?:\s+(?:low|medium|high|xhigh|max))?\s*$', re.I)
 _loaded = {}
 
 
@@ -36,7 +40,7 @@ def part(path=None):
 def work_of(name):
     """The name without its tags and its model = what two names of the same work share."""
     p = part()
-    return p.work_of(name) if p else ' '.join(_END.sub('', _FRONT.sub('', name or '')).split())
+    return p.work_of(name) if p else ' '.join(_OLD_TAIL.sub('', _END.sub('', _FRONT.sub('', name or ''))).split())
 
 
 def family_in(name):
@@ -66,6 +70,9 @@ def selftest():
     os.environ['WINDOW_NAME_PART'] = os.path.join(_HERE, 'no-such-part.py')
     try:
         check((work_of(new), work_of(old)), ('合成の依頼 A',) * 2, 'without the maker: both forms give the work')
+        tails = ('合成の依頼 A · opus xhigh', '合成の依頼 A · Fable 5.1 max', '[model: opus xhigh] 合成の依頼 A · gpt-6.2-sol xhigh')
+        check([work_of(t) for t in tails], ['合成の依頼 A'] * 3, 'without the maker: the old tail ` · <model> <effort>` is dropped')
+        check(work_of('式と表の直し · 2 回目'), '式と表の直し · 2 回目', 'without the maker: a tail that names no model stays')
         check((family_in(new), family_in(old), rename(new, 'fable')), ('opus', '', ''), 'without the maker: family and rename')
     finally:
         os.environ.pop('WINDOW_NAME_PART')
