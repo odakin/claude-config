@@ -1,0 +1,72 @@
+{
+ "_comment": "check-codex-window-placement.py の広がった窓の判定 (掲示板の起動の控え × 最初の turn は狭い × 保存値は広い × 中の窓) の selftest に歯があることを、 条件を 1 つずつ外した版で確かめる spec (check-foil-teeth.py が読む)。",
+ "target": "check-codex-window-placement.py",
+ "run": "env PYTHONPATH={spec_dir}/lib python3 {} --selftest",
+ "pass_marker": "PASS ",
+ "fail_marker": "FAIL ",
+ "mutants": [
+  {
+   "name": "最初の turn を見ない (最初から広い窓も名指す)",
+   "pairs": [
+    [
+     "cp.folder_writable(folder, write) and first_turn_narrow(got[1])",
+     "cp.folder_writable(folder, write)"
+    ]
+   ],
+   "expect_fail": [
+    "最初の turn は狭く今は登録フォルダに書けるものだけ"
+   ]
+  },
+  {
+   "name": "保存値を見ない (狭いままの窓も名指す)",
+   "pairs": [
+    [
+     "cp.folder_writable(folder, write) and first_turn_narrow(got[1])",
+     "first_turn_narrow(got[1])"
+    ]
+   ],
+   "expect_fail": [
+    "最初の turn は狭く今は登録フォルダに書けるものだけ"
+   ]
+  },
+  {
+   "name": "起動の控えを見ない (本人が開いた窓も名指す)",
+   "pairs": [
+    [
+     "if r[\"id\"] in requests and r[\"verdict\"] == \"inside\"]",
+     "if r[\"verdict\"] == \"inside\"]"
+    ]
+   ],
+   "expect_fail": [
+    "最初の turn は狭く今は登録フォルダに書けるものだけ"
+   ]
+  },
+  {
+   "name": "外の窓も数える",
+   "pairs": [
+    [
+     "if r[\"id\"] in requests and r[\"verdict\"] == \"inside\"]",
+     "if r[\"id\"] in requests]"
+    ]
+   ],
+   "expect_fail": [
+    "最初の turn は狭く今は登録フォルダに書けるものだけ"
+   ]
+  },
+  {
+   "name": "広がった窓の行を出さない",
+   "pairs": [
+    [
+     "    if wide:\n        print(wide_line(wide, a.project, requests))",
+     "    pass"
+    ]
+   ],
+   "expect_fail": [
+    "広がった窓だけでも 1 行と exit 1"
+   ],
+   "expect_pass": [
+    "外の窓だけを名指す"
+   ]
+  }
+ ]
+}
