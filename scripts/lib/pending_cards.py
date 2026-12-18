@@ -9,7 +9,7 @@
 述語:
   - card = `start_session` (旧 `spawn_task`) の結果の `Proposed "<題>" (task_id: task_…)`。 題・時刻・元の入力・
     hand-off 文の掲示板の request id (`request \\`<id>\\``) を持つ。
-  - 依頼の鎖 = 同じ request id の card (request id が無ければ同じ仕事の名前 = 題から頭の `[…]` を外したもの)。
+  - 依頼の鎖 = 同じ request id の card (request id が無ければ同じ仕事の名前 = 題から model の系統と古い形の tag を外したもの)。
     出し直した card は前の card の続きとして数える (7 日の期限・「あとで」 は鎖の最初の card から数える)。
   - 押された = (1) app の記録で `spawnedFrom.taskId` がその id の session が在る (押した瞬間にできる、 実測)
     (2) 会話記録の「The user started your proposal task_…」 (起こした側の次の turn に遅れて届く、 実測)、 届く前は
@@ -44,7 +44,11 @@ import glob
 import json
 import os
 import re
+import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import window_names  # noqa: E402  (the one reader of a window's name)
 
 PROPOSED = re.compile(r'Proposed "(?P<title>.*?)" \(task_id: (?P<tid>task_[0-9a-zA-Z]+)\)')
 STARTED = re.compile(r"The user started your proposal (task_[0-9a-zA-Z]+)")
@@ -120,7 +124,6 @@ def _ids(rx: re.Pattern, text: str) -> list[str]:
     return [g for m in rx.finditer(text) for g in m.groups() if g]
 TASK_ID = re.compile(r"task_[0-9a-zA-Z]+")
 REQUEST = re.compile(r"request `(\d{8}T\d{6}Z-[a-z]+-[0-9a-f]{6})`")
-TAG = re.compile(r"^\s*\[[^\]]*\]\s*")
 EXPIRE_SECONDS = 7 * 86400
 ROLLCALL_MARK = "🃏 押されていない card"
 REISSUE_HEAD = "🔁 押されていない card を一番下に出し直す"
@@ -242,10 +245,8 @@ def owner_rows(entries: list[dict]) -> list[int]:
 
 
 def short_name(title: str) -> str:
-    t = title or ""
-    while TAG.match(t):
-        t = TAG.sub("", t, count=1)
-    return t.strip() or (title or "").strip()
+    """The work a card's title names, without its model and the tags of the older form."""
+    return window_names.work_of(title) or (title or "").strip()
 
 
 def _app_started_ids(task_ids: set[str], since: float, until: float | None = None) -> set[str]:

@@ -122,6 +122,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import desktop_sessions as ds  # noqa: E402
 import owner_turn  # noqa: E402  (the one reader of the owner's typed prompts; the board gate reads the same)
+import window_names  # noqa: E402  (the one reader of a window's name)
 
 try:
     import session_model as sm  # noqa: E402
@@ -308,6 +309,7 @@ def board_first_on() -> bool:
 # ---- premium gate (top tier / max effort need a stated reason) ----
 
 PREMIUM_RULE = "claude-config/conventions/multi-session-coordination.md#premium-launch-reason"
+NAME_RULE = "claude-config/conventions/multi-session-coordination.md#window-names"
 MODEL_REASON = re.compile(r"\[model-reason:\s*([^\]]{12,})\]")
 EFFORT_REASON = re.compile(r"\[effort-reason:\s*([^\]]{12,})\]")
 RUN_LINE = re.compile(r"(?:must|should) run on (claude-[a-z0-9.-]+|fable|opus|sonnet|haiku|mythos)\b([^.\n]{0,40}?\bat ([a-z]+) effort)?", re.I)
@@ -328,7 +330,7 @@ def premium_gate_on() -> bool:
 def premium_asked(ti: dict) -> tuple[bool, bool, list[str]]:
     """(top tier asked, max effort asked, where): the start_session arguments, the hand-off's run line ("must/should run
     on <model> at <effort> effort") and the card's title tag `[model: …]`. A card that named Fable max only in its title
-    and its hand-off prose still started a Fable-max request (measured)."""
+    and its hand-off prose still started a Fable-max request (measured). The name's own form, `<work> [fable]`, is read too."""
     top, mx, where = False, False, []
     if tier(str(ti.get("model") or "")) == "fable":
         top = True; where.append(f"model 引数 {ti.get('model')}")
@@ -345,6 +347,8 @@ def premium_asked(ti: dict) -> tuple[bool, bool, list[str]]:
             top = True; where.append(f"title [model: {m.group(1).strip()}]")
         if "max" in words:
             mx = True; where.append(f"title [model: {m.group(1).strip()}] の max")
+    if window_names.family_in(ti.get("title") or "") == "fable" and not any(w.startswith("title") for w in where):
+        top = True; where.append("title の [fable]")
     return top, mx, list(dict.fromkeys(where))
 
 
@@ -502,11 +506,11 @@ def descends_from(rec: dict, caller_local: str) -> bool:
 
 
 def session_names(rec: dict) -> list[str]:
-    """The words the owner may name the session by: its ids, its title (and the title without its tags), its list name."""
+    """The words the owner may name the session by: its ids, its title (and the work in it, without the model), its list name."""
     lid, cli = rec.get("local_id") or "", rec.get("cli_id") or ""
     names = [lid, lid[6:14] if lid.startswith("local_") else "", cli[:8]]
     title = (rec.get("title") or "").strip()
-    head = re.split(r"\s+·\s+", re.sub(r"\[[^\]]*\]", " ", title))[0].strip()
+    head = window_names.work_of(title)
     names += [t for t in (title, head) if len(t) >= TOUCH_MIN_NAME]
     try:
         names += [s["name"] for s in (sm.live_sessions() if sm else [])
@@ -928,7 +932,24 @@ def detach_note(local_id: str) -> str:
             f" (判断の問いは子が掲示板の note か SendMessage で依頼元に出す。 提出と blocker は掲示板の watch で届く)。 規約 = {DETACH_RULE}")
 
 
+def rename_note(local_id: str, model: str) -> str:
+    """After a change of model: the name that shows the new family, as one call to make; '' when the name is right already."""
+    rec = (ds.find(local_id) if local_id.startswith("local_") else None) or {}
+    now = rec.get("title") or ""
+    new = window_names.rename(now, model) if now and model else ""
+    if not new or new == now:
+        return ""
+    return (f"[session-launch-check] 窓の名前の model も同じ時に直す = set_session_title(session_id={local_id}, title=\"{new}\")"
+            f" (今の名前 =「{now}」)。 規約 = {NAME_RULE}")
+
+
 def post_set(inp: dict) -> str:
+    """What to do after set_session_model / set_session_effort: the watch on a worker's first turn, and the name."""
+    ti = inp.get("tool_input") or {}
+    return "\n".join(x for x in (post_set_watch(inp), rename_note(ti.get("session_id") or "", str(ti.get("model") or ""))) if x)
+
+
+def post_set_watch(inp: dict) -> str:
     ti = inp.get("tool_input") or {}
     local_id = ti.get("session_id") or ""
     sid = inp.get("session_id") or ""
@@ -2156,8 +2177,21 @@ def selftest() -> int:
         call("PostToolUse", "mcp__ccd_session__start_session", {"initiation": "user_asked", "title": "親の記録の無い窓", "prompt": "x"},
              [{"type": "text", "text": f'Started session "親の記録の無い窓" (session_id: {bare}, name: w). It runs'}], sid=me_cli)
         check("touch: ... once start_session's return noted it as this session's launch → pass", touch("set_session_effort", bare, effort="xhigh")[0] == 0)
-        check("touch: the launch note does not make the model watch nag", call("PostToolUse", "mcp__ccd_session_mgmt__set_session_model",
-              {"session_id": bare, "model": "claude-opus-5-5"}, "ok", sid=me_cli)[1] == "")
+        nag = call("PostToolUse", "mcp__ccd_session_mgmt__set_session_model", {"session_id": bare, "model": "claude-opus-5-5"}, "ok", sid=me_cli)[1]
+        check("touch: the launch note does not make the model watch nag", WATCH_FLAG not in nag)
+        # the name shows the model's family: a change of model hands over the one call that puts it right
+        def named(local: str, model: str) -> str:
+            return call("PostToolUse", "mcp__ccd_session_mgmt__set_session_model", {"session_id": local, "model": model}, "ok", sid=me_cli)[1]
+        if window_names.part():
+            wn = arec("7", "71717171-0000-4000-8000-000000000071", "例の案件の検収所 [opus]", parent=me)
+            check("name: a change of model → the call with the new name", f'set_session_title(session_id={wn}, title=\\"例の案件の検収所 [fable]\\")'
+                  in named(wn, "claude-fable-5-1"))
+            check("name: the same family → nothing to say", named(wn, "claude-opus-5-5") == "")
+            check("name: an old form is put in the new form at the same time", '物理の検収所 [opus]\\"' in named(desk, "claude-opus-5-5"))
+            check("name: a change of effort alone → nothing", call("PostToolUse", "mcp__ccd_session_mgmt__set_session_effort",
+                  {"session_id": wn, "effort": "max"}, "ok", sid=me_cli)[1] == "")
+        check("premium: the family at the end of a card's name counts as asking for it",
+              premium_asked({"title": "合成の見直し [fable]"})[0] and not premium_asked({"title": "fable の検証 [opus]"})[0])
         owner_said("5a5a5a5a を Opus にして")
         check("touch: the owner named the session's id in this window → pass", touch("set_session_model", desk, model="claude-opus-5-5")[0] == 0)
         owner_said("なんで勝手にその窓まで Opus にしたの？　5a5a5a5a は自分で戻した。")

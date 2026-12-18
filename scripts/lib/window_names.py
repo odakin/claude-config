@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""window_names.py — read a window's name with the one part that makes it (the board's `window_name.py`).
+
+The rule = conventions/multi-session-coordination.md#window-names. The maker lives with the board, in a checkout of
+ai-collaboration next to this repository (env `WINDOW_NAME_PART` = another path). Without it, the tags in front of a name
+are still dropped and the model at the end is read in its bracketed form, so a machine with this repository alone keeps
+the comparisons it had. `--selftest`.
+"""
+import importlib.util
+import os
+import re
+import sys
+
+_HERE = os.path.dirname(os.path.realpath(__file__))
+_PART = os.path.join(_HERE, '..', '..', '..', 'ai-collaboration', 'board', 'window_name.py')
+_FRONT = re.compile(r'^\s*(?:\[[^\]]*\]\s*)+')
+_END = re.compile(r'\s*\[(fable|opus|sonnet|haiku|sol|astra)\]\s*$', re.I)
+_loaded = {}
+
+
+def part(path=None):
+    """The board's module, or None when this machine has no such file or it does not load."""
+    path = path or os.environ.get('WINDOW_NAME_PART') or _PART
+    if path not in _loaded:
+        _loaded[path] = None
+        try:
+            spec = importlib.util.spec_from_file_location('window_name', path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _loaded[path] = mod
+        except Exception:  # an absent or broken part must not stop a hook
+            pass
+    return _loaded[path]
+
+
+def work_of(name):
+    """The name without its tags and its model = what two names of the same work share."""
+    p = part()
+    return p.work_of(name) if p else ' '.join(_END.sub('', _FRONT.sub('', name or '')).split())
+
+
+def family_in(name):
+    """The model family shown at the end of the name, or ''."""
+    p = part()
+    if p:
+        return p.family_in(name)
+    m = _END.search(name or '')
+    return m.group(1).lower() if m else ''
+
+
+def rename(name, model):
+    """The name after the window changed to `model`, or '' when nothing can be said (no maker, or no known family)."""
+    p = part()
+    return p.rename(name, model) if p and p.family(model) and p.work_of(name) else ''
+
+
+def selftest():
+    bad = []
+
+    def check(got, want, what):
+        if got != want:
+            bad.append(f'{what}: {got!r}, wanted {want!r}')
+
+    new, old = '合成の依頼 A [opus]', '[local推奨] [model: opus xhigh] 合成の依頼 A'
+    keep = os.environ.get('WINDOW_NAME_PART')
+    os.environ['WINDOW_NAME_PART'] = os.path.join(_HERE, 'no-such-part.py')
+    try:
+        check((work_of(new), work_of(old)), ('合成の依頼 A',) * 2, 'without the maker: both forms give the work')
+        check((family_in(new), family_in(old), rename(new, 'fable')), ('opus', '', ''), 'without the maker: family and rename')
+    finally:
+        os.environ.pop('WINDOW_NAME_PART')
+        if keep is not None:
+            os.environ['WINDOW_NAME_PART'] = keep
+    if part():
+        check((work_of(old), work_of('合成の依頼 A · opus xhigh')), ('合成の依頼 A',) * 2, 'with the maker: old forms')
+        check(rename('例の案件の検収所 [opus]', 'claude-fable-5-2'), '例の案件の検収所 [fable]', 'with the maker: rename')
+        check(rename('例', 'unknown-model'), '', 'with the maker: an unknown model gives no name')
+        doc = os.path.join(_HERE, '..', '..', 'conventions', 'multi-session-coordination.md')
+        with open(doc, encoding='utf-8') as f:
+            check(part().check_examples(f.read()), [], "the rule's table and the maker agree")
+    print('\n'.join('FAIL ' + b for b in bad) or f'window_names selftest: ok{"" if part() else " (the maker is not on this machine)"}')
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(selftest() if sys.argv[1:] == ['--selftest'] else 2)

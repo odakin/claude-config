@@ -3,8 +3,8 @@
 layer-placement: layer1 = 一般形だけ (chip の title の照合・spawn / dismiss の台帳・harness の session 刻印による生存の判定)。
 依頼の同一性を title 以外の鍵で見る部分 (例: 作業掲示板の宛先 role) は利用者の extension file が足す (下)。
 
-不変条件: 1 つの依頼に対して、 同時に働く worker session は 1 つ。 依頼の同一性は (a) chip の title の本体 (先頭の
-`[...]` tag を除く) と (b) extension が prompt から取り出す鍵 (無ければ title だけ) で見る。
+不変条件: 1 つの依頼に対して、 同時に働く worker session は 1 つ。 依頼の同一性は (a) 窓の名前の仕事の部分 (model
+と、 古い形の tag を除く) と (b) extension が prompt から取り出す鍵 (無ければ title だけ) で見る。
 
 mode (CLI = scripts/spawn-dispatch-dedupe.py、 hook = hooks/spawn-dedupe-guard.sh が `auto` で呼ぶ):
   pre-spawn     PreToolUse(spawn_task) — 止める (exit 2 + stderr)。 条件:
@@ -48,6 +48,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import window_names  # noqa: E402  (the one reader of a window's name)
+
 _DEFAULT_SESSIONS = os.path.expanduser("~/.claude/sessions")
 _DEFAULT_PROJECTS = os.path.expanduser("~/.claude/projects")
 SESSIONS_DIR = os.environ.get("CLAUDE_SESSIONS_DIR") or _DEFAULT_SESSIONS
@@ -56,7 +59,6 @@ STATE_DIR = os.environ.get("SPAWN_DEDUPE_STATE_DIR") or os.path.expanduser("~/.c
 EXT_PATH = os.environ.get("SPAWN_DEDUPE_EXT") or os.path.expanduser("~/.claude/spawn-dedupe-ext.py")
 
 OVERRIDE = "[再起票]"
-TAG_RE = re.compile(r"^\s*(?:\[[^\]]*\]\s*)+")
 TASK_ID_RE = re.compile(r"task_id:\s*(task_[0-9A-Za-z]+)")
 SYSREM_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 LEDGER_TTL_DAYS = 30
@@ -66,8 +68,9 @@ RULE = "conventions/multi-session-coordination.md#chip-correction-by-message"
 # ── 共通部品 (extension も使う) ─────────────────────────────
 
 def core_title(title: str) -> str:
-    """chip の title から先頭の `[local推奨]` `[model: …]` 等の tag を外し、 空白を畳んだ本体。"""
-    return " ".join(TAG_RE.sub("", title or "").split())
+    """窓の名前から model (末尾の `[opus]`、 古い形の ` · opus xhigh`) と頭の tag (古い形の `[local推奨]` `[model: …]`) を外した
+    仕事の名前。 読み方の正本 = window_names.work_of (古い名前と新しい名前が同じ仕事なら等しくなる)。"""
+    return window_names.work_of(title)
 
 
 def flatten(resp) -> str:
