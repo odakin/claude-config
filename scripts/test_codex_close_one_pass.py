@@ -38,12 +38,25 @@ class SameSecond(unittest.TestCase):
         self.assertEqual([e['kind'] for e in got], ['request', 'handover'])
 
 
+def unclaimed_reading(events, now):
+    """The board engine's reading of the fields board_links uses, for a request with no claim yet (the engine is not
+    next to this repo in CI: without a reader these tests would skip, and their broken versions survive = measured)."""
+    req = next((e for e in events if e.get('kind') == 'request'), None)
+    claims = [e for e in events if e.get('kind') == 'claim']
+    return {'errors': [], 'request': req, 'assigned_to': (req or {}).get('assignee'), 'reviewer': (req or {}).get('actor'),
+            'waiting_on': None if claims else (req or {}).get('assignee'), 'claim': claims[-1] if claims else None,
+            'status': 'working' if claims else 'requested'}
+
+
 class NamedBeforeAnyoneTakesIt(unittest.TestCase):
-    """A request nobody has claimed yet that only names the thread in its text."""
+    """A request nobody has claimed yet that only names the thread in its text. Read with the board engine when it is
+    next to this repo, else with unclaimed_reading: the tests never skip."""
 
     def setUp(self):
-        if G['board_reducer']() is None:
-            self.skipTest('the board engine (ai-collaboration) is not next to this repo')
+        reader = G['board_reducer']() or unclaimed_reading
+        p = patch.dict(NS, {'board_reducer': lambda: reader})
+        p.start()
+        self.addCleanup(p.stop)
 
     def row(self, worker, *more, complete=True):
         case = assignment('A', PARENT, worker, 5)
