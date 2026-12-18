@@ -76,6 +76,7 @@ usage:
             sync: {repo 名: {ahead, ahead_since, behind, behind_since, wip_overlap, untracked_block}},
             gc: {repo 名: {lock_since, stale_loose, stale_limit}}},     # --repos-root 指定時のみ、 下記 (gc = gc_facts の docstring)
     git_gc: {auto_detach},                                       # macOS のみ = gc.autoDetach の global の値 (git_gc_config)
+    codex_projects: [{name, folders: [path, ...]}],             # Codex アプリの手元のプロジェクトの名と登録フォルダだけ (codex_projects)
 }
 
 書き換えられた履歴への追従 (rewrite_follow、 部品 = lib/git_rewrite_follow.py、 2026-09-29):
@@ -204,6 +205,7 @@ import glob as globmod
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import time
@@ -486,6 +488,12 @@ def collect(rc_prefix, cron_prefix, inventory_specs=None, job_prefixes=None, job
                 inv[r[0]] = r[1]
         if inv:
             data["inventories"] = inv
+    try:
+        cp = codex_projects(home)
+    except Exception:
+        cp = None  # fail-open (= beat 全体を落とさない)
+    if cp is not None:
+        data["codex_projects"] = cp
     return data
 
 
@@ -712,9 +720,36 @@ def essence(d: dict):
             "gc": sorted([n, bool(v.get("lock_since")), bool(v.get("stale_loose")), bool(v.get("index_lock_since"))]
                          for n, v in ((d.get("repos") or {}).get("gc") or {}).items()),
             "git_gc": d.get("git_gc"),
+            # Codex のプロジェクトの登録が変われば即 commit (= 窓の置き場の設定を他の機械に広げる判断の材料を早く届ける)
+            "codex_projects": d.get("codex_projects"),
         },
         sort_keys=True,
     )
+
+
+def codex_projects(home: Path):
+    """Codex アプリの手元のプロジェクトの **名と登録フォルダだけ** ([{name, folders}]、 名の順)。 窓の題・会話・設定は読まない。
+    なぜ: 窓をアプリのどのプロジェクトの下に置くかの設定は機械ごとに効かせる (layer 1 `codex_placement.py`)。 その機械に同じ名の
+    プロジェクトが同じフォルダで登録されているかは、 人が前に居ない機械では他の機械から読めないと確かめられない (実測)。
+    Codex が無い・記録が読めない機械は None (= 欄を載せない)。 path は home の下なら `~` から書く (機械ごとの home の違いを消す)。"""
+    db = Path(os.environ.get("CODEX_HOME") or home / ".codex") / "state_5.sqlite"
+    if not db.is_file():
+        return None
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2)
+        try:
+            rows = con.execute("select p.name, r.path from projects p left join project_roots r on r.project_id = p.id").fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    out = {}
+    for name, path in rows:
+        folders = out.setdefault(str(name), [])
+        if path:
+            p = str(path)
+            folders.append("~" + p[len(str(home)):] if p == str(home) or p.startswith(str(home) + os.sep) else p)
+    return [{"name": n, "folders": sorted(set(f))} for n, f in sorted(out.items())]
 
 
 def engine_head():
@@ -2099,6 +2134,35 @@ def selftest():
         ok += 1
         # --inventory 未指定なら field 自体を作らない (= 旧 beat と同形、 opt-in)
         assert "inventories" not in collect(RC_LABEL_PREFIX_DEFAULT, None, None)
+        # Codex のプロジェクト: 名と登録フォルダだけ。 記録が無い・壊れていれば欄を作らない。 変われば即 commit
+        chome = Path(td) / "codex-home"
+        chome.mkdir()
+        saved_ch = os.environ.get("CODEX_HOME")
+        os.environ["CODEX_HOME"] = str(chome)
+        try:
+            assert codex_projects(Path(td)) is None
+            con = sqlite3.connect(chome / "state_5.sqlite")
+            con.execute("create table projects (id text, name text, secret text)")
+            con.execute("create table project_roots (project_id text, path text)")
+            con.executemany("insert into projects values (?, ?, ?)", [("p1", "Work", "x"), ("p2", "Empty", "x")])
+            con.executemany("insert into project_roots values (?, ?)", [("p1", str(Path(td) / "w")), ("p1", "/elsewhere")])
+            con.commit()
+            con.close()
+            got = codex_projects(Path(td))
+            assert got == [{"name": "Empty", "folders": []}, {"name": "Work", "folders": ["/elsewhere", "~/w"]}], got
+            d3 = collect(RC_LABEL_PREFIX_DEFAULT, None, None)
+            assert d3.get("codex_projects") is not None and "secret" not in json.dumps(d3.get("codex_projects")), d3.get("codex_projects")
+            d4 = json.loads(json.dumps(d3))
+            d4["codex_projects"] = [{"name": "Work", "folders": ["~/w"]}]
+            assert essence(d3) != essence(d4)
+            (chome / "state_5.sqlite").write_bytes(b"not a database")
+            assert "codex_projects" not in collect(RC_LABEL_PREFIX_DEFAULT, None, None)
+        finally:
+            if saved_ch is None:
+                os.environ.pop("CODEX_HOME", None)
+            else:
+                os.environ["CODEX_HOME"] = saved_ch
+        ok += 1
         # job health: PATH の python3 が module を読めないジョブを、 wrapper の書き方ごと記録する
         jroot = Path(td) / "jobhome"
         (jroot / "brew").mkdir(parents=True)
