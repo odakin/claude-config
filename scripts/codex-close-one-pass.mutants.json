@@ -1,0 +1,400 @@
+{
+ "_comment": "codex-thread-close.py が、 窓の残りでないものを残す理由に数えず、 本物の残りは残す所 (test_codex_close_one_pass.py) の試験に歯があることを、 要所を 1 か所ずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。",
+ "target": "codex-thread-close.py",
+ "run": "env AI_COLLABORATION_DIR={spec_dir}/../../ai-collaboration python3 -B -m unittest -v test_codex_close_one_pass",
+ "fail_marker": "FAIL: ",
+ "pass_marker": "test_",
+ "mutants": [
+  {
+   "name": "同じ秒の依頼を先に読まない",
+   "pairs": [
+    [
+     "e.get(\"created_at\") or \"\", e.get(\"kind\") != \"request\", e.get(\"event_id\") or \"\"",
+     "e.get(\"created_at\") or \"\", e.get(\"event_id\") or \"\""
+    ]
+   ],
+   "expect_fail": [
+    "test_the_request_is_read_before_what_was_written_in_its_second"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "引き受け前の依頼は、 名が出ただけでも残す",
+   "pairs": [
+    [
+     "and (not active and (actual.get(\"assigned_to\") or {}).get(\"session_id\")\n                         or (",
+     "and (False\n                         or ("
+    ]
+   ],
+   "expect_fail": [
+    "test_it_does_not_keep_the_thread"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "窓が名乗った役あての依頼も、 名が出ただけに数える",
+   "pairs": [
+    [
+     "a.get(\"session_id\") in {tid, *roles} for a in current",
+     "a.get(\"session_id\") in {tid} for a in current"
+    ]
+   ],
+   "expect_fail": [
+    "test_a_role_the_thread_has_worked_under_keeps_it"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "10 分を、 親の締めの頼みの後にも数え直す",
+   "pairs": [
+    [
+     "if not asked_by_parent(tu, n, app_wrap_turns)), None)",
+     "if True), None)"
+    ]
+   ],
+   "expect_fail": [
+    "test_a_wrap_the_parent_asked_for_does_not_restart_it"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "締めの頼みが在れば、 その前の話の 10 分も数えない",
+   "pairs": [
+    [
+     "if conversational and talked and (",
+     "if conversational and talked and not asked_by_parent(last, len(turns) - 1, app_wrap_turns) and ("
+    ]
+   ],
+   "expect_fail": [
+    "test_the_talk_before_the_wrap_is_still_waited_out"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "本人の短い /wrap も、 親の頼みに数える",
+   "pairs": [
+    [
+     "texts[0] == \"\".join(WRAP_TEXT.split()) or retry",
+     "bool(WRAP_RX.fullmatch(texts[0])) or texts[0] == \"\".join(WRAP_TEXT.split()) or retry"
+    ]
+   ],
+   "expect_fail": [
+    "test_the_persons_own_turn_still_does",
+    "test_the_persons_own_wrap_is_nobodys_duty"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "引用の中の道具の文も、 親の頼みに数える",
+   "pairs": [
+    [
+     "texts[0] == \"\".join(WRAP_TEXT.split()) or retry",
+     "\"\".join(WRAP_TEXT.split()) in texts[0] or retry"
+    ]
+   ],
+   "expect_fail": [
+    "test_the_persons_own_turn_still_does"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "送り手を照らせない頼みも、 親の頼みに数える",
+   "pairs": [
+    [
+     "return index in (delegated or {}) and not users or",
+     "return not users or"
+    ]
+   ],
+   "expect_fail": [
+    "test_an_app_delivery_counts_only_with_its_sender_verified"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "自分が足した行を見ない",
+   "pairs": [
+    [
+     "return not (now[\"+\"] & own[\"added\"] or now[\"-\"] & own[\"removed\"])",
+     "return not (now[\"-\"] & own[\"removed\"])"
+    ]
+   ],
+   "expect_fail": [
+    "test_a_line_of_its_own_holds"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "自分の turn の間に変わった file も、 行だけで外す",
+   "pairs": [
+    [
+     " and str(p) not in others:",
+     ":"
+    ]
+   ],
+   "expect_fail": [
+    "test_a_shell_may_have_written_there_during_its_turn"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "shell で書いたかもしれない窓にも、 行で見る形を使う",
+   "pairs": [
+    [
+     "others = [] if wrote else [path",
+     "others = [path"
+    ]
+   ],
+   "expect_fail": [
+    "test_a_shell_that_may_have_written_keeps_the_file"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "shell で書いたかもしれない窓にも、 終了時検査の記録を使う",
+   "pairs": [
+    [
+     "if not wrote and str(p) in not_own",
+     "if str(p) in not_own"
+    ]
+   ],
+   "expect_fail": [
+    "test_the_record_does_not_cover_a_shell_that_may_have_written"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "読むだけの判定が無いときに、 命令を読むだけと数える",
+   "pairs": [
+    [
+     "if reads is None or not shell or",
+     "if not shell or reads is not None and"
+    ]
+   ],
+   "expect_fail": [
+    "test_a_shell_that_may_have_written_keeps_the_file"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "shell の形でない命令を、 読むだけと数える",
+   "pairs": [
+    [
+     "if reads is None or not shell or not reads(words[2], Path(top)):",
+     "if reads is None or shell and not reads(words[2], Path(top)):"
+    ]
+   ],
+   "expect_fail": [
+    "test_a_shell_that_may_have_written_keeps_the_file"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "自分が消した行を見ない",
+   "pairs": [
+    [
+     "return not (now[\"+\"] & own[\"added\"] or now[\"-\"] & own[\"removed\"])",
+     "return not (now[\"+\"] & own[\"added\"])"
+    ]
+   ],
+   "expect_fail": [
+    "test_a_line_of_its_own_holds"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "自分で戻した行も、 自分の行に数える",
+   "pairs": [
+    [
+     "                        w[\"added\"].discard(ln[1:].rstrip())\n",
+     ""
+    ]
+   ],
+   "expect_fail": [
+    "test_a_line_it_wrote_and_then_took_back_is_not_its_own"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "行で読めない変更も、 読めたことにする",
+   "pairs": [
+    [
+     "                    w[\"sure\"] = False\n                    continue\n                for ln",
+     "                    continue\n                for ln"
+    ]
+   ],
+   "expect_fail": [
+    "test_what_cannot_be_read_line_by_line_holds"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "mode の変わりを見ない",
+   "pairs": [
+    [
+     " or len(set(f[3:6])) != 1:",
+     ":"
+    ]
+   ],
+   "expect_fail": [
+    "test_what_cannot_be_read_line_by_line_holds"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "字でない file も、 別の窓の差分に数える",
+   "pairs": [
+    [
+     "    if rc or \"\\n@@ \" not in diff:\n        return False\n",
+     "    if rc or \"\\n@@ \" not in diff:\n        return True\n"
+    ]
+   ],
+   "expect_fail": [
+    "test_a_new_or_binary_file_holds"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "届かなかった変更も、 書いたことに数える",
+   "pairs": [
+    [
+     " or it.get(\"status\") in (\"failed\", \"declined\"):",
+     ":"
+    ]
+   ],
+   "expect_fail": [
+    "test_a_failed_change_wrote_nothing"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "終了時検査の記録の後に書かれた file も外す",
+   "pairs": [
+    [
+     "if not wrote and str(p) in not_own and max(mtime, p.lstat().st_ctime) <= judged:",
+     "if not wrote and str(p) in not_own:"
+    ]
+   ],
+   "expect_fail": [
+    "test_a_record_that_does_not_cover_the_file_holds"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "終了時検査の記録を見ない",
+   "pairs": [
+    [
+     "if not wrote and str(p) in not_own and max(",
+     "if False and max("
+    ]
+   ],
+   "expect_fail": [
+    "test_the_end_check_has_already_said_it_is_not_this_threads"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "1 つ目の窓だけに頼む",
+   "pairs": [
+    [
+     "for t in [a.thread, *more])",
+     "for t in [a.thread])"
+    ]
+   ],
+   "expect_fail": [
+    "test_one_window_that_stays_does_not_hold_the_others"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "残した窓があったことを返さない",
+   "pairs": [
+    [
+     "        return max(cmd_wrap(argparse",
+     "        return min(cmd_wrap(argparse"
+    ]
+   ],
+   "expect_fail": [
+    "test_one_window_that_stays_does_not_hold_the_others"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "手で送った頼みを、 一覧に載せない",
+   "pairs": [
+    [
+     "        if by and (r.get(\"asked_by\") or {}).get(\"id\") not in (by, \"\", None):",
+     "        if by and (r.get(\"asked_by\") or {}).get(\"id\") != by:"
+    ]
+   ],
+   "expect_fail": [
+    "test_a_wrap_queued_by_hand_is_listed_without_an_owner"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  },
+  {
+   "name": "頼んだ窓の分かる行を、 分からない行で上書きする",
+   "pairs": [
+    [
+     "        if mine and not r[\"asked_by\"][\"id\"]:",
+     "        if False:"
+    ]
+   ],
+   "expect_fail": [
+    "test_the_ledger_line_keeps_its_owner"
+   ],
+   "expect_pass": [
+    "test_a_retry_is_one_window"
+   ]
+  }
+ ]
+}

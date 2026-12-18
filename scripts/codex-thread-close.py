@@ -13,12 +13,15 @@ conventions/multi-session-coordination.md#codex-thread-close。
     動いているとは数えない (アプリは開いた thread の lock を持ち続ける = 実測)。
   - 本人待ち: 最後の turn の最後の発言が問いの欄 (questions) を持つ・問いの形で終わる。 最初の依頼文の後に人の発言が
     ある thread (会話の窓) は、 最後の turn の終わりから GRACE 分 (既定 10、 env CODEX_THREAD_CLOSE_GRACE_MIN) 経つまで
-    「本人と話している途中」 として残す (Claude 側の ANSWERED_GRACE_MIN と同じ値と同じ理由)。
+    「本人と話している途中」 として残す (Claude 側の ANSWERED_GRACE_MIN と同じ値と同じ理由)。 別の窓が頼んだ締めの turn は
+    本人の発言でないので飛ばし、 その前の turn の終わりから数える (短い `/wrap` は本人が打ったかもしれない = 飛ばさない)。
   - 掲示板: thread が自分で投稿した・claim した・宛先になった・本文で名指しされた依頼 (全 id か、 機械の中で一意な先頭 8 字)
     のうち、 受け取り (accept) も取り下げ (abandoned) もされていないもの。 今の担当が thread の claim に使った役 (role id)
     で、 閉じておらず誰も引き受けていない依頼 = 次の依頼 (残す)。 担当と状態は掲示板の reducer (ai-collaboration
     board/board_workflow.py、 隣に無ければ同じ遷移の写し) で読む = request の `assignee`、 assignee の handover で移り、
-    release で引受待ちに戻る (reviewer の handover の `target` は担当でない)。 掲示板の root は --board-root か env CODEX_THREAD_CLOSE_BOARD_ROOTS
+    release で引受待ちに戻る (reviewer の handover の `target` は担当でない)。 本文に名が出ただけで、 担当・検収役・次に動く人の
+    どれもこの thread でなく、 この thread が使った役でもない依頼は、 注記に落とす (まだ誰も引き受けていない依頼も。
+    引き受けた窓を読めない依頼と、 掲示板が読めないときは残す)。 掲示板の root は --board-root か env CODEX_THREAD_CLOSE_BOARD_ROOTS
     (無ければ CHILD_WRAP_BOARD_ROOTS、 os.pathsep 区切り、 glob 可)。 層1 に既定は無い。
   - 作業 dir の種類:
       sealed = 封じた盲検の sandbox (cwd の AGENTS.md の頭が「# Isolated」)。 wrap は頼まない = sandbox の規則が返送の後に
@@ -32,7 +35,13 @@ conventions/multi-session-coordination.md#codex-thread-close。
         受け取り済みの依頼に結び付かない thread (本人が直に開いた窓など) は、 指揮役が --evidence で完了の根拠を渡す
         (題・idle・最後の一言だけでは完了と数えない)。
   - git: この thread が変えた file を含む repo と cwd の repo で、 thread の変えた file が commit されていない・upstream に
-    push されていない commit がある。
+    push されていない commit がある。 共有の作業木では別の窓も同じ file を書くので、 今の差分の足した行・消した行に、
+    この thread が書いた行が無く、 file がこの thread の turn の間に変わってもいなければ、 注記に落とす (行で読めない変更は残す)。
+    この thread が書いたかもしれない shell の命令を 1 つでも走らせていれば (終了時の検査の reading_command で読むだけと
+    言えない命令。 その判定が無ければ命令の全部)、 注記に落とす 2 つの形を使わない = shell で書いた行は記録に残らず、
+    後に別の窓が同じ file を書くと時刻でも見えない。
+    turn の間に変わった file も、 終了時の Git の検査 (codex/hooks/session_touch.py) がその後に「この thread の道具の時間に
+    書かれていない」 と名を記録していれば、 注記に落とす。
 見ないもの: 本人が別の機械で話している途中か (この機械の記録だけを読む)、 別の機械の Codex の thread。 依頼が受け取られた
   ことと仕事が本当に済んだことの差 (受け取りは依頼元の判断)。
 
@@ -40,8 +49,9 @@ subcommand:
   list [--board-root R]... [--all] [--json]   archive されていない対話の thread (アプリの一覧に出る種類) を 1 行ずつ判定
   parent PARENT [--board-root R]... [--json]   親が起票し受理された作業子を読み直す。通知・wrap・archive は行わない
   check THREAD [--board-root R]... [--evidence TEXT] [--json]   1 つを詳しく
-  wrap THREAD [--board-root R]... [--evidence TEXT] [--writer daemon|app] [--model M] [--effort E]
-      照合の残す理由が「wrap の記録が無い」 だけのときに wrap を頼む。 既定 = 共有の Codex daemon で wrap skill を型つきの
+  wrap THREAD [THREAD ...] [--board-root R]... [--evidence TEXT] [--writer daemon|app] [--model M] [--effort E]
+      照合の残す理由が「wrap の記録が無い」 だけのときに wrap を頼む (窓をいくつでも。 残す窓があっても、 ほかの窓には頼む)。
+      締めはこの 1 行で頼み、 依頼文を手で書かない (実測: 手で写した文が空白 1 つ違い、 済んだ締めが記録と読まれなかった)。 既定 = 共有の Codex daemon で wrap skill を型つきの
       入力で渡す turn を始める (アプリを前に出さない。 アプリがその thread を持っていれば `codex queue` で予約し、 アプリが
       次の turn として走らせる)。 --writer app = 予約してアプリに開かせる。 頼んだ時刻を台帳に書き、 待つ 1 行を出す。
       --model / --effort = wrap の turn の model・effort (turn/start が、 その turn から後を上書きする。 規則が wrap に別の
@@ -60,7 +70,8 @@ subcommand:
       後、 締めの済んだ窓が、 本人に言われるまで開いたままだった)。 頼んだ窓が閉じていれば --fallback の窓 (後を継いだ指揮役) へ。
       終わりを知らせて 1 時間たっても閉じていなければ、 もう 1 回だけ知らせる。
   wraps [--by THREAD] [--board-root R]... [--json]   頼んで、 まだ閉じていない締めの一覧 = 状態・担当 (頼んだ窓)・次の 1 手・期限。 閉じたのを
-      読み戻すまで残る。 この機械の記録だけを読む = 別の窓の見張り (tell を回すもの) が止まっていても、 頼んだ窓が自分の点呼で引ける。
+      読み戻すまで残る。 この道具の文を手で `codex queue` に入れた締めも、 担当の分からない行として載る (予約は送り手を運ばない。
+      知らせは --fallback の窓へ)。 この機械の記録だけを読む = 別の窓の見張り (tell を回すもの) が止まっていても、 頼んだ窓が自分の点呼で引ける。
   archive THREAD [--board-root R]... [--evidence TEXT]   照合が通ったときだけ使い捨ての app-server の thread/archive を呼び
       (model は呼ばない)、 状態 DB で archived を確かめ、 台帳に書いて戻す 1 行を出す。 通らなければ理由を出して止める (exit 1)。
       アプリか daemon がその thread を開いている (書き手の lock) ときも止める = 開いている書き手は古い rollout の場所を持った
@@ -76,6 +87,8 @@ WAL の -wal/-shm が片づいた後 (書き手が全部閉じた時) は読み�
 from __future__ import annotations
 
 import argparse
+import ast
+import hashlib
 from collections.abc import Callable
 import datetime as _dt
 from contextlib import contextmanager
@@ -211,6 +224,15 @@ def is_wrap_input(item: dict) -> bool:
         return True
     text = text_of(content).strip()
     return text == WRAP_TEXT or bool(WRAP_RX.fullmatch(text)) or retry_prompt_token(text) is not None
+
+
+def asked_by_parent(turn: dict, index: int, delegated) -> bool:
+    """Whether another window's wrap request started this turn: an app delivery whose sender was verified, or this
+    tool's own text as the turn's only message. A short `/wrap` may be the person's, so it is not one."""
+    users = [it for it in turn.get("items") or [] if it.get("type") == "userMessage"]
+    texts = ["".join(text_of(it.get("content")).split()) for it in users]
+    return index in (delegated or {}) and not users or len(texts) == 1 and (
+        texts[0] == "".join(WRAP_TEXT.split()) or retry_prompt_token(text_of(users[0].get("content")).strip()) is not None)
 
 
 def wrap_delegation(item: dict) -> tuple[str, str] | None:
@@ -771,7 +793,8 @@ def board_threads(roots, *, strict=False) -> list[dict]:
                         raise ValueError(f"cannot read board event: {f.name}") from None
                     continue
             if evs or not complete:
-                evs.sort(key=lambda e: (e.get("created_at") or "", e.get("event_id") or ""))
+                # a request before what was written in the same second (board_workflow.request_first; the fallback reads this)
+                evs.sort(key=lambda e: (e.get("created_at") or "", e.get("kind") != "request", e.get("event_id") or ""))
                 out.append({"root": root, "dir": d, "events": evs, "complete": complete})
     return out
 
@@ -1197,8 +1220,11 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
             native = window_of_label(claimant.get("task") or "", claimant.get("instance") or "")
             if (not actual["errors"] and actual.get("request") and current[0].get("session_id")
                     and not any(a.get("session_id") in {tid, *roles} for a in current)
-                    and active and (native or re.fullmatch(NATIVE_ID, claimant.get("session_id") or ""))
-                    and native != tid and claimant.get("session_id") != tid):
+                    # Nobody has taken it yet: its assignee, reviewer and next mover are all read above. On the board's
+                    # whole history no request of this shape was later claimed by the thread it names (replayed).
+                    and (not active and (actual.get("assigned_to") or {}).get("session_id")
+                         or (native or re.fullmatch(NATIVE_ID, claimant.get("session_id") or ""))
+                         and native != tid and claimant.get("session_id") != tid)):
                 row["mention_only"] = True
         proof = handoffs.get((v["root"], v["project"], rid))
         if not proof and reducer and v['root'] not in unreadable and owners.get(v['root']):
@@ -1442,6 +1468,117 @@ def worktree_dispositions(top: str, rels: list[str]) -> dict:
         return {}
 
 
+def own_writes(thread: dict) -> dict[str, dict]:
+    """{path: {added, removed, sure}} = the lines this thread's own file changes put in and took out of each file.
+    sure = False when one of them cannot be read line by line (no diff, a delete, a move, a record in another form)."""
+    out: dict[str, dict] = {}
+    for tu in thread.get("turns") or []:
+        for it in tu.get("items") or []:
+            if it.get("type") != "fileChange" or it.get("status") in ("failed", "declined"):
+                continue
+            ch = it.get("changes")
+            if isinstance(ch, str):
+                try:
+                    ch = ast.literal_eval(ch)
+                except (ValueError, SyntaxError, MemoryError, RecursionError):
+                    for path in changed_paths({"turns": [{"items": [it]}]}):
+                        out.setdefault(path, {"added": set(), "removed": set(), "sure": True})["sure"] = False
+                    continue
+            for c in ch if isinstance(ch, list) else []:
+                if not isinstance(c, dict) or not c.get("path"):
+                    continue
+                w = out.setdefault(c["path"], {"added": set(), "removed": set(), "sure": True})
+                kind, diff = c.get("kind") if isinstance(c.get("kind"), dict) else {}, c.get("diff")
+                if not isinstance(diff, str) or kind.get("type") not in ("add", "update") or kind.get("move_path"):
+                    w["sure"] = False
+                    continue
+                for ln in diff.splitlines():
+                    if kind["type"] == "add":
+                        w["added"].add(ln.rstrip())
+                    elif ln[:1] == "+":
+                        w["added"].add(ln[1:].rstrip())
+                        w["removed"].discard(ln[1:].rstrip())
+                    elif ln[:1] == "-":
+                        w["removed"].add(ln[1:].rstrip())
+                        w["added"].discard(ln[1:].rstrip())
+    return out
+
+
+def only_others_lines(top: str, path: str, own: dict | None) -> bool:
+    """Whether what is uncommitted in this tracked file now holds no line this thread wrote or took out. Anything that
+    cannot be read that way (a new, deleted or binary file, a change of mode, own["sure"] False) = False = it is kept."""
+    if not own or not own["sure"]:
+        return False
+    try:
+        return _only_others_lines(top, path, own)
+    except ValueError:  # not text
+        return False
+
+
+def _only_others_lines(top: str, path: str, own: dict) -> bool:
+    rc, raw = _git(top, "status", "--porcelain=v2", "--no-renames", "--", path)
+    f = raw.split(" ", 8)
+    if rc or "\n" in raw or len(f) != 9 or f[0] != "1" or set(f[1]) - {"M", "."} or len(set(f[3:6])) != 1:
+        return False
+    rc, diff = _git(top, "diff", "--unified=0", "--no-color", "--no-ext-diff", "HEAD", "--", path)
+    if rc or "\n@@ " not in diff:
+        return False
+    body = [ln for ln in diff[diff.index("\n@@ ") + 1:].split("\n") if not ln.startswith(("@@ ", "\\ "))]
+    now = {sign: {ln[1:].rstrip() for ln in body if ln[:1] == sign} - {""} for sign in "+-"}
+    return not (now["+"] & own["added"] or now["-"] & own["removed"])
+
+
+_READING: list = []
+
+
+def reading_command():
+    """The Codex end check's test that a shell command only reads (codex/hooks/session_touch.py reading_command), or
+    None when that check has no such test: then every command counts as one that may have written."""
+    if not _READING:
+        fn = None
+        try:
+            spec = importlib.util.spec_from_file_location("codex_close_session_touch", HERE.parent / "codex/hooks/session_touch.py")
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            fn = getattr(mod, "reading_command", None)
+        except Exception:
+            fn = None
+        _READING.append(fn)
+    return _READING[0]
+
+
+def shell_may_have_written(thread: dict, top: str) -> bool:
+    """Whether a shell command of this thread may have changed a file under top. A shell write leaves no line in the
+    record of changes, and a later write by another window moves the file's time past this thread's turns: then
+    neither the lines nor the times show it (the desk's case). So the two ways below that set dirt aside as another
+    window's are used only for a thread whose commands all only read."""
+    reads = reading_command()
+    for tu in (thread or {}).get("turns") or []:
+        for it in tu.get("items") or []:
+            if it.get("type") != "commandExecution":
+                continue
+            try:
+                words = shlex.split(str(it.get("command") or ""))
+            except ValueError:
+                return True
+            shell = len(words) == 3 and Path(words[0]).name in {"zsh", "bash", "sh"} and words[1] in {"-c", "-lc"}
+            if reads is None or not shell or not reads(words[2], Path(top)):
+                return True
+    return False
+
+
+def ended_foreign(tid: str) -> tuple[float, set[str]]:
+    """(time, absolute paths) = the files the Codex end-of-turn Git check (codex/hooks/session_touch.py) last found
+    uncommitted and not written during this thread's tool calls. (0, {}) when it left no names."""
+    root = Path(os.environ.get("CODEX_SESSION_TOUCH_STATE_DIR") or Path.home() / ".codex/state/claude-config-session-touch")
+    p = root / (hashlib.sha256(tid.encode("utf-8")).hexdigest() + ".foreign")
+    try:
+        row = json.loads(p.read_text(encoding="utf-8").split("\n")[1])
+        return float(row["at"]), {str(Path(top) / rel) for top, rels in row["paths"].items() for rel in rels}
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return 0.0, set()
+
+
 def git_findings(cwd: str | None, changed: list[str], windows=(), *, thread=None, tid="", receipts=(), delegated=(), custody=(), notes=None) -> list[str]:
     """Uncommitted files this thread changed and commits not pushed, in the repos it touched. A file made by a shell
     command is not in the record's file changes (measured), so a dirty path in those repos whose mtime falls inside one of
@@ -1458,6 +1595,8 @@ def git_findings(cwd: str | None, changed: list[str], windows=(), *, thread=None
             if path != cwd:
                 repos[top].append(path)
     out = []
+    own = own_writes(thread) if thread else {}
+    judged, not_own = ended_foreign(tid) if tid else (0.0, set())
     for top, paths in sorted(repos.items()):
         shared = str(Path(top) / "SESSION.md")
         paths_to_check = paths
@@ -1476,6 +1615,12 @@ def git_findings(cwd: str | None, changed: list[str], windows=(), *, thread=None
                 # Only the per-file status below is replaced. Both branches accounted for
                 # the still-dirty file above; all other paths and the Git publication gate remain.
                 paths_to_check = [path for path in paths if path != shared]
+        wrote = shell_may_have_written(thread, top)
+        others = [] if wrote else [path for path in paths_to_check if only_others_lines(top, path, own.get(path))]
+        if others:
+            paths_to_check = [path for path in paths_to_check if path not in others]
+            if notes is not None:
+                notes.extend(f"{path}: 未 commit の差分に、 この thread が書いた行は無い = 別の窓の変更" for path in others)
         if paths_to_check:
             rc, dirty = _git(top, "status", "--porcelain", "--", *paths_to_check)
             if rc:
@@ -1491,7 +1636,7 @@ def git_findings(cwd: str | None, changed: list[str], windows=(), *, thread=None
                         continue
                     rel = record[3:]
                     p = Path(top) / rel
-                    if str(p) in paths:
+                    if str(p) in paths and str(p) not in others:  # others = it may still have written there from a shell
                         continue
                     try:
                         mtime = p.lstat().st_mtime
@@ -1499,6 +1644,10 @@ def git_findings(cwd: str | None, changed: list[str], windows=(), *, thread=None
                         hits.append(rel)
                         continue
                     if any(start <= mtime <= end for start, end in windows):
+                        if not wrote and str(p) in not_own and max(mtime, p.lstat().st_ctime) <= judged:
+                            if notes is not None:
+                                notes.append(f"{p}: 終了時の Git の検査が、 この thread の道具の時間に書かれていないと記録した")
+                            continue
                         hits.append(rel)
                 if hits and custody and (receipts or delegated):
                     cleared = close_settlement.covered_time_hits(Path(top), hits, custody)
@@ -1568,8 +1717,11 @@ def judge(tid: str, thread: dict, row: dict | None, links: dict, evidence: str |
     users = [(n, it) for n, tu in enumerate(turns) for it in tu.get("items") or [] if it.get("type") == "userMessage"]
     conversational = len([u for u in users if not is_wrap_input(u[1])]) > 1
     ended = last.get("completedAt")
-    if conversational and ended and (now_ts() - float(ended)) < grace_min() * 60:
-        reasons.append(f"本人と話している途中かもしれない (会話の窓で、 最後の turn の終わり {iso(ended)} から {grace_min():g} 分たっていない)")
+    # The grace runs from the last turn the person may have started, not from the wrap the parent asked for after it.
+    talked = next((tu.get("completedAt") for n, tu in reversed(list(enumerate(turns)))
+                   if not asked_by_parent(tu, n, app_wrap_turns)), None)
+    if conversational and talked and (now_ts() - float(talked)) < grace_min() * 60:
+        reasons.append(f"本人と話している途中かもしれない (会話の窓で、 親の締めの頼みでない最後の turn の終わり {iso(talked)} から {grace_min():g} 分たっていない)")
     # board
     accepted_link = False
     if links.get("unreadable"):
@@ -2043,11 +2195,17 @@ def cmd_retry_wrap(a):
 
 
 def cmd_wrap(a) -> int:
+    more = list(getattr(a, "more", None) or [])
+    if more and (getattr(a, "retry_held", None) or getattr(a, "prepare_desktop", False)):
+        print("⛔ 再試行は窓を 1 つずつ。", file=sys.stderr)
+        return 2
     if getattr(a, "retry_held", None):
         return cmd_retry_wrap(a)
     if getattr(a, "prepare_desktop", False):
         print("⛔ --prepare-desktop には --retry-held が必要です。", file=sys.stderr)
         return 2
+    if more:  # each window by itself: one that is kept does not hold the others
+        return max(cmd_wrap(argparse.Namespace(**{**vars(a), "thread": t, "more": []})) for t in [a.thread, *more])
     tid = resolve(a.thread)
     res = evaluate(tid, board_roots(a.board_root), a.evidence)
     if not res["wrap_only"]:
@@ -2096,13 +2254,14 @@ def app_wraps(now: float) -> list[dict]:
             verified = verified_wrap_turns(tid, thread, read_thread)
         except Exception:
             continue  # unreadable now = read again in the next round
-        if not verified:
+        turns = thread.get("turns") or []
+        at = max((n for n, tu in enumerate(turns) if asked_by_parent(tu, n, verified)), default=None)
+        if at is None or not isinstance(turns[at].get("startedAt"), (int, float)):
             continue
-        turn = (thread.get("turns") or [])[max(verified)]
-        source = next((d[0] for d in map(wrap_delegation, turn.get("items") or []) if d), "")
-        if source:
-            out.append({"thread": tid, "title": row.get("title") or "", "asked_ts": turn["startedAt"],
-                        "asked_by": {"agent": "codex", "id": source}})
+        # `codex queue` carries no sender: a wrap typed by hand that way is listed with its owner unknown ("")
+        source = next((d[0] for d in map(wrap_delegation, turns[at].get("items") or []) if d), "") if at in verified else ""
+        out.append({"thread": tid, "title": row.get("title") or "", "asked_ts": turns[at]["startedAt"],
+                    "asked_by": {"agent": "codex", "id": source}})
     return out
 
 
@@ -2124,8 +2283,14 @@ def open_wraps(now: float) -> list[dict]:
         elif ev in ("wrap_retry_reserved", "wrap_hold"):
             last.pop(t, None)  # the held-turn recovery has its own steps and its own watch
     for r in app_wraps(now):
-        if float(r["asked_ts"]) > float((last.get(r["thread"]) or {}).get("asked_ts") or 0):
-            last[r["thread"]] = r
+        t, at, mine = r["thread"], float(r["asked_ts"]), last.get(r["thread"]) or {}
+        if mine and not r["asked_by"]["id"]:
+            # the turn of this tool's own queued request looks the same, and its ledger line knows who asked: only a turn
+            # that began after that request's end was reported is another one
+            if at <= (told.get((t, int(float(mine.get("asked_ts") or 0))), {}).get("ended") or float("inf")):
+                continue
+        if at > float(mine.get("asked_ts") or 0):
+            last[t] = r
     out = []
     for t, r in last.items():
         at = float(r.get("asked_ts") or 0)
@@ -2170,7 +2335,7 @@ def wrap_rows(roots, by: str = "", now: float | None = None) -> list[dict]:
     now = now_ts() if now is None else now
     out = []
     for r in open_wraps(now):
-        if by and (r.get("asked_by") or {}).get("id") != by:
+        if by and (r.get("asked_by") or {}).get("id") not in (by, "", None):  # an unknown owner shows on every list
             continue
         try:
             row = wrap_row(r, roots, now)
@@ -2243,8 +2408,8 @@ def cmd_tell(a) -> int:
             continue
         if not state:
             continue
-        to = r["asked_by"]["id"]
-        row = (state_rows([to]) or [{}])[0]
+        to = r["asked_by"].get("id") or ""
+        row = (state_rows([to]) or [{}])[0] if to else {}
         if not row or row.get("archived"):
             to = a.fallback or ""
         if text and not to:
@@ -2984,6 +3149,8 @@ def main(argv=None) -> int:
             p.add_argument("--fallback", default="", help="締めを頼んだ窓が閉じていたら知らせる Codex の窓の完全 ID")
         if name not in ("list", "tell", "wraps"):
             p.add_argument("thread")
+        if name == "wrap":
+            p.add_argument("more", nargs="*", help="続けて頼む窓 (窓ごとに照らし、 残す窓があってもほかには頼む)")
         if name != "unarchive":
             p.add_argument("--board-root", action="append")
         if name in ("check", "wrap", "archive"):

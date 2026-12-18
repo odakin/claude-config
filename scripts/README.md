@@ -160,6 +160,7 @@
 - **[close-pdf-form-boxes.py](close-pdf-form-boxes.py)** — Excel→PDF 出力で落ちたフォームの枠罫線を検出して閉じる。
 - **[codex-app-launch-placement.mutants.json](codex-app-launch-placement.mutants.json)** — codex-app-launch.py の --app-project と check-self --folder-read-only の検査に歯があることを、 検査を 1 つずつ外した版で selftest が落とすかで確かめる spec (check-foil-teeth.py が読む)。
 - **[codex-app-launch.py](codex-app-launch.py)** — Codex の仕事を Codex アプリで進行が見え、 その窓から話しかけられる形で起こす (アプリを書き手にする)。
+- **[codex-close-one-pass.mutants.json](codex-close-one-pass.mutants.json)** — codex-thread-close.py が、 窓の残りでないものを残す理由に数えず、 本物の残りは残す所 (test_codex_close_one_pass.py) の試験に歯があることを、 要所を 1 か所ずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。
 - **[codex-close-readback-wiring.mutants.json](codex-close-readback-wiring.mutants.json)** — Codex の窓を閉じる道具 (親) が、 退役の読み戻しに、 退役の記録を持つ owner の掲示板 1 枚の event を全部 (note だけの話題も) 渡す配線を外した版で、 配線の試験が落ちるか (unittest の -v の行で読む)
 - **[codex-headless-launch-check.py](codex-headless-launch-check.py)** — 掲示板の依頼の worker や盲検の判定 session を headless の `codex exec` で起こす Bash を止め、 Codex アプリに出る起こし方を出す (理由を書けば通す。 hook の engine)。
 - **[codex-thread-close.mutants.json](codex-thread-close.mutants.json)** — codex-thread-close.py の selftest の掲示板の foil に歯があることを、 次の依頼の読み方の直しの一部を外した mutant 8 本で確かめる (7・8 本目 = 作業ツリーの現物の処置の門) spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
@@ -452,6 +453,7 @@
 - **[sync-permission-rules.py](sync-permission-rules.py)** — settings.json の permission rule を spec (JSON) の宣言どおりに揃える (冪等)
 - **[sync-protected-dirs.py](sync-protected-dirs.py)** — 「触る前に確認を出す dir」 の宣言を machine-local の一覧 file に配る (冪等)
 - **[test-worker-safety-stop.py](test-worker-safety-stop.py)** — synthetic regression checks for refusal handling and duplicate guidance.
+- **[test_codex_close_one_pass.py](test_codex_close_one_pass.py)** — codex-thread-close.py が、 終わった Codex の窓を 1 回の締めで閉じられるかの試験: 窓の残りでないもの (名が出ただけの依頼・別の窓の差分・親の締めの頼みの直後の時計) を残す理由に数えず、 本物の残りは今までどおり残す。 合成の記録と一時の git だけ。
 - **[test_codex_close_settlement.py](test_codex_close_settlement.py)** — Regression cases for a review handoff, worker reassignment and a delivered shared-file row.
 - **[test_codex_mail_install.py](test_codex_mail_install.py)** — Installer tests run only below temporary directories, never real Codex home.
 - **[test_codex_worker_contract.py](test_codex_worker_contract.py)** — record-context boundaries and scoped observations (--selftest, --against OLD_HOOK).
