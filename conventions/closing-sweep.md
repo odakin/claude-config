@@ -130,7 +130,7 @@ skill としての入口 = 誰でも使える `/wrap` ([`../skills/wrap/SKILL.md
 
 ### <a id="codex-wrap-model"></a>Codex の締めを、指定したモデルのターンで始める
 
-締めに使うモデルの系統と effort は本人の指定、またはその利用者の `wrap` スキルの設定から取る。この手順は、本人が締めを頼んだチャットへのモデル指定付き再送を許可している場合に使う。対象、締めるか閉じるか、掲示板の受領条件は元の依頼から引き継ぐ。本人が今のモデルで続けるよう指定した場合はその指定を使う。
+締めに使うモデルの系統と effort は本人の指定、またはその利用者の `wrap` スキルの設定から取る。この手順は、本人が締めを頼んだチャットへのモデル指定付き再送を許可している場合に使う。対象と、締めるか閉じるかは元の依頼から引き継ぐ。掲示板の受領条件は閉じる段にだけ効く ([掲示板の締めの照合](../../ai-collaboration/board/CONTRACT.md#codex-worker-wrap-readiness))。本人が今のモデルで続けるよう指定した場合はその指定を使う。
 
 - 自分のチャットで `scripts/codex-app-launch.py wrap-route <wrap または wrap-close> --family <系統> --effort <effort>` を実行する。道具は手元の一覧から最新版を引き、現在のターンの実行記録を照合する。`action=wrap` なら元の手順に入る。
 - `action=send` なら、このチャットの `send_message_to_thread` に出力の `arguments` を一度渡す。送信に成功したターンはそこで手放す。送信結果のチャット ID を確認し、締めの開始は受信ターンの照合で決める。
@@ -310,7 +310,7 @@ desktop app の窓 (子 session を起こし、 archive できる窓) の手順�
 
 Codex は段 1 で上の Codex の子の照合を使う。締めるモデルを指定しているときは [同じチャットのモデル切替](#codex-wrap-model) を入口にする。本人が閉じることも頼み、段 3 の残件確認が通ったら、アプリに `set_thread_archived` がある場合はこのチャットを archive する。<a id="codex-wrap-note-before-archive"></a>archive の直前に、掲示板の元の依頼へ `締めの記録:` で始まる note を 1 本書く (何を移し・push したかを 1 文)。自分を archive すると締めの turn が終わらないまま切れ、閉じる道具 ([`scripts/codex-thread-close.py`](../scripts/codex-thread-close.py) の `WRAP_NOTE_HEAD`) はこの note をその thread の wrap の記録と読む (実測: 自分を archive した 3 つの窓が、どれも「wrap の記録が無い」 と読まれた)。操作が使えない場合は締めの結果を報告して本人に閉じてもらう。
 
-掲示板が割り当てた Codex の作業窓を締める前の相談待ち・検収待ちと、次に動く検収役は、[掲示板の締めの照合](../../ai-collaboration/board/CONTRACT.md#codex-worker-wrap-readiness)で確認する。<a id="codex-wrap-own-turn"></a>照合が止めた依頼で次に動くのがこの窓なら (引き受けが切れた依頼の出し直し・この窓が検収役の提出の受け取り・閉じた後も続く依頼の検収役の handover)、照合の文が出す次の一手を締めの turn の中で自分で打つ (本人の `/wrap-close` がその指示。「次の手番はこの窓です」 と書いて止まらない = 実測: そう書いた窓が本人の 2 度の問いの間も動かなかった)。
+掲示板が割り当てた Codex の作業窓では、締めの turn で[掲示板の締めの照合](../../ai-collaboration/board/CONTRACT.md#codex-worker-wrap-readiness)を打ち、この窓に残る担当 (相談待ち・検収待ち・次に動く検収役) を読む。残りがあっても、照合が読めなくても、締めは止めない = 担当と検収はそのまま持ち、一覧を締めの報告に並べる (Claude の窓の `/wrap` と同じ)。止まるのは窓を閉じる段だけ。<a id="codex-wrap-own-turn"></a>`/wrap-close` で、照合が挙げた依頼で次に動くのがこの窓なら (引き受けが切れた依頼の出し直し・この窓が検収役の提出の受け取り・閉じた後も続く依頼の検収役の handover)、照合の文が出す次の一手を閉じる前に自分で打つ (本人の `/wrap-close` がその指示。「次の手番はこの窓です」 と書いて止まらない = 実測: そう書いた窓が本人の 2 度の問いの間も動かなかった)。
 
 ## <a id="personal-skill"></a>`/wrap` skill — 誰でも使える版と、 個人の値
 
