@@ -64,6 +64,9 @@ sections:
     legacy: "8"
     level: 2
     title: "8. worktree (隔離) か shared checkout (ローカル) か — 並列変更の隔離 vs live 反映"
+  - id: window-names
+    level: 3
+    title: "窓の名前 — 形は 1 つ、 作るのは道具 1 つ"
   - id: worker-task-sizing
     legacy: "9"
     level: 2
