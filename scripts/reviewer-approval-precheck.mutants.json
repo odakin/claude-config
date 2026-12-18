@@ -1,0 +1,265 @@
+{
+  "_comment": "reviewer-approval-precheck.py の --selftest が、 照らしの部分を 1 つずつ外した版でそれぞれ落ちるか",
+  "target": "reviewer-approval-precheck.py",
+  "run": "env PRECHECK_SELFTEST_VERBOSE=1 BOARD_ENGINE_DIR={spec_dir}/../../ai-collaboration/board python3 {} --selftest",
+  "fail_marker": "FAIL ",
+  "mutants": [
+    {
+      "name": "候補の側を引き受けの前から数えない",
+      "pairs": [
+        [
+          "    by_cand = g.reviewer_wrote_target(uses, [cand], cand_rels, results)\n",
+          "    by_cand = g.reviewer_wrote_target({k: uses[k] for k in keys[start or 0:]}, [cand], cand_rels, results)\n"
+        ]
+      ],
+      "expect_fail": [
+        "候補の側は引き受けの前も数える"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "引き受けの前の対象の側まで数える",
+      "pairs": [
+        [
+          "wrote = by_cand or g.reviewer_wrote_target({k: uses[k] for k in keys[start:]}, targets",
+          "wrote = by_cand or g.reviewer_wrote_target({k: uses[k] for k in keys[0:]}, targets"
+        ]
+      ],
+      "expect_fail": [
+        "引き受けの前の対象の側は数えない"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "候補の置き場を見ない",
+      "pairs": [
+        [
+          "    if dirp:\n",
+          "    if False and dirp:\n"
+        ]
+      ],
+      "expect_fail": [
+        "候補の置き場に提出の外の file = 断る"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "領域の漏れを見ない",
+      "pairs": [
+        [
+          "    if missing:\n",
+          "    if False and missing:\n"
+        ]
+      ],
+      "expect_fail": [
+        "領域の誤り = 断る"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "委任の範囲を見ない",
+      "pairs": [
+        [
+          "        if why:\n            out.append(f\"{why} = 検収係",
+          "        if False and why:\n            out.append(f\"{why} = 検収係"
+        ]
+      ],
+      "expect_fail": [
+        "委任の外の file = 断る"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "打ち方を見ない",
+      "pairs": [
+        [
+          "    if not g._posted_receipt(uses,",
+          "    if False and not g._posted_receipt(uses,"
+        ]
+      ],
+      "expect_fail": [
+        "数えられない形 = 止める",
+        "前に繋いだ形 = 止める"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "背景を見ない",
+      "pairs": [
+        [
+          "    if background:\n",
+          "    if False and background:\n"
+        ]
+      ],
+      "expect_fail": [
+        "背景 = 止める"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "検収所の窓の候補の側を止めない",
+      "pairs": [
+        [
+          "            if g.shell_writes(command, [c], [rel]",
+          "            if False and g.shell_writes(command, [c], [rel]"
+        ]
+      ],
+      "expect_fail": [
+        "引き受けの前でも候補を書く形は止める"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "対象の側を引き受けの前から止める",
+      "pairs": [
+        [
+          "            if x[\"picked\"] and g.shell_writes",
+          "            if g.shell_writes"
+        ]
+      ],
+      "expect_fail": [
+        "引き受けの前の対象の側は止めない"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "承認に回らない file でも止める",
+      "pairs": [
+        [
+          "        if approvable(base, repo, rel, p):",
+          "        if True:"
+        ]
+      ],
+      "expect_fail": [
+        "保護されない file と本人に残した file の候補では止めない"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "窓の id で書いた印を読まない",
+      "pairs": [
+        [
+          "return sid[:8] if NATIVE_RE.fullmatch(sid) else",
+          "return \"\" if NATIVE_RE.fullmatch(sid) else"
+        ]
+      ],
+      "expect_fail": [
+        "窓の id で書いた引き受けの印も読む"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "別の役の提出でも止める",
+      "pairs": [
+        [
+          "                    if x[\"reviewer\"] in roles]",
+          "                    if x[\"reviewer\"]]"
+        ]
+      ],
+      "expect_fail": [
+        "検収役が別の役の提出では止めない"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "理由の無い印を通す",
+      "pairs": [
+        [
+          "OK_MARK = re.compile(r\"\\[desk-write-ok:\\s*[^\\]\\s][^\\]]*\\]\")",
+          "OK_MARK = re.compile(r\"\\[desk-write-ok:[^\\]]*\\]\")"
+        ]
+      ],
+      "expect_fail": [
+        "理由の無い印は通さない"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "候補の名だけの照らしを外す",
+      "pairs": [
+        [
+          "    return name_write(roots, command)\n",
+          "    return None\n"
+        ]
+      ],
+      "expect_fail": [
+        "検収中でなくても、 候補の名を書く形は止める"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "名で数えられた候補に、 新しい dir を勧める",
+      "pairs": [
+        [
+          "if by_cand and g.reviewer_wrote_target(uses, [NOWHERE / cand.name], [], results):",
+          "if False:"
+        ]
+      ],
+      "expect_fail": [
+        "前の検収の同じ名の候補でも断る"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "候補の名の照らしで、 本人に残した file でも止める",
+      "pairs": [
+        [
+          "and delegated(base, *hit)\n",
+          "and True\n"
+        ]
+      ],
+      "expect_fail": [
+        "候補の名を含んでも止めない: 本人に残した file"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "候補の名の照らしで、 在る file かを見ない",
+      "pairs": [
+        [
+          "if (hit and (hit[0] / hit[1]).is_file() and",
+          "if (hit and"
+        ]
+      ],
+      "expect_fail": [
+        "候補の名を含んでも止めない: 在る file の候補でない"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    }
+  ],
+  "pass_marker": "PASS "
+}

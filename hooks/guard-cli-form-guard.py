@@ -28,11 +28,19 @@
   - 解析できない command (引用が閉じていない等) = fail-open
   heredoc の本文の扱いは「止める → 通す」 の向きにしか答えを変えない (本文の外の一致は今までどおり数える)。
 
+検収係の承認 (掲示板の approve-edit) の側で止めるもの (判定 = scripts/reviewer-approval-precheck.py が守りの道具の関数を呼ぶ):
+  4. approve-edit を、 守りの道具が「承認を書いた」 と数えない形 (pipe・繋いだ形・redirect・変数・関数・背景) で打つ command
+  5. 検収所の窓 (掲示板の道具が印を書いた窓) で、 検収中の候補・当てる file か、 在る file の候補の名 (次の提出でも同じ名) を「書いた」
+     と数えられる形の command
+  どちらも今までは当てる段で初めて断られ、 検収係の承認が使われずに終わっていた (実測)。 印の無い窓と approve-edit の語の無い
+  command では、 部品を読まない。 部品が無い・中で失敗したときは止めない (当てる段の照らしは残る)。
+
 無効化: CLAUDE_GUARD_CLI_FORM_GUARD=0
 試験: bash hooks/guard-cli-form-guard.test.sh
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -453,6 +461,36 @@ def problems(toks: list[str], canonical: str) -> list[str]:
     return out
 
 
+def reviewer_stop(data: dict, command: str) -> str:
+    """検収係の承認が当てる段で断られる形の command なら、 止める文。 でなければ ''。"""
+    sid = str(data.get("session_id") or "")
+    marks = os.path.expanduser(os.environ.get("REVIEW_DESK_STATE_DIR") or "~/.claude/state/review-desk")
+    desk = bool(re.fullmatch(r"[0-9a-f-]{36}", sid)) and os.path.isfile(os.path.join(marks, sid + ".json"))
+    if not desk and "approve-edit" not in command:
+        return ""
+    try:
+        path = os.path.join(repo_dir(), "scripts", "reviewer-approval-precheck.py")
+        spec = importlib.util.spec_from_file_location("reviewer_approval_precheck", path)
+        pre = importlib.util.module_from_spec(spec)
+        sys.modules["reviewer_approval_precheck"] = pre
+        spec.loader.exec_module(pre)
+        why = pre.approve_edit_form(command, bool((data.get("tool_input") or {}).get("run_in_background")))
+        if why:
+            return ("[guard-cli-form-guard] 掲示板の approve-edit は、 前景の単純な 1 command で打つ (path は literal、 付けてよいのは"
+                    " 行の続きの `\\` と末尾の `2>&1` だけ):\n"
+                    f"  この command の形: {why}\n"
+                    "  守りの道具は、 この形で打って結果に `posted <event id>` が出た承認だけを数える = このまま打つと、 承認は掲示板に"
+                    "載っても当てる段で断られる。 長い tool の timeout を付けて前景で打つ。\n"
+                    "正本 = ai-collaboration/board/CONTRACT.md#edit-approval")
+        hit = pre.desk_write(sid, command) if desk else None
+        if hit:
+            return ("[guard-cli-form-guard] " + pre.desk_write_message(hit)
+                    + "\n正本 = ai-collaboration/board/CONTRACT.md#edit-approval")
+    except Exception:  # noqa: BLE001 (部品の失敗で command を止めない)
+        return ""
+    return ""
+
+
 def main() -> int:
     if os.environ.get("CLAUDE_GUARD_CLI_FORM_GUARD", "1") == "0":
         return 0
@@ -461,6 +499,10 @@ def main() -> int:
     except (ValueError, OSError):
         return 0
     command = ((data or {}).get("tool_input") or {}).get("command") or ""
+    stop = reviewer_stop(data, command)
+    if stop:
+        print(stop, file=sys.stderr)
+        return 2
     if not any(e in command for e in ENGINES):
         return 0
     toks = tokens(command)

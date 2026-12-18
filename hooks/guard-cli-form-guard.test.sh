@@ -187,6 +187,79 @@ EOF"
 # 無効化
 run 0 "CLAUDE_GUARD_CLI_FORM_GUARD=0 で止めない" "python3 scripts/agent-rule-guard.py --help" CLAUDE_GUARD_CLI_FORM_GUARD=0
 
+# 検収係の承認の側 (4): approve-edit の打ち方
+AE="python3 /b/ai-collaboration/board/board.py approve-edit --root /b/agent-board --agent claude --session role-x-reviewer --request r --file /w/hooks/a.sh --candidate /c/w__hooks__a.sh --region authority:file --stopped 'a; b | c' --checked 'x → y' --nothing-lost z"
+run 0 "approve-edit の単純な 1 command" "$AE"
+run 0 "approve-edit の末尾の 2>&1" "$AE 2>&1"
+run 2 "approve-edit を tail に pipe" "$AE 2>&1 | tail -3"
+run 2 "approve-edit の前に cd を繋ぐ" "cd /b && $AE"
+run 2 "approve-edit の後に別の command" "$AE; echo done"
+run 2 "approve-edit の出力を file に" "$AE > /tmp/out.log"
+run 2 "approve-edit を変数の path で" "B=/b/ai-collaboration/board/board.py; ${AE/\/b\/ai-collaboration\/board\/board.py/\$B}"
+run 0 "approve-edit の語を探すだけ" "grep -rn approve-edit /b | head"
+run 0 "approve-edit の help" "python3 /b/ai-collaboration/board/board.py approve-edit --help | head -20"
+says "前景の単純な 1 command" "approve-edit で止めた文が打ち方を言う" "$AE | tail -3"
+got=$(python3 -c 'import json,sys; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": sys.argv[1], "run_in_background": True}}))' "$AE" | python3 "$HOOK" 2>/dev/null; echo $?)
+if [ "${got##*$'\n'}" = "2" ]; then echo "ok   - 背景の approve-edit は止める"; else echo "FAIL - 背景の approve-edit は止める (got $got)"; FAIL=$((FAIL + 1)); fi
+
+# 検収係の承認の側 (5): 検収所の窓の command (合成の作業ルート = 対象の repo・個人層・掲示板・窓の印)
+FX="$(mktemp -d)"
+FX="$(cd "$FX" && pwd -P)"
+python3 - "$FX" <<'PY'
+import json, os, subprocess, sys
+from pathlib import Path
+fx = Path(sys.argv[1]); base = fx / "base"; role = "role-work-chore-reviewer"
+native = "bbbbbbbb-1111-2222-3333-444444444444"
+env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+def put(p, text):
+    p.parent.mkdir(parents=True, exist_ok=True); p.write_text(text, encoding="utf-8")
+def commit(repo):
+    for a in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "a", "--no-verify"]):
+        subprocess.run(["git", "-C", str(repo), *a], check=True, env=env, capture_output=True)
+put(base / "work/.agent-rule-guard.json", '{"version": 1, "protect_paths": ["hooks/*"]}\n')
+put(base / "work/hooks/a.sh", "#!/bin/sh\necho 1\n"); commit(base / "work")
+put(base / "prefs/.claude-personal-layer", ""); put(base / "prefs/CLAUDE.md", "# x\n")
+put(base / "prefs/reviewer-delegation.json", json.dumps({"version": 1, "enabled": True, "rule": "x", "owner_ruling": "x",
+    "board_root": "board", "reviewer_roles": [role], "repos": ["work"], "owner_paths": []})); commit(base / "prefs")
+cand = fx / "cand/work__hooks__a.sh"; put(cand, "#!/bin/sh\necho 2\n")
+def ev(i, kind, actor, **kw):
+    e = {"schema_version": 2, "event_id": f"20000101T00000{i}Z-claude-a0000{i}", "thread_id": "t", "project": {"key": "work", "repo": None},
+         "actor": actor, "kind": kind, "source_policy": "ordinary", "created_at": f"2000-01-01T00:00:0{i}Z", "lease_until": None,
+         "summary": "x", "references": [], "supersedes": [], "request_id": "20000101T000000Z-claude-a00000", **kw}
+    put(base / f"board/events/work/t/{e['event_id']}--{e['event_id']}.json", json.dumps(e))
+w = {"agent": "claude", "task": "cccccccc (opus)", "session_id": "role-work-w"}
+ev(0, "request", {"agent": "claude", "task": "x", "session_id": "aaaaaaaa-1111-2222-3333-444444444444"}, acceptance="x",
+   assignee={"agent": "claude", "session_id": "role-work-w"}, initial_reviewer={"agent": "claude", "session_id": role})
+ev(1, "claim", w, lease_until="2099-01-01T00:00:00Z")
+ev(2, "submit", w, reply_to="20000101T000001Z-claude-a00001", deliverables=[str(cand)])
+put(fx / f"state/{native}.json", json.dumps({"roots": {str(base / "board"): [role]}}))
+PY
+desk() {  # desk <期待する exit> <説明> <session> <command>
+  local got
+  got=$(python3 -c 'import json,sys; print(json.dumps({"tool_name": "Bash", "session_id": sys.argv[1], "tool_input": {"command": sys.argv[2]}}))' "$3" "$4" \
+    | REVIEW_DESK_STATE_DIR="$FX/state" python3 "$HOOK" 2>/dev/null; echo $?)
+  if [ "${got##*$'\n'}" = "$1" ]; then echo "ok   - $2"; else echo "FAIL - $2 (want $1, got $got)"; FAIL=$((FAIL + 1)); fi
+}
+DESK="bbbbbbbb-1111-2222-3333-444444444444"
+if [ ! -f "$REPO/../ai-collaboration/board/board_candidates.py" ]; then
+  echo "skip - ai-collaboration が隣に無い = 検収所の窓で止める試験を回していない"
+  desk() { :; }
+fi
+desk 2 "検収所の窓で候補を python に渡す" "$DESK" "python3 $FX/cand/work__hooks__a.sh"
+desk 2 "検収所の窓で候補を変数の command に渡す" "$DESK" "F=$FX/cand/work__hooks__a.sh; bash -n \"\$F\""
+desk 0 "検収所の窓で候補を読む" "$DESK" "diff $FX/base/work/hooks/a.sh $FX/cand/work__hooks__a.sh | head"
+desk 0 "検収所の窓で候補を別の dir へ写す" "$DESK" "cp $FX/cand/work__hooks__a.sh $FX/copy/a.sh"
+desk 0 "検収所の窓の関係ない command" "$DESK" "git status && ls"
+desk 0 "理由つきの印で通す" "$DESK" "python3 $FX/cand/work__hooks__a.sh  # [desk-write-ok: 本人の答えで当てる]"
+desk 0 "印の無い窓は止めない" "cccccccc-1111-2222-3333-444444444444" "python3 $FX/cand/work__hooks__a.sh"
+rm -rf "$FX"
+
+# 部品が無い・壊れているときは止めない (fail-open)
+TMPR="$(mktemp -d)"; mkdir -p "$TMPR/hooks" "$TMPR/scripts"; cp "$HOOK" "$TMPR/hooks/"
+got=$(payload_of "$AE | tail -3" | python3 "$TMPR/hooks/guard-cli-form-guard.py" 2>/dev/null; echo $?)
+if [ "${got##*$'\n'}" = "0" ]; then echo "ok   - 部品が無ければ止めない"; else echo "FAIL - 部品が無ければ止めない (got $got)"; FAIL=$((FAIL + 1)); fi
+rm -rf "$TMPR"
+
 # 壊れた payload は通す (fail-open)
 got=$(printf '{not json' | python3 "$HOOK" 2>/dev/null; echo $?)
 if [ "${got##*$'\n'}" = "0" ]; then echo "ok   - 壊れた JSON は通す"; else echo "FAIL - 壊れた JSON は通す (got $got)"; FAIL=$((FAIL + 1)); fi

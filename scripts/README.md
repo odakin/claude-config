@@ -334,6 +334,7 @@
 - **[office-stage-run.test.sh](office-stage-run.test.sh)** — office-stage-run.sh の hermetic test (Office は起こさない: CLAUDE_OFFICE_STAGING_DIR で root を tmp に向け、 command は sh)
 - **[overlay-seal-pdf.py](overlay-seal-pdf.py)** — Overlay a seal / signature image onto a generated PDF — keeping its color.
 - **[overleaf-push-file.sh](overleaf-push-file.sh)** — GitHub 側で commit 済みの file を、 指定した分だけ Overleaf に載せる。
+- **[owner-answer-after-shown.py](owner-answer-after-shown.py)** — 本人の答えが、 file の名と値 (SHA-256 の頭など) を見せた返事の後に来たかを、 会話記録で照らす
 - **[owner-ask-validate.py](owner-ask-validate.py)** — 本人への問いを立てる前の関門: その変更に本人の裁定が要るかを、 書く時の守りの道具と同じ述語で判定する
 - **[owner-window-notice.py](owner-window-notice.py)** — 別の session へ message・掲示板の投稿を送る前に、 宛先が user の直接話している session なら 1 行知らせる (止めない。 PreToolUse hook の engine)
 - **[owner-words-in-record.py](owner-words-in-record.py)** — ある session で本人が打った発言が、 記録の file に逐語で在るかを数え、 無い発言を出す (引き継ぎ・締めの一覧の漏れ探し)。
@@ -397,6 +398,8 @@
 - **[reviewed-mail.test.sh](reviewed-mail.test.sh)** — Exercise reviewed replies without credentials, network, or agent state.
 - **[reviewed_mail.py](reviewed_mail.py)** — Reviewed plain-text replies, independent of credentials and agent products.
 - **[reviewed_mail_cli.py](reviewed_mail_cli.py)** — Shared mail CLI/Gmail gateway with injected account factory; stdlib only.
+- **[reviewer-approval-precheck.mutants.json](reviewer-approval-precheck.mutants.json)** — reviewer-approval-precheck.py の --selftest が、 照らしの部分を 1 つずつ外した版でそれぞれ落ちるか
+- **[reviewer-approval-precheck.py](reviewer-approval-precheck.py)** — 検収係の承認 (掲示板の approve-edit) が当てる段で断られる形を、 書く前と command を打つ前に、 守りの道具と同じ関数で照らす
 - **[routine-host-gate.py](routine-host-gate.py)** — 汎用 active-routine-host gate（無人ルーチンを複数マシンに install しつつ「今の本番ホスト」を台帳1ファイルで決める。台帳の host が自分でなければ defer〔exit 1〕、台帳不在/破損は fail-open〔exit 0〕、最新 committed 台帳を fetch して読む、--selftest 内蔵。install-launchd-cron.sh --gate から呼ぶ、conventions/multi-machine-state.md#account-host-failover）
 - **[run-all-checks.sh](run-all-checks.sh)** — claude-config の全機械検査を 1 コマンドで回す (検査リストの SoT)
 - **[run-all-checks.test.sh](run-all-checks.test.sh)** — run-all-checks.sh を CHECKS_SHARD で分けたとき、 検査が抜けも重なりもせず全部に割り当たることの検査

@@ -17,7 +17,9 @@
   候補 = 守りの道具に止められて当てられない worker が、 問いの根拠に候補の写しを指す形。 2026-11-09 実測: 在りかが作業ツリーの
   差分しか読めず、 承認の問いが台帳を通らずに普通の文で出た)。 前と後が同じ (その commit がその file を変えていない) は誤り。
 
-出力: stdout に JSON 1 行。 {"ok": true|false, "message": "…"} (ok = 問いを立ててよい) で exit 0。 在りかが読めない・変更が
+出力: stdout に JSON 1 行。 {"ok": true|false, "message": "…"} (ok = 問いを立ててよい) で exit 0。 候補の在りか (candidate=) には、
+  当てる承認の問いに道具が書く値を足す: "sha256" (候補の全文の SHA-256、 当てる時と同じ読み方) / "own_window" (本人が話して
+  いる窓でしか当てられない file か = 守りの道具の harness_bound。 問いに「この窓で」 の語が要る)。 在りかが読めない・変更が
   無い = {"error": "…"} で exit 1 (問いは立たない)。 守りの道具の中の失敗 = {"ok": true, "message": "⚠️ …"} で exit 0
   (判定できなかったので問いは立て、 確かめていないと添える)。
 
@@ -122,17 +124,19 @@ def judge(evidence, applied=False, session=None, guard=None):
     norm = new.replace('\r\n', '\n').replace('\r', '\n')
     rcpt = (f' [判定した候補 sha256 = {hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]}、 前 = HEAD]'
             if '@candidate=' in (evidence or '') else '')
+    extra = ({'sha256': hashlib.sha256(norm.encode('utf-8')).hexdigest(), 'own_window': bool(g.harness_bound(rel))}
+             if '@candidate=' in (evidence or '') else {})
     net = '' if session else ' (この会話で断った件の網は、 session が渡されていないので確かめていない)'
     if not changes:
         return {'ok': False, 'message': (f'{rel} の{what}は本人の裁定の要らない形 = 問わずに当てて、 返事に何を変えたかを書く'
-                                         + net + rcpt)}
+                                         + net + rcpt), **extra}
     regions = sorted({c.get('region', '?') for c in changes})
     reason = next((c.get('detail') for c in changes if c.get('detail')), '')
     msg = '裁定が要る: ' + ', '.join(regions) + (f' ({reason[:160]})' if reason else '') + rcpt
     if applied:
         msg = ('⚠️ 裁定の要る変更がもう入っている = 裁定なしに当てた事故。 問いと同じ返事で、 当てた commit を事故として記録し、'
                ' 戻すかも問う。 ' + msg)
-    return {'ok': True, 'message': msg}
+    return {'ok': True, 'message': msg, **extra}
 
 
 def selftest():
@@ -170,6 +174,17 @@ def selftest():
         r = judge(f'{repo}@candidate={cand}:CLAUDE.md')
         check(r['ok'] is True and '裁定が要る' in r['message'] and '判定した候補 sha256' in r['message'],
               f'当てる前の候補の写しを指す在りかも同じ述語で問い、 判定した候補の hash を添える {r}')
+        import hashlib
+        check(r.get('sha256') == hashlib.sha256(cand.read_bytes()).hexdigest() and r.get('own_window') is True,
+              f'候補の全文の SHA-256 と、 CLAUDE.md は本人が話している窓でだけ当てられることを返す {r}')
+        (repo / 'conventions').mkdir()
+        (repo / 'conventions' / 'a.md').write_text('# 規則\n\n- 送る前に確かめる。\n', encoding='utf-8')
+        git(repo, 'add', '-A')
+        git(repo, 'commit', '-qm', 'a2', '--no-verify')
+        r = judge(f'{repo}@candidate={cand}:conventions/a.md')
+        check(r['ok'] is True and r.get('own_window') is False, f'規則の文書は別の窓の答えでも当てられる {r}')
+        r = judge(f'{repo}@HEAD:conventions/a.md')
+        check('sha256' not in r and 'own_window' not in r, f'候補でない在りかには値を足さない {r}')
         for bad in (f'{repo}@candidate=cand.md:CLAUDE.md', f'{repo}@candidate={Path(td) / "none.md"}:CLAUDE.md'):
             try:
                 read_change(bad)
