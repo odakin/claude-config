@@ -372,13 +372,49 @@ def compose_url(cwd: str, prompt: str) -> str:
     return "codex://threads/new?" + urllib.parse.urlencode({"path": cwd, "prompt": prompt}, quote_via=urllib.parse.quote)
 
 
-def open_in_app(url: str) -> bool:
+def wake_url(thread_id: str) -> str:
+    """The app's own link that makes it take a thread over and run what is queued in it, without showing the thread.
+    Read from the app's code (26.1212), not documented: hand_to_app checks each time that it worked."""
+    return f"codex://threads/wake/{thread_id}"
+
+
+def open_in_app(url: str, quiet: bool = False) -> bool:
     if os.environ.get("CODEX_APP_LAUNCH_NO_OPEN") == "1" or sys.platform != "darwin":
         return False
     try:
-        return subprocess.run(["open", url], capture_output=True, timeout=20).returncode == 0
+        return subprocess.run(["open", *(["-g"] if quiet else []), url], capture_output=True, timeout=20).returncode == 0
     except Exception:
         return False
+
+
+def app_running() -> bool:
+    try:
+        return bool(subprocess.run(["lsappinfo", "find", "bundleid=com.openai.codex"], capture_output=True, text=True,
+                                   timeout=10).stdout.strip())
+    except Exception:
+        return False
+
+
+WAKE_WAIT = 20.0   # seconds; the app took a window over within a few seconds (measured)
+
+
+def hand_to_app(thread_id: str) -> str:
+    """Make the app the writer of a thread whose next message is queued: "quiet" (it took the thread and its view stayed
+    where it was), "opened" (the app was made to open the thread, which moves its view there) or "" (not handed over).
+    Opening always moved the owner's view to the new window, also away from a window they were reading (measured), so the
+    quiet link goes first; opening is left for an app that is not running, or that does not take the thread in time."""
+    if ct is not None and app_running() and open_in_app(wake_url(thread_id), quiet=True):
+        end = time.monotonic() + WAKE_WAIT
+        while True:
+            if thread_id in (ct.held_lock_ids() or ()):
+                return "quiet"
+            if time.monotonic() >= end:
+                break
+            time.sleep(0.5)
+    return "opened" if open_in_app(reveal_url(thread_id)) else ""
+
+
+HANDED = {"quiet": " (アプリに引き取らせた、 表示は動かしていない)", "opened": " (アプリに開かせた)", "": ""}
 
 
 # ---------------------------------------------------------------- launch
@@ -589,7 +625,7 @@ def launch_app(a, cwd: str, prompt: str, rule: str) -> int:
         print(f"⛔ thread {tid} は作ったが、 起動文を予約できない ({qout})。 アプリで開いて起動文を貼って送る:"
               f" open '{reveal_url(tid)}' (起動文 = {a.prompt_file})", file=sys.stderr)
         return 6
-    revealed = open_in_app(reveal_url(tid))
+    revealed = hand_to_app(tid)
     sources = res.get("instructionSources") or []
     return report(a, tid, cwd, got_model, got_effort, sources, residual, revealed, "app", rule, placement)
 
@@ -642,7 +678,7 @@ def report(a, tid, cwd, got_model, got_effort, sources, residual, revealed, writ
     cli = codex_cli() or "codex"
     out = {"thread_id": tid, "host": short_host(), "cwd": cwd, "writer": writer,
            "model": got_model, "effort": got_effort, "instruction_sources": sources, "residual_sources": residual,
-           "revealed": revealed, "launched_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+           "revealed": bool(revealed), "view_moved": revealed is True or revealed == "opened", "launched_at": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
     if placement:
         out["cwd"], out["placement"] = placement["folder"], placement
     if rule:
@@ -663,7 +699,7 @@ def report(a, tid, cwd, got_model, got_effort, sources, residual, revealed, writ
         print(f"  所属: 「{placement['project']}」 の中 (作業フォルダ = 登録フォルダ)。 仕事をする dir = {cwd}、"
               f" 書ける場所 = {', '.join(placement['write'])}")
     if writer == "app":
-        print(f"  アプリ: {'開かせた = アプリが予約した起動文を走らせ、 進行が出る。 その窓から話しかけられる' if revealed else '開かせていない = 予約はアプリで開いたときに走る:'}"
+        print(f"  アプリ: {('引き取らせた (表示は動かしていない)' if revealed == 'quiet' else '開かせた') + ' = アプリが予約した起動文を走らせ、 進行が出る。 その窓から話しかけられる' if revealed else '開かせていない = 予約はアプリで開いたときに走る:'}"
               f" open '{reveal_url(tid)}'")
         print("  network はアプリの既定 (Codex の設定) = 掲示板の command は許可規則で sandbox の外で走る"
               + (f" ({rule})" if rule else ""))
@@ -754,8 +790,7 @@ def continue_thread(a) -> int:
         if not queued:
             print(f"⛔ 予約できない ({qout})", file=sys.stderr)
             return 5
-        revealed = open_in_app(reveal_url(tid))
-        print(f"→ thread {tid} の次の turn を予約した (アプリが走らせる)" + (" (アプリに開かせた)" if revealed else ""))
+        print(f"→ thread {tid} の次の turn を予約した (アプリが走らせる)" + HANDED[hand_to_app(tid)])
         return 0
     if not daemon_reason(a):
         print("⛔ アプリに出ない形 (書き手 = daemon) は理由が要る = 送らない。 要るなら --daemon-reason '<理由>'", file=sys.stderr)
@@ -777,9 +812,8 @@ def continue_thread(a) -> int:
                 # The app holds the thread (it runs app-launched workers): its next turn comes from the queue.
                 queued, qout = queue_message(cli, tid, prompt)
                 if queued:
-                    revealed = False if a.no_reveal else open_in_app(reveal_url(tid))
                     print(f"→ thread {tid} はアプリが書き手 = 次の turn を予約した (アプリが今の turn の後に走らせる)"
-                          + (" (アプリに開かせた)" if revealed else ""))
+                          + ("" if a.no_reveal else HANDED[hand_to_app(tid)]))
                     return 0
                 print(f"⛔ 予約もできない ({qout})", file=sys.stderr)
             print(f"⛔ thread {tid[:8]} を daemon で開けない ({e})。 アプリで続けるか、 アプリで閉じてからやり直す",
@@ -1363,6 +1397,19 @@ def _selftest_launch() -> int:
     u = compose_url("/x y", "a&b=c\nd")
     checks.append(("compose_url: path と prompt を符号化", u.startswith("codex://threads/new?path=%2Fx%20y&prompt=a%26b%3Dc%0Ad")))
     checks.append(("reveal_url", reveal_url("t1") == "codex://threads/t1?hostId=local"))
+    if ct is not None:
+        g, kept, opened = globals(), (open_in_app, app_running, ct.held_lock_ids, WAKE_WAIT), []
+        g["WAKE_WAIT"] = 0.0
+        g["open_in_app"] = lambda url, quiet=False: not opened.append((url, quiet))
+        for name, running, held, want, urls in (
+                ("アプリが引き取れば、 開くリンクは呼ばない", True, {"t1"}, "quiet", [(wake_url("t1"), True)]),
+                ("引き取られなければ、 今までどおり開く", True, {"t2"}, "opened", [(wake_url("t1"), True), (reveal_url("t1"), False)]),
+                ("書き手が読めなければ、 今までどおり開く", True, None, "opened", [(wake_url("t1"), True), (reveal_url("t1"), False)]),
+                ("アプリが動いていなければ、 今までどおり開く", False, {"t1"}, "opened", [(reveal_url("t1"), False)])):
+            opened.clear()
+            g["app_running"], ct.held_lock_ids = (lambda r=running: r), (lambda h=held: h)
+            checks.append((name, hand_to_app("t1") == want and opened == urls))
+        g["open_in_app"], g["app_running"], ct.held_lock_ids, g["WAKE_WAIT"] = kept
     # the app as the writer: a one-shot stdio app-server (a fake CLI here) makes, names and seeds the thread, and the
     # prompt goes through `codex queue`; the daemon is not used
     fake, flog, rec2 = os.path.join(tmp, "fake-codex"), os.path.join(tmp, "fake.jsonl"), os.path.join(tmp, "r2.launch.json")

@@ -79,10 +79,17 @@ Codex の rollout では、 Stop hook の差し戻し文 (`<hook_prompt …>`) �
 = 本人にアプリでの操作 (アーカイブ・開いて確かめる) を頼む前に、 その thread の `source` を読む (`sqlite3 -readonly ~/.codex/state_5.sqlite "select title, source, archived from threads where title like '%<題の語>%'"`)。 `exec` の thread はアプリの一覧で探しても見つからないので頼まない (実測)。
 手元の共有 daemon (`codex app-server daemon`) が走らせる thread は、 アプリに開かせると一覧に載るが、 走っている間アプリは「別のアプリで開いています」 と出して進行を出さず、 話しかけられない (書き手の lock が daemon にある。 アプリの log = `thread/resume` が `already has an active writer`)。
 アプリ 26.1002 では、 そうして読み込みに失敗した thread は左の「最近の項目」 にも載らず、 下のアプリを書き手にする形で起こした thread は載った (画面で確認)。
-アプリで進行が見え、 話しかけられる起こし方 = **アプリを書き手にする**: 使い捨ての `codex app-server` で thread を作って履歴に起動の記録を 1 項目入れ (turn の無い thread は rollout が無くアプリで開けない)、 起動文を `codex queue` で予約し、 アプリに `codex://threads/<id>?hostId=local` を開かせる = アプリが予約を turn として走らせる
+アプリで進行が見え、 話しかけられる起こし方 = **アプリを書き手にする**: 使い捨ての `codex app-server` で thread を作って履歴に起動の記録を 1 項目入れ (turn の無い thread は rollout が無くアプリで開けない)、 起動文を `codex queue` で予約し、 アプリに `codex://threads/wake/<id>` を背景で渡す = アプリが窓を引き取り、 予約を turn として走らせる。 表示は動かない (実測。 アプリのコードにある口で、 公式の説明は見つけていない。 `codex://threads/<id>?hostId=local` を開かせる前の形は、 起動のたびに本人の表示を新しい窓へ移した。 アプリが動いていない・数秒で引き取らないときは、 道具が前の形に戻す)
 ([`../scripts/codex-app-launch.py`](../scripts/codex-app-launch.py) = 振る舞いと限界の正本。 掲示板から起こす形 = ai-collaboration `board/CONTRACT.md#codex-worker-launch`)。
 アプリの turn の network はこの機械の Codex の既定 (`~/.codex/config.toml`、 既定 off) に戻る。 Codex の `prefix_rule` の `allow` は、 値をそのまま書いた単独の command にだけ当たり、 当たると承認 `never` の turn でも sandbox の外で走る (`;` で繋いだ command と、 `${CODEX_THREAD_ID:0:8}` のような変数の展開を含む command は当たらず sandbox の中)。
 <a id="window-outside-project"></a>**一覧には出るが、 決めたプロジェクトの下に並ばない**: アプリは窓の作業フォルダが登録フォルダと完全に同じときだけ下に並べる (子フォルダで起こした窓は外、 実測)。 起こす時に `--app-project <名前>` を付ける ([`../scripts/codex-app-launch.py`](../scripts/codex-app-launch.py)、 掲示板からは設定で自動 = ai-collaboration `board/CONTRACT.md#codex-app-project`)。 外に在る窓を名指す = [`../scripts/check-codex-window-placement.py`](../scripts/check-codex-window-placement.py)。 起きた後の窓は動かさない (書ける場所が登録フォルダ全体に広がる、 実測)。
+
+<a id="sidebar-sections"></a>**左の一覧を区画 (アプリの「セクション」) に分ける**: 窓を区画に入れても、 変わるのは表示の場所だけで、 作業フォルダ・権限・親・所属は変わらない (実測)。 入れるのはアプリの中の窓が、 アプリの道具 (`create_sidebar_section`・`move_thread_to_sidebar_section`) で自分でする (アプリが承認を聞くのは、 窓へ送る・消す・速さを変える の 3 つ = アプリのコードの読み)。 次の 1 手は [`../scripts/codex-window-section.py`](../scripts/codex-window-section.py) が答える (掲示板から起こす窓には、 起動文が自動で言う = ai-collaboration `board/CONTRACT.md#codex-sections`)。 気をつける点 (どれも確かめた版はアプリ 26.1212):
+
+- **区画の id は 2 種類ある**。 アプリの道具が受け取り・返す id は、 手元の状態の記録 (`state_5.sqlite` の `thread_sections`) の id と別物 (アプリのコードの読み)。 区画と中身は、 公式の一覧 (`list_threads` の `sections`) から読む。
+- **同じ名の区画を 2 つ作れる** (断られない、 実測)。 だれが作ったかは記録に残らない。 道具が作ったと言えるのは、「作る」 の成功の返事に在った id だけ = 名前や増えた数で推し量ると、 人が同じ名で作った区画を取り違える。
+- **閉じた窓は区画から消え、 戻すと同じ区画に戻る。 区画を消しても窓は残る** (実測)。
+- **畳む操作をする道具は無い**。 人が見出しを押して畳み、 アプリが覚える。 畳んだ区画の中の窓を表示すると、 区画は開いたままになる (アプリのコードの読み)。
 
 daemon が読み込んでいる thread = `codex-app-launch.py rpc thread/loaded/list` (誰も見ていない idle の thread は turn の終わりから 40〜60 秒で外れる)。
 アプリ本体には、 自分を共有 daemon に繋ぐ経路 (環境変数 `CODEX_APP_SERVER_USE_LOCAL_DAEMON=1`) もあるが、 local のアプリは自分の app-server に常に `-c` の項目を渡すので、 26.1002 と 26.1021 では使われない (アプリ本体の code で確認。 minify の関数名は版ごとに変わるので、 `app.asar` の `getConfigOverrides` の式から辿る)。

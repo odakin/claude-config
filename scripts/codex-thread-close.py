@@ -2010,9 +2010,7 @@ def send_wrap(tid: str, cwd: str, writer: str, model: str = "", effort: str = ""
         if not cli:
             return False, "Codex の CLI が見つからない"
         ok, out = m.queue_message(cli, tid, prompt)
-        if ok:
-            m.open_in_app(m.reveal_url(tid))
-        return ok, "予約してアプリに開かせた" if ok else out
+        return ok, "予約した" + m.HANDED[m.hand_to_app(tid)] if ok else out
     sock = m.daemon_socket(start=True)
     if not sock:
         return False, "共有の Codex daemon に繋がらない (--writer app で予約する)"
