@@ -60,7 +60,7 @@
 - **[check-calendar-app-sync.py](check-calendar-app-sync.py)** — Mac の Calendar.app が各アカウントと同期できているかを **この機械で** 見る。
 - **[check-ci-red.py](check-ci-red.py)** — GitHub Actions の red 検出器（repo 横断で「default branch の最新 completed run が失敗中の workflow」 を列挙し、 連続失敗 run 数・継続時間・最後の success を印字、 長期 red を 🚨 で強調。 取得失敗は「検査不能」 行で明示 = 黙って緑にしない、 finding 0 件 silent、 --as-of で過去時点を再現、 --selftest 内蔵。 対象 = --repo / --owner / 個人層の repo 一覧 (--from-repos-md、 未 clone・remote 未設定も検査不能行に)、 呼び出し側 = 個人層 dashboard / session 開始 hook）
 - **[check-codex-integration.py](check-codex-integration.py)** — Codex SoT, session drift, Hook, and trigger-wiring gate.
-- **[check-codex-window-placement.py](check-codex-window-placement.py)** — この機械の Codex アプリで開いている窓のうち、 決めたプロジェクトの下に並ばないものを名指す (読むだけ)
+- **[check-codex-window-placement.py](check-codex-window-placement.py)** — この機械の Codex アプリで開いている窓のうち、 決めたプロジェクトの下に並ばないもの・掲示板から起こしたのに登録フォルダ全体に書ける形に広がったものを名指す (読むだけ)
 - **[check-confidential-leak.py](check-confidential-leak.py)** — 機密 pattern が remote 付き repo に commit されるのを止める。
 - **[check-cron-health.py](check-cron-health.py)** — launchd の無人ジョブの失敗を、 そのマシンで原因つきで出す horizon (= 「黙って全滅」 の再発防止)。
 - **[check-degenerate-text.py](check-degenerate-text.py)** — script 置換の暴走で壊れた text file (1 行の異常な繰り返し / HEAD 比の爆発的な増加) を commit で止める + fleet を走査して surface する。
