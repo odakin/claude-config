@@ -4,7 +4,7 @@
 
 # conventions/ — カテゴリ別 index
 
-layer 1 (public) のドメイン固有規約 158 file をカテゴリ別に列挙する。全 file の名前順 1 行列挙は [CONVENTIONS.md](../CONVENTIONS.md) 冒頭、リポ全体の構造 tree は [CLAUDE.md](../CLAUDE.md) を参照。
+layer 1 (public) のドメイン固有規約 159 file をカテゴリ別に列挙する。全 file の名前順 1 行列挙は [CONVENTIONS.md](../CONVENTIONS.md) 冒頭、リポ全体の構造 tree は [CLAUDE.md](../CLAUDE.md) を参照。
 
 ## Claude Code / harness 運用 (`harness-core`)
 
@@ -58,6 +58,8 @@ layer 1 (public) のドメイン固有規約 158 file をカテゴリ別に列�
   - 発音 evidence ladder (本人・母語話者録音 > 対象言語辞書音声 > 対象言語 TTS > IPA、他言語 TTS は近似のみ) + lossy なローマ字を英語音声へ渡さない + target script を正本から確定 + agent 側 player を user-visible と誤認せず、最終応答に実際に開ける音声 link / file を置く。ウイグル語は scripts/uyghur-tts.py が公開 Idirak/MMS-TTS API を再利用
 - **[remote-control-server.md](remote-control-server.md)** — Remote Control サーバーモードを常駐・troubleshoot するとき
   - Claude Code Remote Control サーバーモードの launchd 常駐 (= スマホ / claude.ai/code から自マシンに新規セッションを生やす待ち受け。 要件 = claude.ai OAuth 〔managed key 不可〕 + 初回同意 y、 ⚠️ PTY 経由は stdin EOF cycling、 モバイル UI のリポ選択は same-dir で cwd 不変、 cloud session との見分け = 緑ドット computer icon、 #ts-rc-file-panel = RC 閲覧では chat 内 file link の右パネル render 不可 〔file は worker host 側にのみ在る、 正本 = claude-code-permissions.md#rc-chat-panel-no-render〕。 install SoT は scripts/install-remote-control-server.sh)
+- **[requirements-from-source.md](requirements-from-source.md)** — 人 (窓口・取引の相手・共同研究者・別 session の worker) に頼む文で相手に求める条件を書く前 + 様式の記入・署名・押印を人に頼む前 + 依頼書・掲示板の依頼の完了条件を書く前 + 自分の作業の確かめの項目を立てる前
+  - 頼む・求める・確かめる条件を 1 つずつ、 出どころ (様式の指示・規程・頼んだ人の言葉・前に通った実例) があるかと、 それが無いと目的が果たせないかの 2 問で絞り、 出どころの無い条件を書かない。 様式の欄の名 (Manager・責任者など) を誰が書くかの指定と読まない。 迷ったら低い方で頼み、 足りなければ断られてから足す
 - **[scheduled-tasks.md](scheduled-tasks.md)** — scheduled task / launchd routine を作成・管理するとき + 定期 job が毎回読む script を直すとき (#live-script-replace) + 定期 job の間隔では間に合わない仕事を常駐の worker に任せるとき (#resident-worker-from-periodic-job) + 無人 run の log に本報告が残っていないとき・hook が無人の run かを知りたいとき (#headless-log-full-report / #routine-id-marker) + 定期 job の wrapper の終了値を決めるとき・手で確かめる入口を作るとき・手で回した結果が本番と食い違ったとき (#wrapper-exit-and-manual-check)
   - Scheduled Tasks 規約（SKILL.md 二重構造・同期ルール・headless context budget = cwd の CLAUDE.md 肥大で "Prompt is too long" 全滅する罠と診断 ladder）
 - **[script-layer-placement.md](script-layer-placement.md)** — personal layer / shared project に script を新設するとき + 同じ役割の script が複数層にあると気づいたとき + generic engine と個別設定を分離するとき

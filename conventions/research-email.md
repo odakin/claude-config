@@ -313,6 +313,8 @@ origin: 学内事務向け詫び返信の作成 session。 共同署名 mail に
 
 関連: 断言 framing・査読実績の照合は [`rebuttal-letter.md #defensive-revision`](rebuttal-letter.md#defensive-revision)、検証 note の最小構成は [`physics-notes.md #verification-note-minimal`](physics-notes.md#verification-note-minimal)。
 
+<a id="ask-within-source"></a>相手に求める条件 (書類・記載事項・誰が書くか・形式) に同じ考え方を当てる形 = [`requirements-from-source.md`](requirements-from-source.md) (条件を 1 つずつ出どころと、 無いと目的が果たせないかで絞り、 様式の欄の名を誰が書くかの指定と読まない)。
+
 ## <a id="draft-against-known-constraints"></a>相談・依頼の下書きは、 相手がもう言ったこと・双方が知っていることと突き合わせてから見せる
 
 - **相手が先に「取れない」「使えない」 と言ったものを、 希望・依頼に入れない** (実測): 記録 (相手の前のメール) を読んでその制約に気づいたのに、 下書きは元の指示のまま作り、 注記に「取れない可能性があります」 と書いて見せた → 依頼者に「言われているのに、 なぜ希望として送るのか」 と直された。 気づいた食い違いは注記で済ませず、 下書きの側を直す。 直し方が依頼者の判断に掛かる (希望を出し直すか、 先に関係者に相談するか) なら、 下書きを作る前に 1 問で聞く。
