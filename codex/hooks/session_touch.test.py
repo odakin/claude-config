@@ -834,12 +834,12 @@ class ReceiptTests(unittest.TestCase):
     def test_notice_concurrent_tracker_and_state_write_failure_stay_loud(self):
         self.fixture()
         self.blocked("dirty")
-        original = gate.repo_issues
+        original = gate.repo_check
         def tracker_race(*args):
-            answer = original(*args)
+            answer = yield from original(*args)
             self.track("git add -- foreign a")
             return answer
-        with patch.object(gate, "repo_issues", side_effect=tracker_race):
+        with patch.object(gate, "repo_check", side_effect=tracker_race):
             self.blocked("state changed during verification")
         # Force a new candidate notice, then fail to persist it. A warning must
         # still be emitted, and an unrecorded notice must never be suppressed.
@@ -1409,7 +1409,232 @@ class AttributionTests(unittest.TestCase):
                                                      "output": "done"}}) + "\n")
         self.blocked("1 unacknowledged current path(s)")
 
+    # -- calls that ended, and calls that cannot write --
+
+    @staticmethod
+    def result(number=None, code=None, chunk="c1"):
+        """The text of one exec result: a process still running (its number) or ended (its exit code)."""
+        fields = {"chunk_id": chunk, "wall_time_seconds": 1.0}
+        fields.update({"session_id": number} if number is not None else {"exit_code": code})
+        return json.dumps({**fields, "output": ""})
+
+    def records(self, *steps):
+        """This thread's rollout: ("call", time, id, input, name) / ("output", time, id, texts) / ("exit", time, number)."""
+        lines = []
+        for step in steps:
+            kind, at = step[0], step[1]
+            if kind == "exit":
+                payload = {"type": "item_completed", "completed_at_ms": at * 1000,
+                           "item": {"type": "CommandExecution", "process_id": str(step[2]), "exit_code": 0}}
+            elif kind == "call":
+                name = step[4] if len(step) > 4 else "exec"
+                payload = {"call_id": step[2], "name": name,
+                           **({"type": "function_call", "arguments": step[3]} if name == "wait"
+                              else {"type": "custom_tool_call", "input": step[3]})}
+            else:
+                payload = {"type": "custom_tool_call_output", "call_id": step[2],
+                           "output": [{"type": "input_text", "text": text} for text in step[3]]}
+            lines.append({"timestamp": self.iso(at), "type": "event_msg" if kind == "exit" else "response_item",
+                          "payload": payload})
+        lines.sort(key=lambda line: line["timestamp"])
+        path = self.root / "rollouts" / f"rollout-2099-01-01T00-00-00-{self.event['session_id']}.jsonl"
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+
+    RUN = 'const r=await tools.exec_command({cmd:"python3 tool.py",workdir:"/x"});text(r)'
+    RUNNING = "Script running with cell ID g6:147\nWall time 31.0 seconds\nOutput:\n"
+
+    def collected_cell(self, exit_at, collected_at, begun):
+        """A code cell that outlived its call; its command ended at exit_at and a later `wait` returned the result,
+        which still names the process (it is the result of the moment the command was started)."""
+        return (("call", begun, "a", self.RUN), ("output", begun + 0.05, "a", [self.RUNNING]),
+                ("exit", exit_at, 4242),
+                ("call", collected_at, "w", '{"cell_id":"g6:147","yield_time_ms":1000}', "wait"),
+                ("output", collected_at + 0.05, "w", ["Script completed\n", self.result(number=4242)]))
+
+    def test_a_result_collected_after_its_command_ended_does_not_stay_open(self):
+        begun = time.time() - 4
+        self.track("python3 tool.py")
+        self.records(*self.collected_cell(begun + 1, begun + 2, begun))
+        time.sleep(0.3)
+        self.write("foreign a", "another window, long after\n")
+        self.assertEqual(self.nudge(), {})
+
+    def test_a_cell_counts_until_it_is_collected(self):
+        begun = time.time() - 1
+        self.track("python3 tool.py")
+        self.write("ours", "written by the cell between its call and its wait\n")
+        self.records(*self.collected_cell(time.time() + 0.1, time.time() + 0.2, begun))
+        self.blocked("changed during its tool calls")
+        self.records(("call", begun, "a", self.RUN), ("output", begun + 0.05, "a", [self.RUNNING]))
+        time.sleep(0.3)
+        self.write("foreign-b", "written by a cell nobody collected\n")
+        self.blocked("dirty (2 unacknowledged")
+
+    def test_a_process_number_used_again_is_a_new_process(self):
+        begun = time.time() - 6
+        self.track("python3 tool.py")
+        old = self.collected_cell(begun + 1, begun + 2, begun)
+        again = (("call", begun + 4, "b", self.RUN), ("output", begun + 4.1, "b", [self.result(number=4242, chunk="c2")]))
+        self.records(*old, *again)
+        self.write("ours", "written by the second process, still running\n")
+        self.blocked("changed during its tool calls")
+        self.records(*old, *again, ("exit", begun + 5, 4242))
+        self.write("foreign a", "another window, after the second one ended\n")
+        (self.repo / "ours").write_text("base\n")
+        self.assertEqual(self.nudge(), {})
+        self.track("python3 tool.py")   # a turn that ended starts a new tracking period
+        self.write("foreign-b", "another window, between the two processes\n")
+        at = time.time()
+        self.records(*old, ("call", at + 3, "b", self.RUN), ("exit", at + 4, 4242),
+                     ("output", at + 3.1, "b", [self.result(number=4242, chunk="c2")]))
+        self.assertEqual(self.nudge(), {})
+
+    def test_a_poll_that_returned_the_exit_code_ends_a_command_without_an_exit_record(self):
+        begun = time.time() - 4
+        poll = 'text(await tools.write_stdin({session_id:4242,chars:"",yield_time_ms:1000}))'
+        for ended in (True, False):
+            with self.subTest(ended=ended):
+                self.track("python3 tool.py")
+                self.records(("call", begun, "a", self.RUN), ("output", begun + 0.1, "a", [self.result(number=4242)]),
+                             ("call", begun + 1, "p", poll),
+                             ("output", begun + 1.1, "p", [self.result(code=0, chunk="c2") if ended
+                                                           else self.result(number=4242, chunk="c3")]))
+                time.sleep(0.3)
+                self.write("foreign a" if ended else "ours", f"later {ended}\n")
+                if ended:
+                    self.assertEqual(self.nudge(), {})
+                else:
+                    self.blocked("changed during its tool calls")
+
+    def test_words_that_only_look_like_background_work_do_not_keep_the_window_open(self):
+        for command, stays in (("python3 board.py note --summary 'open the gate & wait'", False),
+                               ("python3 - <<'PY'\nprint(6 & 3)\nPY", False),
+                               ("python3 - <<'PY' &\nprint(6)\nPY", True),
+                               ("bash -c 'python3 writer.py &'", True), ("bash <<'E'\nnohup python3 w.py\nE", True),
+                               ("open -a Editor ours", True), ("echo 'python3 w.py &' | sh", True),
+                               ("ls # what's\npython3 w.py & # it's", True), ("echo it\\'s; ./w & echo it\\'s", True),
+                               ("python3 - <<'PY'\nimport subprocess\nsubprocess.Popen('./w &', shell=True)\nPY", True), ("echo 'done' && python3 writer.py &", True)):
+            with self.subTest(command=command):
+                self.assertEqual(gate.leaves_work_running(command), stays)
+        self.track("python3 board.py note --summary 'open the gate & wait'")
+        self.rollout([(time.time() - 0.1, time.time())])
+        time.sleep(0.5)
+        self.write("foreign a", "another window\n")
+        self.assertEqual(self.nudge(), {})
+
+    def test_a_call_that_cannot_write_here_opens_no_window(self):
+        def run(command, **more):
+            return f"const r=await tools.exec_command({json.dumps({'cmd': command, **more})});text(r)".replace('"cmd"', "cmd")
+        board = "python3 /base/ai-collaboration/board/board.py show --root {} --request r"
+        root = self.repo
+        cannot = [run("git push origin main"), run("GIT_OPTIONAL_LOCKS=0 git -C /x status --short && git log -1 2>/dev/null"),
+                  run("sed -n '1,20p' a.md | head -3; rg -n 'a > b' c 2>&1"),
+                  run("sed -nE '/^## A/,/^## B/p; 3q' a && sed 's/a b/c w d/g' a | sort -u | uniq -c &>/dev/null"), run(board.format("/elsewhere/board")),
+                  "const r=await tools.mcp__codex_app__wait_threads({targets:[],timeoutMs:45000});text(r)",
+                  json.dumps({"cmd": "git status", "workdir": "/x"}),
+                  "const rs=await Promise.allSettled([tools.exec_command({cmd:`git diff -U0 -- \\`x\\``}),"
+                  "tools.exec_command({cmd:'ls'})])".replace("\\`x\\`", "x")]
+        can = [run("python3 tool.py"), run("git checkout -- ours"), run("git commit -qam x"), run("cat a > ours"),
+               run("git diff --output=ours"), run("sed -i '' s/a/b/ ours"), run("sed -ni p ours"),
+               run("sed 's/a/b/gw ours' a"), run("sed -n wours a"), run("uniq a ours"), run("sort -uo ours a"),
+               run("rg --pre ./tool x"), run("git status;>/dev/null python3 tool.py"), run("ls =(python3 tool.py)"),
+               run("for f in a; do rm $f; done"), run("cat a >| ours"), run("cat a &> ours"),
+               "const c={cmd:'ls'},cmd=next();await tools.exec_command({cmd})", "await tools.exec_command({cmd:'ls',...next})", run("sed -n 'w ours' a"), run("sort -o ours a"),
+               run("find . -name x -delete"), run("ls $(python3 tool.py)"), run("cat <<E\nx\nE"), run("sleep 5 &"),
+               run("GIT_EXTERNAL_DIFF=./tool git diff"), run("git -c alias.x=!tool x"), run("ls | xargs rm"),
+               run("git status\npython3 tool.py"), run(board.format(root)), run(board.format("/elsewhere/board") + " --launch"), run("python3 /base/other.py --root /x"),
+               "const r=await tools.exec_command({cmd:`git show ${name}`})", "await eval(load('run'))('git status')",
+               "const c={cmd:'ls'};const r=await tools.exec_command(next)", "[{cmd:'ls'}].map(c=>tools.exec_command(c))", "const x=tools;await x.exec_command({cmd:'ls'})",
+               "const r=await tools.exec_command({cmd:'ls'+more})", "await tools.apply_patch('*** Begin Patch')",
+               "await tools.mcp__files__write_file({path:'ours'})", "text(1)", "{broken"]
+        # Forms that read like a listed command and are not one: each must count as able to write.
+        elsewhere = board.format("/elsewhere/board")
+        can += [json.dumps({"cmd": command}) for command in (
+            "git status # what's changed\npython3 write.py # it's the writer", 'ls # the "old\nrm ours # new" list',
+            "echo it\\'s; rm ours; echo it\\'s", "echo $'a\\'' ; rm ours ; echo $'c\\''", "git diff \\\n--output=ours",
+            "find . {-name,x} {-delete,-print}", "act=-delete; find . $act", "git diff --outp=ours", "sort --o ours a",
+            "git fetch --upload-pack=./tool /x", "git grep -O./tool x", "./git status", "tests/test", "path=/x; ls",
+            "rg --hostname-bin ./tool x", f"{elsewhere} --root {root}", f"{elsewhere} --board repo", f"{elsewhere} --laun",
+            board.format(root / "board"), "sed p $option a")]
+        can += ["await tools.exec_command({cmd:'ls \\x26\\x26 rm ours'})", "await tools.exec_command({cmd:'ls \\u003e ours'})",
+                "await tools.exec_command({cmd:'ls','cmd':next})", "await tools.exec_command({cmd:'ls',shell:'./tool'})",
+                "const a={cmd:'ls'}; /'/; await tools.exec_command({cmd}) // '", "await tools.exec_command({cmd:'ls'},next)",
+                json.dumps({"cmd": "ls", "shell": "./tool"})]
+        cannot += [json.dumps({"cmd": command}) for command in (
+            "sed -n '1,$p' a", "rg -n '# it|x{2}$' a", "git rev-list --count HEAD..@{u}", "/usr/bin/git log -1")]
+        for text in cannot:
+            with self.subTest(text=text):
+                self.assertTrue(gate.cannot_write(text, root))
+        for text in can:
+            with self.subTest(text=text):
+                self.assertFalse(gate.cannot_write(text, root))
+        begun = time.time()
+        for text, name, held in ((run("git push origin main"), "foreign a", False), (run("python3 tool.py"), "ours", True)):
+            with self.subTest(text=text):
+                self.track("git push origin main")
+                self.write(name, f"{held}\n")
+                self.records(("call", begun, "a", text), ("output", time.time() + 0.1, "a", [self.result(code=0)]))
+                if held:
+                    self.blocked("changed during its tool calls")
+                else:
+                    self.assertEqual(self.nudge(), {})
+
     # -- the live remote query --
+
+    def test_one_slow_remote_leaves_the_others_their_time(self):
+        self.committed(push=True)
+        second = self.root / "second"
+        self.git("clone", "-q", str(self.remote), str(second))
+        start = time.time()
+        self.track(f"git -C {second} commit -m mine")
+        (second / "ours").write_text("mine too\n")
+        self.git("commit", "-qam", "mine\n\nAgent-Session: codex:" + self.event["session_id"], cwd=second)
+        self.git("push", "-q", "origin", "main", cwd=second)
+        self.rollout([(start - 0.05, time.time() + 0.05)])
+        self.git("fetch", "-q")
+        self.git("merge", "-q", "--ff-only", "origin/main")
+        original, asked = gate.live_remote_head, []
+
+        def slow_for(stuck):
+            def answer(root, remote, merge_ref, deadline):
+                asked.append(root.name)
+                if root.name in stuck:
+                    time.sleep(max(0.0, deadline - time.monotonic()))
+                    return None, "remote query timed out"
+                return original(root, remote, merge_ref, deadline)
+            return answer
+        for stuck, left in ((("repo",), 1), (("second",), 1), (("repo", "second"), 2)):
+            with self.subTest(stuck=stuck), patch.object(gate, "STOP_SECONDS", 3.0), \
+                    patch.object(gate, "live_remote_head", side_effect=slow_for(stuck)):
+                asked.clear()
+                began = time.monotonic()
+                reason = self.blocked("remote query timed out")
+                self.assertEqual(reason.count("could not be verified"), left, reason)
+                self.assertNotIn("no time was left", reason)
+                self.assertEqual(sorted(asked), ["repo", "second"])
+                self.assertLess(time.monotonic() - began, 5)
+
+    def test_a_remote_that_other_sessions_moved_on_does_not_hold_delivered_work(self):
+        self.committed(push=True)
+        other = self.root / "other"
+        self.git("clone", "-q", str(self.remote), str(other))
+        (other / "foreign a").write_text("another machine\n")
+        self.git("commit", "-qam", "other\n\nAgent-Session: claude:another-window", cwd=other)
+        self.git("push", "-q", cwd=other)
+        self.assertEqual(self.nudge(), {})          # this HEAD was delivered, the remote moved on since
+
+    def test_a_remote_moved_on_still_holds_undelivered_work_and_a_known_lag(self):
+        self.committed(push=True)
+        other = self.root / "other"
+        self.git("clone", "-q", str(self.remote), str(other))
+        (other / "foreign a").write_text("another machine\n")
+        self.git("commit", "-qam", "other\n\nAgent-Session: claude:another-window", cwd=other)
+        self.git("push", "-q", cwd=other)
+        self.git("commit", "-q", "--allow-empty", "-m", "mine, not pushed\n\nAgent-Session: codex:" + self.event["session_id"])
+        self.blocked("ahead=1, behind=0")
+        self.git("reset", "-q", "--soft", "HEAD~1")
+        self.git("fetch", "-q")
+        self.blocked("ahead=0, behind=1")
 
     def slow_remote(self, shared, direct):
         """A git on PATH whose ls-remote behaves per connection: seconds to wait, or None = fail at once."""
@@ -1426,6 +1651,8 @@ class AttributionTests(unittest.TestCase):
             f"  case \"${{GIT_SSH_COMMAND:-}}\" in *ControlPath=none*) {act(direct)};; *) {act(shared)};; esac;;\n"
             f"esac\nexec '{real}' \"$@\"\n")
         (bin_dir / "git").chmod(0o755)
+        # macOS checks a new executable at its first run, for seconds on a busy machine: do that before a time limit.
+        subprocess.run([str(bin_dir / "git"), "--version"], check=True, capture_output=True)
         original = getattr(self, "query", None) or gate.live_remote_head
         self.query = original
 

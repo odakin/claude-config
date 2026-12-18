@@ -256,13 +256,18 @@ not contain `git push`. At `Stop`, a changed repository is checked for:
 - fetched-upstream ahead/behind counts;
 - a configured upstream when remotes exist; and
 - exact equality between local `HEAD` and the branch head returned by live
-  `git ls-remote`.
+  `git ls-remote`. One difference is not a duty of the thread: `HEAD` equals its
+  tracking ref (a push or fetch set it to a commit the remote had) and the remote
+  now answers with another head, because others pushed since. A known `behind`
+  count, an undelivered commit and a remote that does not answer still hold the
+  turn.
 
 The live query has the whole check's time limit (9.5 s, inside the hook's 12 s:
-a hook the client kills reports nothing). A query unanswered after 3 s, or
-failed, is repeated once on its own connection, because a shared SSH connection
-that hangs holds every Git command on it. No answer in time stays unresolved and
-the message names the command to run again.
+a hook the client kills reports nothing), and every repository is asked at the
+same time, so a remote that hangs takes no time from the others. A query
+unanswered after 3 s, or failed, is repeated once on its own connection, because
+a shared SSH connection that hangs holds every Git command on it. No answer in
+time stays unresolved and the message names the command to run again.
 
 The head comparison is skipped when the upstream is a local non-bare checkout
 that has the tracked branch checked out and refuses a push to it (Git's default
@@ -307,11 +312,20 @@ turn-end guard. The fifth limit is attribution within a shared checkout, handled
 thread's tool calls ran (a `PreToolUse` opens a call; the next hook event closes it) and, at
 `Stop`, narrows those windows with the thread's own rollout (the event's `transcript_path`,
 else the rollout named by the session id): a tool call's timestamp to its output's. A call
-without an output yet stays open; a call whose output names a process still running (a yielded
-exec session) ends when the rollout records that process's exit, and stays open without that
-record; a command
+without an output yet stays open. A call whose output names a process still running (a yielded
+exec session) ends at that process's recorded exit, or at a later poll that returned its exit
+code; a code cell that outlived its call ends at the `wait` that returned its result; without
+either, the call stays open. A `wait` or a poll continues the call that started the work and
+opens no window of its own, and a process number can be used again, so only an exit after the
+call began ends it. A command
 that leaves work running (`&`, `nohup`, `setsid`, `disown`, `launchctl`, `open`, `osascript`,
-`screen`, `tmux`) keeps the window open until the thread ends. A dirty path counts for the
+`screen`, `tmux`, where the shell reads the word: not in a quoted text or a here-document,
+unless a shell runs that text or the text starts processes) keeps the window open until the
+thread ends. A call opens no window in a repository where it cannot have changed a file:
+every tool in it is listed as harmless, and every command is a literal one made only of listed
+reading programs and Git commands that leave the working tree alone (`push` and `fetch` among
+them). Anything built at run time, and anything not listed, counts as able to write. A
+dirty path counts for the
 thread when the tracker saw the thread write it, or its ctime (for a deleted path, its parent
 directory's) falls inside a window; ctime rather than mtime, because `cp -p`, `mv` and archive
 extraction keep an old mtime and nothing a user runs sets ctime back. A path counted only by
@@ -332,7 +346,9 @@ leaves uncommitted is resolved by commit, revert, or a disposition on its curren
 that ledger (`keep`, `handoff`, `revert-ok`), which the gate reads. State written before calls
 were recorded keeps the earlier whole-repository comparison. Measured: three windows could not
 close for other windows' untracked files and in-progress edits, and each was steered to ask
-the owner for an acknowledgement line the owner could not judge.
+the owner for an acknowledgement line the owner could not judge. Measured later: results
+collected after their command had ended were read as still running and kept windows open for
+whole threads, and most background marks were words inside quoted texts.
 
 <a id="completion-gate-acknowledgement-retired"></a>The owner acknowledgement
 (`session_touch.py review` and a pasted `git-gate-ack <digest>` line) is retired: `review`

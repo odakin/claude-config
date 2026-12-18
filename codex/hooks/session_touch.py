@@ -5,8 +5,8 @@ This is a turn-end forcing function, not an auto-commit or auto-push engine.
 PreToolUse captures repository baselines before Bash/apply_patch work and
 records when each tool call ran. Stop counts only the dirty paths this thread
 could have written (a tracked write, or a file whose ctime falls inside one of
-its tool calls; a command that outlived its call ends when the rollout records
-its exit), drops a path another session's transcript names at that moment, or
+its tool calls that could write there; a command that outlived its call ends
+when the rollout records its exit), drops a path another session's transcript names at that moment, or
 wrote through a script it ran then, while this thread's never names it, and
 counts a commit only when its
 Agent-Session trailer or its time is this thread's. Other sessions' changes
@@ -14,8 +14,9 @@ in a shared checkout get one notice a day and never hold the turn
 (odakin-prefs plans/2026-12-09-codex-window-cannot-close-policy.md, measured:
 three windows could not close for other windows' untracked files). It then
 checks the repositories whose own state changed, compares local HEAD with the
-configured upstream's live remote head (a slow query gets a second connection;
-no answer within the check's own time limit is unresolved, never a pass), and
+configured upstream's live remote head (every repository is asked at the same
+time, a slow query gets a second connection, and no answer within the check's
+own time limit is unresolved, never a pass), and
 asks Codex for one continuation when unresolved Git state remains. The head
 comparison is skipped when the upstream is a local non-bare checkout that has
 the tracked branch checked out and refuses a push to it (Git's default), because
@@ -42,8 +43,9 @@ import stat
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, Generator, NamedTuple
 
 try:
     import fcntl
@@ -65,8 +67,40 @@ BACKGROUND_RE = re.compile(r"(?:^|[\s;(|])(?:nohup|setsid|disown|launchctl|osasc
 SNAPSHOT_BYTES = 16 * 1024 * 1024
 STOP_SECONDS = 9.5           # all of one Stop check; hooks.json kills the hook at 12 s, and a killed hook checks nothing
 HEDGE_SECONDS = 3.0          # a live remote query still unanswered after this gets a second, unshared connection
-# An exec result inside a tool output that still names its session: the process outlived the call.
-EXEC_SESSION_RE = re.compile(r'\\*"session_id\\*":\s*(\d+)')
+# Quoted text where the shell reads it: a backslash outside quotes takes the next character along.
+QUOTED_RE = re.compile(r"\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.DOTALL)
+# With the quoted texts replaced by Q: a comment or $'...', whose quote can pair with a later one and hide what lies
+# between (a comment's own start is still seen).
+HIDING_RE = re.compile(r"(?:^|[\s;&|()<>])#|\$Q")
+HEREDOC_RE = re.compile(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?^\s*\2[ \t]*$", re.DOTALL | re.MULTILINE)
+# A quoted text or here-document that a shell runs, or that starts processes it need not wait for.
+SHELL_BODY_RE = re.compile(r"(?:^|[\s;&|(/])(?:(?:ba|z|da|k)?sh|eval)(?=[\s<;|&)]|$)"
+                           r"|\b(?:Popen|child_process|posix_spawn|os\.(?:system|spawn)|shell\s*=\s*True)")
+# An exec result inside a tool output that still names its session: the process outlived the call. The chunk id tells
+# a result from a later copy of it, and a process number that is used again from the first process.
+EXEC_SESSION_RE = re.compile(r'(?:\\*"chunk_id\\*":\s*\\*"(\w+)\\*"[^{}]*?)?\\*"session_id\\*":\s*(\d+)')
+CELL_RUNNING_RE = re.compile(r'Script running with cell ID ([^\s\\"]+)')
+CELL_WAIT_RE = re.compile(r'"cell_id"\s*:\s*"([^"]+)"')
+# Codex code-mode tool calls that change no file in a checkout. exec_command is judged by its command.
+HARMLESS_TOOLS = {"update_plan", "view_image", "mcp__codex_app__list_threads", "mcp__codex_app__list_projects",
+                  "mcp__codex_app__read_thread", "mcp__codex_app__wait_threads", "mcp__codex_app__set_thread_archived",
+                  "mcp__codex_app__set_thread_title", "mcp__codex_app__send_message_to_thread"}
+JS_TOOL_RE = re.compile(r"\btools\.([A-Za-z_]\w*)")
+JS_STRING_RE = re.compile(r"""\"(?:[^"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`""", re.DOTALL)
+# exec_command({cmd: "a literal", other: plain values}), nothing else in the object.
+JS_EXEC_RE = re.compile(rf"""\btools\.exec_command\(\s*\{{(?:\s*\w+\s*:\s*(?:{JS_STRING_RE.pattern}|[\w.]+)\s*,)*?"""
+                        rf"""\s*cmd\s*:\s*(?P<cmd>{JS_STRING_RE.pattern})\s*"""
+                        rf"""(?:,\s*\w+\s*:\s*(?:{JS_STRING_RE.pattern}|[\w.]+)\s*)*,?\s*\}}\s*\)""", re.DOTALL)
+# The sed scripts that print lines, drop them from the output or substitute in it.
+SED_READ_RE = re.compile(r"""(?:[\s;]*(?:(?:\d+|\$|/[^/]*/)(?:,(?:\d+|\$|/[^/]*/))?\s*[pdq]"""
+                         r"""|s([/|\#,])(?:(?!\1).)*\1(?:(?!\1).)*\1[gp\d]*(?=[\s;]|$)))+[\s;]*""")
+# Programs that only read (their options that write are refused in reading_command).
+READING_PROGRAMS = {"cat", "head", "tail", "wc", "rg", "grep", "ls", "stat", "date", "hostname", "shasum", "cut", "sort",
+                    "uniq", "tr", "echo", "printf", "print", "test", "[", "true", "false", "jq", "cd", "pwd", "sleep", "diff",
+                    "cmp", "nl", "basename", "dirname", "which", "sed", "find", "file", "exit"}
+# Git commands that leave the working tree as it is (push and fetch move refs, not files).
+READING_GIT = {"status", "log", "show", "diff", "rev-parse", "rev-list", "ls-remote", "ls-files", "ls-tree", "merge-base",
+               "cat-file", "for-each-ref", "check-ignore", "check-attr", "blame", "grep", "describe", "push", "fetch"}
 # A simple argv or a chain of simple Git commands only. Shell expansions,
 # redirects, variables, and unfamiliar forms cannot establish path ownership.
 SHELL_SPECIAL = re.compile(r"[\n\r;&|<>$`*?{}()~#\\]")
@@ -233,13 +267,24 @@ def _close_open_call(state: dict[str, Any], now: float) -> None:
         del calls[:-MAX_INTERVALS]
 
 
+def leaves_work_running(command: str) -> bool:
+    """Whether the command leaves work running after the call returns. The marks count where the shell reads them: not
+    inside a quoted text or a here-document, unless a shell runs that text or the text starts processes."""
+    if not BACKGROUND_RE.search(command):
+        return False
+    if SHELL_BODY_RE.search(command):
+        return True
+    bare = QUOTED_RE.sub("Q", HEREDOC_RE.sub(r"\3", command))
+    return bool(BACKGROUND_RE.search(bare) or HIDING_RE.search(bare))
+
+
 def record_call(state: dict[str, Any], event: dict[str, Any], before: bool, now: float | None = None) -> None:
     """Remember when this thread could write: a PreToolUse opens a call, the next hook event closes it."""
     now = time.time() if now is None else now
     _close_open_call(state, now)
     if before:
         state["open_call"] = now
-        if BACKGROUND_RE.search(command_text(event)):
+        if leaves_work_running(command_text(event)):
             prior = state.get("open_ended_from")
             state["open_ended_from"] = min(prior, now) if isinstance(prior, (int, float)) else now
 
@@ -263,10 +308,15 @@ def rollout_path(event: dict[str, Any]) -> Path | None:
     return None
 
 
-def rollout_windows(event: dict[str, Any], since: float, now: float) -> list[tuple[float, float]] | None:
-    """Exact call windows from the rollout (a tool call's timestamp to its output's). A call without an output yet,
-    or whose output names a process still running (a yielded exec session), stays open to now. None when the
-    rollout cannot be read (the hook-time windows apply)."""
+class Call(NamedTuple):
+    start: float
+    end: float
+    text: str
+    cwd: str
+
+
+def rollout_calls(event: dict[str, Any], now: float) -> list[Call] | None:
+    """The thread's own calls from its rollout. None when it cannot be read (the hook-time windows apply)."""
     path = rollout_path(event)
     if path is None:
         return None
@@ -277,18 +327,17 @@ def rollout_windows(event: dict[str, Any], since: float, now: float) -> list[tup
             lines = stream.read().decode("utf-8", errors="replace").splitlines()
     except OSError:
         return None
-    return [(start, end) for start, end, _, _ in session_calls(lines, now) if start >= since - 60]
+    return session_calls(lines, now)
 
 
-def session_calls(lines: list[str], now: float) -> list[tuple[float, float, str, str]]:
-    """(start, end, input text, cwd) of every tool call in a Codex rollout or a Claude transcript. A Codex command
-    that outlived its call (the output names its exec session) ends when the rollout records its exit
-    (item_completed, process_id = session_id); without that record, or without an output yet, it runs to now."""
-    started: dict[str, tuple[float, str, str]] = {}
-    ended: list[tuple[str, float]] = []
-    exits: dict[str, float] = {}
-    sessions: dict[str, set[str]] = {}
-    done: list[tuple[float, float, str, str, str]] = []
+def session_calls(lines: list[str], now: float) -> list[Call]:
+    """Every tool call in a Codex rollout or a Claude transcript, with the time it could still act. A Codex command
+    that outlived its call (the output names its exec session) ends at its recorded exit, or at a later poll that
+    returned its exit code; a code cell that outlived its call ends at the `wait` that returned its result. Without
+    that, or without an output yet, the call runs to now."""
+    started: dict[str, tuple[float, str, str, str]] = {}
+    done: list[tuple[float, float, str, str, str, str]] = []
+    exits: dict[str, list[float]] = {}
     for line in lines:
         if not any(mark in line for mark in ('"tool_use', '"tool_result"', '_call', '"CommandExecution"')):
             continue
@@ -308,41 +357,208 @@ def session_calls(lines: list[str], now: float) -> list[tuple[float, float, str,
                     continue
                 if part.get("type") == "tool_use" and isinstance(part.get("id"), str):
                     started[part["id"]] = (at, json.dumps(part.get("input"), ensure_ascii=False),
-                                           str(record.get("cwd") or ""))
+                                           str(record.get("cwd") or ""), "")
                 elif part.get("type") == "tool_result" and part.get("tool_use_id") in started:
-                    ended.append((part["tool_use_id"], at))
+                    start, text, cwd, name = started.pop(part["tool_use_id"])
+                    done.append((start, at, text, cwd, name, ""))
         if not isinstance(payload, dict):
-            pass
-        elif payload.get("type") == "item_completed":
+            continue
+        if payload.get("type") == "item_completed":
             item, stop = payload.get("item"), payload.get("completed_at_ms")
             if isinstance(item, dict) and item.get("process_id") is not None and isinstance(stop, (int, float)):
-                exits[str(item["process_id"])] = stop / 1000
+                exits.setdefault(str(item["process_id"]), []).append(stop / 1000)
         elif record.get("type") == "response_item" and isinstance(payload.get("call_id"), str):
             call, kind = payload["call_id"], payload.get("type")
             if kind in {"custom_tool_call", "function_call"}:
-                started[call] = (at, str(payload.get("input") or payload.get("arguments") or ""), "")
+                started[call] = (at, str(payload.get("input") or payload.get("arguments") or ""), "",
+                                 str(payload.get("name") or ""))
             elif kind in {"custom_tool_call_output", "function_call_output"} and call in started:
-                text = json.dumps(payload.get("output"), ensure_ascii=False)
-                sessions[call] = set(EXEC_SESSION_RE.findall(text))
-                ended.append((call, at))
-        while ended:
-            call, at = ended.pop()
-            start, text, cwd = started.pop(call)
-            done.append((start, at, text, cwd, call))
-    out = []
-    for start, at, text, cwd, call in done:
-        stops = [exits.get(name) for name in sessions.get(call, ())]
-        running = any(stop is None or stop < start for stop in stops)
-        out.append((start, now if running else max([at, *stops]), text, cwd))
-    return out + [(start, now, text, cwd) for start, text, cwd in started.values()]
+                start, text, cwd, name = started.pop(call)
+                done.append((start, at, text, cwd, name, json.dumps(payload.get("output"), ensure_ascii=False)))
+    return _ended_calls(done, exits, now) + [Call(start, now, text, cwd) for start, text, cwd, _ in started.values()]
 
 
-def call_windows(state: dict[str, Any], now: float,
-                 event: dict[str, Any] | None = None) -> list[tuple[float, float]] | None:
+def _ended_calls(done: list[tuple[float, float, str, str, str, str]], exits: dict[str, list[float]],
+                 now: float) -> list[Call]:
+    """Give each call the end of what it started. A `wait` continues the call that started its cell, and a poll
+    (write_stdin) the call that started its process, so neither opens a window of its own while that call is known.
+    A process number can be used again: a call's process ends at the first exit after the call began."""
+    out: list[list[Any]] = []            # [start, end of the call or its cell (None = running), text, cwd]
+    processes: list[tuple[int, str]] = []   # (index in out, process number)
+    cells: dict[str, int] = {}
+    seen: set[tuple[str, str]] = set()
+    known: set[str] = set()
+    for start, at, text, cwd, name, output in sorted(done, key=lambda call: call[0]):
+        waited = CELL_WAIT_RE.search(text) if name == "wait" else None
+        cell = CELL_RUNNING_RE.search(output)
+        results = EXEC_SESSION_RE.findall(output)
+        polled = set(re.findall(r"\d+", text)) & known if _only_polls(name, text) else set()
+        for number in polled:
+            if "exit_code" in output and cell is None and number not in {n for _, n in results}:
+                exits.setdefault(number, []).append(at)
+        if waited is not None and waited.group(1) in cells:
+            row = cells[waited.group(1)]
+            out[row][1] = None if cell else at
+        elif polled and all(number in known for _, number in results) and cell is None:
+            continue
+        else:
+            row = len(out)
+            out.append([start, None if cell else at, text, cwd])
+        if cell is not None:
+            cells[cell.group(1)] = row
+        for chunk, number in results:
+            if (chunk, number) not in seen:
+                seen.add((chunk, number))
+                known.add(number)
+                processes.append((row, number))
+    ends: dict[int, list[float | None]] = {}
+    for row, number in processes:
+        later = [stop for stop in exits.get(number, []) if stop >= out[row][0]]
+        ends.setdefault(row, []).append(min(later) if later else None)
+    calls = []
+    for row, (start, end, text, cwd) in enumerate(out):
+        stops = [end, *ends.get(row, [])]
+        calls.append(Call(start, now if None in stops else max(stops), text, cwd))
+    return calls
+
+
+def _only_polls(name: str, text: str) -> bool:
+    return name == "write_stdin" or set(JS_TOOL_RE.findall(text)) == {"write_stdin"}
+
+
+def cannot_write(text: str, root: Path) -> bool:
+    """True only when everything a call ran is known to change no file under root: each tool is in the list, and each
+    exec_command is a literal command that only reads. Anything built at run time counts as able to write."""
+    try:
+        arguments = json.loads(text)
+    except ValueError:
+        arguments = None
+    if isinstance(arguments, dict):
+        command = arguments.get("cmd")
+        return isinstance(command, str) and "shell" not in arguments and reading_command(command, root)
+    tools = JS_TOOL_RE.findall(text)
+    if not tools or len(re.findall(r"\btools\b", text)) != len(tools) or re.search(r"\b(?:eval|load|Function)\s*\(", text):
+        return False
+    if any(tool != "exec_command" and tool not in HARMLESS_TOOLS for tool in tools):
+        return False
+    calls = list(JS_EXEC_RE.finditer(text))
+    if len(calls) != tools.count("exec_command"):
+        return False    # an argument that is not an object of plain values: its command is not seen here
+    for call in calls:
+        names = re.findall(r"(\w+)\s*:", JS_STRING_RE.sub("Q", call.group(0)))
+        if names.count("cmd") != 1 or "shell" in names:
+            return False
+        literal = call.group("cmd")
+        escapes = re.findall(r"\\(.)", literal[1:-1], re.DOTALL)
+        if any(escape.isalnum() and escape not in "ntr" or escape == "\n" for escape in escapes):
+            return False    # \x26, \u003e and the like
+        if literal[0] == "`" and re.search(r"(?<!\\)\$\{", literal):
+            return False
+        command = re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t", "r": "\r"}.get(m.group(1), m.group(1)),
+                         literal[1:-1], flags=re.DOTALL)
+        if not reading_command(command, root):
+            return False
+    return True
+
+
+def reading_command(command: str, root: Path) -> bool:
+    """Whether a shell command only reads, as far as the files under root go: simple commands joined by ; && || | or a
+    newline, each a listed program, with no substitution, here-document, comment or redirection into a file."""
+    if any(mark in command for mark in ("`", "$(", "<(", ">(", "<<", "\\\n")) or leaves_work_running(command):
+        return False
+    bare = QUOTED_RE.sub("Q", command)
+    if HIDING_RE.search(bare) or re.search(r"(?<!@)\{", bare):
+        return False    # what a quote hides is not seen; a brace expands into other words
+    lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&\n")
+    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return False
+    words: list[str] = []
+    skip = False
+    for index, token in enumerate([*tokens, ";"]):
+        if skip:
+            skip = False
+        elif token and not token.strip("();<>|&\n"):
+            if ">" in token or "<" in token:
+                if not re.fullmatch(r"&?[<>]{1,2}[&|]?", token):
+                    return False
+                target = tokens[index + 1] if index + 1 < len(tokens) else ""
+                if ">" in token and target != "/dev/null" and not (token.endswith("&") and re.fullmatch(r"\d|-", target)):
+                    return False
+                if words and re.fullmatch(r"\d", words[-1]):
+                    words.pop()    # the descriptor of 2>/dev/null
+                skip = True
+            else:
+                if not _reading_words(words, root):
+                    return False
+                words = []
+        else:
+            words.append(token)
+    return True
+
+
+def _reading_words(words: list[str], root: Path) -> bool:
+    while words and re.fullmatch(r"(?:GIT_OPTIONAL_LOCKS|LC_\w+|LANG|TZ|(?!path=)[a-z_]\w*)=.*", words[0], re.DOTALL):
+        words = words[1:]
+    if not words:
+        return True
+    if "/" in words[0] and not re.match(r"/(?:usr/(?:local/)?|opt/homebrew/)?s?bin/[^/]+$", words[0]):
+        return False    # a script of the same name
+    program, args = words[0].rsplit("/", 1)[-1], words[1:]
+    if program not in {"echo", "printf", "print", "test", "[", "cd", "sed"} and any(re.search(r"\$[\w{@*]", arg) for arg in args):
+        return False    # the variable can hold an option that writes
+    if program == "git":
+        while args and args[0].startswith("-"):
+            if args[0] == "-C":
+                args = args[2:]
+            elif args[0] in {"--no-pager", "--no-optional-locks", "-P"}:
+                args = args[1:]
+            else:
+                return False
+        # Git takes a long option by any unambiguous beginning.
+        return bool(args) and args[0] in READING_GIT and not any(
+            arg.startswith(("--ou", "--up", "--rec", "--exe", "--ext", "--op", "-O")) for arg in args)
+    if program == "python3":
+        return bool(args) and f"/{args[0]}".endswith("/ai-collaboration/board/board.py") and _other_board(args[1:], root)
+    if program not in READING_PROGRAMS:
+        return False
+    if program == "sort":
+        return not any(re.match(r"--?[A-Za-z-]*o", arg) for arg in args)
+    if program == "uniq":
+        return all(arg.startswith("-") for arg in args)    # its second operand is an output file
+    if program == "rg":
+        return not any(arg.startswith(("--pre", "--hostname-bin")) for arg in args)
+    if program == "sed":
+        scripts = [arg for arg in args if not arg.startswith("-")][:1]
+        return (all(re.fullmatch(r"-[nEr]+", arg) for arg in args if arg.startswith("-"))
+                and all(SED_READ_RE.fullmatch(arg) for arg in scripts)
+                and not any(re.match(r"\$[\w{@*]", arg) for arg in args))
+    return not (program == "find" and any(arg.startswith(("-exec", "-ok", "-delete", "-fprint", "-fls")) for arg in args))
+
+
+def _other_board(args: list[str], root: Path) -> bool:
+    """The board engine writes in its own board only, unless it starts other work: True when that board is outside root."""
+    options = [arg.split("=")[0] for arg in args if re.match(r"--\w", arg)]
+    selects = [name for name in options if any(full.startswith(name) for full in (
+        "--root", "--board", "--all-boards", "--workspace", "--launch"))]
+    if selects != ["--root"] or "--root" not in args[:-1] or "launch" in args:
+        return False
+    board = Path(args[args.index("--root") + 1])
+    if not board.is_absolute():
+        return False
+    board, here = board.resolve(), root.resolve()
+    return board != here and here not in board.parents
+
+
+def call_windows(state: dict[str, Any], now: float, calls: list[Call] | None = None,
+                 root: Path | None = None) -> list[tuple[float, float]] | None:
     """The thread's tool-call intervals, the open call and any background tail up to now. None for state from a
     hook version that did not record calls (then the old whole-repository comparison applies). A Bash call's end is
     not a hook event, so its hook window runs to the next event; the rollout's own call/output times replace those
-    windows when it can be read."""
+    windows when it could be read (`calls`), without the calls that cannot change a file under `root`. The grace
+    before a window is for hook clocks: a call the rollout stamps cannot write before its stamp."""
     if "calls" not in state and "open_call" not in state:
         return None
     out = [(float(a), float(b)) for a, b in state.get("calls", [])
@@ -350,10 +566,11 @@ def call_windows(state: dict[str, Any], now: float,
     start = state.get("open_call")
     if isinstance(start, (int, float)):
         out.append((float(start), now))
-    if event is not None and out:
-        exact = rollout_windows(event, min(a for a, _ in out), now)
-        if exact is not None:
-            out = exact
+    if calls is not None and out:
+        since = min(a for a, _ in out) - 60
+        late = max(0.0, GRACE_SECONDS - CALL_SLACK_SECONDS)
+        out = [(start + late, end) for start, end, text, _ in calls
+               if start >= since and not (root is not None and cannot_write(text, root))]
     tail = state.get("open_ended_from")
     if isinstance(tail, (int, float)):
         out.append((float(tail), now))
@@ -434,9 +651,10 @@ def other_writers(root: Path, changed: dict[str, float], session: str,
             size = path.stat().st_size
             with path.open("rb") as stream:
                 stream.seek(max(0, size - TRANSCRIPT_TAIL_BYTES))
-                lines = stream.read().decode("utf-8", errors="replace").splitlines()
+                data = stream.read()
         except OSError:
             return set()
+        lines = data.decode("utf-8", errors="replace").splitlines() if any(os.fsencode(rel) in data for rel in changed) else []
         for line in reversed(lines):
             if time.monotonic() > deadline:
                 return set()
@@ -479,14 +697,14 @@ def script_writers(root: Path, changed: dict[str, float], session: str, files: l
             size = path.stat().st_size
             with path.open("rb") as stream:
                 stream.seek(max(0, size - TRANSCRIPT_TAIL_BYTES))
-                text = stream.read().decode("utf-8", errors="replace")
+                data = stream.read()
         except OSError:
             return set()
         if time.monotonic() > deadline:
             return set()
-        if not any(Path(rel).name in text for rel in changed):
+        if not any(os.fsencode(Path(rel).name) in data for rel in changed):
             continue
-        calls = session_calls(text.splitlines(), time.time())
+        calls = session_calls(data.decode("utf-8", errors="replace").splitlines(), time.time())
         if time.monotonic() > deadline:
             return set()
         for rel, ctime in changed.items():
@@ -1256,6 +1474,21 @@ def repo_issues(root: Path, entry: dict[str, Any], session: str = "",
                 observation: dict[str, Any] | None = None,
                 windows: list[tuple[float, float]] | None = None,
                 deadline: float | None = None) -> list[str]:
+    """One repository's unresolved state, asking its remote here (a Stop asks all its repositories at once)."""
+    check = repo_check(root, entry, session, observation, windows)
+    try:
+        remote, merge_ref = next(check)
+        check.send(live_remote_head(root, remote, merge_ref, deadline))
+    except StopIteration as done:
+        return done.value
+    raise RuntimeError("a repository check asks its remote once")
+
+
+def repo_check(root: Path, entry: dict[str, Any], session: str, observation: dict[str, Any] | None,
+               windows: list[tuple[float, float]] | None) -> Generator[tuple[str, str], tuple[str | None, str | None],
+                                                                       list[str]]:
+    """The checks of one repository. It yields (remote, branch ref) at most once, when the live remote head is
+    needed, is sent live_remote_head's answer, and returns the issues."""
     current = repo_signature(root, with_identity=observation is not None or "receipt" in entry)
     if observation is not None:
         observation["snapshot"] = current
@@ -1376,7 +1609,7 @@ def repo_issues(root: Path, entry: dict[str, Any], session: str = "",
         and not had_receipt and not issues and initial_paths == paths == {}
         and notice_baseline_valid(baseline)):
         remote_url = fetch_url_digest(root, remote)
-    remote_head, remote_error = live_remote_head(root, remote, merge_ref, deadline)
+    remote_head, remote_error = yield remote, merge_ref
     local_head = str(current.get("head", ""))
     if remote_error:
         issues.append(f"{root}: live remote head could not be verified ({remote_error}); ask again with "
@@ -1387,6 +1620,10 @@ def repo_issues(root: Path, entry: dict[str, Any], session: str = "",
         return finish(upstream)
 
     counts = tracking_counts(root)
+    if own is not None and not issues and counts == (0, 0):
+        # The remote already acknowledged this HEAD (a push or fetch set the tracking ref to it), and it answered now
+        # with a later one: other sessions' pushes, not work this thread has left to deliver.
+        return finish(upstream)
     if counts is None:
         relation = "local and live remote heads differ; fetch is required to classify direction"
     else:
@@ -1529,21 +1766,39 @@ def nudge(event: dict[str, Any]) -> int:
     # probing it; if a tracker changed the state meanwhile, leave it intact.
     before = digest(state)
     deadline = time.monotonic() + STOP_SECONDS
-    windows = call_windows(state, time.time(), event)
+    now = time.time()
+    calls = rollout_calls(event, now)
     inspection_context(event, state["repos"])
     foreign_counts: dict[str, int] = {}
-    for root_value, entry in state["repos"].items():
-        if isinstance(root_value, str) and isinstance(entry, dict):
+    # A repository's remote is asked as soon as its local checks are done, while the next one's run: each query has
+    # the rest of the time limit, whatever the others take.
+    checks: list[tuple[Path, dict[str, Any], dict[str, Any], Any, Any]] = []
+    with ThreadPoolExecutor(max_workers=8) as remotes:
+        for root_value, entry in state["repos"].items():
+            if not (isinstance(root_value, str) and isinstance(entry, dict)):
+                issues.append("Git gate repository state is malformed")
+                continue
             root = Path(root_value)
             observation: dict[str, Any] = {}
-            found = repo_issues(root, entry, session if isinstance(session, str) else "", observation, windows,
-                                deadline)
+            check = repo_check(root, entry, session if isinstance(session, str) else "", observation,
+                               call_windows(state, now, calls, root))
+            try:
+                remote, merge_ref = next(check)
+                asked = remotes.submit(live_remote_head, root, remote, merge_ref, deadline)
+            except StopIteration as done:
+                check, asked = None, done.value
+            checks.append((root, entry, observation, check, asked))
+        for root, entry, observation, check, asked in checks:
+            found = asked
+            if check is not None:
+                try:
+                    check.send(asked.result())
+                except StopIteration as done:
+                    found = done.value
             if observation.get("foreign_paths"):
-                foreign_counts[root_value] = len(observation["foreign_paths"])
+                foreign_counts[str(root)] = len(observation["foreign_paths"])
             issues.extend(found)
             observations.append((root, entry, observation, found))
-        else:
-            issues.append("Git gate repository state is malformed")
     notice = (dirty_notice_manifest(session if isinstance(session, str) else "", observations)
               if type(state.get("version")) is int and state["version"] == 1 else None)
     keep = any(isinstance(entry, dict) and "receipt" in entry for entry in state["repos"].values())
