@@ -326,6 +326,18 @@ sections:
   - id: built-pdf-phone-sync
     level: 2
     title: "組んだ PDF の最新版を同期フォルダの 1 か所へ写す (携帯で常に読めるように)"
+  - id: md-note-pdf
+    level: 3
+    title: "md のノートも組んで写す"
+  - id: phone-sync-catalog
+    level: 3
+    title: "写し先に目録を置く"
+  - id: phone-sync-kept-dir
+    level: 3
+    title: "元の無い PDF は消さずに `古い版/` へ移す"
+  - id: phone-sync-add-repo
+    level: 3
+    title: "ある repo の原稿とノートを同期フォルダで読めるようにする (手順の正本)"
   - id: gitignore
     level: 2
     title: ".gitignore"

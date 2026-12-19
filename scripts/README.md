@@ -454,7 +454,7 @@
 - **[surface-report.py](surface-report.py)** — 通知を押した先に開く「いま何が鳴っているか」 の 1 枚を作る (surface の行 + 公開ページの見張り + 直近に出した通知を HTML 1 枚に)
 - **[surface-spawn-results.mutants.json](surface-spawn-results.mutants.json)** — surface-spawn-results.py の selftest の foil に歯があることを、 受け取りの道具の要所を 1 か所ずつ外した mutant で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[surface-spawn-results.py](surface-spawn-results.py)** — file と token で渡した子 session の完了を、 人が次に居るどの session にも自動で届ける受け取りの道具。
-- **[sync-built-pdfs.py](sync-built-pdfs.py)** — TeX から組んだ PDF (原稿・ノート) の最新版を、 同期フォルダ (Dropbox 等) の 1 か所へ写す — 携帯で常に読めるようにする。
+- **[sync-built-pdfs.py](sync-built-pdfs.py)** — TeX から組んだ PDF (原稿・ノート) と md のノートを組んだ PDF の最新版を、 同期フォルダ (Dropbox 等) の 1 か所へ写す — 携帯で常に読めるようにする。
 - **[sync-hook-settings.sh](sync-hook-settings.sh)** — 層1 hook の配線 (symlink + settings.json の entry) を hooks/settings-entries.json に揃える (無いものを足す + 退役 registry の hook を外す・冪等)
 - **[sync-hook-settings.test.sh](sync-hook-settings.test.sh)** — 層1 hook の配線 (symlink + settings の entry) を揃える script の test
 - **[sync-permission-rules.py](sync-permission-rules.py)** — settings.json の permission rule を spec (JSON) の宣言どおりに揃える (冪等)

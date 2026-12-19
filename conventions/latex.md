@@ -1663,14 +1663,67 @@ Claude Code の desktop app のファイル欄 (右パネル) は、 Markdown �
 
 ## <a id="built-pdf-phone-sync"></a>組んだ PDF の最新版を同期フォルダの 1 か所へ写す (携帯で常に読めるように)
 
-原稿やノートの PDF は repo ごとに散らばっていて、 携帯からは読めない。 (読むために PDF を build のたびに commit する代わりにもなる = 差分の効かない版は毎回まるごと履歴に積まれる、 [`repo-history-growth.md#generated-binaries`](repo-history-growth.md#generated-binaries)。 git から外した = ignore した PDF も写し、 設定の build 規則があれば、 共同編集者が source だけ push した文書を写す前に組み直す。 共同編集者と共有フォルダでやりとりする仕組みは同節。) [`scripts/sync-built-pdfs.py`](../scripts/sync-built-pdfs.py) が、 作業 dir の下の全 repo から「同じ場所に同じ名前の `.tex` がある PDF」 を見つけて、 同期フォルダ (Dropbox 等) の `<repo>/<名前>.pdf` へ写す。 設計の判断は次のとおり (細部は script の冒頭)。
+原稿やノートの PDF は repo ごとに散らばっていて、 携帯からは読めない。 (読むために PDF を build のたびに commit する代わりにもなる = 差分の効かない版は毎回まるごと履歴に積まれる、 [`repo-history-growth.md#generated-binaries`](repo-history-growth.md#generated-binaries)。 git から外した = ignore した PDF も写し、 設定の build 規則があれば、 共同編集者が source だけ push した文書を写す前に組み直す。 共同編集者と共有フォルダでやりとりする仕組みは同節。) [`scripts/sync-built-pdfs.py`](../scripts/sync-built-pdfs.py) が、 作業 dir の下の全 repo から「同じ場所に同じ名前の `.tex` がある PDF」 を見つけて、 同期フォルダ (Dropbox 等) の `<repo>/<名前>.pdf` へ写す。 設定で選んだ repo では、 md のノートも機械で PDF に組んで同じ所へ写し ([`#md-note-pdf`](#md-note-pdf))、 写し先に目録を作る ([`#phone-sync-catalog`](#phone-sync-catalog))。 **ある repo の原稿とノートを同期フォルダで読めるようにする手順の正本は本節** ([`#phone-sync-add-repo`](#phone-sync-add-repo))。 設定の file・script の冒頭・各 repo の案内の 1 行は、 手順を写さずここを指す。 設計の判断は次のとおり (細部は script の冒頭)。
 
-- **対象の一覧を人が書かない**。 新しいノートを組めば、 登録なしで次の回から写る (人が育てる一覧は育たない = [`docs/convention-design-principles.md#detector-config-must-be-derived`](../docs/convention-design-principles.md#detector-config-must-be-derived))。 絞るのは除外の側で、 保管庫の dir (archive / old / submissions など) と、 直近 N 日に commit も変更も無い PDF を外す。 一度写したものは、 その後も更新し続ける。
+- **対象の一覧を人が書かない**。 TeX の新しいノートを組めば、 登録なしで次の回から写る (人が育てる一覧は育たない = [`docs/convention-design-principles.md#detector-config-must-be-derived`](../docs/convention-design-principles.md#detector-config-must-be-derived))。 md のノートは repo ごとに設定 1 項目 (path の glob) で入れ、 file の一覧は書かない。 絞るのは除外の側で、 保管庫の dir (archive / old / submissions など) と、 直近 N 日に commit も変更も無い PDF を外す。 一度写したものは、 その後も更新し続ける。
 - **暗号化している PDF は写さない** (git-crypt の filter が付いた path)。 復号した写しを repo の外に置くと、 暗号化で守っていた範囲が黙って広がる。 携帯で読みたいものが暗号化の側にあるときは、 写すかどうかを持ち主が決める。
 - **発火は AI のターンの終わり (Stop hook、 背景で実行、 出力なし)**。 PDF はほぼ AI のターンの中で組まれるので、 組んだ直後に写る。 macOS の launchd の定期実行にしないのは、 launchd の process が同期フォルダ (`~/Library/CloudStorage/`) に書けないため ([`launchd-cloudstorage-tcc.md`](launchd-cloudstorage-tcc.md))。 残る隙間 = 人が editor で組んだ分は、 次の AI のターンの終わりまで写らない。 同じ hook を session の開始にも配線しておくと、 ターンの終わりの hook が走らない環境でも次の session で追いつく (出力の無い hook なので、 開始時の注入は増えない)。 hook には実走の印 (時刻を 1 行書く file) を持たせる。 副作用だけの hook は、 走っていなくても誰も気づかない。
 - **複数のマシンが同じ写し先に書く前提で、 上書きは「中身が違う ∧ 元のほうが新しい」 ときだけ**。 pull の遅れたマシンが古い PDF で新しい写しを上書きしない。 同じ理由で、 写し先の PDF を自動では消さない (別のマシンにまだ無い PDF を消してしまう)。 整理は `--prune-report` の一覧を見て人が決める。
 - **`main.pdf` のような名前は、 写すときに意味のある dir 名か repo 名に付け替える** (携帯の一覧で `main.pdf` が並んでも選べない)。
 - **親の repo が ignore している入れ子の clone (Overleaf の clone など) も見る**。 共著の原稿の本体がそこにあることが多い。
+
+### <a id="md-note-pdf"></a>md のノートも組んで写す
+
+数式を書いた md のノートは、 同期フォルダのアプリでは式が読めない。 正本は md のままにして、 機械で組んだ PDF を TeX の PDF と同じ写し先に置く。 md を直すと、 次の回にその 1 本だけが組み直される。
+
+- **組む場所は repo の外** (キャッシュ = `~/.claude/state/sync-built-pdfs-md/`)。 repo の中に組むと、 追跡外の PDF が誰かの `git add -A` で commit に入る。 写すときは TeX の PDF と同じ規則 (写し先に無い、 または中身が違い元が新しい)。
+- **組み直すのは中身が変わったものだけ** (md の中身の hash)。 2 回目の走りでは何も組まない。 組めなかったノートも、 同じ中身では試し直さない。 組み方 (字体・読み方) を変えたら script の版の印を上げ、 全部を組み直させる。
+- **字の欠けを 0 にする。 欠けが残るノートは写さない**。 md のノートは Unicode の記号 (⟨⟩、 下付き数字、 ℋ、 ✅、 絵文字) を地の文に書くので、 本文の欧文の字体 (Latin Modern) にも和文の字体にも無い字が多い (実測 = 素の pandoc では大半のノートで欠けた)。 字体の後ろ盾 (luaotfload の fallback) に手元にある字体だけを並べ (STIX Two・DejaVu・FreeSerif・Noto Emoji、 macOS では Apple Color Emoji)、 和文の字体に回る記号の区画を欧文の側へ移す。 それでも TeX の log に `Missing character` が残るノートは写さず、 記録 (`~/.claude/state/sync-built-pdfs-md.{json,log}`) と目録の「PDF にしていないノート」 に出す。 黙って欠けた PDF を置かない。
+- **md の画面と同じ読み方で組む**。 `\(…\)` と `\[…\]` を式と読む (pandoc の既定は読まない = 実測で、 使っているノートは組めなかった)。 地の文に書いた生の TeX (本の macro の名前を説明に書いた所など) は字のまま出す (md の画面でも字のまま見える)。 式の中の未定義の命令は、 名前をそのまま字で出す定義を足して組み直し、 何を足したかを記録に残す。 これ以外で TeX が止まるノートは写さず、 欠けと同じく記録と目録に出す。
+- **組まないもの**: TeX の写しがあるノート (同じ場所の `<stem>.tex` か、 `<stem>/` の直下の入口の `.tex`。 写すのは写しの PDF で、 同じノートの PDF を 2 本置かない = [`#md-tex-source-and-copy`](#md-tex-source-and-copy))、 暗号化している file、 保管庫の dir、 案内の file (README・CLAUDE・SESSION など) と名前に spec を含む依頼書、 ignore された file。
+- **キャッシュの PDF の時刻は、 md を最後に直した時刻** (変更の無い追跡中の file は最後の commit の時刻)。 組んだ時刻にすると、 pull の遅れたマシンが古い md から組んだ PDF で新しい写しを置き換える。
+- **式の中の TeX は組むときに走る**。 実測 = 外部 command は TeX の既定の制限で止まり、 書き込めるのは組む一時 dir の中だけだったが、 手元の file を読んで PDF に入れられる。 md の項目に入れるのは、 TeX の組み直しの規則と同じく、 自分が信頼する repo だけにする (共同編集の repo では、 他人が書いた md も組む)。
+- **発火は TeX の PDF と同じ hook** (背景で実行)。 初回は数十本を組んで数分かかるので、 別の lock で 1 本だけ走らせ、 その間の回は組まずに写すだけをする。 pandoc か lualatex が無いマシンでは、 md の段は何もしない。
+- 読むための PDF はこの段が作るので、 md のノートの TeX の写しは、 式を原稿へ持っていくときや、 本の preamble で組んで読みたいときに作る。
+
+### <a id="phone-sync-catalog"></a>写し先に目録を置く
+
+写し先の repo の dir が PDF の名前だけの一覧になると、 どれが何で正本がどこかが携帯から分からない。 md の項目がある repo では、 写し先に目録 (既定の名前 = `目録.pdf`) を機械で作る。 中身が変わったときだけ作り直す。
+
+- **PDF ごとに**: 題、 種類、 正本 (repo のどの file か)、 最後に直した日。 種類ごとにまとめ、 種類の中は新しい順。
+- **題**: md は最初の見出し。 TeX は `\title` (無ければ hyperref の `pdftitle`、 それも無ければ PDF の 1 頁目の最初の行)。 TeX の写しの PDF は、 正本の md の見出し。
+- **種類は設定で path から決める** (repo からの path の glob と種類の名前の組を並べ、 上から順に最初に合ったもの。 例 = `main.pdf` → 原稿 / `drafts/*` → 試稿 / `notes/*` → ノート)。 一覧を人が育てないのは対象と同じ。
+- **正本の列**: TeX の PDF は `.tex`。 TeX の写しの PDF は正本の md で、 写しの入口を括弧で添える。
+- **組めなかったノートも載せる** (「PDF にしていないノート」 の節に、 欠けた字か止まった理由)。 読む人が、 無いのか組めなかったのかを区別できる。
+- 目録の頁の頭に「正本は repo の file。 ここの PDF は読むための版で、 ここで直しても repo には戻らない」 を 1 行置く。
+
+### <a id="phone-sync-kept-dir"></a>元の無い PDF は消さずに `古い版/` へ移す
+
+写し先の PDF は自動では消さない (上の判断)。 `--prune-report` が「元が見つからない」 と出した PDF は、 別のマシンにも元が無いと確かめてから、 消さずに同じ dir の `古い版/` へ移す。 `古い版/` の中は `--prune-report` が見ない (移した後も出続けないように)。 移すのは人で、 道具は移さない。
+
+### <a id="phone-sync-add-repo"></a>ある repo の原稿とノートを同期フォルダで読めるようにする (手順の正本)
+
+**何が自動で写るか**
+
+| もの | 条件 |
+|---|---|
+| TeX から組んだ PDF | 登録なし。 同じ場所に同じ名前の `.tex` がある PDF で、 直近 N 日に変わったか、 写し先に在るもの |
+| md のノートを組んだ PDF | 設定に、 その repo の md の項目があるときだけ ([`#md-note-pdf`](#md-note-pdf)) |
+| 目録 | 同じく md の項目がある repo だけ ([`#phone-sync-catalog`](#phone-sync-catalog)) |
+
+**写らないもの**: 暗号化 (git-crypt) の file、 保管庫の dir (archive / old / submissions など)、 案内の file と依頼書、 TeX の写しがあるノートの md からの PDF (写しの PDF が写る)、 字が欠けた・組めなかったノート (目録に名前と理由が出る)。
+
+**正本と写しの関係**: 正本は repo の file。 写し先は読むための版で、 そこで直しても注釈を書いても repo には戻らない。 直すのは repo の file。
+
+**repo を足す手順** (その repo の仕事のときに。 全部の repo に一度に広げない)
+
+1. 個人層の設定 file の `"md"` に 1 項目を足す: `{"repo": "<repo>", "globs": ["notes/*.md", "drafts/*.md"], "kinds": [["main.pdf", "原稿"], ["drafts/*", "試稿"], ["notes/*", "ノート"]]}`。 `repo` だけを書くと、 glob と種類は既定 (script の冒頭) になる。 外す md は `"exclude"` に glob で書く。
+2. `sync-built-pdfs.py --config <設定> --dry-run` で、 組むノートの一覧 (`would typeset`) を見る。 外すべき file が混じっていれば `"exclude"` に足す。
+3. 走らせる (hook の次の回にも走る)。 記録 `~/.claude/state/sync-built-pdfs-md.log` に欠け・NG の行が無いことを見て、 写し先の目録を開き、 2 本ほど頁を絵にして見る。 欠けたノートは、 足りない字を持つ字体を後ろ盾に足すか、 md の字を直す。
+4. repo の案内 (CLAUDE.md、 ノートの索引) に置き場の 1 行を足す。 雛形: 「原稿とノートの PDF は同期フォルダの `<写し先>/<repo>/` で読める (一覧 = `目録.pdf`)。 正本はこの repo の file で、 そこの PDF は読むための版 (そこでは直さない)。 仕組み = 層1 `conventions/latex.md#built-pdf-phone-sync`」。
+5. `--prune-report` に元の無い PDF が出たら [`#phone-sync-kept-dir`](#phone-sync-kept-dir)。
+
+写し先は設定の持ち主の同期フォルダで、 共同編集者には見えない。 共同編集者と PDF を共有フォルダでやりとりする仕組みは [`repo-history-growth.md#generated-binaries`](repo-history-growth.md#generated-binaries) の節。
 
 ## <a id="gitignore"></a>.gitignore
 **LaTeX 生成 PDF はリポに含める（ignore しない）。** 共同編集者がコンパイル環境を持っていない場合でも最新の PDF を参照できるようにするため。`*.pdf` を ignore する場合は `!<main>.pdf` で除外対象から外す。
