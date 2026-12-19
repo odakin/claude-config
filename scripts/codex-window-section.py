@@ -657,8 +657,8 @@ def main(argv=None, db=None, ledger=None, now=None):
     with Ledger(ledger or ledger_path()) as led:
         led.settle(a.thread, calls, now)
         nxt = None if a.cmd == 'empty' else second_move(calls, a.thread, names, a.desk, led.made())
-        if nxt:
-            print(say(nxt))
+        if nxt:   # it moves another window: say why, so the window does not stop at it
+            print('この窓を区画の末尾に置く 2 手目 = 直前の窓をこの窓の前に戻す (区画の中の表示の順だけが変わる)。 ' + say(nxt))
             return 3
         sections = sections_now(calls, now, led.open_question(a.thread))
         if sections is None:
