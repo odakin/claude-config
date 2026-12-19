@@ -42,7 +42,8 @@ md のノート (設定の "md"、 repo ごとに 1 項目): repo の中の md �
   {"repo": "r", "globs": ["notes/*.md", "drafts/*.md"], "kinds": [["main.pdf", "原稿"], ["notes/*", "ノート"]],
    "exclude": ["notes/x.md"], "catalog": "目録.pdf", "documentclass": "ltjsarticle", "pandoc_args": []}
   (repo 以外は省ける。 kinds は repo からの path に当てる glob と種類の名前の組で、 上から順に最初に合ったもの)
-- 組まない: README / CLAUDE / AGENTS / SESSION / DESIGN など案内の file、 名前に spec を含む依頼書、 保管庫の dir、
+- 組まない: README / CLAUDE / AGENTS / SESSION / DESIGN など案内の file、 名前に spec を語として持つ依頼書
+  (x-spec.md・CONVERSION-SPEC.md。 spectra のような語の一部は依頼書と見ない)、 保管庫の dir、
   git-crypt、 ignore された file、 TeX の写しがあるノート (同じ場所の <stem>.tex か、 <stem>/ の直下の入口の .tex)。
 - 組み直すのは md の中身 (と組み方) が変わったものだけ。 失敗も同じ中身では試し直さない。 記録 =
   ~/.claude/state/sync-built-pdfs-md.{json,log}。 初回は数分かかるので別の lock (1 時間で古いとみなす) で 1 本だけ。
@@ -308,6 +309,8 @@ def run_builds(base: Path, rules, recent_days: int, state_dir: Path, dry: bool, 
 MD_RECIPE = "md-1"                       # 組み方 (字体・pandoc の拡張・前置き) を変えたら上げる = 全部を組み直す
 MD_DEFAULT_GLOBS = ("notes/*.md", "drafts/*.md")
 MD_SKIP_STEMS = {"readme", "claude", "agents", "session", "design", "changelog", "license"}
+# 依頼書 = 名前に spec を「語として」 持つ md (x-spec.md・CONVERSION-SPEC.md)。 語の一部 (spectra・special) は依頼書でない
+SPEC_WORD_RE = re.compile(r"(^|[-_.])spec($|[-_.])")
 MD_DEFAULT_KINDS = [["drafts/*", "試稿"], ["notes/*", "ノート"], ["*", "原稿"]]
 KEPT_DIR = "古い版"                       # 写し先の中の、 元の無い PDF を人が移す dir。 --prune-report が見ない
 CATALOG_DEFAULT = "目録.pdf"
@@ -513,7 +516,7 @@ def tex_copy_entry(repo: Path, rel_md: str):
 
 
 def md_sources(base: Path, rule: dict, exclude):
-    """設定の 1 項目 → 組む md の repo からの相対 path。 README・CLAUDE など案内の file と、 名前に spec を含む依頼書、
+    """設定の 1 項目 → 組む md の repo からの相対 path。 README・CLAUDE など案内の file と、 名前に spec を語として持つ依頼書、
     保管庫の dir、 git-crypt の file、 ignore された file、 TeX の写しがあるノートは外す。"""
     repo = base / rule["repo"]
     if not (repo / ".git").exists():
@@ -524,7 +527,7 @@ def md_sources(base: Path, rule: dict, exclude):
     out = []
     for rel in rels:
         stem = Path(rel).stem.lower()
-        if rel not in known or stem in MD_SKIP_STEMS or "spec" in stem:
+        if rel not in known or stem in MD_SKIP_STEMS or SPEC_WORD_RE.search(stem):
             continue
         if any(d.lower() in SKIP_DIRS for d in Path(rel).parts[:-1]):
             continue
@@ -964,6 +967,7 @@ def _selftest_md(base: Path, dest: Path, state: Path) -> None:
     subprocess.run(["git", "init", "-q", str(r5)], check=True)
     files = {"notes/a.md": "# 題 A\n\n本文\n", "notes/b.md": "# 題 B\n", "drafts/b.md": "# 試稿 B\n",
              "notes/README.md": "# 案内\n", "notes/x-spec.md": "# 依頼書\n", "notes/copy.md": "# 写しのあるノート\n",
+             "notes/CONVERSION-SPEC.md": "# 依頼書\n", "notes/spectra-fit.md": "# 名前に spectra を含むノート\n",
              "notes/bad.md": "# 欠け\nMISSINGCHAR\n", "notes/secret.md": "# 秘\n", "notes/ign.md": "# 外\n",
              "notes/copy/main.tex": "\\documentclass{article}\n", "main.tex": "\\title{本の題\\\\[4pt]\n\\large 副題}\n",
              ".gitattributes": "notes/secret.md filter=git-crypt diff=git-crypt\n", ".gitignore": "notes/ign.md\n"}
@@ -987,11 +991,14 @@ def _selftest_md(base: Path, dest: Path, state: Path) -> None:
     _typeset = fake
     saved_md = os.environ.pop("CLAUDE_PDF_MD", None)   # md の段を止めている人の selftest でも段を試す
     try:
-        assert md_sources(base, rule, []) == ["drafts/b.md", "notes/a.md", "notes/b.md", "notes/bad.md"], \
-            "README・依頼書・TeX の写しのあるノート・git-crypt・ignore した md を外していない"
+        srcs = md_sources(base, rule, [])
+        assert "notes/spectra-fit.md" in srcs, "名前に spectra を含むノートを依頼書として外した (spec は語として見る)"
+        assert srcs == ["drafts/b.md", "notes/a.md", "notes/b.md", "notes/bad.md", "notes/spectra-fit.md"], \
+            f"README・依頼書・TeX の写しのあるノート・git-crypt・ignore した md を外していない: {srcs}"
         run(base, dest, [], False, True, 0, [], state, [rule])
         got = {p.name for p in (dest / "r5").glob("*.pdf")}
-        assert got == {"a.pdf", "notes--b.pdf", "drafts--b.pdf", "copy.pdf", "r5.pdf", CATALOG_DEFAULT}, got
+        assert got == {"a.pdf", "notes--b.pdf", "drafts--b.pdf", "copy.pdf", "r5.pdf", "spectra-fit.pdf",
+                       CATALOG_DEFAULT}, got
         assert int((dest / "r5/a.pdf").stat().st_mtime) == source_time(r5, "notes/a.md"), "写しの時刻が md を直した時刻でない"
         text, _ = catalog_text(base, dest, rule, plan(base, dest, []), plan(base, dest, []), [], load_md_manifest(state))
         assert text.index("著者の原稿") < text.index("試稿") < text.index("## ノート"), "種類の順が設定どおりでない"
