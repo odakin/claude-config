@@ -23,9 +23,15 @@
     },
     {
       "name": "仕事の窓の並びは直さない (係だけを並べ直す)",
-      "pairs": [["        if at is None or any(r > mine and k.startswith(THREAD) for k, r in zip(others[:at], rest[:at])) or any(r < mine for r in rest[at:]):", "        if at is None or mine < len(ORDER) and (any(r > mine and k.startswith(THREAD) for k, r in zip(others[:at], rest[:at])) or any(r < mine for r in rest[at:])):"]],
-      "expect_fail": ["a worker left at the top goes below the desks"],
+      "pairs": [["        if at is None or at <= above or any(r > mine and k.startswith(THREAD) for k, r in zip(others[above + 1:at], rest[above + 1:at])):", "        if at is None or mine < len(ORDER) and (at <= above or any(r > mine and k.startswith(THREAD) for k, r in zip(others[above + 1:at], rest[above + 1:at]))):"]],
+      "expect_fail": ["a worker left at the top goes below the desks", "that worker then goes below the desks"],
       "expect_pass": ["the desks in order, the workers after them", "desks that come in their usual order"]
+    },
+    {
+      "name": "上に残った窓 (自分では動かせない) まで自分の移動で直そうとする (前の判定 = 自分より上の後の係・仕事の窓を全部数える)",
+      "pairs": [["        if at is None or at <= above or any(r > mine and k.startswith(THREAD) for k, r in zip(others[above + 1:at], rest[above + 1:at])):", "        if at is None or any(r > mine and k.startswith(THREAD) for k, r in zip(others[:at], rest[:at])) or any(r < mine for r in rest[at:]):"]],
+      "expect_fail": ["a desk does not chase a worker left above it"],
+      "expect_pass": ["desks that come in their usual order", "a worker left at the top goes below the desks"]
     },
     {
       "name": "人が畳んでおく区画でも並べ直す (2 手目で別の窓を動かす)",

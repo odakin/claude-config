@@ -278,7 +278,9 @@ def plan(sections, names, name, me, desk='', made=None, if_exists=False, used=()
         mine = rank(names.get(me, ''), desk)
         rest = [rank(names.get(k[len(THREAD):], '')) if k.startswith(THREAD) else len(ORDER) for k in others]
         at = items[keep].index(mine_key) if inside == keep else None
-        if at is None or any(r > mine and k.startswith(THREAD) for k, r in zip(others[:at], rest[:at])) or any(r < mine for r in rest[at:]):
+        above = max((j for j, r in enumerate(rest) if r < mine), default=-1)   # the last item that belongs above this window
+        # in place = below that item, and no later desk or worker between it and this window (one left higher up is its own to move)
+        if at is None or at <= above or any(r > mine and k.startswith(THREAD) for k, r in zip(others[above + 1:at], rest[above + 1:at])):
             low = max((j for j, r in enumerate(rest) if r <= mine), default=-1)
             to = next((j for j in range(low + 1, len(others)) if others[j].startswith(THREAD) and rest[j] > mine), len(others))
             return join(me, keep, others, to)
@@ -505,6 +507,15 @@ def selftest(verbose=False):
         app.sync()
         app.settle('c')
         check(app.shown(), 'eac', 'a worker left at the top goes below the desks')
+        app = App()
+        app.settle('e')
+        app.sections[0][2].insert(0, THREAD + 'c')
+        app.sync()
+        was = len(bad)
+        app.settle('a')
+        check((app.shown(), len(bad) - was), ('cea', 0), 'a desk does not chase a worker left above it (only that worker can move it)')
+        app.settle('c')
+        check(app.shown(), 'eac', 'that worker then goes below the desks')
         # two windows create at the same moment
         app = App()
         c1, c2 = app.ask('a'), app.ask('b')
