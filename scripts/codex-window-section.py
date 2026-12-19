@@ -31,6 +31,9 @@
     同じ名の区画に開いた窓が無い、 が全部揃うときだけ。 人が畳んでおく区画は、 空でも消さない。 place は、 窓が正しい所に入った後に、
     前の組が残した空の区画が在れば、 それを消す呼び出しも返す。
   - 並び = 係の窓 (指揮所・対話所・書記所・検収所 の順)、 その下に仕事の窓 (入った順)。 係は窓の名前で読む (lib/window_names.py)。
+    アプリは、 位置を言わずに移した窓を区画の先頭に入れ、 「この窓の前に」 しか言えない (実測)。 したがって末尾に入るには 2 手 =
+    最後の窓の前に入り、 その窓をこの窓の前に移す (2 手目は 1 手目の直後に、 一覧を挟まずに返す)。 手で作った区画でも同じ 2 手で、
+    ほかの窓どうしの順は変わらない。 人が畳んでおく区画では入るだけにする (2 手目は、 表示中かもしれない別の窓を動かす)。
 控え = ${AGENT_BOARD_CACHE_DIR:-~/.cache/agent-board}/codex-sections.json (この機械だけ。 消えても、 在る区画が手で作ったものと同じ扱いになるだけ)。
 表示中の窓 = アプリの記録 (~/Library/Logs/com.openai.codex) の最後の行。 公式の口ではないので、 読めなければ「分からない」。
 """
@@ -230,8 +233,33 @@ def destination(title, project, sec, cases):
     return (cases[project], '', True, False) if project in cases else None
 
 
-def plan(sections, names, name, me, desk='', made=None, if_exists=False, used=()):
-    """The one call this window makes next, or None when it is where it belongs (or has nowhere to go)."""
+def join(me, section, others, at=None):
+    """The move that puts this window at `at` among the section's other items (None = anywhere: the app puts it at the top).
+    The app only takes "before this window", so the end is first "before the last window" (second_move puts that one back)."""
+    move = {'threadId': me, 'sectionId': section, 'hostId': 'local'}
+    if at is not None:
+        after, ahead = [k for k in others[at:] if k.startswith(THREAD)], [k for k in others[:at] if k.startswith(THREAD)]
+        if after or ahead:
+            move['beforeThreadId'] = (after[0] if after else ahead[-1])[len(THREAD):]
+    return call('move_thread_to_sidebar_section', **move)
+
+
+def second_move(calls, me, names, desk, made):
+    """After this window went before the last window to reach the end, the move that puts that window back before it.
+    It is returned right after the first one, without a list in between (the app answered where the first one put it)."""
+    last = next((c for c in reversed(calls) if c['tool'] in CHANGES), None)
+    a = (last or {}).get('args') or {}
+    other = a.get('beforeThreadId')
+    if not (last and last['ok'] and last['tool'] == 'move_thread_to_sidebar_section' and a.get('threadId') == me and other):
+        return None
+    if a.get('sectionId') in made and rank(names.get(other, '')) > rank(names.get(me, ''), desk):
+        return None   # an ordinary move above a later desk or worker, not the first of two
+    return call('move_thread_to_sidebar_section', threadId=other, sectionId=a['sectionId'], hostId='local', beforeThreadId=me)
+
+
+def plan(sections, names, name, me, desk='', made=None, if_exists=False, used=(), order=True):
+    """The one call this window makes next, or None when it is where it belongs (or has nowhere to go).
+    order=False (a section the owner keeps folded): only join it."""
     made, mine_key = made or {}, THREAD + me
     items = {i: keys for i, _, keys in sections}
     same = [i for i, n, _ in sections if n == name]
@@ -240,20 +268,20 @@ def plan(sections, names, name, me, desk='', made=None, if_exists=False, used=()
     ours = [i for i in same if i in made]
     keep = min(ours, key=lambda i: (-len([k for k in items[i] if k != mine_key]), made[i]['at'], i)) if ours else same[0]
     inside = next((i for i in items if mine_key in items[i]), None)
-    move = {'threadId': me, 'sectionId': keep, 'hostId': 'local'}
+    others = [k for k in items[keep] if k != mine_key]
     if not ours:   # not known as ours: join it at the end, change nothing else
-        return None if inside in same else call('move_thread_to_sidebar_section', **move)
-    mine = rank(names.get(me, ''), desk)
-    rest = [(k, rank(names.get(k[len(THREAD):], '')) if k.startswith(THREAD) else len(ORDER)) for k in items[keep] if k != mine_key]
-    before = next((k[len(THREAD):] for k, r in rest if r > mine and k.startswith(THREAD)), None)
-    if mine < len(ORDER) and before:
-        move['beforeThreadId'] = before
-    if inside != keep:
-        return call('move_thread_to_sidebar_section', **move)
-    if mine < len(ORDER):
-        at = items[keep].index(mine_key)
-        if any(r > mine and k.startswith(THREAD) for k, r in rest[:at]) or any(r < mine for _, r in rest[at:]):
-            return call('move_thread_to_sidebar_section', **move)
+        return None if inside in same else join(me, keep, others, len(others) if order else None)
+    if not order:
+        if inside != keep:
+            return join(me, keep, others)
+    else:
+        mine = rank(names.get(me, ''), desk)
+        rest = [rank(names.get(k[len(THREAD):], '')) if k.startswith(THREAD) else len(ORDER) for k in others]
+        at = items[keep].index(mine_key) if inside == keep else None
+        if at is None or any(r > mine and k.startswith(THREAD) for k, r in zip(others[:at], rest[:at])) or any(r < mine for r in rest[at:]):
+            low = max((j for j, r in enumerate(rest) if r <= mine), default=-1)
+            to = next((j for j in range(low + 1, len(others)) if others[j].startswith(THREAD) and rest[j] > mine), len(others))
+            return join(me, keep, others, to)
     spare = next((i for i in ours if i != keep and not items[i]), None)
     return call('delete_sidebar_section', sectionId=spare) if spare else None
 
@@ -276,7 +304,8 @@ def wait_for_view(views, me, final):
     return me in views.values()
 
 
-def selftest():
+def selftest(verbose=False):
+    """verbose = one [PASS] / [FAIL] line a check (what check-foil-teeth.py reads: codex-window-section.mutants.json)."""
     import contextlib
     import io
     import tempfile
@@ -285,6 +314,8 @@ def selftest():
     def check(got, want, what):
         if got != want:
             bad.append(f'{what}: {got!r}, wanted {want!r}')
+        if verbose:
+            print(('[PASS] ' if got == want else '[FAIL] ') + what, file=sys.__stdout__)
 
     if window_names.part() is None:
         print('codex-window-section selftest: skipped (the board part that reads names is not on this machine)')
@@ -340,7 +371,7 @@ def selftest():
             elif t == 'move_thread_to_sidebar_section':
                 self.shut(a['threadId'])
                 keys = next(s[2] for s in self.sections if s[0] == a['sectionId'])
-                at = keys.index(THREAD + a['beforeThreadId']) if a.get('beforeThreadId') else len(keys)
+                at = keys.index(THREAD + a['beforeThreadId']) if a.get('beforeThreadId') else 0   # no place named = the top (measured)
                 keys.insert(at, THREAD + a['threadId'])
             elif t == 'list_threads':
                 answer = {'sections': [{'sectionId': 'pinned', 'name': 'Pinned', 'itemKeys': []}] + [{'sectionId': i, 'name': n, 'itemKeys': list(k)} for i, n, k in self.sections]}
@@ -460,6 +491,20 @@ def selftest():
         app.sync()
         app.settle('ea')
         check((len(app.sections), app.shown(), app.made()), (1, 'cae', []), 'made by hand: joined at the end, order untouched')
+        # the app puts a window it is not told where to put at the top (measured): the end takes two moves
+        app = App()
+        app.settle('edba')
+        check((len(app.sections), app.shown()), (1, 'edba'), 'desks that come in their usual order')
+        app = App()
+        c1, c2 = app.ask('e'), app.ask('a')
+        app.do('e', c1)
+        app.do('a', c2)
+        app.settle('eaea')
+        check((len(app.sections), app.shown()), (1, 'ea'), 'two desks at once: one section, in order')
+        app.sections[0][2].insert(0, THREAD + 'c')
+        app.sync()
+        app.settle('c')
+        check(app.shown(), 'eac', 'a worker left at the top goes below the desks')
         # two windows create at the same moment
         app = App()
         c1, c2 = app.ask('a'), app.ask('b')
@@ -530,6 +575,13 @@ def selftest():
             app.t += YOUNG
             app.do('d', LIST)
             check((place(app, 'd', 'paper')[0], [n for _, n, _ in app.sections]), (0, ['雑務', '例の案件']), 'the folded section stays though empty')
+            for w in 'cf':
+                app.do(w, LIST)
+                rc, c = place(app, w, 'tools', '--final')
+                check((rc, 'beforeThreadId' in json.loads(c)['args']), (3, False), f'{w}: a folded section is only joined')
+                app.do(w, json.loads(c))
+            app.do('c', LIST)
+            check((place(app, 'c', 'tools', '--final')[0], app.shown(0)), (0, 'fc'), 'nothing moves another window in a folded section')
             os.environ['CODEX_PLACEMENT_HOST'] = 'another'
             check(place(app, 'c', 'tools'), (0, 'よい = この機械では区画を使わない'), 'a machine the setting does not name')
             put('board.options.json', '{')
@@ -560,6 +612,7 @@ def selftest():
 def main(argv=None, db=None, ledger=None, now=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--selftest', action='store_true')
+    ap.add_argument('--verbose', action='store_true', help='with --selftest: one line a check')
     sub = ap.add_subparsers(dest='cmd')
     p = sub.add_parser('plan')
     p.add_argument('--section', required=True)
@@ -577,7 +630,7 @@ def main(argv=None, db=None, ledger=None, now=None):
         x.add_argument('--thread', default=os.environ.get('CODEX_THREAD_ID', ''))
     a = ap.parse_args(argv)
     if a.selftest:
-        return selftest()
+        return selftest(a.verbose)
     if not a.cmd:
         ap.error('say place, plan or empty')
     now = now or time.time()
@@ -603,6 +656,10 @@ def main(argv=None, db=None, ledger=None, now=None):
         a.section, a.desk, a.if_exists, a.folded = to
     with Ledger(ledger or ledger_path()) as led:
         led.settle(a.thread, calls, now)
+        nxt = None if a.cmd == 'empty' else second_move(calls, a.thread, names, a.desk, led.made())
+        if nxt:
+            print(say(nxt))
+            return 3
         sections = sections_now(calls, now, led.open_question(a.thread))
         if sections is None:
             print(say(LIST))
@@ -612,7 +669,7 @@ def main(argv=None, db=None, ledger=None, now=None):
             rows = empties(sections, led.made(), used, now, a.keep)
             print('\n'.join(f'「{n}」 は道具が作った空の区画。 ' + say(call('delete_sidebar_section', sectionId=i)) for i, n in rows) or '消せる空の区画は無い')
             return 3 if rows else 0
-        nxt = plan(sections, names, a.section, a.thread, a.desk, led.made(), a.if_exists)
+        nxt = plan(sections, names, a.section, a.thread, a.desk, led.made(), a.if_exists, order=not a.folded)
         spare = empties(sections, led.made(), used, now, [(sec.get('folded') or {}).get('name')]) if nxt is None and a.cmd == 'place' else ()
         if spare:
             print(f'この窓の場所は正しい。 ほかに、 道具が作った区画「{spare[0][1]}」 が空で残っている。 ' + say(call('delete_sidebar_section', sectionId=spare[0][0])))

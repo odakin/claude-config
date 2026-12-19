@@ -1,0 +1,37 @@
+{
+  "_comment": "codex-window-section.py (Codex の窓を区画に置く道具) の並びの直し (アプリは位置を言わない移動を区画の先頭に入れる = 末尾は 2 手) を 1 か所ずつ外した mutant で、 selftest の該当 check が落ち、 隣の check は通り続けることを確かめる spec (check-foil-teeth.py が読む)。",
+  "target": "codex-window-section.py",
+  "run": "env WINDOW_NAME_PART={spec_dir}/../../ai-collaboration/board/window_name.py python3 {} --selftest --verbose",
+  "mutants": [
+    {
+      "name": "末尾へ入る 1 手目を出さない (最後の窓の前に入らず、 位置を言わずに移す = 先頭に入る)",
+      "pairs": [["        if after or ahead:\n            move['beforeThreadId'] = (after[0] if after else ahead[-1])[len(THREAD):]", "        if after:\n            move['beforeThreadId'] = after[0][len(THREAD):]"]],
+      "expect_fail": ["desks that come in their usual order", "the desks in order, the workers after them"],
+      "expect_pass": ["a desk goes above the workers", "a folded section is only joined"]
+    },
+    {
+      "name": "2 手目を出さない (最後の窓をこの窓の前に戻さない)",
+      "pairs": [["    last = next((c for c in reversed(calls) if c['tool'] in CHANGES), None)\n    a = (last or {})", "    last = None\n    a = (last or {})"]],
+      "expect_fail": ["desks that come in their usual order", "a worker left at the top goes below the desks"],
+      "expect_pass": ["a desk goes above the workers", "two desks at once: one section, in order"]
+    },
+    {
+      "name": "2 手目の判定で、 後の係・仕事の窓の前に入る普通の移動を 1 手目と取り違える (位の比べを外す)",
+      "pairs": [["    if a.get('sectionId') in made and rank(names.get(other, '')) > rank(names.get(me, ''), desk):\n        return None   # an ordinary move above a later desk or worker, not the first of two\n", ""]],
+      "expect_fail": ["the desks in order, the workers after them"],
+      "expect_pass": ["made by hand: joined at the end, order untouched"]
+    },
+    {
+      "name": "仕事の窓の並びは直さない (係だけを並べ直す)",
+      "pairs": [["        if at is None or any(r > mine and k.startswith(THREAD) for k, r in zip(others[:at], rest[:at])) or any(r < mine for r in rest[at:]):", "        if at is None or mine < len(ORDER) and (any(r > mine and k.startswith(THREAD) for k, r in zip(others[:at], rest[:at])) or any(r < mine for r in rest[at:])):"]],
+      "expect_fail": ["a worker left at the top goes below the desks"],
+      "expect_pass": ["the desks in order, the workers after them", "desks that come in their usual order"]
+    },
+    {
+      "name": "人が畳んでおく区画でも並べ直す (2 手目で別の窓を動かす)",
+      "pairs": [["a.if_exists, order=not a.folded)", "a.if_exists)"]],
+      "expect_fail": ["a folded section is only joined"],
+      "expect_pass": ["desks that come in their usual order"]
+    }
+  ]
+}
