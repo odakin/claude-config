@@ -166,6 +166,8 @@
 - **[codex-close-readback-wiring.mutants.json](codex-close-readback-wiring.mutants.json)** — Codex の窓を閉じる道具 (親) が、 退役の読み戻しに、 退役の記録を持つ owner の掲示板 1 枚の event を全部 (note だけの話題も) 渡す配線を外した版で、 配線の試験が落ちるか (unittest の -v の行で読む)
 - **[codex-headless-launch-check.py](codex-headless-launch-check.py)** — 掲示板の依頼の worker や盲検の判定 session を headless の `codex exec` で起こす Bash を止め、 Codex アプリに出る起こし方を出す (理由を書けば通す。 hook の engine)。
 - **[codex-plain-wrap.mutants.json](codex-plain-wrap.mutants.json)** — codex-thread-close.py の締めの記録の読み方 (残りが在っても締めは回す = 確かめの終了値 3、 依頼を 2 つ持つ窓の確かめ、 手で書いた締めの文の空白、 記号の無い wrap、 締めの後の掲示板の仕事) の試験に歯があることを、 直しを 1 つずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。
+- **[codex-start-text-notice.mutants.json](codex-start-text-notice.mutants.json)** — codex-start-text-notice.py の foil の歯 (直しの一部を外した mutant で、 その部分を見る check だけが落ちるか): 環境の文を本人の発言に数えない・畳んだ窓と副窓を外す・前の文を書く道具では送らない・承認の記録が無ければ確かめたことにしない・送りの失敗を送ったと読まない。
+- **[codex-start-text-notice.py](codex-start-text-notice.py)** — 前の版の起動文で始まった Codex の窓に、 置き換わった文を起動文と同じ経路で知らせ、 窓が自分で確かめる口を渡す (scan / notice / check)。 --selftest。
 - **[codex-thread-close.mutants.json](codex-thread-close.mutants.json)** — codex-thread-close.py の selftest の掲示板の foil に歯があることを、 次の依頼の読み方の直しの一部を外した mutant 8 本で確かめる (7・8 本目 = 作業ツリーの現物の処置の門) spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[codex-thread-close.py](codex-thread-close.py)** — 仕事を終えた Codex のチャット (thread) を、 wrap させてから archive する (指揮役が使う)。 判定 (list / check)・wrap の依頼・wrap の turn の待ち・archive・戻し (unarchive)。 --selftest。
 - **[codex-window-section.py](codex-window-section.py)** — どの Codex の窓をアプリの左の一覧のどの区画に置くかを、 公式の一覧の返事から答える (アプリは変えない)。

@@ -1,0 +1,31 @@
+{
+  "_comment": "codex-start-text-notice.py の foil の歯 (直しの一部を外した mutant で、 その部分を見る check だけが落ちるか): 環境の文を本人の発言に数えない・畳んだ窓と副窓を外す・前の文を書く道具では送らない・承認の記録が無ければ確かめたことにしない・送りの失敗を送ったと読まない。",
+  "target": "codex-start-text-notice.py",
+  "run": "python3 {} --selftest",
+  "fail_marker": "NG: ",
+  "pass_marker": "ok: ",
+  "mutants": [
+    {"name": "環境の文 (harness) も本人の発言に数える",
+     "pairs": [["            if provs and \"user\" not in provs:\n", "            if False:\n"]],
+     "expect_fail": ["harness text (hook / environment) before the start text"],
+     "expect_pass": ["scan: an open thread whose start text keeps an old sentence"]},
+    {"name": "archive 済みの窓を外さない",
+     "pairs": [["        if row.get(\"archived\") or ct.is_subagent(row):\n", "        if ct.is_subagent(row):\n"]],
+     "expect_fail": ["scan: an archived thread and a sub-agent (guardian) thread are left out"],
+     "expect_pass": ["scan: a thread already noticed is listed as noticed"]},
+    {"name": "道具がまだ前の文を書いても確かめたことにする",
+     "pairs": [["    return facts[\"writes_new\"] is True and facts[\"writes_old\"] is False and facts[\"commit_in_head\"] is True\n",
+                "    return facts[\"writes_new\"] is True and facts[\"commit_in_head\"] is True\n"]],
+     "expect_fail": ["check (foil): an engine that still writes an old sentence", "notice: engine_ok is false for an engine that still writes the old sentence"],
+     "expect_pass": ["check (foil): a commit this machine does not have"]},
+    {"name": "承認の記録が掲示板に無くても通す",
+     "pairs": [["        rec_ok = rec is None or not rec.get(\"missing\")\n", "        rec_ok = True\n"]],
+     "expect_fail": ["check (foil): an approval record that is not on the board"],
+     "expect_pass": ["check: the approval record is read from the board and shown"]},
+    {"name": "送りの終了値を見ない",
+     "pairs": [["    return proc.returncode == 0, (proc.stdout or proc.stderr or \"\").strip()[:300]\n",
+                "    return True, (proc.stdout or proc.stderr or \"\").strip()[:300]\n"]],
+     "expect_fail": ["send (foil): a queue that exits non-zero reads as not sent"],
+     "expect_pass": ["send: one `codex queue --thread <id> --message <text>`"]}
+  ]
+}
