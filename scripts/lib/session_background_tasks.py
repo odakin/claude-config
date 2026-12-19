@@ -61,11 +61,19 @@ EVAL_BODY = re.compile(r"\beval '((?:[^']|'\\\\?'')*)'")
 QUOTED = re.compile(r"\"(?:\\.|[^\"\\])*\"|'[^']*'")
 # The watches this layer's tools start (the same command segment; quoted strings are blanked first, so a summary that
 # says "watch" is not one). A Monitor is always a watch.
-WATCH_FORMS = (
+# COORDINATION_FORMS = the coordination watches (the board, the close check, the launch check): every worker runs one,
+# they wait on the board or on another window, and they say nothing about whether the worker still has work. The fold
+# judgment (child-wrap-check --finished) does not count them as work. Any other live background work (computing, or a
+# watch on something outside the board, such as the owner folding a section in an app) keeps the child from the fold
+# (measured 2026-12-18: a worker's watch that waited for the owner to fold a section was live, the fold judgment read
+# the worker as idle, and the requester stopped the watch and folded the worker; nothing noticed the owner's fold after).
+COORDINATION_FORMS = (
     re.compile(r"\bboard\.py\b[^\n|;&]*?\swatch(?:\s|$)"),
     re.compile(r"\bboard\.py\b[^\n|;&]*?\stouching\b[^\n|;&]*?\s--wait\b"),
     re.compile(r"\bchild-wrap-check\.py\b[^\n|;&]*?\s--wait(?:-due)?\b"),
     re.compile(r"\bsession-launch-check\.py\b[^\n|;&]*?\s--wait-first-turn\b"),
+)
+WATCH_FORMS = COORDINATION_FORMS + (
     # the general forms of the other layers' watches: a `*-watch.sh` script and a tool's `watch` subcommand right after
     # its name (measured: an inbox watch script and another tool's `watch` run, both started in the background, were
     # sorted as "not a watch", so the closing step left them running and they blocked the requester's archive)
@@ -279,6 +287,39 @@ def is_watch(kind: str, command: str) -> bool:
     return any(p.search(masked) for p in WATCH_FORMS)
 
 
+def is_coordination_watch(kind: str, command: str) -> bool:
+    """A board / close-check / launch-check watch (COORDINATION_FORMS). A Monitor is not one (it watches anything)."""
+    if kind == "monitor":
+        return False
+    masked = QUOTED.sub(" ", command or "")
+    return any(p.search(masked) for p in COORDINATION_FORMS)
+
+
+def tasks_at(path: str, as_of: str) -> list[dict]:
+    """The session's background work live at `as_of` (ISO), read from its transcripts only (a replay: started before,
+    not ended or ended after, a Monitor not expired). The same keys as list_tasks; pid is None. A task whose end the
+    transcript does not record (the session was closed mid-task) counts as live."""
+    at = as_of[:19]
+    out = []
+    for source, p in transcripts(path):
+        for tid, rec in scan_transcript(p).items():
+            if not rec["started"] or rec["started"][:19] > at:
+                continue
+            end = rec["ended"]
+            if end and (end[:19] <= at if end[:1].isdigit() else True):
+                continue
+            if rec["expires_at"] is not None and rec["expires_at"] <= _epoch(as_of):
+                continue
+            cmd = rec["command"]
+            out.append({"id": tid, "kind": rec["kind"], "pid": None, "by": source,
+                        "what": rec["description"] or " ".join(cmd.split())[:90],
+                        "watch": is_watch(rec["kind"], cmd), "coordination": is_coordination_watch(rec["kind"], cmd),
+                        "persistent": rec["persistent"],
+                        "expires_in": max(0, int(rec["expires_at"] - _epoch(as_of))) if rec["expires_at"] else None,
+                        "note": "会話記録からの再生"})
+    return out
+
+
 def _session_row(target: str) -> dict | None:
     t = (target or "").strip()
     if t == "self":
@@ -332,7 +373,8 @@ def list_tasks(target: str = "", *, row: dict | None = None, path: str | None = 
         exp = rec.get("expires_at") if rec else None
         out.append({"id": tid or f"pid {p}", "kind": kind, "pid": p, "by": (rec or {}).get("by", ""),
                     "what": (rec.get("description") if rec else "") or " ".join(cmd.split())[:90],
-                    "watch": is_watch(kind, cmd), "persistent": bool(rec and rec.get("persistent")),
+                    "watch": is_watch(kind, cmd), "coordination": is_coordination_watch(kind, cmd),
+                    "persistent": bool(rec and rec.get("persistent")),
                     "expires_in": max(0, int(exp - now)) if exp else None,
                     "note": "" if rec else "会話記録に背景の記録が無い (前景から移った command か、 記録の前に読んだ)"
                             if tid else "会話記録と照合できない shell"})

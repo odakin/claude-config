@@ -1772,6 +1772,26 @@ def _relay_text(t: dict) -> str:
             f" 「{t['quote'][:100]}」。 その後に依頼元からこの子への message も、 この子の役宛ての次の依頼も無い")
 
 
+def waiting_work(cli: str, as_of: str = "") -> list[dict]:
+    """The child's live background work that keeps it from the fold (rule 10): computing, or a watch on something
+    outside the board (the owner's action in an app, a file to appear) = any task but this layer's coordination watches
+    (session_background_tasks.COORDINATION_FORMS: the board's watch, this tool's --wait, the launch check). Live = the
+    task lister; with as_of = the transcript's record of that moment (a replay). [] when it cannot be counted (the close
+    check and the app's refusal stay the backstop). Measured 2026-12-18: a worker's watch waiting for the owner to fold
+    a section in an app was live, this judgment read the worker as idle and due, the requester had the watch stopped and
+    folded the worker, and nothing noticed the owner's fold after that."""
+    try:
+        tasks = sbt.tasks_at(sm.transcript_path(cli) or "", as_of) if as_of else BG_TASKS(cli)
+    except Exception:
+        return []
+    return [t for t in (tasks or []) if not t.get("coordination")]
+
+
+def _bg_text(tasks: list[dict]) -> str:
+    return ("子の背景の作業が生きている = 外の待ちの見張りか計算の途中 (畳む番でない): "
+            + " / ".join(sbt.describe(t) for t in tasks[:3]) + (" ほか" if len(tasks) > 3 else ""))
+
+
 def finished_state(child: dict, parent_local: str, parent_path: str, events: list[dict], instance: str,
                    as_of: str = "", asks=None) -> dict:
     """asks = the question ledgers (list, or a callable returning it = lazy_asks); None = no questions known."""
@@ -1869,6 +1889,13 @@ def finished_state(child: dict, parent_local: str, parent_path: str, events: lis
         got = min((ts for ts, frm in ev["peers"] if frm == parent_local and last and ts >= last), default=last)
         started = min((r for r in ev["replies"] if got and r > got), default="")
     if not wraps:
+        bg = waiting_work(child["cli"], as_of)
+        if bg:
+            # the child still waits on something outside the board, or computes: not the fold yet. A wrap the parent
+            # already asked for is not held here (the close check makes the child stop its watches before the archive)
+            row["state"], row["background"] = "bg", bg
+            row["reasons"].append(_bg_text(bg))
+            return row
         row["state"] = "due"
     elif started and any(s > started for s in ev["stops"]):
         # the same rule as check_child / the archive guard: work written after the wrap's turn is not wrapped (measured:
@@ -2163,7 +2190,8 @@ STATE_WORDS = {"due": "規則 10 の番 (wrap を頼んでいない)", "wrapped"
                "wrapping": "wrap の途中", "owner": "本人待ち = 残す", "judge": "判断の問いが残っている = 親が答える番 (規則 9)", "answered": "本人の発言に子が答え終えている (裁定待ち = 今は残す)",
                "open": "開いている依頼がある", "busy": "動いている", "no-board": "掲示板に依頼が無い", "archived": "archive 済み",
                "asked": "依頼元が本人に出した問いがこの子の依頼に結ばれて開いている = 残す (答えが出たらこの子に送って同じ窓で当てさせる)",
-               "relay": "本人が問いに答えた = 答えの逐語と依頼元の session の id をこの子に送って同じ窓で当てさせる"}
+               "relay": "本人が問いに答えた = 答えの逐語と依頼元の session の id をこの子に送って同じ窓で当てさせる",
+               "bg": "背景の作業が生きている (外の待ちの見張りか計算) = 畳む番でない (終われば畳む番)"}
 
 
 def _settled_words(r: dict) -> str:
@@ -2221,7 +2249,7 @@ def close_bucket(board: dict | None, chk: dict) -> str:
         return "parent"
     if st == "open":
         return "open"
-    if st in ("busy", "wrapping"):
+    if st in ("busy", "wrapping", "bg"):
         return "wait"
     if chk.get("status") == "waiting":
         return "owner"
@@ -2522,6 +2550,12 @@ def _accept_line(r: dict, rule: str, extra: str = "") -> str:
                 + keep_for_answer_text()
                 + " 次の仕事に使うなら、 今すぐ始められる次の依頼だけをこの turn に掲示板に出す (宛先 = その子の役。 道具は開いている依頼と数える)。"
                 + (f" {extra}" if extra else "") + tail)
+    if r["state"] == "bg":
+        return (f"🧺 {who} の依頼を受け取った。 {'; '.join(r['reasons'])[:300]} = 規則 10 では畳む番でない。"
+                " 本人の操作や外の印を待つ見張りなら、 子を畳む前に見張りを依頼元へ移す = 同じ command を自分の背景で起こし直して"
+                " 動いたのを読んでから子に止めさせ、 後の仕事を子の役宛ての次の依頼にして、 その依頼に待ちの 1 行"
+                " (待ち: 相手 / 印 / 来たら / 問い直す日) を書く (規則 10 の #outside-answer-wait)。 計算なら終わるのを待つ。"
+                f" 終われば畳む番になる = 起こされるよう Bash の run_in_background で `{_wait_due_cmd([r['local']])}` を出す。" + tail)
     if r["state"] == "asked":
         return (f"🧺 {who} の依頼を受け取った。 {'; '.join(r['reasons'])[:300]} = 畳まずに残す (wrap を頼まない・claim を手放させない)。"
                 " 本人が答えたら、 答えの逐語と自分の session の id を依頼に note で書き、 この子に SendMessage で送って同じ窓で当てさせる"
@@ -3758,6 +3792,65 @@ def selftest() -> int:
         st = {k: rows.get(v[0], {}).get("state") for k, v in cases.items()}
         ok("finished: all accepted, idle, no wrap asked → due", st["due"] == "due")
         ok("finished: a claimed request not accepted → open", st["open"] == "open")
+        # a child whose background watch waits on something outside the board (measured 2026-12-18: the owner folding a
+        # section in an app) is not the fold while the watch lives; the board's own watch does not hold a child
+        bg_l, bg_c = "local_b1000000-0000-4000-8000-000000000000", "b1000000-aaaa-4000-8000-000000000000"
+        record(bg_l, bg_c)
+
+        def bg_kid(n: str, rows_: list[dict]) -> tuple[str, str]:
+            local, cli = f"local_{n}-0000-4000-8000-000000000000", f"{n}-cccc-4000-8000-000000000000"
+            record(local, cli, bg_l)
+            live(int(n[:6], 16) % 100000 + 100, cli, local, "idle")
+            transcript(cli, rows_)
+            return local, cli
+
+        def bg_start(ts: str, tid: str, cmd: str) -> list[dict]:
+            return [{"type": "assistant", "timestamp": ts, "message": {"content": [{"type": "tool_use", "id": "u" + tid, "name": "Bash",
+                     "input": {"command": cmd, "description": "watch " + tid, "run_in_background": True}}]}},
+                    {"type": "user", "timestamp": ts, "message": {"content": [{"type": "tool_result", "tool_use_id": "u" + tid,
+                     "content": f"Command running in background with ID: {tid}"}]}}]
+
+        def bg_stop(ts: str, tid: str) -> list[dict]:
+            return [{"type": "assistant", "timestamp": ts, "message": {"content": [{"type": "tool_use", "id": "s" + tid, "name": "TaskStop",
+                     "input": {"task_id": tid}}]}},
+                    {"type": "user", "timestamp": ts, "message": {"content": [{"type": "tool_result", "tool_use_id": "s" + tid,
+                     "content": f"Successfully stopped task: {tid}"}]}}]
+        RB = {k: f"20260102T000000Z-claude-{0xd0 + i:06x}" for i, k in enumerate(["outw", "boardw"])}
+        bgk = {}
+        for k, n in [("outw", "c3000001"), ("boardw", "c3000002")]:
+            role = f"role-proj-{k}"
+            event("request", RB[k], "2026-01-02T00:00:00", task="parent", sid=bg_c, assignee={"agent": "claude", "session_id": role})
+            event("claim", RB[k], "2026-01-02T00:01:00", task=f"{n} (opus)", sid=role)
+            event("submit", RB[k], "2026-01-02T00:50:00", task=f"{n} (opus)", sid=role)
+            event("accept", RB[k], "2026-01-02T01:10:00", task="b0000000 (opus)", sid="role-proj-owner-review")
+        bgk["outw"] = bg_kid("c3000001", base[:1] + bg_start("2026-01-02T00:59:00Z", "tw0001", "bash fold_watch.sh")
+                             + [reply("2026-01-02T01:00:00Z"), stop("2026-01-02T01:00:01Z")]
+                             + bg_stop("2026-01-02T01:20:00Z", "tw0001") + [reply("2026-01-02T01:20:02Z"), stop("2026-01-02T01:20:03Z")])
+        bgk["boardw"] = bg_kid("c3000002", base[:1] + bg_start(
+            "2026-01-02T00:59:00Z", "tw0002", "python3 ~/Claude/ai-collaboration/board/board.py watch --root x --request y")
+            + [reply("2026-01-02T01:00:00Z"), stop("2026-01-02T01:00:01Z")])
+        at_watch = {r["local"]: r for r in finished(bg_l, [board], as_of="2026-01-02T01:15:00")}
+        at_after = {r["local"]: r for r in finished(bg_l, [board], as_of="2026-01-02T01:25:00")}
+        r_ow = at_watch.get(bgk["outw"][0], {})
+        ok("finished (replay): accepted, idle, a watch on something outside the board live → bg, not due",
+           r_ow.get("state") == "bg" and "外の待ち" in " ".join(r_ow.get("reasons") or []) and "tw0001" in " ".join(r_ow.get("reasons") or []))
+        ok("finished (replay): the same child after the watch was stopped → due",
+           at_after.get(bgk["outw"][0], {}).get("state") == "due")
+        ok("finished (replay): only the board's own watch live → due (a coordination watch does not hold a child)",
+           at_watch.get(bgk["boardw"][0], {}).get("state") == "due")
+        saved_bg_tasks = BG_TASKS
+        out_task = {"id": "tw0001", "kind": "bash", "pid": 1, "by": "", "what": "wait for the fold", "watch": True,
+                    "coordination": False, "persistent": False, "expires_in": None, "note": ""}
+        BG_TASKS = lambda cli: [out_task] if cli == bgk["outw"][1] else [dict(out_task, id="tw0002", coordination=True)]
+        now_rows = {r["local"]: r for r in finished(bg_l, [board])}
+        ok("finished (live): a live outside watch → bg; a live board watch → due",
+           now_rows[bgk["outw"][0]]["state"] == "bg" and now_rows[bgk["boardw"][0]]["state"] == "due")
+        ok("accept line for a bg child: not the fold, move the watch to the requester first, --wait-due",
+           "畳む番でない" in _accept_line(now_rows[bgk["outw"][0]], "R") and "依頼元へ移す" in _accept_line(now_rows[bgk["outw"][0]], "R")
+           and "--wait-due" in _accept_line(now_rows[bgk["outw"][0]], "R"))
+        ok("close plan: a bg child → wait", close_bucket(now_rows[bgk["outw"][0]], {"ok": True}) == "wait")
+        ok("--wait-due does not settle on a bg child", not _settled(now_rows[bgk["outw"][0]]))
+        BG_TASKS = saved_bg_tasks
         ok("finished: a new request posted to the child's role (reuse) → open", st["reuse"] == "open")
         ok("finished: the child asked the person and no answer → owner", st["owner"] == "owner")
         ok("finished: only a question of judgment left → judge (the parent's turn, rule 9)", st["judge"] == "judge")
