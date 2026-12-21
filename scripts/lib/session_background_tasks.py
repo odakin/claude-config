@@ -280,19 +280,27 @@ def transcripts(path: str) -> list[tuple[str, str]]:
     return out
 
 
-def is_watch(kind: str, command: str) -> bool:
-    if kind == "monitor":
-        return True
+def recorded_tasks(path: str) -> dict[str, dict]:
+    """task id -> its scan_transcript record with `by` (whose transcript recorded it: '' or 'subagent <id>')."""
+    recorded: dict[str, dict] = {}
+    for source, p in transcripts(path):
+        for tid, rec in scan_transcript(p).items():
+            recorded.setdefault(tid, dict(rec, by=source))
+    return recorded
+
+
+def _has_form(command: str, forms: tuple) -> bool:
     masked = QUOTED.sub(" ", command or "")
-    return any(p.search(masked) for p in WATCH_FORMS)
+    return any(p.search(masked) for p in forms)
+
+
+def is_watch(kind: str, command: str) -> bool:
+    return kind == "monitor" or _has_form(command, WATCH_FORMS)
 
 
 def is_coordination_watch(kind: str, command: str) -> bool:
     """A board / close-check / launch-check watch (COORDINATION_FORMS). A Monitor is not one (it watches anything)."""
-    if kind == "monitor":
-        return False
-    masked = QUOTED.sub(" ", command or "")
-    return any(p.search(masked) for p in COORDINATION_FORMS)
+    return kind != "monitor" and _has_form(command, COORDINATION_FORMS)
 
 
 def tasks_at(path: str, as_of: str) -> list[dict]:
@@ -301,22 +309,21 @@ def tasks_at(path: str, as_of: str) -> list[dict]:
     transcript does not record (the session was closed mid-task) counts as live."""
     at = as_of[:19]
     out = []
-    for source, p in transcripts(path):
-        for tid, rec in scan_transcript(p).items():
-            if not rec["started"] or rec["started"][:19] > at:
-                continue
-            end = rec["ended"]
-            if end and (end[:19] <= at if end[:1].isdigit() else True):
-                continue
-            if rec["expires_at"] is not None and rec["expires_at"] <= _epoch(as_of):
-                continue
-            cmd = rec["command"]
-            out.append({"id": tid, "kind": rec["kind"], "pid": None, "by": source,
-                        "what": rec["description"] or " ".join(cmd.split())[:90],
-                        "watch": is_watch(rec["kind"], cmd), "coordination": is_coordination_watch(rec["kind"], cmd),
-                        "persistent": rec["persistent"],
-                        "expires_in": max(0, int(rec["expires_at"] - _epoch(as_of))) if rec["expires_at"] else None,
-                        "note": "会話記録からの再生"})
+    for tid, rec in recorded_tasks(path).items():
+        if not rec["started"] or rec["started"][:19] > at:
+            continue
+        end = rec["ended"]
+        if end and (not end[:1].isdigit() or end[:19] <= at):
+            continue
+        if rec["expires_at"] is not None and rec["expires_at"] <= _epoch(as_of):
+            continue
+        kind, cmd = rec["kind"], rec["command"]
+        out.append({"id": tid, "kind": kind, "pid": None, "by": rec["by"],
+                    "what": rec["description"] or " ".join(cmd.split())[:90],
+                    "watch": is_watch(kind, cmd), "coordination": is_coordination_watch(kind, cmd),
+                    "persistent": rec["persistent"],
+                    "expires_in": max(0, int(rec["expires_at"] - _epoch(as_of))) if rec["expires_at"] else None,
+                    "note": "会話記録からの再生"})
     return out
 
 
@@ -345,10 +352,7 @@ def list_tasks(target: str = "", *, row: dict | None = None, path: str | None = 
         return None
     now = time.time() if now is None else now
     path = path if path is not None else (row.get("path") or sm.transcript_path(row["sessionId"]) or "")
-    recorded: dict[str, dict] = {}
-    for source, p in transcripts(path):
-        for tid, rec in scan_transcript(p).items():
-            recorded.setdefault(tid, dict(rec, by=source))
+    recorded = recorded_tasks(path)
     mine = _ancestors(procs, os.getpid() if me is None else me)
     shells = [p for p, d in procs.items() if d["ppid"] == row["pid"] and p not in mine and SHELL.match(d["command"])]
     files = _stdout_files(shells) if files is None else files
@@ -563,6 +567,14 @@ def selftest() -> int:
         ok("a short probe Monitor (45 s) about to expire = wait, no message",
            len(soon or []) == 1 and soon[0]["expires_in"] == 15 and "待ってから畳む" in child_next_step(soon))
         ok("describe says how long a watch has left", "あと 60 秒" in describe(by["bmon0003"]))
+        ok("the board watch is a coordination watch; a calculation, a Monitor and a general *-watch.sh are not",
+           by["bwatch01"]["coordination"] is True and by["bcalc002"]["coordination"] is False
+           and by["bmon0003"]["coordination"] is False and not is_coordination_watch("bash", "bash x/fold-trial-watch.sh"))
+        ended, began = rec["bstop005"]["ended"], rec["bstop005"]["started"]
+        ok("replay: a stopped task is live from its start until its stop, not before or after",
+           "bstop005" in {t["id"] for t in tasks_at(tr, began)} and "bstop005" not in {t["id"] for t in tasks_at(tr, ended)}
+           and tasks_at(tr, "2025-01-01T00:00:00") == [])
+        ok("replay: a subagent's task is read too", any(t["by"] == "subagent abcdef12" for t in tasks_at(tr, "2026-01-01T23:00:00")))
     print(("selftest: FAIL " + ", ".join(fails)) if fails else "selftest: all pass")
     return 1 if fails else 0
 

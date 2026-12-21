@@ -24,6 +24,8 @@
     {"name": "状態つきでない知らせ (Monitor の途中の event) でも終わったと読む",
      "pairs": [["                    if NOTE_END.search(blk):\n", "                    if True:\n"]],
      "expect_fail": ["an event-only notification does not end the monitor"],
-     "expect_pass": ["a notification with a status ends the task"]}
+     "expect_pass": ["a notification with a status ends the task"]},
+    {"name": "連絡の見張りの区別を外す (どの見張りも連絡と読む)", "pairs": [["    return kind != \"monitor\" and _has_form(command, COORDINATION_FORMS)\n", "    return is_watch(kind, command)\n"]], "expect_fail": ["the board watch is a coordination watch; a calculation, a Monitor and a general *-watch.sh are not"], "expect_pass": ["the board watch is a watch"]},
+    {"name": "過去の時点の再生で、 止めた作業も生きていると読む", "pairs": [["        if end and (not end[:1].isdigit() or end[:19] <= at):\n", "        if False:\n"]], "expect_fail": ["replay: a stopped task is live from its start until its stop, not before or after"], "expect_pass": ["replay: a subagent's task is read too"]}
   ]
 }
