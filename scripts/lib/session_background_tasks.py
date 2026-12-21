@@ -65,7 +65,7 @@ QUOTED = re.compile(r"\"(?:\\.|[^\"\\])*\"|'[^']*'")
 # they wait on the board or on another window, and they say nothing about whether the worker still has work. The fold
 # judgment (child-wrap-check --finished) does not count them as work. Any other live background work (computing, or a
 # watch on something outside the board, such as the owner folding a section in an app) keeps the child from the fold
-# (measured 2026-12-18: a worker's watch that waited for the owner to fold a section was live, the fold judgment read
+# (measured: a worker's watch that waited for the owner to fold a section was live, the fold judgment read
 # the worker as idle, and the requester stopped the watch and folded the worker; nothing noticed the owner's fold after).
 COORDINATION_FORMS = (
     re.compile(r"\bboard\.py\b[^\n|;&]*?\swatch(?:\s|$)"),

@@ -1777,7 +1777,7 @@ def waiting_work(cli: str, as_of: str = "") -> list[dict]:
     outside the board (the owner's action in an app, a file to appear) = any task but this layer's coordination watches
     (session_background_tasks.COORDINATION_FORMS: the board's watch, this tool's --wait, the launch check). Live = the
     task lister; with as_of = the transcript's record of that moment (a replay). [] when it cannot be counted (the close
-    check and the app's refusal stay the backstop). Measured 2026-12-18: a worker's watch waiting for the owner to fold
+    check and the app's refusal stay the backstop). Measured: a worker's watch waiting for the owner to fold
     a section in an app was live, this judgment read the worker as idle and due, the requester had the watch stopped and
     folded the worker, and nothing noticed the owner's fold after that."""
     try:
@@ -2554,7 +2554,7 @@ def _accept_line(r: dict, rule: str, extra: str = "") -> str:
         return (f"🧺 {who} の依頼を受け取った。 {'; '.join(r['reasons'])[:300]} = 規則 10 では畳む番でない。"
                 " 本人の操作や外の印を待つ見張りなら、 子を畳む前に見張りを依頼元へ移す = 同じ command を自分の背景で起こし直して"
                 " 動いたのを読んでから子に止めさせ、 後の仕事を子の役宛ての次の依頼にして、 その依頼に待ちの 1 行"
-                " (待ち: 相手 / 印 / 来たら / 問い直す日) を書く (規則 10 の #outside-answer-wait)。 計算なら終わるのを待つ。"
+                " (待ち: 相手 / 印 / 来たら / 問い直す日) を書く (規則 10 の #outside-action-wait)。 計算なら終わるのを待つ。"
                 f" 終われば畳む番になる = 起こされるよう Bash の run_in_background で `{_wait_due_cmd([r['local']])}` を出す。" + tail)
     if r["state"] == "asked":
         return (f"🧺 {who} の依頼を受け取った。 {'; '.join(r['reasons'])[:300]} = 畳まずに残す (wrap を頼まない・claim を手放させない)。"
@@ -3792,7 +3792,7 @@ def selftest() -> int:
         st = {k: rows.get(v[0], {}).get("state") for k, v in cases.items()}
         ok("finished: all accepted, idle, no wrap asked → due", st["due"] == "due")
         ok("finished: a claimed request not accepted → open", st["open"] == "open")
-        # a child whose background watch waits on something outside the board (measured 2026-12-18: the owner folding a
+        # a child whose background watch waits on something outside the board (measured: the owner folding a
         # section in an app) is not the fold while the watch lives; the board's own watch does not hold a child
         bg_l, bg_c = "local_b1000000-0000-4000-8000-000000000000", "b1000000-aaaa-4000-8000-000000000000"
         record(bg_l, bg_c)
