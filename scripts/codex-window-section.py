@@ -27,6 +27,8 @@
   - 誰が作ったか = 「作る」 の成功の返事に在った id だけ。 失敗・返事が分からない・控えが読めないときは、 同じ名の区画が在っても
     手で作ったものと同じに扱う = 使うが、 中の順を変えず、 消さず、 寄せない。 その間に人が同じ名の区画を作っても取り違えない。
   - 同じ名の道具の区画が 2 つ在れば (同時に立つと起きる。 アプリは断らない = 実測)、 中身の多いほう、 同じなら先に作ったほうに寄せる。
+  - アプリは、 閉じた窓を区画の中身に残し、 その区画の中で何かが動いたときに外す (実測)。 この機械の記録で閉じている窓は、 中身に数えず、
+    「この窓の前に」 の相手にもしない。
   - 消してよいのは、 道具が作った・作って 10 分より経った (いま作った窓が入る前かもしれない)・公式の一覧で中身が空・この機械の記録でも
     同じ名の区画に開いた窓が無い、 が全部揃うときだけ。 人が畳んでおく区画は、 空でも消さない。 place は、 窓が正しい所に入った後に、
     前の組が残した空の区画が在れば、 それを消す呼び出しも返す。
@@ -71,13 +73,14 @@ def ledger_path():
 
 
 def local(me, path=None):
-    """(this window's record file, {thread id: name}, {names of the sections that hold an open window here})."""
+    """(this window's record file, {thread id: name}, {names of the sections that hold an open window here}, {closed threads})."""
     db = sqlite3.connect(f'file:{path or state_db()}?mode=ro', uri=True, timeout=10)
     try:
         names = {i: n or '' for i, n in db.execute('select id, name from threads')}
         row = db.execute('select rollout_path from threads where id = ?', (me,)).fetchone()
         used = {n for n, in db.execute('select s.name from threads t join thread_sections s on s.id = t.thread_section_id where t.archived = 0')}
-        return row and row[0], names, used
+        closed = {i for i, in db.execute('select id from threads where archived != 0')}
+        return row and row[0], names, used, closed
     finally:
         db.close()
 
@@ -414,6 +417,13 @@ def selftest(verbose=False):
         def made(self):
             return sorted(json.load(open(self.led))['made']) if os.path.exists(self.led) and os.path.getsize(self.led) else []
 
+        def archive(self, *ids):
+            """Closing windows: the app still lists them in their section until something in that section moves (measured)."""
+            db = sqlite3.connect(self.db)
+            db.executemany('update threads set archived = 1 where id = ?', [(i,) for i in ids])
+            db.commit()
+            db.close()
+
         def empties(self, me, *more, later=YOUNG):
             self.t += later
             self.do(me, LIST)
@@ -516,6 +526,12 @@ def selftest(verbose=False):
         check((app.shown(), len(bad) - was), ('cea', 0), 'a desk does not chase a worker left above it (only that worker can move it)')
         app.settle('c')
         check(app.shown(), 'eac', 'that worker then goes below the desks')
+        app = App()
+        app.settle('ec')
+        app.archive('e', 'c')
+        check(app.empties('f'), ['s1'], 'closed windows the app still lists do not keep the section')
+        c = app.ask('f')
+        check((c['tool'][len(TOOL):], 'beforeThreadId' in c['args']), ('move_thread_to_sidebar_section', False), 'a window does not go before a closed one')
         # two windows create at the same moment
         app = App()
         c1, c2 = app.ask('a'), app.ask('b')
@@ -646,7 +662,7 @@ def main(argv=None, db=None, ledger=None, now=None):
         ap.error('say place, plan or empty')
     now = now or time.time()
     try:
-        record, names, used = local(a.thread, db)
+        record, names, used, closed = local(a.thread, db)
         calls = app_calls(record) if record else None
     except (sqlite3.Error, OSError) as err:
         print(f'この機械の窓の記録が読めない ({err}) = 区画は変えずに仕事に進む')
@@ -675,6 +691,8 @@ def main(argv=None, db=None, ledger=None, now=None):
         if sections is None:
             print(say(LIST))
             return 3
+        # the app keeps a closed window in its section's list until something in that section moves (measured): not a content
+        sections = [(i, n, [k for k in keys if not (k.startswith(THREAD) and k[len(THREAD):] in closed)]) for i, n, keys in sections]
         led.give_up(a.thread)
         if a.cmd == 'empty':
             rows = empties(sections, led.made(), used, now, a.keep)

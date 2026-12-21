@@ -34,6 +34,12 @@
       "expect_pass": ["desks that come in their usual order", "a worker left at the top goes below the desks"]
     },
     {
+      "name": "閉じた窓を区画の中身に数える (アプリの一覧に残るまま)",
+      "pairs": [["        sections = [(i, n, [k for k in keys if not (k.startswith(THREAD) and k[len(THREAD):] in closed)]) for i, n, keys in sections]\n", ""]],
+      "expect_fail": ["closed windows the app still lists do not keep the section", "a window does not go before a closed one"],
+      "expect_pass": ["desks that come in their usual order", "all closed: our section can go"]
+    },
+    {
       "name": "人が畳んでおく区画でも並べ直す (2 手目で別の窓を動かす)",
       "pairs": [["a.if_exists, order=not a.folded)", "a.if_exists)"]],
       "expect_fail": ["a folded section is only joined"],
