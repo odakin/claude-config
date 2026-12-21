@@ -1,5 +1,5 @@
 {
-  "_comment": "codex-window-section.py (Codex の窓を区画に置く道具) の並びの直し (アプリは位置を言わない移動を区画の先頭に入れる = 末尾は 2 手) を 1 か所ずつ外した mutant で、 selftest の該当 check が落ち、 隣の check は通り続けることを確かめる spec (check-foil-teeth.py が読む)。",
+  "_comment": "codex-window-section.py (Codex の窓を区画に置く道具) の要所 (末尾へ入る 2 手・上に残った窓を追わない・閉じた窓を数えない・畳む区画では入るだけ・show の読めない時) を 1 か所ずつ外した mutant で、 selftest の該当 check が落ち、 隣の check は通り続けることを確かめる spec (check-foil-teeth.py が読む)。",
   "target": "codex-window-section.py",
   "run": "env WINDOW_NAME_PART={spec_dir}/../../ai-collaboration/board/window_name.py python3 {} --selftest --verbose",
   "mutants": [
@@ -38,6 +38,12 @@
       "pairs": [["        sections = [(i, n, [k for k in keys if not (k.startswith(THREAD) and k[len(THREAD):] in closed)]) for i, n, keys in sections]\n", ""]],
       "expect_fail": ["closed windows the app still lists do not keep the section", "a window does not go before a closed one"],
       "expect_pass": ["desks that come in their usual order", "all closed: our section can go"]
+    },
+    {
+      "name": "show が、 アプリの保存を読めないのを「区画は無い」 と出す",
+      "pairs": [["        print(f'アプリの保存が読めない ({err})')\n        return 2\n", "        found = []\n"]],
+      "expect_fail": ["show: nothing saved by the app is not"],
+      "expect_pass": ["show: names, folds and contents as the app saved them"]
     },
     {
       "name": "人が畳んでおく区画でも並べ直す (2 手目で別の窓を動かす)",

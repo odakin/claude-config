@@ -170,7 +170,7 @@
 - **[codex-start-text-notice.py](codex-start-text-notice.py)** — 前の版の起動文で始まった Codex の窓に、 置き換わった文を起動文と同じ経路で知らせ、 窓が自分で確かめる口を渡す (scan / notice / check)。 --selftest。
 - **[codex-thread-close.mutants.json](codex-thread-close.mutants.json)** — codex-thread-close.py の selftest の掲示板の foil に歯があることを、 次の依頼の読み方の直しの一部を外した mutant 8 本で確かめる (7・8 本目 = 作業ツリーの現物の処置の門) spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[codex-thread-close.py](codex-thread-close.py)** — 仕事を終えた Codex のチャット (thread) を、 wrap させてから archive する (指揮役が使う)。 判定 (list / check)・wrap の依頼・wrap の turn の待ち・archive・戻し (unarchive)。 --selftest。
-- **[codex-window-section.mutants.json](codex-window-section.mutants.json)** — codex-window-section.py (Codex の窓を区画に置く道具) の並びの直し (アプリは位置を言わない移動を区画の先頭に入れる = 末尾は 2 手) を 1 か所ずつ外した mutant で、 selftest の該当 check が落ち、 隣の check は通り続けることを確かめる spec (check-foil-teeth.py が読む)。
+- **[codex-window-section.mutants.json](codex-window-section.mutants.json)** — codex-window-section.py (Codex の窓を区画に置く道具) の要所 (末尾へ入る 2 手・上に残った窓を追わない・閉じた窓を数えない・畳む区画では入るだけ・show の読めない時) を 1 か所ずつ外した mutant で、 selftest の該当 check が落ち、 隣の check は通り続けることを確かめる spec (check-foil-teeth.py が読む)。
 - **[codex-window-section.py](codex-window-section.py)** — どの Codex の窓をアプリの左の一覧のどの区画に置くかを、 公式の一覧の返事から答える (アプリは変えない)。
 - **[codex-wrap-inventory.py](codex-wrap-inventory.py)** — Codexの指定sessionの会話・道具・委譲先をread-onlyで集める。--selftest。
 - **[codex-wrap-tell.mutants.json](codex-wrap-tell.mutants.json)** — codex-thread-close.py の tell (頼んだ締めの終わりの知らせ) と window_of_label の試験に歯があることを、 要所を 1 か所ずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。

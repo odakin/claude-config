@@ -18,6 +18,8 @@
       exit 0 = よい / 3 = 呼び出しを 1 つ打ってもう一度 / 4 = あとで・見送る / 2 = 答えられない (仕事に進む)
   codex-window-section.py empty [--keep NAME]...
       道具が作った区画のうち、 中身の無いものを消す呼び出し (--keep の名は出さない)。 exit 0 = 無い / 3 = 在る
+  codex-window-section.py show
+      今の区画の名前・id・畳み・中の窓を、 並びの順に出す (見るだけ。 アプリの外の端末からも使える)。 exit 0 = 読めた / 2 = 読めない
   --selftest
 
 何を読むか (規約 = conventions/codex-desktop-triage.md#sidebar-sections):
@@ -37,6 +39,8 @@
     最後の窓の前に入り、 その窓をこの窓の前に移す (2 手目は 1 手目の直後に、 一覧を挟まずに返す)。 手で作った区画でも同じ 2 手で、
     ほかの窓どうしの順は変わらない。 人が畳んでおく区画では入るだけにする (2 手目は、 表示中かもしれない別の窓を動かす)。
 控え = ${AGENT_BOARD_CACHE_DIR:-~/.cache/agent-board}/codex-sections.json (この機械だけ。 消えても、 在る区画が手で作ったものと同じ扱いになるだけ)。
+show が読むもの = アプリの保存 (~/.codex/.codex-global-state.sqlite の sidebar-custom-sections-v3)。 区画の id はアプリの道具の id と同じで、
+畳みの状態はここにだけ在る (実測)。 公式の口ではないので、 窓を動かす判断 (place・plan・empty) には使わない。
 表示中の窓 = アプリの記録 (~/Library/Logs/com.openai.codex) の最後の行。 公式の口ではないので、 読めなければ「分からない」。
 """
 import argparse
@@ -84,6 +88,42 @@ def local(me, path=None):
         return row and row[0], names, used, closed
     finally:
         db.close()
+
+
+def saved_sections(path):
+    """[(section id, name, folded, [item key])] as the app saved them, in its order."""
+    for mode in ('ro', 'rw'):   # a WAL database whose writer is gone does not open read-only: then read-write, writing refused
+        db = None
+        try:
+            db = sqlite3.connect(f'file:{path}?mode={mode}', uri=True, timeout=10)
+            db.execute('pragma query_only = on')
+            rows = db.execute("select value from settings where key = 'sidebar-custom-sections-v3'").fetchall()
+            break
+        except sqlite3.Error:
+            if mode == 'rw':
+                raise
+        finally:
+            if db:
+                db.close()
+    return [(x['id'], x.get('name') or '', x['id'] in (st.get('collapsedSectionIds') or ()), list(x.get('itemKeys') or []))
+            for v, in rows for st in json.loads(v).values() for x in st['sections']]
+
+
+def show(path):
+    try:
+        found = saved_sections(os.path.join(os.path.dirname(path), '.codex-global-state.sqlite'))
+        _, names, _, closed = local('', path)
+    except (sqlite3.Error, OSError, ValueError, KeyError, TypeError, AttributeError) as err:
+        print(f'アプリの保存が読めない ({err})')
+        return 2
+    for i, name, folded, keys in found:
+        print(f"「{name}」 {i} {'畳み' if folded else '開き'} {len(keys)} 件")
+        for k in keys:
+            t = k[len(THREAD):] if k.startswith(THREAD) else ''
+            print(f"    {t[:8]} {names.get(t, '')}{' (閉じた窓)' if t in closed else ''}" if t else f'    {k}')
+    if not found:
+        print('区画は無い')
+    return 0
 
 
 def app_calls(record):
@@ -563,6 +603,25 @@ def selftest(verbose=False):
         check((sections_now(calls, app.t) is None, sections_now(calls, app.t + LIST_TTL + 9)), (False, None), 'an old list is asked for again')
         app.do('c', call('move_thread_to_sidebar_section', threadId='c', sectionId='s1', hostId='local'))
         check(sections_now(app_calls(os.path.join(app.dir, 'c.jsonl')), app.t), None, 'a list from before the last change is not used')
+        # what the app saved, read from outside
+        app = App()
+
+        def view():
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = main(['show'], app.db)
+            return rc, out.getvalue().splitlines()
+
+        check(view()[0], 2, 'show: nothing saved by the app is not "no section"')
+        db = sqlite3.connect(os.path.join(app.dir, '.codex-global-state.sqlite'))
+        db.execute('create table settings (scope text, key text, value text)')
+        db.execute("insert into settings values ('x', 'sidebar-custom-sections-v3', ?)", (json.dumps({'account': {
+            'collapsedSectionIds': ['s2'], 'sections': [{'id': 's1', 'name': '例の案件', 'itemKeys': [THREAD + 'e', 'codex:project:local-1']},
+                                                        {'id': 's2', 'name': '雑務', 'itemKeys': [THREAD + 'c']}]}}),))
+        db.commit()
+        db.close()
+        app.archive('c')
+        check(view(), (0, ['「例の案件」 s1 開き 2 件', '    e 例の案件の指揮所 [opus]', '    codex:project:local-1', '「雑務」 s2 畳み 1 件',
+                           '    c 表の直し [sol] (閉じた窓)']), 'show: names, folds and contents as the app saved them')
         # where a window goes, from the board's settings
         board, sec = os.path.join(td, 'board'), {'hosts': ['Fixture-Mac'], 'folded': {'name': '雑務', 'projects': ['tools', 'office']}}
         os.makedirs(board)
@@ -661,13 +720,16 @@ def main(argv=None, db=None, ledger=None, now=None):
     q.add_argument('--final', action='store_true')
     e = sub.add_parser('empty')
     e.add_argument('--keep', action='append', default=[])
+    sub.add_parser('show')
     for x in (p, q, e):
         x.add_argument('--thread', default=os.environ.get('CODEX_THREAD_ID', ''))
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest(a.verbose)
     if not a.cmd:
-        ap.error('say place, plan or empty')
+        ap.error('say place, plan, empty or show')
+    if a.cmd == 'show':
+        return show(db or state_db())
     now = now or time.time()
     try:
         record, names, used, closed = local(a.thread, db)
