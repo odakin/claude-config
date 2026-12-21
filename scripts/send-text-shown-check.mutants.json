@@ -1,0 +1,263 @@
+{
+  "_comment": "send-text-shown-check.py が、 引用の形 (行の頭に「>」) で見せた全文を「出ていた」 と読み、 本文と違って見える形は読まないことの selftest が、 直した箇所を 1 つずつ外した版・緩めた版でそれぞれ落ちるか",
+  "target": "send-text-shown-check.py",
+  "run": "python3 {} --selftest",
+  "fail_marker": "FAIL ",
+  "pass_marker": "PASS ",
+  "mutants": [
+    {
+      "name": "返事の引用の印を落とさない (直す前)",
+      "pairs": [
+        [
+          "    if not any(shown_in(body, t) for t in before):",
+          "    if not any(body in norm(t) for t in before):"
+        ]
+      ],
+      "expect_fail": [
+        "引用の形で全文を見せた",
+        "引用のある本文を引用の形で見せた"
+      ],
+      "expect_pass": [
+        "文面を見せて本人が OK",
+        "引用の形で一部だけ見せた"
+      ]
+    },
+    {
+      "name": "かたまりに分けずに、 返事の全体から印を落とす",
+      "pairs": [
+        [
+          "    parts = quoted_parts(reply)\n    for p in parts:  # 足した分も順に見る\n        parts.extend(quoted_parts(p))\n",
+          "    parts = [reply]\n    while (x := re.sub(r\"(?m)^ {0,3}>[ \\t]?\", \"\", parts[-1])) != parts[-1]:\n        parts.append(x)\n"
+        ]
+      ],
+      "expect_fail": [
+        "地の文と引用に分けて見せた",
+        "引用と入れ子の引用に分けて見せた",
+        "コードの囲みの中に印つきで見せた",
+        "コードの囲みの中で一部の行だけ印つき"
+      ],
+      "expect_pass": [
+        "引用の形で全文を見せた"
+      ]
+    },
+    {
+      "name": "入れ子の引用を読まない",
+      "pairs": [
+        [
+          "        parts.extend(quoted_parts(p))\n",
+          "        pass\n"
+        ]
+      ],
+      "expect_fail": [
+        "入れ子の引用で見せた"
+      ],
+      "expect_pass": [
+        "引用の形で全文を見せた"
+      ]
+    },
+    {
+      "name": "一度に全部の段を落とす",
+      "pairs": [
+        [
+          "QUOTE = re.compile(r\" {0,3}>[ \\t]?\")",
+          "QUOTE = re.compile(r\"(?: {0,3}>)+[ \\t]?\")"
+        ]
+      ],
+      "expect_fail": [
+        "引用のある本文を引用の形で見せた",
+        "引用と入れ子の引用に分けて見せた"
+      ],
+      "expect_pass": [
+        "引用の形で全文を見せた"
+      ]
+    },
+    {
+      "name": "頭の行だけ 1 段深い引用を見分けない",
+      "pairs": [
+        [
+          "    whole = re.compile(\"(?<!>)(?<!> )\" + re.escape(body))",
+          "    whole = re.compile(re.escape(body))"
+        ]
+      ],
+      "expect_fail": [
+        "頭の行だけ 1 段深い引用で見せた"
+      ],
+      "expect_pass": [
+        "引用の形で全文を見せた"
+      ]
+    },
+    {
+      "name": "地の文で切れた引用をつなぐ",
+      "pairs": [
+        [
+          "        elif ln.strip():\n            joined = False\n",
+          "        elif ln.strip():\n"
+        ]
+      ],
+      "expect_fail": [
+        "地の文で切れた 2 つの引用で見せた"
+      ],
+      "expect_pass": [
+        "引用の形で全文を見せた",
+        "地の文と引用に分けて見せた"
+      ]
+    },
+    {
+      "name": "空行で引用を切る",
+      "pairs": [
+        [
+          "        elif ln.strip():\n",
+          "        else:\n"
+        ]
+      ],
+      "expect_fail": [
+        "空行を挟んだ引用で見せた"
+      ],
+      "expect_pass": [
+        "引用の形で全文を見せた",
+        "地の文で切れた 2 つの引用で見せた"
+      ]
+    },
+    {
+      "name": "コードの囲みの中の印も落とす",
+      "pairs": [
+        [
+          "        m = None if fence else QUOTE.match(ln)",
+          "        m = QUOTE.match(ln)"
+        ]
+      ],
+      "expect_fail": [
+        "コードの囲みの中に印つきで見せた",
+        "引用の中の囲みに、 さらに印つきで見せた"
+      ],
+      "expect_pass": [
+        "引用の形で全文を見せた"
+      ]
+    },
+    {
+      "name": "閉じた囲みを閉じたと読まない",
+      "pairs": [
+        [
+          "                fence = \"\"\n",
+          "                pass\n"
+        ]
+      ],
+      "expect_fail": [
+        "閉じた囲みの後の引用で見せた"
+      ],
+      "expect_pass": [
+        "引用の形で全文を見せた",
+        "コードの囲みの中に印つきで見せた"
+      ]
+    },
+    {
+      "name": "長い囲みを、 短い囲みの行で閉じる",
+      "pairs": [
+        [
+          "re.escape(fence) + re.escape(fence[0]) + \"*[",
+          "re.escape(fence[0]) + \"+["
+        ]
+      ],
+      "expect_fail": [
+        "長い囲みの中の短い囲みの後に印つきで見せた"
+      ],
+      "expect_pass": [
+        "引用の形で全文を見せた",
+        "コードの囲みの中に印つきで見せた"
+      ]
+    },
+    {
+      "name": "箇条書きの行で始まる囲みを読まない",
+      "pairs": [
+        [
+          "(?:(?:[-*+]|\\d+[.)])[ \\t]+)*",
+          ""
+        ]
+      ],
+      "expect_fail": [
+        "箇条書きの中の囲みに印つきで見せた"
+      ],
+      "expect_pass": [
+        "引用の形で全文を見せた",
+        "コードの囲みの中に印つきで見せた"
+      ]
+    },
+    {
+      "name": "字下げのコードの印も落とす",
+      "pairs": [
+        [
+          "QUOTE = re.compile(r\" {0,3}>[ \\t]?\")",
+          "QUOTE = re.compile(r\"[ \\t]*>[ \\t]?\")"
+        ]
+      ],
+      "expect_fail": [
+        "字下げのコードに印つきで見せた"
+      ],
+      "expect_pass": [
+        "引用の形で全文を見せた",
+        "箇条書きの下げた行で引用した"
+      ]
+    },
+    {
+      "name": "下げた行の引用を読まない",
+      "pairs": [
+        [
+          "QUOTE = re.compile(r\" {0,3}>[ \\t]?\")",
+          "QUOTE = re.compile(r\">[ \\t]?\")"
+        ]
+      ],
+      "expect_fail": [
+        "箇条書きの下げた行で引用した"
+      ],
+      "expect_pass": [
+        "引用の形で全文を見せた"
+      ]
+    },
+    {
+      "name": "本文の側の引用の印も落とす",
+      "pairs": [
+        [
+          "    body = norm(text)\n",
+          "    body = norm(re.sub(r\"(?m)^ {0,3}>[ \\t]?\", \"\", text))\n"
+        ]
+      ],
+      "expect_fail": [
+        "引用のある本文を、 引用の印を落として見せた"
+      ],
+      "expect_pass": [
+        "引用の形で全文を見せた"
+      ]
+    },
+    {
+      "name": "行の途中の「>」 も両側で落とす",
+      "pairs": [
+        [
+          "    return \" \".join(MENTION.sub(\" \", s).split())",
+          "    return \" \".join(MENTION.sub(\" \", s).replace(\">\", \" \").split())"
+        ]
+      ],
+      "expect_fail": [
+        "行の途中の「>」 が落ちた文を引用の形で見せた",
+        "引用のある本文を、 引用の印を落として見せた"
+      ],
+      "expect_pass": [
+        "引用の形で全文を見せた"
+      ]
+    },
+    {
+      "name": "本文の頭だけを照らす",
+      "pairs": [
+        [
+          "    body = norm(text)\n",
+          "    body = norm(text)[:8]\n"
+        ]
+      ],
+      "expect_fail": [
+        "引用の形で一部だけ見せた"
+      ],
+      "expect_pass": [
+        "引用の形で別の文を見せた"
+      ]
+    }
+  ]
+}
