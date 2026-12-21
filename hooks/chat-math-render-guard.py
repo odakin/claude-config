@@ -55,11 +55,14 @@ fire = session の entrypoint が claude-desktop / claude-desktop-3p (右パネ�
   表示の hook はこの file を部品として読む)。
 窓ごとに 1 回: 表示の hook が全部直した返事は止めない。 ただし、 その窓で最初の 1 回だけは止める。 直るのは画面に送る文だけで、 会話記録は
   元の形のまま残り、 知らせなければ Claude は同じ形で書き続けるため (実測: 直した回の多くは、 同じ窓で 2 回目以降)。
+  表示の hook を信じるのは、 その差し替えが今のアプリの画面に出ることを本人が確かめた印 (~/.claude/state/chat-math-display-fix.trusted)
+  があるときだけ。 印が無ければ元の文で判定して止める (実測 2026-12-22、 desktop 19.39161.7: 表示の hook は走って 11 個を直したが、
+  画面には元の文が出て、 Stop は直した文を見て止めなかった)。
 返事が link した md: 返事の本文の link が指す md のうち、 7 日以内に変わったものを同じ判定式で見る (アプリのファイル欄の描画器は返事と同じ)。
   生で出る式があれば、 行・理由・直した形を並べて 1 回止める。 同じ file の同じ中身では、 どの窓でも 2 度は止めない
   (~/.claude/state/chat-math-md-seen.json)。 悪い例をわざと書く file (conventions/・hooks/・scripts/・examples/ の中、 CLAUDE.md・AGENTS.md・
   MEMORY.md、 中に `<!-- math-check: examples -->` がある file) は見ない。 自分の差し戻しの後は md も止めない。
-校正: `--check FILE` (返事の下書きを検査して列挙) / `--check-md FILE...` (md の file を検査して、 直した形つきで列挙。
+校正: `--check [FILE|-]` (返事の下書きを検査して列挙。 FILE を省けば標準入力。 成功の印は `findings=0` の行) / `--check-md FILE...` (md の file を検査して、 直した形つきで列挙。
   scripts/preview-md-math.sh が変換のついでに呼ぶ) / `--calibrate DAYS` (desktop の会話記録 〔全ての設定フォルダ
   ~/.claude*/projects〕 の、 画面に出た全ての版 = 各 turn の最後の文と差し戻された版に当てて、 発火数と内訳を出す)。
 test = hooks/chat-math-render-guard.test.sh / 直す部品・追記・差し戻しの後の判定・数式でない `$` = hooks/chat-math-display-fix.test.sh
@@ -991,6 +994,18 @@ def display_hook_ran(session_id: str) -> bool:
     return bool(p) and os.path.exists(p)
 
 
+DISPLAY_TRUST_FILE = "chat-math-display-fix.trusted"
+
+
+def display_fix_trusted() -> bool:
+    """表示の hook の差し替えが今のアプリの画面に出ることを本人が確かめた印 (~/.claude/state/chat-math-display-fix.trusted)。
+    無ければ、 表示の hook が走った session でも元の文で判定する。 実測 (2026-12-22、 desktop 19.39161.7、 Windows): 表示の hook は
+    11 個を直して displayContent を返したが、 画面には元の文が出た (読点の直後の `\\(` が 6 個、 生の文字のまま)。 印は、 アプリの版が
+    変わるたびに画面で確かめて置き直す (conventions/chat-math-rendering.md#code-tab-display-fix)。"""
+    d = os.environ.get("CHAT_MATH_STATE_DIR") or os.path.expanduser("~/.claude/state")
+    return os.path.exists(os.path.join(d, DISPLAY_TRUST_FILE))
+
+
 def first_time_in_window(session_id: str) -> bool:
     """表示の hook が全部直した返事を、 この窓で初めて止めるか (印を置いて True)。 印が置けなければ False (= 止めない)。"""
     p = display_marker_path(session_id)
@@ -1241,7 +1256,8 @@ def hook_main() -> int:
             return 0
         shown, fixes, _, _ = fix_text(text)
         # 表示の hook がこの session で走っていれば、 画面に出たのは直した文 = 直した文で判定する
-        displayed = display_hook_ran(sid)
+        # ただし、 差し替えが今のアプリの画面に出ることを確かめた印 (display_fix_trusted) が無ければ元の文で判定する
+        displayed = display_hook_ran(sid) and display_fix_trusted()
         findings = scan(shown if displayed else text)
         told_once = False
         if displayed and not findings and not (active and own):
@@ -1329,9 +1345,14 @@ def calibrate(days: float, show: int) -> None:
 
 if __name__ == "__main__":
     argv = sys.argv[1:]
-    if argv[:1] == ["--check"] and len(argv) == 2:
-        with open(argv[1], encoding="utf-8") as f:
-            fs = scan(f.read())
+    if argv[:1] == ["--check"] and len(argv) <= 2:
+        # file を渡さない (または `-`) なら標準入力を検査する。 以前は `--check < file` が hook 本体の分岐に落ちて、
+        # 何も検査せずに無出力・exit 0 で通っていた (実測 2026-10-24・10-26・12-22)。 成功の印は `findings=0` の行。
+        if len(argv) == 2 and argv[1] != "-":
+            with open(argv[1], encoding="utf-8") as f:
+                fs = scan(f.read())
+        else:
+            fs = scan(sys.stdin.read())
         for f in fs:
             print("L%d %s: %s" % (f["line"], f["code"], f["span"].replace("\n", " ")[:100]))
         print("findings=%d" % len(fs))
@@ -1349,4 +1370,9 @@ if __name__ == "__main__":
     if argv[:1] == ["--calibrate"] and len(argv) in (2, 3):
         calibrate(float(argv[1]), int(argv[2]) if len(argv) == 3 else 40)
         sys.exit(0)
+    if argv:
+        # 引数の形が合わないときに hook 本体へ落ちると、 無出力・exit 0 で「検査した」 ように見える = 止める
+        print("usage: chat-math-render-guard.py [--check [FILE|-] | --check-md FILE... | --calibrate DAYS [SHOW]]"
+              " (引数なし = Stop hook、 標準入力に JSON)", file=sys.stderr)
+        sys.exit(2)
     sys.exit(hook_main())
