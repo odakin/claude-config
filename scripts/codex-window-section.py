@@ -50,6 +50,7 @@ import socket
 import sqlite3
 import sys
 import time
+import types
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), 'lib'))
 import window_names  # noqa: E402
@@ -322,11 +323,18 @@ def selftest(verbose=False):
         if verbose:
             print(('[PASS] ' if got == want else '[FAIL] ') + what, file=sys.__stdout__)
 
-    if window_names.part() is None:
-        print('codex-window-section selftest: skipped (the board part that reads names is not on this machine)')
-        return 0
     names = {'a': '例の案件の検収所 [opus]', 'b': '例の案件の書記所 [opus]', 'c': '表の直し [sol]', 'd': '例の案件の対話所 [fable]', 'e': '例の案件の指揮所 [opus]',
              'f': '式の検算 [sol]'}
+
+    def read(name):
+        m = re.fullmatch('(.+)の(' + '|'.join(ORDER) + r')(?: \[\w+\])?', name)
+        return m.groups() if m else ('', '')
+
+    maker = window_names.part()
+    if maker:
+        check([read(n) for n in names.values()], [maker.case_and_desk(n) for n in names.values()], 'the stand-in reads these names as the maker does')
+    else:   # a checkout of this repository alone (CI): the stand-in reads the names, so that every check still runs
+        window_names.part = lambda path=None: types.SimpleNamespace(case_and_desk=read)
 
     class App:
         """The app's side, and the windows' own records of the calls they made. The ids of the app's tools and of this
@@ -632,7 +640,7 @@ def selftest(verbose=False):
         with contextlib.redirect_stdout(io.StringIO()):
             check(main(['plan', '--section', 'x', '--thread', 'q'], os.path.join(td, 'none.sqlite'), app.led), 2, 'no record on this machine')
             check(main(['plan', '--section', 'x', '--thread', 'q'], app.db, app.led), 2, 'a window this machine does not know')
-    print('\n'.join('FAIL ' + b for b in bad) or 'codex-window-section selftest: ok')
+    print('\n'.join('FAIL ' + b for b in bad) or 'codex-window-section selftest: ok' + ('' if maker else ' (names read by a stand-in: their maker is not on this machine)'))
     return 1 if bad else 0
 
 
