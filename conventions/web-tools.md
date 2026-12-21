@@ -18,6 +18,7 @@ WebSearch の result block 末尾に付く自然言語 summary は検索エン�
 - メールアドレス・電話番号・URL のような事実値は、リンクされた source ページ (公式サイト・PDF press release 等) の原文を curl で取って確認してから採用する (WebFetch の答えも要約モデルを通る = 下の [#webfetch-answer-is-generated](#webfetch-answer-is-generated))
 - 複数の異なる値が出てきたら最新の公式 source を優先
 - ヒットしたリンクのうち最も authoritative なもの (組織の公式 domain 等) を優先
+- 結果に並ぶリンクが summary の文の出どころとは限らない。 出典に挙げるのは、 開いて、 題や ISBN などの識別子と、 支える文がそこに在るのを見たものだけ (実測: 本の紹介を検索した結果に同じ著者の別の本の頁が混ざり、 開かずに出典として挙げた)
 
 ### 典型パターン
 
@@ -34,6 +35,8 @@ WebFetch は取った page を小さなモデルに渡し、 prompt への答え
 - **HTML の comment の中の古い文** — 画面には出ないが、 タグを消すだけでは表示中の文と区別なく出てくる (実測: 何年も前の募集期間が comment に残っていて、 今の期間と並んで見えた)。 道具は comment を落として数を言い、 `--comments` で中身を別に出す
 - **frameset / iframe** — 外側の頁は `<frame src>` だけで中身が無い。 道具は 1 段辿る (内蔵 Browser pane で読むときは [#browser-pane-frameset-popups](#browser-pane-frameset-popups))
 - **古い文字コード** (EUC-JP / Shift_JIS) — header か `<meta charset>` で decode する (実装は [`scripts/web-page-watch.py`](../scripts/web-page-watch.py) と共通)
+
+公開の Google Drive に置かれた PDF (著者の頁から link された目次・正誤表など) も、 `python3 scripts/page-text.py 'https://drive.google.com/uc?export=download&id=<file の id>'` で file を残さずに text で読める (id = 共有 link の `/file/d/` の後ろ。 実測: 数十 KB から 3 MB の PDF 6 本。 同じ link の `/view` を WebFetch で開くと、 読み込み中の画面しか返らなかった)。
 
 同じ site の中でも頁ごとに更新がずれる (実測: 募集の要項の頁は前年度のまま、 同じ site の予定表は今年度の締切を載せていた) = 年度・回・日付の印がある頁を正とし、 記録にはどの頁から取ったかを書く。 取った原物を記録の根拠にするなら `--save <dir>` で保存して sha256 を記録に書く (repo に入れる前に [`downloaded-file-scan.md`](downloaded-file-scan.md) の検査を通す)。
 
