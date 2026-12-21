@@ -1,5 +1,5 @@
 {
-  "_comment": "decision-question-jargon.py の「中身の後ろに添えた印は作業側の語に数えない」 直し (2026-11-27) の selftest が、 直した箇所を 1 つずつ外した版でそれぞれ落ちるか",
+  "_comment": "decision-question-jargon.py の「中身の後ろに添えた印は作業側の語に数えない」 直し (2026-11-27) の selftest が、 直した箇所を 1 つずつ外した版でそれぞれ落ちるか。 2026-12-21 に足した分 = 〔問 …〕 の印を、 太字の問いの後ろ・括弧の中の説明つき・問いの文の終わりの後に文が続く形でも数えない直し",
   "target": "decision-question-jargon.py",
   "run": "python3 {} --selftest",
   "fail_marker": "  ❌ ",
@@ -7,24 +7,124 @@
   "mutants": [
     {
       "name": "中身の後ろに添えた印も作業側の語に数える (直す前)",
-      "pairs": [["                if GLOSS_AFTER.match(unit[m.end():m.end() + 2]) or appended_tag(unit, m.start(), m.end()):", "                if GLOSS_AFTER.match(unit[m.end():m.end() + 2]):"]],
-      "expect_fail": ["中身の直後に括弧で添えた印は通す", "半角の括弧で添えた印も通す", "問いの段の行末の〔問 …〕 は通す"],
-      "expect_pass": ["括弧の前に中身が無い印は鳴る"]
+      "pairs": [
+        [
+          "                if GLOSS_AFTER.match(unit[m.end():m.end() + 2]) or appended_tag(unit, m.start(), m.end()):",
+          "                if GLOSS_AFTER.match(unit[m.end():m.end() + 2]):"
+        ]
+      ],
+      "expect_fail": [
+        "中身の直後に括弧で添えた印は通す",
+        "半角の括弧で添えた印も通す",
+        "問いの段の行末の〔問 …〕 は通す"
+      ],
+      "expect_pass": [
+        "括弧の前に中身が無い印は鳴る"
+      ]
     },
     {
       "name": "〔問 …〕 が文の途中にあっても通す",
-      "pairs": [["        return bool(TAG_BLOCK_AFTER.match(unit[end:]))", "        return True"]],
-      "expect_fail": ["文の途中で台帳を指す〔問 …〕 は鳴る"]
+      "pairs": [
+        [
+          "        return bool(TAG_BLOCK_AFTER.match(unit[end:])\n                    or (TAG_ASKED_BEFORE.search(before) and TAG_ASKED_AFTER.match(unit[end:])))",
+          "        return True"
+        ]
+      ],
+      "expect_fail": [
+        "文の途中で台帳を指す〔問 …〕 は鳴る"
+      ]
     },
     {
       "name": "括弧の前に中身が無くても通す",
-      "pairs": [["TAG_PAREN_BEFORE = re.compile(r\"(?:[^\\W_]{2}|[」』])\\s?[(（]$\")", "TAG_PAREN_BEFORE = re.compile(r\"[(（]$\")"]],
-      "expect_fail": ["括弧の前に中身が無い印は鳴る", "中身が 1 字だけの後ろの印は鳴る"]
+      "pairs": [
+        [
+          "TAG_PAREN_BEFORE = re.compile(r\"(?:[^\\W_]{2}|[」』])\\s?[(（]$\")",
+          "TAG_PAREN_BEFORE = re.compile(r\"[(（]$\")"
+        ]
+      ],
+      "expect_fail": [
+        "括弧の前に中身が無い印は鳴る",
+        "中身が 1 字だけの後ろの印は鳴る"
+      ]
     },
     {
       "name": "閉じ括弧が直後に無くても通す (括弧の中に印が並ぶ形)",
-      "pairs": [["    return after in (\")\", \"）\") and bool(TAG_PAREN_BEFORE.search(before))", "    return bool(TAG_PAREN_BEFORE.search(before))"]],
-      "expect_fail": ["中身の後ろでも、 括弧の中に印が並ぶ形は鳴る"]
+      "pairs": [
+        [
+          "    return after in (\")\", \"）\") and bool(TAG_PAREN_BEFORE.search(before))",
+          "    return bool(TAG_PAREN_BEFORE.search(before))"
+        ]
+      ],
+      "expect_fail": [
+        "中身の後ろでも、 括弧の中に印が並ぶ形は鳴る"
+      ]
+    },
+    {
+      "name": "太字の問いの後ろの印を数える (直す前)",
+      "pairs": [
+        [
+          "[」』？?])\\*{0,2}\\s?〔問\\s?$\")   # 問いの段",
+          "[」』？?])\\s?〔問\\s?$\")   # 問いの段"
+        ]
+      ],
+      "expect_fail": [
+        "台帳の印だけでは止まらない: 太字の問いの印が行末"
+      ],
+      "expect_pass": [
+        "台帳の印だけでは止まらない: ふつうの問いの印が行末"
+      ]
+    },
+    {
+      "name": "括弧の中の説明を認めない (直す前)",
+      "pairs": [
+        [
+          "_TAG_BLOCK_NOTE = r\"(?:[、,，](?:(?![A-Z]\\d)[^〔〕\\n]){0,40})?\\s?〕\"",
+          "_TAG_BLOCK_NOTE = r\"\\s?〕\""
+        ]
+      ],
+      "expect_fail": [
+        "台帳の印だけでは止まらない: 印の括弧の中に説明"
+      ],
+      "expect_pass": [
+        "台帳の印だけでは止まらない: 文の終わりの印の後ろに 。"
+      ]
+    },
+    {
+      "name": "印の後ろに文が続く形を認めない (直す前)",
+      "pairs": [
+        [
+          "        return bool(TAG_BLOCK_AFTER.match(unit[end:])\n                    or (TAG_ASKED_BEFORE.search(before) and TAG_ASKED_AFTER.match(unit[end:])))",
+          "        return bool(TAG_BLOCK_AFTER.match(unit[end:]))"
+        ]
+      ],
+      "expect_fail": [
+        "台帳の印だけでは止まらない: 太字の問いの印の後ろに括弧の説明",
+        "台帳の印だけでは止まらない: 文の終わりの印の後ろに 。"
+      ]
+    },
+    {
+      "name": "問いの文の終わりでない所の印も通す",
+      "pairs": [
+        [
+          "(TAG_ASKED_BEFORE.search(before) and TAG_ASKED_AFTER.match(unit[end:]))",
+          "TAG_ASKED_AFTER.match(unit[end:])"
+        ]
+      ],
+      "expect_fail": [
+        "問いの文の終わりでない所の〔問 …〕 は、 後ろが 。 でも鳴る"
+      ]
+    },
+    {
+      "name": "括弧の中に別の印が並ぶ形も説明と数える",
+      "pairs": [
+        [
+          "(?:(?![A-Z]\\d)[^〔〕\\n]){0,40})?\\s?〕\"            # 括弧",
+          "[^〔〕\\n]{0,40})?\\s?〕\"            # 括弧"
+        ]
+      ],
+      "expect_fail": [
+        "括弧の中に別の印が並ぶ形は説明と数えない"
+      ]
     }
   ]
 }
