@@ -126,7 +126,10 @@ t="$TMP/b11.jsonl"; mkt "$t" '本文 (式なし)' "$other" '書き直し: 定義
 stop "B11 他の hook の差し戻しの後の返事は判定して止める" 1 "$t" true "DL_NOSYM"
 t="$TMP/b12.jsonl"; mkt "$t" '定義を残す: $E_I$ の件。 積 $xy$ も。'
 mkdir -p "$TMPDIR/chat-math-display-fix" && : > "$TMPDIR/chat-math-display-fix/sess-shown"
-stop "B12 表示の印がある session では直らない式だけで止める" 1 "$t" false 'DL_NOSYM: $xy$' sess-shown
+# 差し替えが画面に出ることを確かめた印 (state/chat-math-display-fix.trusted) が無ければ、 表示の印があっても元の文で止める
+stop "B12a 表示の印があっても、 確かめた印が無ければ元の文で止める (直る式も報告)" 1 "$t" false 'DL_NOSYM: $E_I$' sess-shown
+: > "$CHAT_MATH_STATE_DIR/chat-math-display-fix.trusted"
+stop "B12 表示の印と確かめた印がある session では直らない式だけで止める" 1 "$t" false 'DL_NOSYM: $xy$' sess-shown
 t="$TMP/b13.jsonl"; mkt "$t" '定義を残す: $E_I$ の件。'
 stop "B13 表示で全部直る返事でも、 窓で最初の 1 回は止めて直した形を知らせる" 1 "$t" false 'この 1 回だけ' sess-shown
 stop "B13b 同じ窓の 2 回目からは止めない" 0 "$t" false "" sess-shown

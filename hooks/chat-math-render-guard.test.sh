@@ -164,6 +164,19 @@ out="$(python3 "$HOOK" --check-md "$N/a.md" "$N/ok.md")"; rc=$?
 [ $rc -eq 1 ] && grep -qF 'a.md: アプリのファイル欄で生の文字になる式 3 箇所' <<< "$out" && ! grep -qF 'ok.md' <<< "$out"; okng $? "E13 --check-md" "rc=$rc $out"
 grep -q '"kind": "md_block"' "$CHAT_MATH_STATE_DIR/chat-math-events.jsonl"; okng $? "E14 止めた数を計器に足す"
 
+# ---- §F `--check` の呼び方: file・標準入力・`-` で同じ結果、 合わない引数は usage で止まる (hook 本体に落ちて無出力 exit 0 にならない)
+printf '開集合、\\( x=1 \\) とする。 定数 \\( K \\) を取る。\n' > "$TMP/f.md"
+out="$(python3 "$HOOK" --check "$TMP/f.md")"; rc=$?
+[ $rc -eq 1 ] && grep -qF 'findings=2' <<< "$out" && grep -qF 'BS_PREV' <<< "$out"; okng $? "F1 --check FILE" "rc=$rc $out"
+out="$(python3 "$HOOK" --check < "$TMP/f.md")"; rc=$?
+[ $rc -eq 1 ] && grep -qF 'findings=2' <<< "$out"; okng $? "F2 --check (標準入力)" "rc=$rc $out"
+out="$(python3 "$HOOK" --check - < "$TMP/f.md")"; rc=$?
+[ $rc -eq 1 ] && grep -qF 'findings=2' <<< "$out"; okng $? "F3 --check -" "rc=$rc $out"
+out="$(printf '地の文だけ。\n' | python3 "$HOOK" --check)"; rc=$?
+[ $rc -eq 0 ] && grep -qF 'findings=0' <<< "$out"; okng $? "F4 落ちる式が無ければ findings=0 の行を出して exit 0" "rc=$rc $out"
+out="$(python3 "$HOOK" --bogus < "$TMP/f.md" 2>&1)"; rc=$?
+[ $rc -eq 2 ] && grep -qF 'usage:' <<< "$out"; okng $? "F5 合わない引数は usage で exit 2" "rc=$rc $out"
+
 for r in "${results[@]}"; do echo "$r"; done
 echo "pass=$pass fail=$fail"
 [ "$fail" -eq 0 ]
