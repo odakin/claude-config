@@ -10,6 +10,11 @@
 
     python3 check-foil-teeth.py scripts/apply-text-pairs.mutants.json
     python3 check-foil-teeth.py --all scripts          # DIR 直下の *.mutants.json を全部
+    python3 check-foil-teeth.py --anchors-only --all scripts   # 試験を回さず、 各 old が target に 1 回だけ在るかだけを見る (1 秒)
+    python3 check-foil-teeth.py --staged               # 今の repo で staged の file を target に持つ spec (と staged の spec) だけを、
+                                                       # staged の中身で同じく照らす。 無ければ何も出さない
+    (実測: 関数を足した直しが既存の行を繰り返し、 old が 2 か所に当たって、 その script の歯の検査が丸ごと止まった。
+     自己試験は通るので、 CI が赤くなるか、 CI に無い dir の spec ではだれも気づかない)
     python3 check-foil-teeth.py --selftest
 
 spec (JSON):
@@ -180,6 +185,60 @@ def jobs(env: dict | None = None) -> int:
     """同時に回す mutant の数。 FOIL_TEETH_JOBS が 1 以上の整数ならその値、 それ以外は CPU の数と 4 の小さい方。"""
     v = (os.environ if env is None else env).get("FOIL_TEETH_JOBS", "")
     return int(v) if v.isdigit() and int(v) >= 1 else min(4, os.cpu_count() or 1)
+
+
+def anchor_drift(spec: dict, text: str) -> list[str]:
+    """pair の old が target に正確に 1 回でない mutant の 1 行ずつ (試験は回さない)。"""
+    out = []
+    for m in spec["mutants"]:
+        try:
+            mutate(text, m["pairs"], m["name"])
+        except SpecError as e:
+            out.append(str(e))
+    return out
+
+
+def check_anchors(spec_path: Path, out=print, read=None) -> int:
+    """--anchors-only: 0 = 全部の old が 1 回だけ在る / 2 = ずれ・spec の誤り。 read(path) = 中身の読み方 (既定 = 作業ツリー)。"""
+    read = read or (lambda p: Path(p).read_text(encoding="utf-8"))
+    try:
+        spec = load_spec(spec_path)
+        target = Path(os.path.realpath(spec_path.parent / spec["target"]))
+        drift = anchor_drift(spec, read(target))
+    except (SpecError, OSError, ValueError) as e:
+        drift = [str(e)]
+    for d in drift:
+        out(f"[ANCHOR] {spec_path.name}: {d}")
+    return 2 if drift else 0
+
+
+def staged_specs(cwd: str = ".") -> tuple[list[Path], object]:
+    """(specs, read): cwd の repo で、 staged の file を target に持つ spec と staged の spec。 read は index の中身を読む
+    (git-crypt などの filter は通した形)。 index に無い file は作業ツリーから読む。"""
+    def git(*a):
+        return subprocess.run(["git", "-C", root, "-c", "core.quotePath=false", *a], capture_output=True)
+    root = cwd
+    top = git("rev-parse", "--show-toplevel")
+    if top.returncode:
+        return [], None
+    root = os.path.realpath(top.stdout.decode().strip())
+    names = lambda *a: {n for n in git(a[0], "-z", *a[1:]).stdout.decode("utf-8", "replace").split("\0") if n}  # noqa: E731
+    staged = names("diff", "--cached", "--name-only", "--diff-filter=ACMR")
+
+    def read(path) -> str:
+        rel = os.path.relpath(os.path.realpath(path), root)
+        r = git("cat-file", "--filters", ":" + rel)
+        return r.stdout.decode("utf-8") if r.returncode == 0 else Path(path).read_text(encoding="utf-8")
+    specs = []
+    for n in sorted(names("ls-files", "--", "*.mutants.json")) if staged else []:
+        p = Path(root) / n
+        try:
+            target = os.path.relpath(os.path.realpath(p.parent / json.loads(read(p))["target"]), root)
+        except (OSError, ValueError, KeyError, TypeError):
+            target = ""
+        if n in staged or target in staged:
+            specs.append(p)
+    return specs, read
 
 
 def check_spec(spec_path: Path, timeout: int = TIMEOUT, out=print, system: str | None = None) -> int:
@@ -464,6 +523,33 @@ def selftest() -> int:
                r.returncode == 0 and "[KILLED] floor removed" in r.stdout)
         r = subprocess.run([sys.executable, me], capture_output=True, text=True)
         expect("CLI with no spec is an error", r.returncode != 0)
+        # --anchors-only / --staged: the pair check alone
+        repo = Path(td) / "anchors"
+        repo.mkdir()
+        g = lambda *a: subprocess.run(["git", "-C", str(repo), *a], capture_output=True, text=True)  # noqa: E731
+        g("init", "-q")
+        (repo / "t.py").write_text("a = 1\nb = 2\n", encoding="utf-8")
+        (repo / "other.py").write_text("c = 3\n", encoding="utf-8")
+        (repo / "t.mutants.json").write_text(json.dumps({"target": "t.py", "run": "false", "mutants": [
+            {"name": "m", "pairs": [["a = 1\n", "a = 0\n"]], "expect_fail": ["x"]}]}), encoding="utf-8")
+        cli = lambda *a: subprocess.run([sys.executable, me, *a], capture_output=True, text=True, cwd=repo)  # noqa: E731
+        r = cli("--anchors-only", "t.mutants.json")
+        expect("--anchors-only: every old once → exit 0 without running the test", r.returncode == 0 and "ANCHOR" not in r.stdout)
+        g("add", "-A")
+        (repo / "t.py").write_text("a = 1\nb = 2\na = 1\n", encoding="utf-8")
+        r = cli("--anchors-only", "t.mutants.json")
+        expect("--anchors-only: an added line repeats an old → exit 2 with the count",
+               r.returncode == 2 and "matches 2 times" in r.stdout)
+        r = cli("--staged")
+        expect("--staged reads the staged content, not the working tree", r.returncode == 0 and r.stdout == "")
+        g("add", "t.py")
+        r = cli("--staged")
+        expect("--staged: the staged target repeats an old → exit 2", r.returncode == 2 and "matches 2 times" in r.stdout)
+        g("-c", "user.name=x", "-c", "user.email=t@example.com", "commit", "-qm", "x", "--no-verify")
+        (repo / "other.py").write_text("c = 4\n", encoding="utf-8")
+        g("add", "other.py")
+        r = cli("--staged")
+        expect("--staged: a file no spec points at → silent", r.returncode == 0 and r.stdout == "")
     print("\nALL PASS" if ok else "\nFAILED")
     return 0 if ok else 1
 
@@ -473,10 +559,15 @@ def main() -> int:
     ap.add_argument("specs", nargs="*", type=Path)
     ap.add_argument("--all", metavar="DIR", type=Path, help="run every *.mutants.json directly under DIR")
     ap.add_argument("--timeout", type=int, default=TIMEOUT, help="seconds per run (default %(default)s)")
+    ap.add_argument("--anchors-only", action="store_true", help="do not run anything: every pair's old must sit in the target once")
+    ap.add_argument("--staged", action="store_true", help="--anchors-only for the specs the staged files of this repo touch")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
         return selftest()
+    if a.staged:
+        specs, read = staged_specs()
+        return max([check_anchors(p, read=read) for p in specs], default=0)
     specs = list(a.specs)
     if a.all:
         found = sorted(a.all.glob("*.mutants.json"))
@@ -486,6 +577,10 @@ def main() -> int:
     if not specs and not a.all:
         ap.error("give spec path(s) or --all DIR")
     worst = 0
+    if a.anchors_only:
+        worst = max([check_anchors(s) for s in specs], default=0)
+        print(f"anchors: {len(specs)} spec(s), " + ("ずれあり" if worst else "全部 1 回だけ当たる"))
+        return worst
     for s in specs:
         print(f"== {s}")
         worst = max(worst, check_spec(s, a.timeout))

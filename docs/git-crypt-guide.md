@@ -179,6 +179,12 @@ Recommended practices:
 
 ## Troubleshooting
 
+### <a id="git-show-hash-is-ciphertext"></a>The hash of `git show <commit>:<file>` differs from the working file
+
+`git show` prints the stored ciphertext, not the decrypted content, so the hash never matches the working file even when
+nothing changed. Hash the decrypted form instead: `git cat-file --filters <commit>:<file> | shasum -a 256`. When two hashes
+disagree, check `git check-attr filter -- <file>` first.
+
 ### Files appear as binary after clone
 
 The repo is locked. Run `git-crypt unlock ~/.secrets/git-crypt.key`.

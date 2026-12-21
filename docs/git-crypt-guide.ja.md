@@ -279,6 +279,16 @@ Step 5b は以下の両方が揃った場合のみ実行される：
 
 どちらか一方でも欠けていればサイレントスキップされる。
 
+### <a id="git-show-hash-is-ciphertext"></a>`git show <commit>:<file>` の値 (SHA-256) が、 作業ツリーの file と合わない
+
+`git show` は filter を通さずに blob の暗号文を出す。 file が変わっていなくても、 作業ツリーの値とは必ず違う (実測: 「土台の file が動いた」 と誤って読んだ)。 commit の中身の値は、 復号した形で取る:
+
+```bash
+git cat-file --filters <commit>:<file> | shasum -a 256
+```
+
+合わないときは、 先に `git check-attr filter -- <file>` で暗号化の対象かを見る。
+
 ### <a id="blame-reads-ciphertext"></a>暗号化した file で `git blame` が暗号文を読む (行がいつ入ったかを引くとき)
 
 git-crypt で暗号化した file に `git blame -L <行>,<行>` を当てると、 blob の暗号文を行に割って読む = 行番号も中身も平文と合わない (`file … has only N lines` で止まる、 または文字化けした行が出る)。 `--textconv` を付けても同じ (実測)。
