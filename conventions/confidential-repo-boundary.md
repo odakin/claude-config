@@ -417,7 +417,7 @@ gate に弾かれる。 値の home は設定 file だけにし、 engine は di
 既存の記録を新しい基準で棚卸しする口を用意しておくと、 基準を変えた時に遡れる
 (= 「後から機密と分かったもの」 を中立化する操作も含めて)。
 
-公開 repo の未公開文書の逐語は、 gate (追加行だけを見る) とは別に `scripts/check-unpublished-quote.py --scan-tree <repo> --config <個人層>/unpublished-sources.txt` で現在の全 file を棚卸しできる (2026-09-13 に公開 2 repo を走査し、 残っていた 1 件を一般形に直して 0 件)。 <a id="scan-without-config-is-silent"></a>⚠️ **手で回すときは `--config` を必ず渡し、 `scan-tree …: N text file(s) … finding(s)` の行が出たのを見てから 0 件と書く** — 設定の file が見つからないと、 道具は何も印字せず終了値 0 で終わる (commit の門は設定を自分で渡すので効いている。 手で回した走査だけが空振りし、 「所見 0」 と報告された = 実測)。 効いているかは、 源の文を 1 文だけ写した一時の repo を同じ形で走査して、 1 件と出るのを見る。 一般形 = [`../docs/convention-design-principles.md#false-healthy-pattern`](../docs/convention-design-principles.md#false-healthy-pattern) の 3。
+公開 repo の未公開文書の逐語は、 gate (追加行だけを見る) とは別に `scripts/check-unpublished-quote.py --scan-tree <repo> --config <個人層>/unpublished-sources.txt` で現在の全 file を棚卸しできる (2026-09-13 に公開 2 repo を走査し、 残っていた 1 件を一般形に直して 0 件)。 <a id="scan-without-config-is-silent"></a>⚠️ **手で回すときは `--config` を必ず渡し、 `scan-tree …: N text file(s) … finding(s)` の行が出たのを見てから 0 件と書く** — 設定の file が見つからないと、 道具は何も印字せず終了値 0 で終わる (commit の門は設定を自分で渡すので効いている。 手で回した走査だけが空振りし、 「所見 0」 と報告された = 実測)。 `--message-file` で文案を照らすときも同じ (設定が無いと黙って終了値 0 = 実測)。 効いているかは、 源の文を 1 文だけ写した一時の repo を同じ形で走査して、 1 件と出るのを見る。 その源の文は、 設定が宣言する範囲の file から取る = 範囲の外の file の文では鳴らず、 検査が死んでいるように見える (実測)。 道具自身の対照 = `--check-wiring --config <…>` (自分の源から取った文で確かめ、 `ARMED` と源の数を出す)。 一般形 = [`../docs/convention-design-principles.md#false-healthy-pattern`](../docs/convention-design-principles.md#false-healthy-pattern) の 3。
 
 ### <a id="fictional-replacement-check"></a>平文に写った件名・名前を作り物に替えたら、 見つけたのと同じ走査を回し直して確かめる
 
