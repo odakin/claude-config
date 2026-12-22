@@ -761,6 +761,10 @@ sections:
     legacy: "21.3"
     level: 3
     title: "21.3 判別と由来"
+  - id: later-text-contrary-default
+    legacy: "21.4"
+    level: 3
+    title: "21.4 規則の後に書かれた文も反対の既定を作る — 観察を書き添える commit が、 既定を決めてしまう"
   - id: silent-probe-false-healthy
     legacy: "22"
     level: 2

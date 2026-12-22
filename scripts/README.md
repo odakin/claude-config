@@ -238,6 +238,7 @@
 - **[gmail-mcp-install-runtime-links.sh](gmail-mcp-install-runtime-links.sh)** — ~/.gmail-mcp/ の runtime credential を config repo canonical への symlink に張り替える冪等エンジン (generic、 layer 1 が実行実体。 runbook = conventions/gmail-mcp-multiaccount.md)
 - **[gmail-mcp-reauth.sh](gmail-mcp-reauth.sh)** — 多アカウント Gmail MCP の OAuth (再)認証エンジン (generic、 layer 1 が実行実体。 runbook = conventions/gmail-mcp-multiaccount.md)
 - **[gpt_measurements.py](gpt_measurements.py)** — [forwarder → ai-collaboration/scripts/gpt_measurements.py]
+- **[grep-long-lines.py](grep-long-lines.py)** — 1 行が数千字の文書 (箇条 1 つ・表の 1 行に規則が全部入った規約など) から、 語の前後だけを「file:行:字の位置」 付きで出す。 同じ行の該当を全部出し、 読めなかった file と件数も言う (`grep … | cut -c1-N` は行の頭だけを残し、 後ろの該当を黙って落とす)。--selftest 内蔵
 - **[guard-review-compare.py](guard-review-compare.py)** — Compare a selected historical engine with the worktree engine: hook path (explicit files / dir) and pre-commit path, N new files.
 - **[guard-review-pathspec.sh](guard-review-pathspec.sh)** — Independent acceptance cases for the manuscript-claim-guard pathspec fix (mock repos only).
 - **[guard-review-profile.py](guard-review-profile.py)** — Profile manuscript-claim-guard changes_for_repo on N untracked files (mock repo).

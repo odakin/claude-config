@@ -286,6 +286,10 @@ sections:
     legacy: "9.4"
     level: 3
     title: "9.4 SessionStart の入力の項目は起動の経路で変わる — `model` が入らない起動がある"
+  - id: sessionstart-late-output
+    legacy: "9.5"
+    level: 3
+    title: "9.5 遅い SessionStart hook の出力は、 最初の turn でなく次の turn の頭に届く"
   - id: hook-no-go-judgment
     legacy: "10"
     level: 2

@@ -948,6 +948,12 @@ hook の効きは build だけでなく **frontend (= terminal CLI / IDE 拡張 
 - hook で model が要るなら、 SessionStart の入力だけに頼らない。 その session の model の記録は会話記録の応答の `message.model` で、 最後の応答がいま走っている turn の model (読む engine = `scripts/lib/session_model.py`)。 effort は Bash の環境変数 `CLAUDE_EFFORT`。
 - 版で変わりうる = 頼る前に、 今の版で同じ grep を 1 回当てる。
 
+### <a id="sessionstart-late-output"></a>9.5 遅い SessionStart hook の出力は、 最初の turn でなく次の turn の頭に届く
+
+- 実測 (desktop の窓、 何本もの hook が並列に走る設定): 最初の prompt までに終わった hook の出力だけが、 最初の turn の文脈に入った。 十数秒かかる hook (repo の同期、 一覧の組み立て) の出力は、 会話記録に `content` が空で `heldContent` に中身を持つ行として残り、 次の turn の頭に届いた。
+- 最初の返事に要るものを、 遅い hook の注入に載せない = 速い hook に分けるか、 file に書いて最初に読ませる ([#surface-file-cleanup-ordering](#surface-file-cleanup-ordering) の橋渡し)。
+- 「起動で何が入ったか」 を会話記録から数えるときは、 `content` と `heldContent` の両方を足す。 最初の turn の分だけを見ると、 次の turn に届く分を見落とす。
+
 ---
 
 ## <a id="hook-no-go-judgment"></a>§10. hook を見送る判定 — trigger が「意図」 を識別できないなら chronic false positive が fleet を毀損する
