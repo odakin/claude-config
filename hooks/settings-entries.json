@@ -367,7 +367,7 @@
       ]
     },
     {
-      "matcher": "Bash|mcp__.*__(stop_session|archive_session)",
+      "matcher": "Bash|TaskStop|mcp__.*__(stop_session|archive_session)",
       "hooks": [
         {
           "type": "command",
