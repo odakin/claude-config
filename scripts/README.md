@@ -505,6 +505,7 @@
 - **[video-frame-sheet.py](video-frame-sheet.py)** — 長い録画から等間隔 (または指定の時刻) のコマを切り出し、 時刻の札つきの一覧 PNG に並べる。 --selftest 内蔵。
 - **[web-page-watch.py](web-page-watch.py)** — 公開 web ページの本文が変わったら知らせる (台帳の URL を定期に読み、 目印で切り出した本文の差分を state に残して、 macOS 通知と SessionStart 用の行を出す。 標準ライブラリだけで動き、 YAML 台帳のときだけ PyYAML が要る)
 - **[whisper-transcribe.py](whisper-transcribe.py)** — 録音を whisper.cpp で文字起こしし、 同じ語の繰り返し (ループ) が出た区間を自動で転写し直す。
+- **[wip-writer-traces.py](wip-writer-traces.py)** — 会話記録に跡の無い未 commit の変更を、 どの道具が書いたかを時刻の跡で絞る (読むだけ)。
 - **[with-gnu-userland.sh](with-gnu-userland.sh)** — macOS で Homebrew の GNU coreutils / sed / grep / findutils を PATH 先頭に差して command を走らせる (CI の ubuntu と同じ BSD/GNU 差を push 前に再現)
 - **[with-gnu-userland.test.sh](with-gnu-userland.test.sh)** — with-gnu-userland.sh の self-test (Homebrew の GNU userland が無い環境 = CI の ubuntu は SKIP)
 - **[worker-safety-stop.py](worker-safety-stop.py)** — inspect refusal metadata and stop sends to a refused local session.
