@@ -1434,7 +1434,7 @@ hook の state (処理済みの記録・割り当て・既読) を「読む → 
 
 ## <a id="sealed-sandbox-quiet"></a>§30. 一覧と促しの hook は、 封じた作業場 (盲検の判定の窓) では黙る — 守りの hook は黙らせない
 
-- 形: 判定の窓も本人の app で開くと、 user 層の hook が全部載る。 SessionStart の一覧 (期限・メール・ほかの窓)、 prompt の語に反応する促し、 turn の終わりの差し戻しが、 案件と関係の無い文や案件の手がかりを窓に入れる (実測: 最初の 2 番までに 13 本・約 1 万 5 千字)。 全部の hook を切る設定 ([#disableallhooks-kill-switch](#disableallhooks-kill-switch)) を使うと、 守りの hook も一緒に消える。
+- 形: 判定の窓も本人の app で開くと、 user 層の hook が全部載る。 SessionStart の一覧 (期限・メール・ほかの窓)、 prompt の語に反応する促し、 turn の終わりの検査の文が、 案件と関係の無い文や案件の手がかりを窓に入れる (実測: 最初の 2 番までに 13 本・約 1 万 5 千字)。 全部の hook を切る設定 ([#disableallhooks-kill-switch](#disableallhooks-kill-switch)) を使うと、 守りの hook も一緒に消える。
 - 決まり: **SessionStart・UserPromptSubmit・Stop・SubagentStop で一覧・促し・差し戻しを出す hook は、 頭 (stdin を読む前、 何かを書く前) で封じた作業場かを見て黙る。** 道具の呼び出しの前に走る守り (送信の門・保護フォルダの門・原稿と規則の門) には入れない。 両方の event に配線された hook は、 event を見分けてから黙る。
   - shell: `. "<claude-config>/scripts/lib/sealed-sandbox.sh" 2>/dev/null && sealed_sandbox_quiet && exit 0` / python: `import sealed_sandbox; if sealed_sandbox.quiet(): sys.exit(0)` ([`scripts/lib/sealed_sandbox.py`](../scripts/lib/sealed_sandbox.py))。 engine に渡すだけの hook は、 同じ 2 行を engine の頭に置く。
   - 見分けるのは session を始めたフォルダ (`CLAUDE_PROJECT_DIR`) で、 hook の作業 dir ではない = 起票した側の窓が作業場へ `cd` しただけで、 その窓の hook まで黙るのを防ぐ。
