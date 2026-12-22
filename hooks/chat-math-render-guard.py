@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""chat-math-render-guard.py — Stop: 最終発話の数式 (`\\(…\\)` / `$…$` / `$$…$$` / `\\[…\\]`) のうち desktop の Code タブが生 TeX のまま出す形を、 本体の判定式を写して見つけ、 直した形を添えて追記させる
+"""chat-math-render-guard.py — Stop: 最終発話の数式 (`\\(…\\)` / `$…$` / `$$…$$` / `\\[…\\]`) のうち desktop の Code タブが生 TeX のまま出す形と、 アプリが知らない TeX の命令を、 本体の判定式を写して見つけ、 直した形を添えて追記させる
 
 何を塞ぐか (正本 = conventions/chat-math-rendering.md#code-tab-katex):
   desktop の Code タブは Markdown の中の数式を KaTeX に渡す前に「数式らしいか」 の guard を通す。
@@ -7,9 +7,10 @@
   `(x_{2},\\dots,x_{N})` が `(x{2},\\dots,x{N})` のような生の文字列になる (赤字にならないので書いた側は気づけない)。
   規則を CLAUDE.md と memory に書いても、 1 つの返事に数十個の式を書く turn では守れなかった (実測) ので、 返事を機械で見る網を置く。
 
-述語 = 本体 19.9903.1 の描画 chunk (`c0a9c3d5f-*.js`) の判定式をそのまま写す (conventions/hook-authoring.md#imitate-target-predicate)。
-  写しが実物と合うかは、 アプリの部品に描かせた正解 (chat-math-render-guard.truth.json = 一般の式 800 余り) との突き合わせで見る (test の §D)。
-  下の関数名 (`Yd` `cn` など) は、 最初に写した 2.31226.1 のもの。 19.9903.1 の名前は関数ごとの注釈に書いた:
+述語 = 本体 19.39161.7 の描画 chunk (`c74e7d391-*.js`・`c51d24e1e-*.js`) の判定式に合わせた写し (conventions/hook-authoring.md#imitate-target-predicate)。
+  写しが実物と合うかは、 アプリの部品に描かせた正解 (chat-math-render-guard.truth.json = 一般の式 900 余り) との突き合わせで見る (test の §D)。
+  下の関数名 (`Yd` `cn` など) は最初に写した 2.31226.1 のもの、 関数ごとの注釈の名前は 19.9903.1 のもの。 19.39161.7 で変わったのは、
+  長い `$…$` の条件と、 表のセルの中の `|`・表の区切りにくっついた式・md で文の行とくっついた `$$…$$` が描かれるようになったこと:
   - 走査: backtick の code span の中は見ない。 `\\(` は同じ行の `\\)` で閉じる (`Yd`)。
     `$` は同じ行の、 直前が空白でなく直後が数字でない `$` で閉じる (`Jd`)。 guard に落ちた `$` は文字として
     1 つ進むので、 閉じの `$` が次の式の開きになる。 guard に落ちた `\\(` は `(` の文字になる。
@@ -19,7 +20,7 @@
     (5) 中身から「`\\` + 記号」 (`\\,` `\\{` など) を除いた残りに、 `\\ ^ { } = < > | ! +` のどれか、 または `x_1` 形 (英字 `_` 数字、
     前後が英数字でない) の添字が要る (`\\(x\\,y\\)` は落ちる)。
   - `$…$` の guard (`K7`): 隣の字 = 開きの前は文頭・空白・`(`・`[`・半角でない字、 閉じの後は行末・空白・`.,;:!?)]*_~|-` など・
-    半角でない字 (`$x$m` `$x$/2` `a$x$` は落ちる)。 中身 60 文字以内・前後に空白なし・(3)(4) と同じ・末尾が演算子や開き括弧でない・
+    半角でない字 (`$x$m` `$x$/2` `a$x$` は落ちる)。 中身 60 文字以内 (`{` の続く 2 文字以上の命令か、 `_{` `^{` があれば 200 文字以内)・前後に空白なし・(3)(4) と同じ・末尾が演算子や開き括弧でない・
     code らしい並び (`=~` `&&` `@` `#` `"` `\\\\` 空白の後の `'` 末尾の `!`) でない・`**` `__` `~~` `](` HTML tag でない・
     括弧と `{}` が釣り合う・`|` が偶数個か末尾でない。 その上で「英字 1 文字」 か「数と四則の式 (先頭が数字でない)」 か
     「`\\ ^ { } = < > | ! +` か `a_b` / `x_{` 形の添字を含み、 `{}` の外に英字 4 連続・CJK 2 連続・`%` が無い」。
@@ -28,13 +29,21 @@
     文字も可)」 か「`\\ { } ^ _ = < >` を含み `{}` の外に英字 4 連続・CJK 2 連続・`%` が無い」。 `5 dollars` 形 (数の後に
     空白と文字) と末尾が演算子の形は不可。 その上で `cn` を通る (= `$1/q$` は閉じは見つかるが `cn` の記号条件で落ちる)。
   - `\\[…\\]` は、 1 行に収まって別の行に在り、 中身に記号があるときだけ描かれる (`mx`)。 文の途中・行をまたぐものは生表示。
-  - `$$…$$` は別の行に置く。 1 行に収めたものは記号が要り、 文の途中に置いたもの・前後の文の行とくっついたもの (ファイル欄) は生表示。 表の行 (`|` で始まる行) の数式の中の `|` はセルの区切りに取られる。
+  - `$$…$$` は別の行に置く。 1 行に収めたものは記号が要り、 文の途中に置いたものは生表示。
   - 返事全体の gate (`ri`): `\\(`+`\\)` が無く、 `$…$` も `ti` の形 (記号を含む等) で 1 つも無い返事では KaTeX 自体を
     読まないので、 その返事の `$…$` は全部生表示。
   本体に無い検査 (`CODE_SPAN`): inline code (backtick) の中身が丸ごと 1 つの `\\(…\\)` で、 code の外に書けば描かれる式
     (中身が `…` だけの書き方の言及は除く) なら報告する。 本体は code の中を見ないので、 式は生の TeX のまま出る
     (実測: 規則の例の ` \\( … \\)` を backtick ごと写した返事)。 `$…$` の code は見ない (TeX の source の引用が多い)。
-  写していないもの: 複数行の `$$` block と ```math の中身は見ない (本体も記号を問わず描く)。 数式を含む行の Markdown の
+  描かれる式の中の、 アプリが知らない命令 (`UNKNOWN_CMD`): 本体は KaTeX を「誤りで止めない・誤りの色 = 周りと同じ」 の設定で呼ぶので、
+    KaTeX が知らない命令は**名前だけ**が字で混ざり、 残りは組まれる (赤字にも式全体の生表示にもならない = 書いた側は気づけない)。
+    原稿の preamble の独自の命令がこの形になる。 知っている命令の一覧 (`KATEX_NAMES`) は本体の KaTeX から作った = 作り方は
+    conventions/chat-math-rendering.md#katex-command-list。 複数行の `$$` block と ```math の中も見る。
+  式と code の外の、 `{` の続く参照の命令 (`TEX_REF` = `\\ref{…}` `\\eqref{…}` `\\cite{…}` `\\label{…}` `\\footnote{…}` など): 本体は何もせず、 そのまま字で出る。
+    ほかの命令 (`\\hphantom` など) は見ない = 命令の名前の話と、 人の発言の引用がほとんどだった (実測)。
+    この 2 つは表示の前に直す書き換え (`fix_line`) の「落ちる式の数」 に数えない (数えると、 長い式の区切りを直した後にこの指摘が
+    現れて数が減らず、 直しが取り消される)。 返事が link した md でも見ない (ノートは独自の命令を使うことがある)。
+  写していないもの: 複数行の `$$` block と ```math の中身の「数式らしさ」 は見ない (本体も記号を問わず描く)。 数式を含む行の Markdown の
   構造 (見出し・箇条書き・引用) は本体も inline parser に同じ文字列を渡すので区別しない。 guard に落ちた `$` の閉じが
   次の式の開きになって落ちる連鎖は、 本体と同じに走査するが報告はしない (直すのは元の 1 箇所)。 app の式は版で変わる
   = 読んだ版は上に書いた。 見落とす形が 2 つある = 規則の文書の #math-in-md-files の「検査」 の段。 版が上がって合わなくなったら、 正解を作り直して判定式を直す (作り方 = truth.json の `how`)。
@@ -59,6 +68,7 @@ fire = session の entrypoint が claude-desktop / claude-desktop-3p (右パネ�
   生で出る式があれば、 行・理由・直した形を並べて 1 回止める。 同じ file の同じ中身では、 どの窓でも 2 度は止めない
   (~/.claude/state/chat-math-md-seen.json)。 悪い例をわざと書く file (conventions/・hooks/・scripts/・examples/ の中、 CLAUDE.md・AGENTS.md・
   MEMORY.md、 中に `<!-- math-check: examples -->` がある file) は見ない。 自分の差し戻しの後は md も止めない。
+計器には、 知らない命令と参照の命令で止めた数を別の種類 (`unknown_cmd` `tex_ref`) でも足す。
 校正: `--check FILE` (返事の下書きを検査して列挙) / `--check-md FILE...` (md の file を検査して、 直した形つきで列挙。
   scripts/preview-md-math.sh が変換のついでに呼ぶ) / `--calibrate DAYS` (desktop の会話記録 〔全ての設定フォルダ
   ~/.claude*/projects〕 の、 画面に出た全ての版 = 各 turn の最後の文と差し戻された版に当てて、 発火数と内訳を出す)。
@@ -78,7 +88,7 @@ import urllib.parse
 
 DESKTOP_ENTRYPOINTS = {"claude-desktop", "claude-desktop-3p"}
 
-# ---- 本体の定数 (c0a9c3d5f-*.js、 19.9903.1) ---------------------------------------------------
+# ---- 本体の定数 (19.39161.7) ---------------------------------------------------------------------
 MT = re.compile(r"[\\^{}=<>|!+]")
 FT = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]_\d(?![A-Za-z0-9_])")
 NT = re.compile(r"(?<![A-Za-z0-9_])(?:[a-z]_[A-Za-z0-9]|[A-Z]_[a-z0-9])(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])[A-Za-z]_\{")
@@ -98,6 +108,8 @@ PUNCT_ESC = re.compile(r"\\[!-/:-@\[-`{-~]")         # 本体 `w6`: `\` + 記号
 QN_AFTER_DOLLAR = set(" \t\r\n.,;:!?)]*_~|-`[<")     # 本体 `QN`: 閉じ `$` の直後に来てよい半角の字
 ZT_MARKERS = {"*", "_", "~"}
 IT_DOLLAR_MAX = 60
+DOLLAR_LONG_MAX = 200
+DOLLAR_LONG_OK = re.compile(r"(?:\\[a-zA-Z]{2,}|[_^])\{")     # 本体 `Mu`: 60 文字を超えてもよい形
 R_MAX = 1024
 VT_LOOKBACK = 64
 TI_MSG = re.compile(r"\$(?:[A-Za-z]|(?=[^$\n]*[\\^{}=<>|!+_()*/:,'-])[^\s$][^$\n]*[^\s$])\$(?![A-Za-z0-9$({/=])")
@@ -236,6 +248,80 @@ def char_before(text: str, pos: int):
     return text[n] if n >= 0 else None
 
 
+# ---- アプリが知らない命令・式の外の参照の命令 ---------------------------------------------------------
+# 本体 19.39161.7 の KaTeX 0.16.47 が知っている、 英字の命令の名 (作り方 = conventions/chat-math-rendering.md#katex-command-list)
+KATEX_NAMES = frozenset("""
+AA Alpha And Bbb Bbbk Beta Big Bigg Biggl Biggm Biggr Bigl Bigm Bigr Box Bra Braket Bumpeq Cap Chi Colonapprox Coloneq Coloneqq Colonsim
+Complex Cup DOTSB DOTSI DOTSX Dagger Darr Delta Diamond Doteq Downarrow Epsilon Eqcolon Eqqcolon Eta Finv Game Gamma H Harr Huge Im Iota
+Join KaTeX Kappa Ket LARGE LaTeX Lambda Large Larr Leftarrow Leftrightarrow Lleftarrow Longleftarrow Longleftrightarrow Longrightarrow
+Lrarr Lsh Mu N Nu Omega Omicron Overrightarrow P Phi Pi Pr Psi R Rarr Re Reals Rho Rightarrow Rrightarrow Rsh S Set Sigma Subset Supset
+Tau TeX TextOrMath Theta Uarr Uparrow Updownarrow Upsilon Vdash Vert Vvdash Xi Z Zeta aa above acute alef alefsym aleph allowbreak alpha
+amalg angl angle angln approx approxcolon approxcoloncolon approxeq arccos arcctg arcsin arctan arctg arg argmax argmin ast asymp atop
+backepsilon backprime backsim backsimeq backslash bar barwedge bcancel because begin begingroup beta beth between bf bgroup big bigcap
+bigcirc bigcup bigg biggl biggm biggr bigl bigm bigodot bigoplus bigotimes bigr bigsqcup bigstar bigtriangledown bigtriangleup biguplus
+bigvee bigwedge binom blacklozenge blacksquare blacktriangle blacktriangledown blacktriangleleft blacktriangleright blue blueA blueB
+blueC blueD blueE bm bmod bold boldsymbol bot bowtie boxdot boxed boxminus boxplus boxtimes bra brace brack braket breve bull bullet
+bumpeq c cal cancel cap cdot cdotp cdots centerdot cfrac ch char check checkmark chi choose circ circeq circlearrowleft circlearrowright
+circledR circledS circledast circledcirc circleddash clap clubs clubsuit cnums colon colonapprox coloncolon coloncolonapprox
+coloncolonequals coloncolonminus coloncolonsim coloneq coloneqq colonequals colonminus colonsim color colorbox complement cong coprod
+copyright cos cosec cosh cot cotg coth csc ctg cth cup curlyeqprec curlyeqsucc curlyvee curlywedge curvearrowleft curvearrowright dArr
+dag dagger daleth darr dashleftarrow dashrightarrow dashv dbinom dblcolon ddag ddagger ddddot dddot ddot ddots def deg degree delta det
+dfrac diagdown diagup diamond diamonds diamondsuit digamma dim displaystyle div divideontimes dot doteq doteqdot dotplus dots dotsb
+dotsc dotsi dotsm dotso dotsx doublebarwedge doublecap doublecup downarrow downdownarrows downharpoonleft downharpoonright edef egroup
+ell emph empty emptyset end endgroup enskip enspace epsilon eqcirc eqcolon eqqcolon eqsim eqslantgtr eqslantless equalscolon
+equalscoloncolon equiv errmessage eta eth exist exists exp expandafter fallingdotseq fbox fcolorbox flat footnotesize forall frac frak
+frown futurelet gamma gcd gdef ge genfrac geq geqq geqslant gets gg ggg gggtr gimel global gnapprox gneq gneqq gnsim goldA goldB goldC
+goldD goldE grave gray grayA grayB grayC grayD grayE grayF grayG grayH grayI green greenA greenB greenC greenD greenE gt gtrapprox
+gtrdot gtreqless gtreqqless gtrless gtrsim gvertneqq hArr harr hat hbar hbox hdashline hearts heartsuit hline hom hookleftarrow
+hookrightarrow hphantom href hskip hslash hspace htmlClass htmlData htmlId htmlStyle huge iff iiint iint image imageof imath impliedby
+implies in includegraphics inf infin infty injlim int intercal intop iota isin it jmath kaBlue kaGreen kappa ker kern ket lArr lBrace
+lVert lambda land lang langle large larr lbrace lbrack lceil ldotp ldots le leadsto left leftarrow leftarrowtail leftharpoondown
+leftharpoonup leftleftarrows leftrightarrow leftrightarrows leftrightharpoons leftrightsquigarrow leftthreetimes leq leqq leqslant
+lessapprox lessdot lesseqgtr lesseqqgtr lessgtr lesssim let lfloor lg lgroup lhd lim liminf limits limsup ll llap llbracket llcorner lll
+llless lmoustache ln lnapprox lneq lneqq lnot lnsim log long longleftarrow longleftrightarrow longmapsto longrightarrow looparrowleft
+looparrowright lor lozenge lparen lq lrArr lrarr lrcorner lt ltimes lvert lvertneqq maltese mapsto maroonA maroonB maroonC maroonD
+maroonE mathbb mathbf mathbin mathcal mathchoice mathclap mathclose mathellipsis mathfrak mathinner mathit mathllap mathnormal mathop
+mathopen mathord mathpunct mathrel mathring mathrlap mathrm mathscr mathsf mathsfit mathsterling mathstrut mathtt max measuredangle
+medspace message mho mid middle min mintA mintB mintC minuscolon minuscoloncolon minuso mkern mod models mp mskip mu multimap nLeftarrow
+nLeftrightarrow nRightarrow nVDash nVdash nabla natnums natural ncong ne nearrow neg negmedspace negthickspace negthinspace neq
+newcommand newline nexists ngeq ngeqq ngeqslant ngtr ni nleftarrow nleftrightarrow nleq nleqq nleqslant nless nmid nobreak nobreakspace
+noexpand nolimits nonumber normalsize not notag notin notni nparallel nprec npreceq nrightarrow nshortmid nshortparallel nsim nsubseteq
+nsubseteqq nsucc nsucceq nsupseteq nsupseteqq ntriangleleft ntrianglelefteq ntriangleright ntrianglerighteq nu nvDash nvdash nwarrow
+odot oiiint oiint oint omega omicron ominus operatorname operatornamewithlimits oplus orange ordinarycolon origof oslash otimes over
+overbrace overbracket overgroup overleftarrow overleftharpoon overleftrightarrow overline overlinesegment overrightarrow
+overrightharpoon overset owns parallel partial perp phantom phase phi pi pink pitchfork plim plusmn pm pmb pmod pod pounds prec
+precapprox preccurlyeq preceq precnapprox precneqq precnsim precsim prime prod projlim propto providecommand psi purple purpleA purpleB
+purpleC purpleD purpleE qquad quad r rArr rBrace rVert raisebox rang rangle rarr ratio rbrace rbrack rceil real reals red redA redB redC
+redD redE relax renewcommand restriction rfloor rgroup rhd rho right rightarrow rightarrowtail rightharpoondown rightharpoonup
+rightleftarrows rightleftharpoons rightrightarrows rightsquigarrow rightthreetimes risingdotseq rlap rm rmoustache rparen rq rrbracket
+rtimes rule rvert scriptscriptstyle scriptsize scriptstyle sdot searrow sec sect set setminus sf sh sharp shortmid shortparallel show
+sigma sim simcolon simcoloncolon simeq sin sinh sixptsize small smallfrown smallint smallsetminus smallsmile smash smile sout space
+spades spadesuit sphericalangle sqcap sqcup sqrt sqsubset sqsubseteq sqsupset sqsupseteq square stackrel star sub sube subset subseteq
+subseteqq subsetneq subsetneqq substack succ succapprox succcurlyeq succeq succnapprox succneqq succnsim succsim sum sup supe supset
+supseteq supseteqq supsetneq supsetneqq surd swarrow tag tan tanh tau tbinom tealA tealB tealC tealD tealE text textbf textcircled
+textcolor textcopyright textit textmd textnormal textregistered textrm textsf textstyle texttt textup tfrac tg th therefore theta
+thetasym thickapprox thicksim thickspace thinspace tilde times tiny tmspace to top triangle triangledown triangleleft trianglelefteq
+triangleq triangleright trianglerighteq tt twoheadleftarrow twoheadrightarrow u uArr uarr ulcorner underbar underbrace underbracket
+undergroup underleftarrow underleftrightarrow underline underlinesegment underrightarrow underset unlhd unrhd uparrow updownarrow
+upharpoonleft upharpoonright uplus upsilon upuparrows urcorner url utilde v vDash varDelta varGamma varLambda varOmega varPhi varPi
+varPsi varSigma varTheta varUpsilon varXi varepsilon varinjlim varkappa varliminf varlimsup varnothing varphi varpi varprojlim varpropto
+varrho varsigma varsubsetneq varsubsetneqq varsupsetneq varsupsetneqq vartheta vartriangle vartriangleleft vartriangleright varvdots
+vcentcolon vcenter vdash vdots vec vee veebar verb vert vphantom wedge weierp widecheck widehat widetilde wp wr xLeftarrow
+xLeftrightarrow xRightarrow xcancel xdef xhookleftarrow xhookrightarrow xi xleftarrow xleftequilibrium xleftharpoondown xleftharpoonup
+xleftrightarrow xleftrightharpoons xlongequal xmapsto xrightarrow xrightequilibrium xrightharpoondown xrightharpoonup xrightleftarrows
+xrightleftharpoons xtofrom xtwoheadleftarrow xtwoheadrightarrow yen zeta
+""".split())
+COMMAND = re.compile(r"\\(?:([A-Za-z]+)|[\s\S])")            # `\\\\` (改行) の後の英字を命令に数えない
+TEX_REF = re.compile(r"\\(?:[A-Za-z]*ref|cite[A-Za-z]*|label|footnote|index)\*?(?:\[[^\]\n]*\])*\{")
+TEX_CODES = {"UNKNOWN_CMD", "TEX_REF"}
+
+
+def unknown_commands(body: str) -> list[str]:
+    """描かれる式の中の、 KaTeX が知らない命令 (`\\名前`)。 出た順、 重ねない。"""
+    names = [m.group(1) for m in COMMAND.finditer(body) if m.group(1)]
+    return ["\\" + n for n in dict.fromkeys(names) if n not in KATEX_NAMES]
+
+
 # ---- `\(…\)` ----------------------------------------------------------------------------------
 
 def backslash_guard(text: str, open_at: int, body: str) -> str | None:
@@ -311,7 +397,7 @@ def _dollar_body_guard(text: str, open_at: int, close_at: int) -> str | None:
     body = text[open_at + 1:close_at]
     if len(body) > R_MAX:
         return "DL_LONG"
-    if len(body) > IT_DOLLAR_MAX:
+    if len(body) > IT_DOLLAR_MAX and (len(body) > DOLLAR_LONG_MAX or not DOLLAR_LONG_OK.search(body)):
         return "DL_LONG"
     if body == "" or body[0].isspace() or body[-1].isspace():
         return "DL_SPACE"
@@ -429,10 +515,9 @@ HINT = {
     "DL_NEXT": "閉じ `$` のすぐ後に半角の英数字・`/` `=` `(` などがある (後は空白・句読点・`-`・日本語の字だけ): 後に半角空白を入れる",
     "DD_INLINE": "文の途中の `$$…$$` は描かれない: `\\(…\\)` か `$…$` にするか、 別の行に出す",
     "DD_NOSYM": "別の行の `$$…$$` に記号が無い: `$x$` と書くか、 3 行 (`$$`・式・`$$`) に分ける",
-    "DD_PARA": "`$$…$$` の行が、 前後の文の行とくっついている (ファイル欄では描かれない): 前後に空行を置く",
     "DL_DIGIT": "数字で始まる `$…$` は「数と四則の式」 か「`\\ { } ^ _ = < >` を含む式」 だけ (`$5 dollars$` 形・末尾演算子は不可): `\\(…\\)` に",
     "DL_SHEET": "`$A$1` 形は表の参照と見なされる",
-    "DL_LONG": "中身が 60 文字超: `\\(…\\)` にする",
+    "DL_LONG": "中身が 60 文字超 (`_{…}` や `\\cmd{…}` があれば 200 文字まで): `\\(…\\)` にする",
     "DL_BAD_ESC": "中身に `$`・backtick・`\\(`・`\\|` `\\.` `\\+` `\\*` `\\?` `\\数字` を入れない",
     "DL_TAIL": "末尾が演算子・`,`・`:`・開き括弧・`\\`: `\\(…\\)` にするか式を閉じる",
     "DL_CODE": "code らしい並び (`&&` `@` `#` `\"` `=~` 空白後の `'` 末尾 `!`): `\\(…\\)` にする",
@@ -442,7 +527,11 @@ HINT = {
     "DL_PAREN": "`(` で始まる中身は数式か `\\英字`/`^` 持ちに限る: `\\(…\\)` にする",
     "DL_NOSYM": "記号が無い (`$P_D$` `$E_I$` `$[0,1]$` `$xy$`): 添字は `{}` を付ける (`$E_{I}$`)、 数・区間は地の文 (`\\(…\\)` にしても記号が無ければ同じく落ちる)",
     "DL_PROSE": "`{}` の外に英字 4 連続・CJK・`%` がある: `\\(…\\)` にするか `\\mathrm{…}` で包む",
-    "TABLE_PIPE": "表のセルの中の数式に `|` がある (セルの区切りに取られる): `\\mid` / `\\vert` にするか表の外へ",
+    "TABLE_PIPE": "表のセルの区切りにくっついた数式の中に `|` がある (ファイル欄ではセルの区切りに取られる): 式の前後に半角空白を入れ、 縦棒は `\\mid` か `\\vert`",
+    "UNKNOWN_CMD": "アプリが知らない命令は、 名前がそのまま字で出る: 原稿の独自の命令は標準の命令に開く "
+                   "(`\\bs v` → `\\boldsymbol{v}`、 `T_\\tx a` → `T_{\\text{a}}`)。 命令そのものの話なら backtick に入れる",
+    "TEX_REF": "式の外の参照の命令は、 そのまま字で出る: 読む形に直す (`\\ref` `\\eqref` は番号か節の名、 `\\cite` は著者と年、 `~` は空白)。 "
+               "命令そのものの話なら backtick、 source の字のままを見せるなら code block に入れる (そのときの追記は、 その旨の 1 行でよい)",
     "CODE_SPAN": "式が backtick (inline code) の中にある = code の中は描かれず生の TeX のまま出る: backtick を外し、 `\\(` の直前に半角空白を置いて書く (TeX の書き方そのものを code で示したのなら、 追記はその旨の 1 行でよい)",
     "MSG_NO_KATEX": "返事に `\\(…\\)` が無く、 `$…$` も記号を含む形が 1 つも無い: この返事の `$…$` は全部生表示になる",
 }
@@ -453,40 +542,49 @@ def _is_table_row(line: str) -> bool:
 
 
 def scan(text: str, in_file: bool = False) -> list[dict]:
-    """Markdown を本体の順で走査し、 生表示になる式を列挙する。 in_file = ファイル欄で開く md (別の行の `$$…$$` が
-    前後の文の行とくっついていると描かれない。 返事の本文では描かれる)。"""
+    """Markdown を本体の順で走査し、 生表示になる式と、 字のまま出る命令を列挙する。 in_file = ファイル欄で開く md
+    (命令 = `TEX_CODES` は見ない)。"""
     findings: list[dict] = []
     lines = text.split("\n")
     in_fence: str | None = None
-    in_display = False
+    in_display = math_fence = False
     offset = 0
+
+    def unknown(body: str, lineno: int, at: int, span: str) -> None:
+        names = [] if in_file else unknown_commands(body)
+        if names:
+            findings.append({"line": lineno, "at": at, "code": "UNKNOWN_CMD", "span": span, "names": names})
+
     for lineno, line in enumerate(lines, 1):
         start = offset
         offset += len(line) + 1
         m = FENCE.match(line)
         if in_fence is not None:
             if m and m.group(1)[0] == in_fence[0] and len(m.group(1)) >= len(in_fence) and line.strip() == m.group(1):
-                in_fence = None
+                in_fence, math_fence = None, False
+            elif math_fence:
+                unknown(line, lineno, start, line.strip())
             continue
         if m:
-            in_fence = m.group(1)
+            in_fence, math_fence = m.group(1), line.strip()[len(m.group(1)):].strip() == "math"
             continue
         if DISPLAY_FENCE.match(line):
             in_display = not in_display
             continue
         if in_display:
+            unknown(line, lineno, start, line.strip())
             continue
         m = DISPLAY_ONE_LINE.match(line)
         if m and "$$" not in m.group(1):
-            near = [lines[k].strip() for k in (lineno - 2, lineno) if 0 <= k < len(lines)]
             if not L_DISPLAY.search(m.group(1)):
                 findings.append({"line": lineno, "at": start, "code": "DD_NOSYM", "span": line.strip()})
-            elif in_file and any(n and not n.startswith(("#", "|", "```", "~~~", "$$", "---", "***", ">")) for n in near):
-                findings.append({"line": lineno, "at": start, "code": "DD_PARA", "span": line.strip()})
+            else:
+                unknown(m.group(1), lineno, start, line.strip())
             continue
         if bracket_line_drawn(line):
+            unknown(line, lineno, start, line.strip())
             continue
-        _scan_inline(text, start, start + len(line), lineno, _is_table_row(line), findings, in_file)
+        _scan_inline(text, start, start + len(line), lineno, _is_table_row(line), findings, in_file, unknown)
     # 本体 `oR`: `\(`+`\)` も `\[`+`\]` も display (`$$` の対・1 行の `$$…$$`・```math) も `KI` 形の `$…$` も無い返事は KaTeX を読まない
     if (not ("\\(" in text and "\\)" in text) and not ("\\[" in text and "\\]" in text)
             and not _has_display(text) and not TI_MSG.search(text)
@@ -530,7 +628,7 @@ def _wraps(text: str, u: int, hi: int) -> bool:
     return "$" in text[hi + 1:end if end != -1 else len(text)]
 
 
-def _scan_inline(text: str, lo: int, hi: int, lineno: int, table: bool, findings: list[dict], in_file: bool = False) -> None:
+def _scan_inline(text: str, lo: int, hi: int, lineno: int, table: bool, findings: list[dict], in_file: bool, unknown) -> None:
     u = lo
     skip_bs_until = -1          # 本体 `p`: この行で閉じの無い `\(` を見た後は `\(` を見ない
     remembered_close = -1       # 本体 `v`: guard に落ちた `\(` の閉じを次の `\(` が再利用する
@@ -584,6 +682,8 @@ def _scan_inline(text: str, lo: int, hi: int, lineno: int, table: bool, findings
                 u += 1
                 continue
             code = dollar_guard(text, u, r)
+            if code == "DL_PREV" and table and char_before(text, u) == "|":      # セルの頭は文頭と同じ
+                code = "TABLE_PIPE" if in_file and "|" in text[u + 1:r] else None if _after_ok(text, r + 1) else "DL_NEXT"
             span = text[u:r + 1]
             if code:
                 if not chained and not _non_math_dollar(text, u, hi, r):
@@ -591,8 +691,8 @@ def _scan_inline(text: str, lo: int, hi: int, lineno: int, table: bool, findings
                 rejected_closes.add(r)
                 u += 1
                 continue
-            if table and "|" in span:
-                findings.append({"line": lineno, "at": u, "code": "TABLE_PIPE", "span": span})
+            if not chained:
+                unknown(text[u + 1:r], lineno, u, span)
             u = r + 1
             continue
         if ch == "\\":
@@ -613,6 +713,8 @@ def _scan_inline(text: str, lo: int, hi: int, lineno: int, table: bool, findings
                     continue
                 body = text[u + 2:r]
                 code = backslash_guard(text, u, body)
+                if code == "BS_PREV" and table and char_before(text, u) == "|":
+                    code = "TABLE_PIPE" if in_file and "|" in body else backslash_guard(" " + text[u:r + 2], 1, body)
                 span = text[u:r + 2]
                 if code:
                     extra = {"prev": char_before(text, u)} if code == "BS_PREV" else {}
@@ -620,14 +722,19 @@ def _scan_inline(text: str, lo: int, hi: int, lineno: int, table: bool, findings
                     remembered_close = r
                     u += 2
                     continue
-                if table and "|" in body:
-                    findings.append({"line": lineno, "at": u, "code": "TABLE_PIPE", "span": span})
+                unknown(body, lineno, u, span)
                 u = r + 2
                 continue
             if nxt == "[":
                 close = text.find("\\]", u + 2, hi)
                 findings.append({"line": lineno, "at": u, "code": "BRACKET", "span": text[u:(close + 2 if close != -1 else min(hi, u + 40))]})
                 u = close + 2 if close != -1 else u + 2
+                continue
+            ref = None if in_file else TEX_REF.match(text, u, hi)
+            if ref:
+                close = text.find("}", ref.end(), hi)
+                findings.append({"line": lineno, "at": u, "code": "TEX_REF", "span": text[u:(close + 1 if close != -1 else hi)]})
+                u = ref.end()
                 continue
             u += 2
             continue
@@ -710,13 +817,13 @@ def _non_math_dollar(text: str, u: int, hi: int, close=None) -> bool:
 
 # ---- 表示で直す書き換え (MessageDisplay の chat-math-display-fix.py と、 Stop の「直した形」 の案内が使う) ------
 # 意味を変えない書き換えだけ: 区切りの付け替え (`$…$` → 直前に空白の `\(…\)`)・1 文字の添字と上付きに `{}`・
-# `\(` の前の空白・表のセルの `|` を `\vert`・`\[…\]` を `$$…$$`・数だけの式を地の文へ。 直した行を同じ判定式に通し、
+# `\(` の前の空白・`\[…\]` を `$$…$$`・数だけの式を地の文へ。 直した行を同じ判定式に通し、
 # 落ちる式の数が減るときだけ採る。 直せない式と数式でない `$` は触らない。
 
 NUMBER_ONLY = re.compile(r"-?\d+(?:[.,]\d+)*")
 SCRIPT_ONE = re.compile(r"(?<!\\)([_^])([A-Za-z0-9])")
 FIXABLE = {"DL_LONG", "DL_NOSYM", "DL_SPACE", "DL_OPEN", "DL_NEXT", "DL_PREV", "DD_INLINE", "DL_PROSE", "DL_PAREN", "DL_BRACE", "DL_TAIL",
-           "DL_UNBAL", "BS_PREV", "BS_NOSYM", "BS_FLAG", "BRACKET", "TABLE_PIPE", "CODE_SPAN"}
+           "DL_UNBAL", "BS_PREV", "BS_NOSYM", "BS_FLAG", "BRACKET", "CODE_SPAN"}
 MATHY = re.compile(r"[\\^_]")
 
 
@@ -727,7 +834,9 @@ def brace_scripts(body: str) -> str:
 
 
 def _line_findings(line: str) -> list[dict]:
-    return [f for f in scan(line) if f.get("line") != 0]
+    """書き換えの前後で数える、 描かれない式。 字のまま出る命令 (`TEX_CODES`) は入れない: 長い `$…$` を `\\(…\\)` にすると、 描かれた式の中の
+    知らない命令がそこで初めて見つかり、 数が減らないとして直しを取り消してしまう。"""
+    return [f for f in scan(line) if f.get("line") != 0 and f["code"] not in TEX_CODES]
 
 
 def _fix_candidates(line: str, f: dict):
@@ -770,12 +879,6 @@ def _fix_candidates(line: str, f: dict):
         if line.strip() == span.strip():
             return at, at + len(span), ["$$" + body + "$$"]
         return at, at + len(span), [space_before(at) + "\\(" + body + "\\)"]
-    if code == "TABLE_PIPE":
-        if span.startswith("$"):
-            inner = span[1:-1]
-            return at, at + len(span), ["$" + inner.replace("\\|", "\\Vert ").replace("|", "\\vert ") + "$"]
-        inner = span[2:-2]
-        return at, at + len(span), ["\\(" + inner.replace("\\|", "\\Vert ").replace("|", "\\vert ") + "\\)"]
     if code == "DD_INLINE":
         body = span[2:-2].strip()
         return at, at + len(span), [space_before(at) + "\\(" + brace_scripts(body) + "\\)", "$" + brace_scripts(body) + "$"]
@@ -804,6 +907,8 @@ def _fix_candidates(line: str, f: dict):
     if NUMBER_ONLY.fullmatch(core):
         cands.append(core)
     cands += ["$" + b2 + "$", "$" + re.sub(r",(?=\S)", ", ", b2) + "$", space_before(start) + "\\(" + b2 + "\\)"]
+    if code == "DL_LONG":           # `$…$` の長さの条件は版で変わった = 長い式は、 どの版でも描かれる `\(…\)` を先に試す
+        cands = cands[::-1]
     return start, end, cands
 
 
@@ -1150,7 +1255,7 @@ def new_md_problems(paths: list[str], now: float) -> list[tuple[str, list[dict]]
 def build_md_reason(problems: list[tuple[str, list[dict]]]) -> str:
     n = sum(len(fs) for _, fs in problems)
     out = ["%s この返事が link した md に、 アプリのファイル欄で数式として描かれず、 生の文字で出る式が %d 箇所ある "
-           "(本体 19.9903.1 の判定式で検査。 ブラウザで開く表示では描ける)。 自分が直してよい file なら直し、 返事には "
+           "(本体 19.39161.7 の判定式で検査。 ブラウザで開く表示では描ける)。 自分が直してよい file なら直し、 返事には "
            "「どの file の何を直したか」 を 1 行だけ足す。 直す担当でない窓・検収中の file なら直さず、 "
            "生で出る行があることを 1 行足せば通る。 そのとき user がいま読む返事なら、 ブラウザにも開く (claude-config の "
            "scripts/preview-md-math.sh。 そちらでは描ける)。 user が見ていない窓 (依頼で動く子など) では開かない。 返事の全文は出し直さない:"
@@ -1183,12 +1288,12 @@ def record_event(session_id: str, kind: str, n: int) -> None:
 def build_reason(findings: list[dict], suggestions: dict | None = None, told_once: bool = False) -> str:
     suggestions = suggestions or {}
     if told_once:
-        head = ("%s この返事の数式のうち次の %d 箇所は、 描けない形で書かれている (本体 19.9903.1 の判定式で検査)。 画面には表示の "
+        head = ("%s この返事の数式のうち次の %d 箇所は、 描けない形で書かれている (本体 19.39161.7 の判定式で検査)。 画面には表示の "
                 "hook が直した文を送ったが、 会話記録は元の形のままで、 窓を開き直すと元の形で出る見込みがある。 この窓で知らせるのは "
                 "この 1 回だけ = 以後の返事は、 下の直した形で書く。 返事の全文は出し直さない。 崩れた式だけを、 どの文の式かを添えて"
                 "直した形で並べる短い追記を書く:")
     else:
-        head = ("%s この返事の数式のうち次の %d 箇所は Code タブで生の TeX のまま表示された (本体 19.9903.1 の判定式で検査)。 "
+        head = ("%s この返事の次の %d 箇所は、 Code タブで TeX の字がそのまま表示された (本体 19.39161.7 の判定式で検査)。 "
                 "返事の全文は出し直さない。 崩れた式だけを、 どの文の式かを添えて直した形で並べる短い追記を書く:")
     lines = [head % (OWN_MARK, len(findings))]
     by_code: dict[str, int] = {}
@@ -1200,6 +1305,8 @@ def build_reason(findings: list[dict], suggestions: dict | None = None, told_onc
         if f["code"] == "BS_PREV":
             p = f.get("prev")
             prev = " (直前の文字 = %s)" % ("文頭" if p is None else repr(p))
+        if f.get("names"):
+            prev = " (知らない命令 = %s)" % " ".join(f["names"][:8])
         fixed = suggestions.get(f["span"])
         tail = " → 直した形 (backtick に入れずにそのまま書く): %s" % fixed.strip() if fixed else ""
         lines.append("  - L%d %s: %s%s%s" % (f["line"], f["code"], span, prev, tail))
@@ -1211,6 +1318,8 @@ def build_reason(findings: list[dict], suggestions: dict | None = None, told_onc
     lines.append("直し方:")
     for code in by_code:
         lines.append("  - %s (%d): %s" % (code, by_code[code], HINT.get(code, "")))
+    if TEX_CODES & set(by_code):
+        lines.append("原稿の文の引き方 = claude-config/conventions/chat-math-rendering.md#quoting-tex-source")
     lines.append("規則の正本 = claude-config/conventions/chat-math-rendering.md#code-tab-katex。 迷う式は Unicode の地の文で書く。")
     return "\n".join(lines)
 
@@ -1265,6 +1374,10 @@ def hook_main() -> int:
     reasons = []
     if findings:
         record_event(sid, "block_once" if told_once else "block", len(findings))
+        for kind in ("UNKNOWN_CMD", "TEX_REF"):
+            n = sum(f["code"] == kind for f in findings)
+            if n:
+                record_event(sid, kind.lower(), n)
         reasons.append(build_reason(findings, {fx["span"]: fx["new"] for fx in fixes}, told_once))
     if problems:
         record_event(sid, "md_block", sum(len(fs) for _, fs in problems))
@@ -1343,7 +1456,7 @@ if __name__ == "__main__":
                 fs = md_findings(f.read())
             total += len(fs)
             if fs:
-                print("%s: アプリのファイル欄で生の文字になる式 %d 箇所 (本体 19.9903.1 の判定式)" % (path, len(fs)))
+                print("%s: アプリのファイル欄で生の文字になる式 %d 箇所 (本体 19.39161.7 の判定式)" % (path, len(fs)))
                 print("\n".join(md_lines(fs, 10 ** 6)))
         sys.exit(1 if total else 0)
     if argv[:1] == ["--calibrate"] and len(argv) in (2, 3):

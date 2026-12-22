@@ -2,7 +2,7 @@
 # chat-math-render-guard.test.sh — logic + incident-replay selftest
 #
 # §A incident replay (Code タブで生表示になった実測の形): 読点の直後の `\(` / 記号の無い `\(g\)` /
-#     `\(-i\,d/dx\)` (CLI flag 形) / `$P_D$` / `$ x $` / `\[…\]` / `\|` / 60 文字超の `$…$` / 表のセルの `|`。
+#     `\(-i\,d/dx\)` (CLI flag 形) / `$P_D$` / `$ x $` / `\[…\]` / `\|` / 60 文字超の `$…$`。
 # §B 誤検出の regression: 空白の後の `\(…\)` (`\,` 入りを含む) / `$t$` / `$x-y$` / `$1/N^2$` / 1 行と複数行の `$$` /
 #     inline code と fenced block の中 / 強調で包んだ式 / `{-}i` / 通貨の `$5` / CLI の session。
 # §C fail-open: stop_hook_active で続きの形が分からない / transcript 不在 / 空入力 = 沈黙。
@@ -10,6 +10,8 @@
 # §D アプリの部品に描かせた正解 (chat-math-render-guard.truth.json) との突き合わせ = 見落とし 0・余計 0。
 # §E 返事が link した md: 生で出る式があれば 1 回止める / 同じ中身は別の窓でも 2 度止めない / 中身が変われば見直す /
 #    7 日より前・規則の文書・印のある file・link でない path・無い file は見ない / 自分の差し戻しの後は止めない / `--check-md`。
+# §F 字のまま出る TeX の命令: 描かれる式の中の、 アプリが知らない命令 / 式の外の参照の命令 = 止める。 標準の命令に開いた形・code の中・
+#    命令の名前の話と人の発言の引用・link した md = 止めない。
 
 set -uo pipefail
 
@@ -73,7 +75,6 @@ case_ "A5 \$ x \$" $D 1 "DL_OPEN" '変数 $ x $ を取る。'
 case_ "A6 \\[…\\]" $D 1 "BRACKET" '次の式 \[ E=mc^2 \] を見よ。'
 case_ "A7 \\| in \$…\$" $D 1 "DL_BAD_ESC" 'ノルム $\|v\|$ は有限。'
 case_ "A8 60 文字超の \$…\$" $D 1 "DL_LONG" '式 $\langle\varphi_0|H\varphi_0\rangle=E=\langle\psi|H\psi\rangle+\langle\psi|V\psi\rangle$ を使う。'
-case_ "A9 表のセルの |" $D 1 "TABLE_PIPE" $'| 量 | 式 |\n|---|---|\n| 内積 | $\\langle\\psi|\\phi\\rangle$ |'
 case_ "A10 句点の直後の \\( (記号あり)" $D 1 "BS_PREV" '微分同相。\( y_{j}:=x_{j+1} \) と置く。'
 case_ "A11 desktop-3p でも発火" claude-desktop-3p 1 "BS_NOSYM" '定数 \( K \) を取る。'
 case_ "A12 \$[0,1]\$" $D 1 "DL_NOSYM" '区間 $[0,1]$ 上で。'
@@ -104,6 +105,8 @@ case_ "B15 添字 x_1 形は記号なしでも可" $D 0 "" '座標 \( x_1 \) を
 case_ "B16 \$\\hat T\$ と \$T_{D}\$" $D 0 "" '演算子 $\hat T$ と $T_{D}$ を比べる。'
 case_ "B19 書き方の言及 \` \\( … \\)\` は止めない" $D 0 "" '式は直前に半角空白を置いた ` \( … \)` で書く。'
 case_ "B20 code の中の \$…\$ (TeX の source の引用) は見ない" $D 0 "" '原稿の `$\varphi$` を `$\phi$` に直す。'
+case_ "B22 表のセルの中の | と、 区切りにくっついた式は描かれる" $D 0 "" $'| 量 | 式 |\n|---|---|\n| 内積 | $\\langle\\psi|\\phi\\rangle$ |\n|幅|$x^{2}$|'
+case_ "B23 60 文字を超えても _{…} があれば描かれる" $D 0 "" '式 $a_{1}+a_{2}+a_{3}+a_{4}+a_{5}+a_{6}+a_{7}+a_{8}+a_{9}+a_{10}+a_{11}+a_{12}$ を使う。'
 case_ "B21 式を含む command (code の一部だけが \\(…\\)) は見ない" $D 0 "" 'command `grep -F "\( x^{2} \)" a.md` を打つ。'
 
 # ---- §C fail-open ---------------------------------------------------------------------------------
@@ -120,7 +123,7 @@ sp = importlib.util.spec_from_file_location("g", sys.argv[1]); g = importlib.uti
 d = json.load(open(sys.argv[2], encoding="utf-8")); miss, extra = [], []
 for src, (in_file, in_reply) in d["cases"].items():
     for drawn, kw in ((in_file, {"in_file": True}), (in_reply, {})):
-        hit = [f for f in g.scan(d["head"] + src, **kw) if f["line"] and f["code"] != "CODE_SPAN"]
+        hit = [f for f in g.scan(d["head"] + src, **kw) if f["line"] and f["code"] not in {"CODE_SPAN", "UNKNOWN_CMD", "TEX_REF"}]
         if not drawn and not hit: miss.append(src)
         if drawn and hit: extra.append((src, hit[0]["code"]))
 print("cases=%d miss=%d extra=%d %s" % (len(d["cases"]), len(miss), len(extra), (miss + extra)[:5]))
@@ -132,7 +135,7 @@ grep -qE '^cases=[0-9]{3,} miss=0 extra=0 ' <<< "$out"; okng $? "D1 アプリの
 # ---- §E 返事が link した md -----------------------------------------------------------------------
 N="$TMP/notes"; mkdir -p "$N/conventions"
 { printf '# n\n\n| a | b |\n|---|---|\n'
-  printf '%s\n' '| 和 | $\alpha_{1}+\alpha_{2}+\alpha_{3}+\alpha_{4}+\alpha_{5}+\alpha_{6}+\alpha_{7}\,\beta$ |'; } > "$N/a.md"
+  printf '%s\n' '| 和 | $\alpha_1+\alpha_2+\alpha_3+\alpha_4+\alpha_5+\alpha_6+\alpha_7+\alpha_8\,\beta$ |'; } > "$N/a.md"
 # variant name suffix = a.md に 1 行足した別の中身の file (同じ中身では 2 度止めないので、 試験ごとに中身を変える)
 variant() { cp "$N/a.md" "$N/$1"; printf '\n%s\n' "$1" >> "$N/$1"; }
 case_ "E1 link した md に描けない式" $D 1 "a.md (1 箇所)" "できました: [a]($N/a.md)"
@@ -163,6 +166,30 @@ assert "E12 自分の差し戻しの後は md も止めない" 0 "$(mkpayload "$
 out="$(python3 "$HOOK" --check-md "$N/a.md" "$N/ok.md")"; rc=$?
 [ $rc -eq 1 ] && grep -qF 'a.md: アプリのファイル欄で生の文字になる式 3 箇所' <<< "$out" && ! grep -qF 'ok.md' <<< "$out"; okng $? "E13 --check-md" "rc=$rc $out"
 grep -q '"kind": "md_block"' "$CHAT_MATH_STATE_DIR/chat-math-events.jsonl"; okng $? "E14 止めた数を計器に足す"
+
+# ---- §F 字のまま出る TeX の命令 --------------------------------------------------------------------
+case_ "F1 原稿の文を source のまま引いた返事 (式の中の独自の命令)" $D 1 '知らない命令 = \\foo \\baz' '- **直す文**: 「Appendix~\ref{app:sample} shows that for $\foo=\baz$, $T_\tx a=T_\tx b$, and $\bs v=0$ …」です。'
+case_ "F2 同じ返事の式の外の参照" $D 1 'TEX_REF: \\ref{app:sample}' '- **直す文**: 「Appendix~\ref{app:sample} shows that for $\foo=\baz$, $T_\tx a=T_\tx b$, and $\bs v=0$ …」です。'
+case_ "F3 \\(…\\) の中" $D 1 'UNKNOWN_CMD' '速度は \( \bs v=0 \) です。'
+case_ "F4 別の行の 1 行の \$\$" $D 1 'UNKNOWN_CMD' $'次の式:\n\n$$\\bs v=0$$\n'
+case_ "F5 複数行の \$\$ block" $D 1 'UNKNOWN_CMD' $'次の式:\n\n$$\n\\bs v=0\n$$\n'
+case_ "F6 math の囲み" $D 1 'UNKNOWN_CMD' $'次の式:\n\n```math\n\\bs v=0\n```\n'
+case_ "F7 \\eqref と \\cite[…]{…} と \\footnote" $D 1 'TEX_REF (3)' '式は Eq.~\eqref{eq:a}、文献は \cite[Sec.~2]{Key2020}、注は \footnote{A note.} です。'
+case_ "F8 標準の命令に開いた形は止めない" $D 0 "" '- **直す文**: 「Appendix F shows that for \( \sigma_{\text{i}}=\sigma_{\text{o}} \), \( T_{\text{a}}=T_{\text{b}} \), and \( \boldsymbol{v}=0 \) …」です。'
+case_ "F9 code の中は止めない" $D 0 "" $'原稿の `$\\bs v=0$` と `\\ref{app:sample}` を直す。\n\n```tex\nAppendix~\\ref{app:sample} shows $\\foo=\\baz$.\n```\n'
+case_ "F10 人の発言の引用と、 命令の名前の話は止めない" $D 0 "" '発言は「\alpha とか \beta は？」「\hphantom にして」で、 \tx と \ref の使い方の話です。'
+case_ "F11 行列の改行の後の字は命令に数えない" $D 0 "" $'次の式:\n\n$$\\begin{pmatrix}a\\\\b\\\\cd\\end{pmatrix}$$\n'
+printf '%s\n' 'ノート: $\bs v=0$ は Eq.~\eqref{eq:a} から。' > "$N/own.md"
+case_ "F12 link した md の独自の命令は見ない" $D 0 "" "[own]($N/own.md)"
+t="$TMP/f13.jsonl"; mktranscript "$t" $D '速度は $\bs v=0$ です。'
+jq -nc '{type:"user", message:{content:"Stop hook feedback:\nchat-math-render-guard: x"}}' >> "$t"
+jq -nc '{type:"assistant", message:{content:[{type:"text", text:"追記: 命令 $\\bs v$ の話です。"}]}}' >> "$t"
+assert "F13 自分の差し戻しの後は、 もう止めない" 0 "$(mkpayload "$t" true)"
+t="$TMP/f14.jsonl"; mktranscript "$t" $D '本文 (式なし)'
+jq -nc '{type:"user", message:{content:"Stop hook feedback:\n🧭 返事の本文に原稿の行番号があります: 文の書き出しで言い直す"}}' >> "$t"
+jq -nc '{type:"assistant", message:{content:[{type:"text", text:"言い直し: 「Appendix~\\ref{app:sample} shows that for $\\foo=\\baz$ …」です。"}]}}' >> "$t"
+assert "F14 他の hook に言い直しを求められた追記は判定して止める" 1 "$(mkpayload "$t" true)" "UNKNOWN_CMD"
+grep -q '"kind": "unknown_cmd"' "$CHAT_MATH_STATE_DIR/chat-math-events.jsonl" && grep -q '"kind": "tex_ref"' "$CHAT_MATH_STATE_DIR/chat-math-events.jsonl"; okng $? "F15 種類を分けて計器に足す"
 
 for r in "${results[@]}"; do echo "$r"; done
 echo "pass=$pass fail=$fail"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # chat-math-display-fix.test.sh — 表示の hook (MessageDisplay) と、 chat-math-render-guard の直す部品・追記・差し戻しの後の判定・数式でない `$` の selftest
 #
-# §A 表示の hook: 崩れる式を描ける形へ (`$E_I$` / 60 文字超 / 読点の直後の `\(E_I\)` / `\[…\]` / 数だけ / 表の `|`)、
+# §A 表示の hook: 崩れる式を描ける形へ (`$E_I$` / 60 文字超 / 読点の直後の `\(E_I\)` / `\[…\]` / 数だけ / 知らない命令のある長い式の区切り)、
 #     触らないもの (code block の中・金額・CLI の session)、 行のまとまりをまたぐ code block、 session の印と計器、 copy の配線、 壊れた入力。
 # §B Stop の hook: 追記の文と直した形 / 数式でない `$` を報告しない / 本物の式は報告する / 差し戻しの後の判定 (自分の差し戻し
 #     の後は止めずに数える・他の hook の差し戻しの後は止める) / 表示の印がある session では直った式で止めない / 校正が差し戻された版を数える。
@@ -48,7 +48,7 @@ disp "A3 読点の直後の \\(E_I\\) は空白と {}" $D '位相、\(E_I\) で�
 disp "A4 文中の \\[…\\] は \\(…\\) へ" $D '次の式 \[ E=mc^2 \] を見よ。' '\(E=mc^2\)'
 disp "A5 \\[ と \\] だけの行は \$\$ へ" $D $'式:\n\\[\nE=mc^2\n\\]\n以上。' $'$$\nE=mc^2\n$$'
 disp "A6 数だけの \$30\$ は地の文" $D '合計 $30$ 個。' '合計 30 個。'
-disp "A7 表のセルの | は \\vert" $D $'| 量 | 式 |\n|---|---|\n| 内積 | $\\langle\\psi|\\phi\\rangle$ |' '\vert'
+disp "A7 表のセルの | は描かれるので触らない" $D $'| 量 | 式 |\n|---|---|\n| 内積 | $\\langle\\psi|\\phi\\rangle$ |' ''
 disp "A8 code block の中は触らない" $D $'例:\n```\n$E_I$ と \\(K\\)\n```\n以上。' ''
 disp "A9 金額は触らない" $D 'Opus は $4/$20、 Fable は $10/$50 で、 半額以下です。' ''
 disp "A10 描ける式だけの返事は何も出さない" $D '時刻 $t$ と \( x_{0}\in U \) を取る。' ''
@@ -56,6 +56,9 @@ disp "A11 CLI の session は見ない" cli '定義を残す: $E_I$ の件。' '
 disp "A18 空白で始まる code の式は backtick を外す" $D '分散は ` \( \sigma^{2}=\langle x^{2}\rangle-\langle x\rangle^{2} \)` です。' '分散は \( \sigma^{2}=\langle x^{2}\rangle-\langle x\rangle^{2} \) です。'
 disp "A19 空白で始まらない code の式は触らない (Stop が止める)" $D '値は `\( x^{2} \)` です。' ''
 disp "A20 書き方の言及の code は触らない" $D '式は ` \( … \)` で書く。' ''
+# 知らない命令は区切りを直しても残る = 「落ちる式の数」 に数えると、 長い式の直しが取り消される
+disp "A21 知らない命令のある長い式も、 区切りは直す" $D '展開: $E_I(\bs P)=|\bs P|+m_I^2/(2|\bs P|)+m_I^4/(8|\bs P|^3)+O(m_I^6)$ を使う。' '\(E_{I}(\bs P)=|\bs P|+m_{I}^{2}/(2|\bs P|)+m_{I}^{4}/(8|\bs P|^{3})+O(m_{I}^{6})\)'
+disp "A22 知らない命令と参照の命令だけの返事は触らない (Stop が止める)" $D '速度は $\bs v=0$ で、 Appendix~\ref{app:sample} です。' ''
 out="$(jq -n '{session_id:"s", index:0, final:true, delta:"定義: $E_I$"}' | env -u CLAUDE_CODE_ENTRYPOINT CHAT_MATH_DISPLAY_FIX_ANY=1 python3 "$DISP" 2>&1)"
 grep -qF 'E_{I}' <<< "$out" && ok "A12 CHAT_MATH_DISPLAY_FIX_ANY は entrypoint を問わない" || ng "A12" "$out"
 # 行のまとまりをまたぐ code block (対話の端末)
@@ -130,6 +133,9 @@ stop "B12 表示の印がある session では直らない式だけで止める"
 t="$TMP/b13.jsonl"; mkt "$t" '定義を残す: $E_I$ の件。'
 stop "B13 表示で全部直る返事でも、 窓で最初の 1 回は止めて直した形を知らせる" 1 "$t" false 'この 1 回だけ' sess-shown
 stop "B13b 同じ窓の 2 回目からは止めない" 0 "$t" false "" sess-shown
+t="$TMP/b15.jsonl"; mkt "$t" '速度は $\bs v=0$ です。'
+stop "B15 表示で直らない知らない命令は、 表示の印のある窓でも毎回止める" 1 "$t" false 'UNKNOWN_CMD' sess-shown
+stop "B15b 2 回目も" 1 "$t" false 'UNKNOWN_CMD' sess-shown
 # 校正 = 画面に出た全ての版 (差し戻された版も) を数える
 mkdir -p "$TMP/home/.claude-x/projects/p" "$TMP/home/.claude/projects/q"
 mkt "$TMP/home/.claude-x/projects/p/s1.jsonl" '定義: $E_I$' "$own" '定義: $E_{I}$'

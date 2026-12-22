@@ -237,6 +237,7 @@ def notice(words, pointer=None) -> str:
 
 LINE_MARK = "🧭 返事の本文に原稿の行番号"   # Stop の差し戻しの印
 LINE_RULE = "claude-config/conventions/concise-output.md#locate-by-quote-not-line-number"
+QUOTE_TEX_RULE = "claude-config/conventions/chat-math-rendering.md#quoting-tex-source"   # 原稿の文を引かせる案内は、 引き方も言う
 LINE_REF_RE = re.compile(r"(?<![A-Za-z0-9_$\\])L\d{2,5}(?![0-9])|(?<![A-Za-z0-9_])l\.\s?\d{2,5}(?![0-9])|\.tex:\d{1,5}(?![0-9])")
 _FENCE_BLOCK = re.compile(r"^\s*```.*?^\s*```[^\n]*$", re.M | re.S)
 _MD_LINK = re.compile(r"\[[^\]\n]*\]\([^)\n]*\)")   # 押せる link (行つきの link も) は見ない
@@ -299,7 +300,8 @@ def line_refs(text: str) -> list:
 
 def line_notice(refs) -> str:
     return (f"{LINE_MARK} ({'、 '.join(refs)}) があります: 読む人の手元に行番号は無い。 節の名・式の番号・文の書き出しで"
-            f"言い直す短い追記を書く (前の返事は出し直さない。 code の場所は本文に行番号を書かず、 押せる link"
+            f"言い直す短い追記を書く (前の返事は出し直さない。 TeX の原稿の文を引くなら source を写さず、 独自の命令と `\\ref`・`\\cite`・`~` を"
+            f"読む形に直して引く = {QUOTE_TEX_RULE}。 code の場所は本文に行番号を書かず、 押せる link"
             f" [file.py:42](path:42) か `file.py:42` にする。 agent 同士の文 (別 session への message・掲示板・依頼書・results)"
             f" は `file:行` で書いてよい。 正本 = {LINE_RULE})")
 
@@ -421,8 +423,9 @@ def sections_named(units) -> list:
 
 def show_notice(units) -> str:
     return (f"{SHOW_MARK}: 原稿の {'・'.join(sections_named(units)[:4]) or '区画'} の文を変えるかを本人に問うていますが、"
-            f" 今の文と直した文が返事にありません。 区画ごとに「今: <今の文をそのまま>」「案: <直した文>」 と、"
-            f" 何が変わるかを 1 行で並べる。 変えないかを決める問いでも、 今の文はそのまま引く ({SHOW_RULE})")
+            f" 今の文と直した文が返事にありません。 区画ごとに「今: <今の文の全文>」「案: <直した文の全文>」 と、"
+            f" 何が変わるかを 1 行で並べる。 変えないかを決める問いでも、 今の文は要約せずに引く ({SHOW_RULE})。"
+            f" TeX の原稿の文は、 独自の命令と参照を読む形 (著者と年・節の番号) に直して見せ、 source の字のままの全文は候補の file に置く ({QUOTE_TEX_RULE})")
 
 
 def _user_text(e: dict) -> str:
@@ -895,6 +898,8 @@ def selftest() -> int:
           "行番号: 押せる link の中は見ない")
     ln = line_notice(["L1071"])
     check(LINE_MARK in ln and LINE_RULE in ln and "節の名" in ln, "行番号: 注意文に印・正本・言い直し方")
+    check(QUOTE_TEX_RULE in ln and "読む形に直して" in ln, "行番号: 文を引かせる案内に、 TeX の文の引き方がある")
+    check(QUOTE_TEX_RULE in s and "候補の file" in s, "変える文: 案内に、 TeX の文の見せ方と source の置き場がある")
     # 箱の承認 (2026-11-04、 文は合成)
     def box(ask):
         return box_approval_asks("mcp__ccd_turn__wrap_up", {"recap": "下書きを作った。", "ask": ask})
