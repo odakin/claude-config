@@ -151,6 +151,7 @@
 - **[claude-app-account-mirror.py](claude-app-account-mirror.py)** — Claude desktop app の session 一覧を account をまたいで見えるようにする: 別の account の session を、 app 公式のインポートと同じ形の「写し」 にして今の account の一覧にも置く (既定 dry-run、 --apply で書く、 常駐 = install-claude-app-account-mirror.sh)。
 - **[claude-app-bundle.py](claude-app-bundle.py)** — Claude desktop app の挙動を、 docs や推測でなく app 本体 (画面の JS bundle・翻訳・main process の app.asar・埋込 engine) から確かめる検索道具
 - **[claude-app-notify-diagnose.py](claude-app-notify-diagnose.py)** — Claude for Mac の通知が鳴らない・来ない原因を層ごとに read-only 診断する (conventions/macos-claude-app-notifications.md)。
+- **[claude-app-render.py](claude-app-render.py)** — Claude desktop app の返事・ファイル欄の部品そのものに markdown を描かせ、 どの式が組まれたか (KaTeX) と画面の文を取り出す
 - **[claude-app-thinking-diagnose.py](claude-app-thinking-diagnose.py)** — Claude for Mac (Code タブ) で思考 (thinking) の要約が画面に出ない原因を read-only で診断する (conventions/macos-claude-app-thinking-display.md)。
 - **[claude-notify.sh](claude-notify.sh)** — macOS 通知を出す唯一の入口 (= 押すと行き先がある通知)。
 - **[claude-session-whoami.py](claude-session-whoami.py)** — session の host / surface (desktop|CLI) / account を機械同定する probe。

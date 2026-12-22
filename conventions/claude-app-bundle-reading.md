@@ -1,7 +1,7 @@
 <!-- doc-meta
-when: Claude desktop app (Code タブ等) の画面の挙動・文言の原因を、 docs や推測でなく app 本体で確かめたいとき + hook や規約が desktop の挙動を前提にする前 + Claude Code 本体 (埋込 engine) の挙動 (hook の matcher の当て方・tool の旧名の表など) を確かめるとき + 読んだ結論を user の画面で裏付ける実験を頼むとき
+when: Claude desktop app (Code タブ等) の画面の挙動・文言の原因を、 docs や推測でなく app 本体で確かめたいとき + hook や規約が desktop の挙動を前提にする前 + Claude Code 本体 (埋込 engine) の挙動 (hook の matcher の当て方・tool の旧名の表など) を確かめるとき + 読んだ結論を user の画面で裏付ける実験を頼むとき + 返事や md がアプリでどう描かれるか (数式が組まれるか・何が生のまま出るか) を、 画面を見ずに何百件も確かめるとき (#render-with-app-components)
 category: harness-core
-summary: Claude desktop app の挙動を本体から確かめる手順。 置き場所 (画面 = Resources/ion-dist の minified JS と i18n JSON / main process = app.asar / 埋込 engine = Application Support の claude-code/<版>) と、 文言 → 翻訳 key → 描画 chunk → minified 名の import/export 付け替えを辿る → main process の順。 道具 = scripts/claude-app-bundle.py (version / i18n / grep --where renderer|asar|engine / resolve / slice / asar-ls)。 落とし穴 = 素の grep -o は MB 級の 1 行で時間切れ・名前は chunk ごとに付け替わる・版依存 (読んだ版を記録)・条件が複数 chunk に散ると読み切れない → user の画面 1 回で判別する実験 (仮説ごとに結果が分かれる入力を並べる + 答えの形を指定)。 実例 = claude-code-permissions.md#chat-link-resolution-base / macos-claude-app-notifications.md#app-notification-model
+summary: Claude desktop app の挙動を本体から確かめる手順。 置き場所 (画面 = Resources/ion-dist の minified JS と i18n JSON / main process = app.asar / 埋込 engine = Application Support の claude-code/<版>) と、 文言 → 翻訳 key → 描画 chunk → minified 名の import/export 付け替えを辿る → main process の順。 道具 = scripts/claude-app-bundle.py (version / i18n / grep --where renderer|asar|engine / resolve / slice / asar-ls) と、 アプリの部品そのものに描かせる scripts/claude-app-render.py (#render-with-app-components)。 落とし穴 = 素の grep -o は MB 級の 1 行で時間切れ・名前は chunk ごとに付け替わる・版依存 (読んだ版を記録)・条件が複数 chunk に散ると読み切れない → user の画面 1 回で判別する実験 (仮説ごとに結果が分かれる入力を並べる + 答えの形を指定)。 実例 = claude-code-permissions.md#chat-link-resolution-base / macos-claude-app-notifications.md#app-notification-model
 -->
 # Claude desktop app の挙動を本体から確かめる
 
@@ -29,6 +29,17 @@ desktop app の画面の挙動 (リンクの開き方、 通知、 エラー文�
 4. **値の出どころ → main process**: 画面が受け取る値 (session の作業フォルダ等) を誰が決めるかは `grep <語> --where asar`。 関数を丸ごと読むときは `slice <asar の中の file 名> --where asar --find "async <関数名>(" --len 3000` (grep は前後の数百 bytes しか出さない。 grep が出した位置からなら `--at <offset>`)。
 5. **engine 側の定数**: `grep <語> --where engine` (例: 環境変数が取りうる値の一覧)。
 
+## <a id="render-with-app-components"></a>読むだけで足りないときは、 アプリの部品に描かせる
+
+判定式を読んで写しても、 写し間違いと読み落としは残る。 返事の本文とファイル欄を描く部品は手元の bundle にあるので、 headless の browser で import して、 確かめたい文をそのまま描かせると、 何が組まれ何が生で出るかが 1 件ずつ分かる (user の画面を借りずに何百件でも)。
+
+- **道具** = [`scripts/claude-app-render.py`](../scripts/claude-app-render.py): `claude-app-render.py 見本.md` (式ごとの結果と画面の文を JSON で) / `claude-app-render.py items.json --out out.json` (`[{"id", "text"}]` をまとめて) / `--png <頭>` (絵) / `--truth <正解の表>` (今の版で描き直して照らす)。 名だけが字で混ざる命令は、 式としては「組まれた」 に数わり、 `text` の側に名が出る。
+- **部品が例外で落ちた文を「描けなかった」 と数えない**: 試験の頁にはアカウントの情報が無いので、 file の path や file への link を含む文では部品が落ち、 文の全体が素の文字になる (実測)。 段落などの要素が 0 個 (`blocks` = 0) なのが目印 = その文は外し、 外した数を言う。
+- **見本だけでなく、 実際の返事でも照らす**: 見本は書いた人が思いついた形しか持たない。 過去の返事を写しの判定と部品の両方に通し、 式の source を返事ごとに多重集合で比べる = 「写しは描けると言うが描かれない」 (見落とし) と「描かれるのに描けないと言う」 (余計) が別々に出る。 返事の全文は commit しない。
+- **1 行に式が 2 つ以上ある見本は、 全部組まれたかで数える** (1 つでも組まれれば真、 にすると、 片方だけ落ちる形を見落とす)。 数式の描画器は、 式らしいものが 1 つも無い文では読み込まれない = 見本の前に、 必ず描ける式の 1 行を置く (正解の表の `head`)。
+- **版が上がって「部品の名が無い」 と止まったら**: chunk の名の頭 (道具の `CHUNKS`) と、 中の名 (`NAMES`) を引き直す。 返事の部品 = `claude-app-bundle.py grep AlluviumFallback` の出る chunk の、 その語を引数に持つ export / ファイル欄の部品 = `grep drawDiagrams` の出る chunk のうち、 その語と `source` を引数の分解に持つ関数の export (この 2 語は 19.39161.7 で確かめた)。 土台の名 (`h`・`root`・`qprovider`・`flags`) は確かめた 2 つの版で同じだったので、 変わったときの引き方はまだ無い。
+- **確かめたのは部品であって、 アプリの窓ではない** = 記録には「アプリの部品に描かせた」 と書き、 「画面で確かめた」 と書かない。 KaTeX だけを調べるなら browser は要らない = [`docs/examples/katex-known-commands.mjs`](../docs/examples/katex-known-commands.mjs) が node で chunk を読む (要る下ごしらえは file の中)。
+
 ## <a id="pitfalls"></a>落とし穴
 
 - **素の `grep -o '.{0,80}X.{0,200}'` は時間切れになる** (実測: 120 秒で終わらない)。 1 行が MB 級なので、 python の `re` で bytes に当てて前後だけ切り出す (本道具がそうしている)。 ugrep は長い正規表現で `exceeds complexity limits` になることもある。
@@ -43,7 +54,7 @@ desktop app の画面の挙動 (リンクの開き方、 通知、 エラー文�
 ## <a id="screen-experiment"></a>読み切れないときは、 画面 1 回で決まる実験を頼む
 
 - **仮説ごとに結果が分かれる入力を並べる**: 「形だけで判定」 と「実在を見て判定」 を分けたいなら、 **実在する path と実在しない path** を同じ形で並べて見てもらう。 1 つだけだと、 どちらの仮説でも同じ結果になりうる。
-- **先に自分で見る道を尽くす**: Claude からは Claude app の窓を撮れない (computer-use は Claude の app を許可しない。 `screencapture` は画面の録画の許可が無い process では撮れない。 Remote Control は session ごとに切れていることがある = 実測)。 そのぶん app 本体の読みと app 自身の返事の文 (tool の結果の文は app の表から来る) を先に読み切り、 画面 1 回で決まるところまで絞ってから頼む。
+- **先に自分で見る道を尽くす**: 返事と md の描かれ方なら、 アプリの部品に描かせれば足りる ([#render-with-app-components](#render-with-app-components))。 Claude からは Claude app の窓を撮れない (computer-use は Claude の app を許可しない。 `screencapture` は画面の録画の許可が無い process では撮れない。 Remote Control は session ごとに切れていることがある = 実測)。 そのぶん app 本体の読みと app 自身の返事の文 (tool の結果の文は app の表から来る) を先に読み切り、 画面 1 回で決まるところまで絞ってから頼む。
 - **確かめる物は今の画面の一番下に置く**: 会話の上の方に流れた物 (前に出した card など) を「すぐ上」 と言って探させない = 頼む turn に試しの物を出し直し、 その直後に問う (実測: 上の方の card を探させ、 本人は見つけられなかった)。
 - **短い答えを確かめた事実に読み替えない**: 「無い」 は「消えた (見た)」 とも「見つからない (探せなかった)」 とも読める = 選択肢を分けて問う。 読み替えて規則や記録に「画面で確かめた」 と書かない (実測: 「無い」 を消えたと読んで規則に書き、 本人に「知らない、 自分で見て」 と返された)。
 - **答えの形を指定する**: 確認を 2 つ以上頼むときの書き方 = [`concise-output.md#decision-questions`](concise-output.md#decision-questions) (実測: 短い返事「1」 が「1 つ目だけ」 とも「問い 1 は OK」 とも読めた)。

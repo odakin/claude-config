@@ -127,7 +127,7 @@ Pandoc 3.10 を使った補助試験では、GFM 入力の生の縦棒を含む�
 - **開き `$` の直後が数字** なら通貨の形と見なし、 (c) の数式記号が無いと生表示 (`$2x$` は生、 `$2^n$` `$2+x$` は描画される)。 表計算の cell 参照の形 (`$A$1`) も数式と見なさない。
 - **閉じ `$` の直後が数字・英字・`(`・`/`・`=` など** は不可。 開き `$` の直前の半角の字も同じ (条件の全体 = 上の節の「すぐ隣の字」)。 空白を入れる。
 
-**版で変わる**: 上は 2.26454.2 (macOS)・2.31226.0 (Windows)・2.31226.1 (macOS)・19.9903.1 (macOS)・19.39161.7 (macOS) での挙動 (`\(` の guard は 2.31226.1 の code から、 隣の字と「`\` + 記号」 の条件は 19.9903.1 から、 長い `$…$` の条件は 19.39161.7 から。 読んだ chunk 名と関数名は hook の header に記録)。 描画器はアプリの中でも画面ごとに設定が違う (ドル記号 1 個の数式を切っている描画器もある)。 規則が合わなくなったら、 [claude-app-bundle-reading.md](claude-app-bundle-reading.md) の手順で本体を読み直すか、 画面で 1 回試す。 gate の判定は `inlineGuard` を持つ chunk にあり、 `It=60` (文字数)・`\p{L}{4}` (散文)・`[\\^{}=<>|!+]` (数式記号) で引ける。 規則を変えたら hook の判定式も同じ版の code に合わせ直す (hook の test が規則の例を持つ)。
+**版で変わる**: 上は 2.26454.2 (macOS)・2.31226.0 (Windows)・2.31226.1 (macOS)・19.9903.1 (macOS)・19.39161.7 (macOS) での挙動 (`\(` の guard は 2.31226.1 の code から、 隣の字と「`\` + 記号」 の条件は 19.9903.1 から、 長い `$…$` の条件は 19.39161.7 から。 読んだ chunk 名と関数名は hook の header に記録)。 描画器はアプリの中でも画面ごとに設定が違う (ドル記号 1 個の数式を切っている描画器もある)。 規則が今の版に合うかは、 `python3 scripts/claude-app-render.py --truth hooks/chat-math-render-guard.truth.json` で確かめる (アプリの部品に見本を全部描かせ、 表との食い違いを並べる。 しくみと落とし穴 = [claude-app-bundle-reading.md#render-with-app-components](claude-app-bundle-reading.md#render-with-app-components))。 食い違いが出たら、 [claude-app-bundle-reading.md](claude-app-bundle-reading.md) の手順で本体を読み直すか、 画面で 1 回試す。 gate の判定は `inlineGuard` を持つ chunk にあり、 `It=60` (文字数)・`\p{L}{4}` (散文)・`[\\^{}=<>|!+]` (数式記号) で引ける。 規則を変えたら hook の判定式も同じ版の code に合わせ直す (hook の test が規則の例を持つ)。
 
 ### <a id="code-tab-display-fix"></a>表示の前に直す hook (MessageDisplay)
 
