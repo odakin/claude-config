@@ -765,6 +765,10 @@ sections:
     legacy: "21.4"
     level: 3
     title: "21.4 規則の後に書かれた文も反対の既定を作る — 観察を書き添える commit が、 既定を決めてしまう"
+  - id: caution-carries-its-own-scope
+    legacy: "21.5"
+    level: 3
+    title: "21.5 注意の文は、 誰の・どの値についてかを自分の中に持つ — 見出しに預けた限定は、 読む人にも移す人にも落とされる"
   - id: silent-probe-false-healthy
     legacy: "22"
     level: 2
