@@ -353,7 +353,7 @@
 - **[pdf-contact-sheet.py](pdf-contact-sheet.py)** — PDF の頁 (スライド・図) を縮小して 1 枚の一覧 PNG に並べる。 --selftest 内蔵。
 - **[pdf-cvd-render.py](pdf-cvd-render.py)** — PDF の各頁を PNG にし、 色覚 3 型 (P・D・T) と grayscale の見え方を並べて作る。 --selftest 内蔵。
 - **[pdf-grayscale-copy.py](pdf-grayscale-copy.py)** — PDF の頁を「複写機で写したもの」 相当の白黒の写しにする (raster・圧縮・紙専用の印を引き継ぐ)。
-- **[pdf-print-preflight.mutants.json](pdf-print-preflight.mutants.json)** — pdf-print-preflight.py の「様式の案件の出力の受け入れ」 (7 段目) と派生物の origin の selftest に歯があることを、 判定の一部を外した mutant 4 本で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
+- **[pdf-print-preflight.mutants.json](pdf-print-preflight.mutants.json)** — pdf-print-preflight.py の「様式の案件の出力の受け入れ」 (7 段目)・派生物の origin・2 頁以上の片面の停止 (8 段目) の selftest に歯があることを、 判定の一部を外した mutant で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[pdf-print-preflight.py](pdf-print-preflight.py)** — 印刷直前の PDF preflight — 「画面で見えた」 を印刷の保証にしない機械 gate (office-automation.md#print-preflight)。
 - **[pdf-rebuild-compare.mutants.json](pdf-rebuild-compare.mutants.json)** — pdf-rebuild-compare.py の selftest の foil に歯があることを、 判定の部品を 1 つずつ外した mutant 4 本で確かめる spec (check-foil-teeth.py が読む)。
 - **[pdf-rebuild-compare.py](pdf-rebuild-compare.py)** — 2 つの PDF (記録に残した版と、 今の道具で作り直した版) が紙として同じかを、 頁数・語・画像・描画命令・画素の差で照合する。--selftest 内蔵。

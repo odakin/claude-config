@@ -1,5 +1,5 @@
 {
-  "_comment": "pdf-print-preflight.py の「様式の案件の出力の受け入れ」 (7 段目) と派生物の origin の selftest に歯があることを、 判定の一部を外した mutant 4 本で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。 selftest は assert の列で check ごとの行を出さないので、 終了値を 1 行に畳んで照合する (どの assert が落ちたかまでは見ない)。",
+  "_comment": "pdf-print-preflight.py の「様式の案件の出力の受け入れ」 (7 段目)・派生物の origin・2 頁以上の片面の停止 (8 段目) の selftest に歯があることを、 判定の一部を外した mutant で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。 selftest は assert の列で check ごとの行を出さないので、 終了値を 1 行に畳んで照合する (どの assert が落ちたかまでは見ない)。",
   "target": "pdf-print-preflight.py",
   "run": "sh -c 'if python3 \"$0\" --selftest >/dev/null 2>&1; then echo \"[PASS] selftest\"; else echo \"[FAIL] selftest\"; fi' {}",
   "mutants": [
@@ -30,6 +30,28 @@
       "pairs": [
         ["            infos.append(f\"⚪ 雛形との照合 {where}: この範囲の頁が PDF に見つからない (raster・頁の抜き出し等) = 照合できていない\")\n            continue\n",
          "            pass\n"]
+      ],
+      "expect_fail": ["selftest"]
+    },
+    {
+      "name": "2 頁以上の片面を、 片面にする理由が無くても止めない",
+      "pairs": [
+        ["        if side != \"one\":\n            continue\n", "        continue\n"]
+      ],
+      "expect_fail": ["selftest"]
+    },
+    {
+      "name": "片面にする理由を書いても止め続ける (片面が求められる様式を刷れない)",
+      "pairs": [
+        ["        if len(job[\"one_sided\"]) >= 2:\n            continue\n", ""]
+      ],
+      "expect_fail": ["selftest"]
+    },
+    {
+      "name": "1 頁の片面まで止める",
+      "pairs": [
+        ["        if not any(n >= 2 for n in faces.values()):\n            continue\n", ""],
+        ["for p, n in faces.items() if n >= 2)", "for p, n in faces.items())"]
       ],
       "expect_fail": ["selftest"]
     }

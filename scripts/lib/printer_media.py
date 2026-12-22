@@ -20,6 +20,8 @@
   残った)。 port に届くなら今までどおり「未確認」 で通す (= 遅いだけの本体を止めない)。
 - 両面の既定は、 本体の sides-default と CUPS の queue の既定 (driver 独自の option) が食い違うことがある (実測 = 本体は片面、
   queue は両面)。 紙に効くのは queue の側 = lpoptions -l の既定を併せて出す。
+- job が片面で出るか (sidedness) は、 lp の -o の指定 → queue の既定の順に読む。 2 頁以上の PDF を片面で刷る lp を hook が
+  止めるのに使う (conventions/office-automation.md#duplex-by-use)。 queue に両面の値が無ければ判定しない (= 片面しか無い機械)。
 """
 import os
 import re
@@ -203,17 +205,65 @@ def _label(short, long_, names, src=""):
     return (nm + " " if nm else "") + f"({round(short)}×{round(long_)} mm" + (f", {src})" if src else ")")
 
 
-def duplex_defaults(queue=None, run=_run):
-    """CUPS の queue の両面 option の既定 → [(option 名, 既定値)] (driver 独自の名前も拾う)。"""
+SIDES_KEY = re.compile(r"duplex|sides", re.I)
+DUPLEXER_KEY = re.compile(r"duplexer|^option", re.I)  # 両面ユニットの有無の option (値 = True / False) = 面の指定ではない
+
+
+def duplex_options(queue=None, run=_run):
+    """CUPS の queue の両面 option → [(option 名, 既定値か "", [選べる値])] (driver 独自の名前も拾う)。 queue の option を読めなければ None。"""
     out, _ = run(["lpoptions"] + (["-p", queue] if queue else []) + ["-l"], 5)
+    if not (out or "").strip():
+        return None
     found = []
-    for line in (out or "").splitlines():
-        key = re.split(r"[/:]", line, 1)[0].strip()
-        if re.search(r"duplex|sides", key, re.I):
-            m = re.search(r"\*(\S+)", line)
-            if m:
-                found.append((key, m.group(1)))
+    for line in out.splitlines():
+        head, _, tail = line.partition(":")
+        key = head.split("/", 1)[0].strip()
+        if SIDES_KEY.search(key):
+            values = tail.split()
+            found.append((key, next((v[1:] for v in values if v.startswith("*")), ""), [v.lstrip("*") for v in values]))
     return found
+
+
+def duplex_defaults(queue=None, run=_run):
+    """CUPS の queue の両面 option の既定 → [(option 名, 既定値)]。"""
+    return [(key, val) for key, val, _ in duplex_options(queue, run) or [] if val]
+
+
+def lp_option(lp_opts, name):
+    """lp の -o の値の並び (1 つの -o に空白区切りで何個も書ける) から name (小文字) の値。 無ければ ""。"""
+    for tok in " ".join(lp_opts).split():
+        key, eq, val = tok.partition("=")
+        if eq and key.lower() == name:
+            return val
+    return ""
+
+
+def sidedness(queue, lp_opts=(), run=_run):
+    """lp の -o と queue の既定から、 この job がどちらで出るか → (面, 根拠, 長辺綴じの両面にする指定)。
+    面 = "one" (片面) / "two" (両面) / "" (queue を読めず -o にも無い、 または queue に両面の値が無い = 判定しない)。
+    -o に片面と両面の指定が並んでいれば片面と読む (driver 独自の option と sides のどちらが効くかは機種による)。"""
+    options = duplex_options(queue, run)
+    options = None if options is None else [o for o in options if not DUPLEXER_KEY.search(o[0])]
+    two_sided = "sides=two-sided-long-edge"
+    if options is not None:
+        can = [(key, val, [v for v in values if v.lower() not in ONE_SIDED_VALUES]) for key, val, values in options]
+        can = [c for c in can if c[2]]
+        if not can:
+            return "", "queue に両面の値が無い", ""
+        key, val, values = can[0]
+        long_edge = [v for v in values if re.search(r"notumble|long", v, re.I)]
+        two_sided = f"{key}={(long_edge or ([val] if val in values else values))[0]}"
+    given = [t.partition("=") for t in " ".join(lp_opts).split()]
+    given = [(k, v) for k, eq, v in given if eq and SIDES_KEY.search(k) and not DUPLEXER_KEY.search(k)]
+    for k, v in given:
+        if v.lower() in ONE_SIDED_VALUES:
+            return "one", f"-o {k}={v}", two_sided
+    if given:
+        return "two", f"-o {given[0][0]}={given[0][1]}", two_sided
+    for k, v, _ in options or []:
+        if v:
+            return ("one" if v.lower() in ONE_SIDED_VALUES else "two"), f"queue の既定 {k}={v}", two_sided
+    return "", "queue の両面の既定を読めない", two_sided
 
 
 def check(queue, pdf_sizes, lp_opts=(), names=None, run=_run, attrs=None, probe=None):
@@ -266,8 +316,9 @@ def check(queue, pdf_sizes, lp_opts=(), names=None, run=_run, attrs=None, probe=
         if key.lower() in opts or "sides" in opts:
             continue  # lp で明示している = その指定が効く
         if val.lower() not in ONE_SIDED_VALUES:
-            infos.append(f"⚠️ queue の既定は両面 ({key}={val}) — 片面なら lp -o {key}=<片面の値> "
-                         f"(値は lpoptions{' -p ' + queue if queue else ''} -l で確認。 本体の sides-default とは別物)")
+            infos.append(f"⚠️ queue の既定は両面 ({key}={val}) — 2 頁以上の読む物はこのまま両面で刷り、 片面が求められる物だけ "
+                         f"lp -o {key}=<片面の値> (値は lpoptions{' -p ' + queue if queue else ''} -l で確認。 "
+                         "本体の sides-default とは別物。 選び方 = office-automation.md#duplex-by-use)")
     return findings, infos
 
 
@@ -303,6 +354,20 @@ def _selftest():
     assert any("両面" in x and "VendorDuplex=DuplexFront" in x for x in i), i
     _, i = check("Q", {(210, 297)}, lp_opts=["VendorDuplex=None"], attrs=a, run=dup)
     assert not any("両面" in x for x in i), i
+    # 片面で出るか: -o の指定 → queue の既定。 両面の指定は長辺綴じの値を選ぶ。 両面の値の無い queue・読めない queue は判定しない
+    assert sidedness("Q", ["VendorDuplex=None"], dup) == ("one", "-o VendorDuplex=None", "VendorDuplex=DuplexFront")
+    assert sidedness("Q", ["PageSize=A4 sides=one-sided"], dup)[0] == "one"
+    assert sidedness("Q", ["VendorDuplex=DuplexFront"], dup)[0] == "two" and sidedness("Q", ["PageSize=A4"], dup)[0] == "two"
+    assert sidedness("Q", ["sides=two-sided-long-edge", "VendorDuplex=None"], dup)[0] == "one"
+    std = lambda argv, t: ("Duplex/2-Sided Printing: *None DuplexTumble DuplexNoTumble\n"  # noqa: E731
+                           "InstalledDuplexer/Duplexer: *False True\n", "")
+    assert sidedness("Q", [], std) == ("one", "queue の既定 Duplex=None", "Duplex=DuplexNoTumble")
+    assert sidedness("Q", ["Duplex=None"], lambda argv, t: ("Duplex/2-Sided Printing: *None\n", ""))[0] == ""
+    assert sidedness("Q", ["sides=one-sided"], lambda argv, t: ("PageSize/Page Size: *A4 B5\n", ""))[0] == ""
+    unread = lambda argv, t: (None, "FileNotFoundError")  # noqa: E731
+    assert sidedness("Q", [], unread)[0] == ""
+    assert sidedness("Q", ["sides=one-sided"], unread) == ("one", "-o sides=one-sided", "sides=two-sided-long-edge")
+    assert lp_option(["PageSize=A4 number-up=2"], "number-up") == "2" and lp_option(["number-up"], "number-up") == ""
     down = lambda argv, t: (None, "TimeoutExpired")  # noqa: E731 - queue を読めない = 未確認で通す
     f, i = check("Q", {(210, 297)}, run=down)
     assert not f and i[0].startswith("⚪"), (f, i)

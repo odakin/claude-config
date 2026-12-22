@@ -22,6 +22,9 @@
                    (= 照合が入る前に作られた出力ほど検査が薄い) ので、 formcase の出力なのに fidelity の宣言が無く、 案件にも
                    辿れない PDF は 🔴 (= 今の関門を通ったと言えない)。 CLI の所在 = 環境変数 FORMCASE_CLI、 無ければ PDF の上の
                    dir の manifest の頭の案内行。 formcase の出力でない PDF には何も言わない
+  8. 片面か両面か : 2 頁以上の PDF には、 刷る物で両面か片面かを選ぶ 1 行を出す (情報)。 --hook は、 2 頁以上の PDF が片面で出る
+                   lp (-o の片面の指定、 または片面が既定の queue) を、 理由が command に無ければ止める
+                   (office-automation.md#duplex-by-use、 判定 = lib/printer_media.py の sidedness)
   ※ 2. は PyMuPDF 製に限らない: headless browser の print-to-PDF が書く Type3 font も非埋め込み扱いで FAIL になる (実測)
 
 オプション:
@@ -43,6 +46,8 @@
                                      同じ command で代入した変数と cd は追う。 追えない引数 ($f 等) があれば command 中の
                                      全 .pdf を見る (取りこぼさない側)。 PDF が通ったら -d の queue の本体に用紙を聞き、
                                      合わなければ止める (PRINT_PREFLIGHT_PRINTER=0 で聞かない)。
+                                     2 頁以上の PDF が片面で出る lp は止める。 片面が求められる物なら command の頭に
+                                     PRINT_PREFLIGHT_ONE_SIDED='<片面にする理由>' を付ける (環境変数では読まない = 刷るたびに書く)。
                                      配線例 = hook の command を `python3 <この script> --hook` に (個人層の shim でもよい)
   --selftest                       : 合成 PDF で FAIL/PASS の両方を確認
 
@@ -170,6 +175,9 @@ def inspect(path, expect_pages=None, template=None, pages_check=True, fidelity=N
     infos.append("用紙: " + ", ".join(labels)
                  + " — lp の media 指定は本体の用紙設定を上書きしない = 本体の用紙サイズとトレイの紙を確認"
                  + " (本体に聞く = --printer <queue>)")
+    if n >= 2:
+        infos.append(f"両面か片面か: {n} 頁 = 読む物は長辺綴じの両面、 片面が求められる物 (窓口の様式など) だけ片面 "
+                     "(前の印刷の lp の引数を写さない。 office-automation.md#duplex-by-use)")
     if pages_check:
         blocking, lines = problems(doc)
         rec = read_record(doc)
@@ -540,8 +548,8 @@ def selftest():
     def fake(queue, sizes, opts, names=None):
         seen.append((queue, sizes, opts))
         return ["🔴 本体の用紙: 本体が報告するトレイの用紙 = B5 JIS (182×257 mm) / PDF = A4 (210×297 mm)"], []
-    rc, msg = hook(ev(f"lp -d Q -o sides=one-sided {two}"), env={}, printer_check=fake)
-    assert rc == 2 and "本体の用紙" in msg and seen == [("Q", {(210, 297)}, ["sides=one-sided"])], (rc, msg, seen)
+    rc, msg = hook(ev(f"lp -d Q -o sides=two-sided-long-edge {two}"), env={}, printer_check=fake)
+    assert rc == 2 and "本体の用紙" in msg and seen == [("Q", {(210, 297)}, ["sides=two-sided-long-edge"])], (rc, msg, seen)
     assert hook(ev(f"PRINT_PREFLIGHT_PRINTER=0 lp -d Q {two}"), env={}, printer_check=fake)[0] == 0
     assert hook(ev(f"lp -d Q {two}"), env={}, printer_check=lambda *x, **k: ([], ["⚪ 未確認"]))[0] == 0
     # M2: 本体に届いていない (2026-11-04) = 止めて網につなぐよう言う / 理由つきの PRINT_PREFLIGHT_QUEUE_REASON だけ通す
@@ -551,6 +559,30 @@ def selftest():
     assert hook(ev(f"PRINT_PREFLIGHT_QUEUE_REASON='網が戻ったら刷ってよい控え' lp -d Q {two}"), env={},
                 printer_check=unreach)[0] == 0
     assert hook(ev(f"PRINT_PREFLIGHT_QUEUE_REASON= lp -d Q {two}"), env={}, printer_check=unreach)[0] == 2
+    # M3: 2 頁以上の片面 = 理由が無ければ止める / 両面・1 頁・理由つき・両面が既定の queue・number-up で 1 面に収まる物は通す
+    one = os.path.join(d, "one.pdf"); write_selected(four, one, [1], raster=True, dpi=36)
+    vendor = lambda argv, t: ("VendorDuplex/Print Style: None *DuplexFront\nPageSize/Page Size: *A4\n", "")  # noqa: E731
+    simplex = lambda argv, t: ("Duplex/2-Sided Printing: *None DuplexNoTumble\n", "")  # noqa: E731
+    go = lambda cmd, q=vendor: hook(ev(cmd), env=E, sides=lambda *a: printer_media.sidedness(*a, run=q))  # noqa: E731
+    rc, msg = go(f"lp -d Q -o VendorDuplex=None -o PageSize=A4 {two}")
+    assert rc == 2 and "片面" in msg and "-o VendorDuplex=DuplexFront" in msg and "duplex-by-use" in msg, (rc, msg)
+    assert ONE_SIDED_REASON in msg and "宣言が無い" not in msg, msg
+    for cmd in (f"lp -oVendorDuplex=None {two}", f"lp -o 'PageSize=A4 VendorDuplex=None' {two}", f"lpr -P Q -o sides=one-sided {two}",
+                f"O='-d Q -o VendorDuplex=None'; lp $O {two}", f"V=None; lp -o VendorDuplex=$V {two}",
+                f"for f in {two}; do lp -o VendorDuplex=None $f; done", f"echo {two} | xargs lp -d Q -o VendorDuplex=None",
+                f"lp -o VendorDuplex=None {one} && lp -o VendorDuplex=None {two}",
+                f"{ONE_SIDED_REASON}= lp -o VendorDuplex=None {two}", f"{ONE_SIDED_REASON}=1 lp -o VendorDuplex=None {two}",
+                f"{ONE_SIDED_REASON}='窓口の様式' lp -o VendorDuplex=None {two} && lp -o VendorDuplex=None {two}"):
+        assert go(cmd)[0] == 2, cmd
+    for cmd in (f"lp -d Q {two}", f"lp -d Q -o VendorDuplex=DuplexFront {two}", f"lp -d Q -o VendorDuplex=None {one}",
+                f"lp -o VendorDuplex=None -o number-up=2 {two}", f"lp -o VendorDuplex=None {one}; lp -o VendorDuplex=DuplexFront {two}",
+                f"{ONE_SIDED_REASON}='窓口の様式' lp -d Q -o VendorDuplex=None {two}",
+                f"{ONE_SIDED_REASON}='窓口の様式'; lp -o VendorDuplex=None {two}"):
+        assert go(cmd)[0] == 0, (cmd, go(cmd)[1])
+    assert go(f"lp -d Q {two}", simplex)[0] == 2 and go(f"lp -d Q -o Duplex=DuplexNoTumble {two}", simplex)[0] == 0
+    rc, msg = go(f"lp -d Q -o VendorDuplex=None {four}")
+    assert rc == 2 and "宣言が無い" in msg and "両面にする指定" in msg, msg      # 頁の宣言と一緒に 1 回で言う
+    assert any("両面か片面か" in x for x in inspect(two)[1]) and not any("両面か片面か" in x for x in inspect(one)[1])
     # N: 雛形との照合 (K3): 宣言に fidelity を持つ PDF は、 雛形の図形の字が無ければ止め、 在れば通す。 雛形が無ければ ⚪ で通す
     import importlib.util
     import openpyxl
@@ -700,13 +732,14 @@ def selftest():
     finally:
         globals()["STATIC_TEXT"] = checker
     printer_media._selftest()
-    print("pdf-print-preflight selftest: 16/16 PASS (printer_media 含む)")
+    print("pdf-print-preflight selftest: 17/17 PASS (printer_media 含む)")
 
 
 HOOK_LP = re.compile(r"(^|[;&|\s])lpr?\s")
 HOOK_PDF = re.compile(r"(\"[^\"]*\.pdf\"|'[^']*\.pdf'|[^\s\"']+\.pdf)")
 HOOK_SEG = re.compile(r"&&|\|\||[;|\n]")
 HOOK_PREFIX = {"command", "sudo", "env", "nohup", "time", "exec", "do", "then", "else", "{", "(", "!", "export"}
+ONE_SIDED_REASON = "PRINT_PREFLIGHT_ONE_SIDED"  # 片面にする理由 (lp の command の頭に書く)
 HOOK_VAR = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
 
 
@@ -731,27 +764,32 @@ def _expand(tok, vars_):
 
 
 def lp_targets(cmd, cwd=""):
-    """command の中の lp / lpr の段 → (lp が見えたか, PDF の path, queue, -o の値, 追えない引数があったか, 代入された変数)。
-    段は && || ; | 改行で切る。 同じ command の中の代入と cd を順に追う (= `S=...; cd dir && lp $S/x.pdf` を解決する)。"""
-    vars_, pdfs, opts = {}, [], []
+    """command の中の lp / lpr の段 → (lp が見えたか, PDF の path, queue, -o の値, 追えない引数があったか, 代入された変数, 段ごとの job)。
+    段は && || ; | 改行で切る。 同じ command の中の代入と cd を順に追う (= `S=...; cd dir && lp $S/x.pdf` を解決する)。
+    job = {queue, opts, pdfs, unresolved, one_sided} (片面か両面かは lp ごとに違う = 様式と読む物を 1 つの command で刷れる)。
+    one_sided = その lp の頭 (か、 それより前の代入だけの段) に書いた片面にする理由。"""
+    vars_, pdfs, opts, jobs, reason = {}, [], [], [], ""
     queue, found, unresolved = None, False, False
     for seg in HOOK_SEG.split(cmd):
         try:
             words = shlex.split(seg, comments=True)
         except ValueError:
             words = seg.split()
-        i = 0
+        i, here = 0, None
         while i < len(words):
             m = re.match(r"^([A-Za-z_]\w*)=(.*)$", words[i])
             if m:
                 val = _expand(m.group(2), vars_)
                 if val is not None:
                     vars_[m.group(1)] = val
+                if m.group(1) == ONE_SIDED_REASON:
+                    here = m.group(2).strip()
             elif words[i] not in HOOK_PREFIX:
                 break
             i += 1
         rest = words[i:]
         if not rest:
+            reason = reason if here is None else here
             continue
         head = os.path.basename(rest[0])
         if head == "cd":
@@ -763,31 +801,40 @@ def lp_targets(cmd, cwd=""):
             continue
         found = True
         qflag = "-d" if head == "lp" else "-P"
-        args, j = rest[1:], 0
+        job = {"queue": None, "opts": [], "pdfs": [], "unresolved": False, "one_sided": reason if here is None else here}
+        jobs.append(job)
+        args, j = [], 0
+        for a in rest[1:]:  # `OPTS="-o …"; lp $OPTS x.pdf` の option を開く
+            val = _expand(a, vars_) if a.startswith("$") else None
+            args.extend(val.split() if (val or "").startswith("-") else [a])
         while j < len(args):
             a = args[j]
             if a in (qflag, "-o") and j + 1 < len(args):
+                job_val = _expand(args[j + 1], vars_) or args[j + 1]
                 if a == "-o":
-                    opts.append(args[j + 1])
+                    job["opts"].append(job_val)
                 else:
-                    queue = args[j + 1]
+                    job["queue"] = job_val
                 j += 2
                 continue
             if a.startswith(qflag) and len(a) > 2:
-                queue = a[2:]
+                job["queue"] = a[2:]
             elif a.startswith("-o") and len(a) > 2:
-                opts.append(a[2:])
+                job["opts"].append(a[2:])
             elif a.lower().endswith(".pdf") or "$" in a or any(c in a for c in "*?["):
                 path = _expand(a, vars_)
                 if path is None:
-                    unresolved = True
+                    unresolved = job["unresolved"] = True
                 else:
                     if not os.path.isabs(path) and cwd:
                         path = os.path.join(cwd, path)
                     hits = sorted(glob.glob(path)) if any(c in path for c in "*?[") else [path]
-                    pdfs.extend(h for h in hits if h.lower().endswith(".pdf"))
+                    job["pdfs"].extend(h for h in hits if h.lower().endswith(".pdf"))
             j += 1
-    return found, pdfs, queue, opts, unresolved, vars_
+        pdfs.extend(job["pdfs"])
+        opts.extend(job["opts"])
+        queue = job["queue"] or queue
+    return found, pdfs, queue, opts, unresolved, vars_, jobs
 
 
 def pdf_sizes(path):
@@ -799,9 +846,37 @@ def pdf_sizes(path):
     return out
 
 
-def hook(payload: dict, env=None, printer_check=None) -> tuple:
+def one_sided_jobs(jobs, pages, sides=None) -> list:
+    """2 頁以上の PDF が、 理由の無いまま片面で出る lp → 1 本ずつの行。 pages = {path: 頁数}。 追えない引数のある lp は、
+    command に見えた PDF 全部を見る。 number-up (1 面に何頁も) で 1 面に収まる物は数えない。"""
+    out = []
+    for job in jobs:
+        if len(job["one_sided"]) >= 2:
+            continue
+        up = printer_media.lp_option(job["opts"], "number-up")
+        up = int(up) if up.isdigit() and int(up) else 1
+        faces = {p: -(-pages[p] // up) for p in (pages if job["unresolved"] else job["pdfs"]) if p in pages}
+        if not any(n >= 2 for n in faces.values()):
+            continue
+        side, why, two_sided = (sides or printer_media.sidedness)(job["queue"], job["opts"])
+        if side != "one":
+            continue
+        out.extend(f"🔴 片面: {p} = {n} 面 → 片面だと紙 {n} 枚、 両面なら {(n + 1) // 2} 枚 ({why})。 両面にする指定 = -o {two_sided}"
+                   for p, n in faces.items() if n >= 2)
+    return list(dict.fromkeys(out))
+
+
+ONE_SIDED_FIX = [
+    "  - 片面: 何を刷るかで選び直す (前の印刷の lp の引数を写さない)。 読む物 (自分用の資料・講義のノート・原稿・配る資料) = 長辺綴じの両面",
+    "        = 片面の指定を上の「両面にする指定」 に替えて打ち直す。 片面が求められる物 (窓口に出す様式・コピー機に掛ける原稿・",
+    "        貼り出す物・1 頁ずつ分けて使う物) だけ、 command の頭に " + ONE_SIDED_REASON + "='<片面にする理由>' を付ける。",
+]
+
+
+def hook(payload: dict, env=None, printer_check=None, sides=None) -> tuple:
     """PreToolUse(Bash) の入力 → (exit code, stderr の文)。 `lp` / `lpr` に .pdf を渡す command だけを見て、 PDF ごとに
     inspect を回す。 1 本でも FAIL なら 2 (= 実行前に止め、 理由を model に返す)。 それ以外・読めない入力は 0 (fail-open)。
+    2 頁以上の PDF が理由の無いまま片面で出る lp も 2 (one_sided_jobs、 conventions/office-automation.md#duplex-by-use)。
     PDF が通ったら、 lp の queue の本体にトレイの用紙を聞き (lib/printer_media.py)、 PDF の寸法と合わなければ 2。
 
     見るのは lp / lpr の引数の PDF だけ: 以前は command 中の全 .pdf を見ていたので、 `preflight 元.pdf --rasterize 刷る.pdf
@@ -817,7 +892,7 @@ def hook(payload: dict, env=None, printer_check=None) -> tuple:
     if ".pdf" not in cmd or not HOOK_LP.search(cmd):
         return 0, ""
     cwd = (payload or {}).get("cwd") or ""
-    found, paths, queue, opts, unresolved, vars_ = lp_targets(cmd, cwd)
+    found, paths, queue, opts, unresolved, vars_, jobs = lp_targets(cmd, cwd)
     if not found or unresolved:
         for m in HOOK_PDF.finditer(cmd):
             tok = m.group(1).strip("\"'")
@@ -825,7 +900,12 @@ def hook(payload: dict, env=None, printer_check=None) -> tuple:
             if not os.path.isabs(path) and cwd:
                 path = os.path.join(cwd, path)
             paths.append(path)
-    fails, sizes, seen = [], set(), set()
+    if not found:  # lp が段の先頭に無い形 (xargs lp・sh -c 'lp …') = command の字から queue と -o を拾う
+        q = re.search(r"\s-[dP]\s*([\w.-]+)", cmd)
+        why = re.search(ONE_SIDED_REASON + r"=(\S+)", cmd)
+        jobs = [{"queue": q.group(1) if q else None, "opts": re.findall(r"\s-o\s*([\w.-]+=[\w.-]+)", cmd), "pdfs": [],
+                 "unresolved": True, "one_sided": why.group(1).strip("\"'") if why else ""}]
+    fails, sizes, seen, pages = [], set(), set(), {}
     for path in paths:
         if path in seen or not os.path.isfile(path):
             continue
@@ -833,11 +913,20 @@ def hook(payload: dict, env=None, printer_check=None) -> tuple:
         try:
             findings, infos = inspect(path, env=env)
             sizes |= pdf_sizes(path)
+            pages[path] = fitz.open(path).page_count
         except Exception as e:  # noqa: BLE001 - 読めない PDF は止めずに知らせない (fail-open、 lp 側が失敗を出す)
             print(f"pdf-print-preflight --hook: {path} を読めない ({type(e).__name__})", file=sys.stderr)
             continue
         if findings:
             fails.append(f"── {path}\n" + "\n".join(["  · " + i for i in infos] + ["  " + f for f in findings]))
+    one_sided = one_sided_jobs(jobs, pages, sides)
+    if one_sided and not fails:
+        return 2, "\n".join([
+            "[print-preflight] 2 頁以上の PDF を片面で刷ろうとしている (片面にする理由が command に無い):",
+            *["  " + x for x in one_sided], "",
+            "対処 (直してから lp を打ち直す):", *ONE_SIDED_FIX,
+            "正本: conventions/office-automation.md#duplex-by-use",
+        ])
     if not fails:
         if not (found and sizes) or "0" in (env.get("PRINT_PREFLIGHT_PRINTER"), vars_.get("PRINT_PREFLIGHT_PRINTER")):
             return 0, ""
@@ -864,7 +953,7 @@ def hook(payload: dict, env=None, printer_check=None) -> tuple:
         ])
     msg = "\n".join([
         "[print-preflight] 印刷前 preflight FAIL — この PDF はそのまま lp に渡さない (文字化け / 窓口に出さない頁 / どの頁を出すかの宣言なし / 様式の案件の出力が今の関門に落ちる):",
-        *fails, "",
+        *fails, *["  " + x for x in one_sided], "",
         "対処 (直してから lp を打ち直す):",
         "  - 頁: 窓口に出す頁だけの file を作る = pdf-print-preflight.py <元の PDF> --extract <刷る.pdf> --pages <頁>",
         "        (lp -o page-ranges は無視される queue がある = 頁は file で選ぶ。 説明書き・記載例・控え・マスタ・白紙は刷らない。",
@@ -877,6 +966,7 @@ def hook(payload: dict, env=None, printer_check=None) -> tuple:
         "  - 様式の案件: 前の issue の出力 = 今の issue の出力 (上の行に名前) を刷る。 今の関門に落ちる出力 = formcase.py reopen → build で",
         "        作り直す (作った後に検査が強くなった出力は、 作った時の合格を持ち越さない)。 そのまま出すと人が決めたなら、 その言葉を",
         "        formcase.py annotate --gate-waiver に記録する (規約 = conventions/form-case-pipeline.md#regate)。",
+        *(ONE_SIDED_FIX if one_sided else []),
         "  - 刷る頁の一覧 (上) を user に 1 行で伝えてから刷る。 crop 目視 + remote の user には全頁 PNG。",
         "正本: conventions/office-automation.md#print-preflight / #print-submission-pages-only",
     ])
