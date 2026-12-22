@@ -21,10 +21,15 @@ conventions/audio-transcription.md (#hallucination-runs / #loop-runs-in-speech)�
                         [--title "見出しの 1 行目"] [--srt <out.srt>] [--work <dir>]
   whisper-transcribe.py <音声> --from-srt <whisper-cli で起こし済みの SRT> -o <out.txt> --srt <直した SRT>
                         # 全体は転写し直さず、 既存の SRT のループ区間だけ -mc 0 で直す
+  whisper-transcribe.py <音声> --window 12:00-12:40 --window 1:20:00-1:21:15 -o <out.txt>
+                        # その区間だけを起こす (3 本まで並べて走る)。 書き出す時刻は元の録音の時刻
   whisper-transcribe.py selftest     # 通信も whisper も使わない部品の自己検査
 
 必要なもの: ffmpeg / whisper-cli (whisper.cpp) / model file
   (既定 = ~/.cache/whisper-cpp/ggml-large-v3-turbo.bin、 --model か env WHISPER_MODEL で変える)。
+--window = 会議ツールの文字起こしが化けた所・約束や数字を確かめたい所だけを起こし直す。 全体を通すより早く、 区間ごとに
+音量を揃えてから渡す (小さい声の区間は、 そのままだと決まり文句の幻聴になりやすい)。 時刻は元の録音の時刻に直して書く
+(切り出した音声の時刻に手で足し算をすると、 ずれる)。 前後に数秒の余裕を入れて指定する (端の語は欠けやすい)。
 所要時間: whisper の速さ次第 (Apple Silicon で 80 分の音声がおよそ 10〜15 分)。 長いので background で回す。
 ⚠️ 機械転写 = 固有名詞・数字は別の源 (板書・資料) と突き合わせて使う。
 """
@@ -36,6 +41,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 DEFAULT_MODEL = os.environ.get("WHISPER_MODEL", str(Path.home() / ".cache/whisper-cpp/ggml-large-v3-turbo.bin"))
@@ -83,6 +89,26 @@ def windows(runs, pad_ms: int, total_ms: int) -> list[tuple[int, int]]:
         else:
             merged.append([a, z])
     return [(a, z) for a, z in merged]
+
+
+def parse_window(text: str) -> tuple[int, int]:
+    """'12:00-12:40' / '720-760' (秒) → (開始 ms, 終了 ms)。"""
+    def one(t: str) -> int:
+        p = [float(v) for v in t.strip().split(":")]
+        if len(p) > 3 or any(v >= 60 for v in p[1:]) or min(p) < 0:
+            raise ValueError
+        return round(sum(v * 60 ** i for i, v in enumerate(reversed(p))) * 1000)
+    try:
+        a, z = (one(t) for t in text.split("-"))
+    except ValueError:
+        raise SystemExit(f"--window は 開始-終了 ([h:]mm:ss か秒): {text!r}")
+    if a >= z:
+        raise SystemExit(f"--window の終わりが始まりより前: {text!r}")
+    return a, z
+
+
+def shift(blocks, by_ms: int) -> list[tuple[int, int, str]]:
+    return [(a + by_ms, z + by_ms, t) for a, z, t in blocks]
 
 
 def splice(base, redo_by_window: dict) -> list[tuple[int, int, str]]:
@@ -159,6 +185,40 @@ def transcribe(args) -> int:
     return 0
 
 
+def transcribe_windows(args) -> int:
+    """指定した区間だけを起こす。 区間ごとに切り出し・音量を揃え・転写し、 時刻を元の録音の時刻に戻す。"""
+    src = Path(args.audio).expanduser()
+    ws = sorted(parse_window(w) for w in args.window)
+    with tempfile.TemporaryDirectory() as tmp:
+        def one(k: int):
+            a, z = ws[k]
+            wav = Path(args.work or tmp) / f"window{k}.wav"
+            wav.parent.mkdir(parents=True, exist_ok=True)
+            run(["ffmpeg", "-loglevel", "error", "-y", "-ss", f"{a / 1000:.3f}", "-i", str(src), "-t", f"{(z - a) / 1000:.3f}",
+                 "-af", "loudnorm=I=-16:TP=-1.5", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav)])
+            got = shift(whisper(args.model, args.lang, wav, wav.with_suffix(""), []), a)
+            print(f"      {hms(a)}–{hms(z)}: {len(got)} 行", flush=True)
+            return got
+        print(f"[1/2] {len(ws)} 区間を転写", flush=True)
+        with ThreadPoolExecutor(3) as ex:
+            parts = list(ex.map(one, range(len(ws))))
+    lines = [f"# {args.title or src.stem} (区間だけ)",
+             f"# 源 = {src.name} を whisper.cpp ({Path(args.model).name}, -l {args.lang}) で機械転写 (whisper-transcribe.py --window)、"
+             " 時刻は元の録音の時刻",
+             "# ⚠️ 機械転写 = 固有名詞・数字は別の源と突き合わせて使う。 決まり文句 (「ご視聴ありがとうございました」 など) は無音・小さい声の幻聴"]
+    for (a, z), got in zip(ws, parts):
+        loops = find_loop_runs(got, 4)
+        lines.append(f"## {hms(a)}–{hms(z)}" + (" ⚠️ 同じ文の繰り返しがある (引用しない)" if loops else ""))
+        lines += [f"[{hms(t0)}] {t}" for t0, _, t in got]
+    out = Path(args.output).expanduser()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if args.srt:
+        Path(args.srt).expanduser().write_text(to_srt([b for p in parts for b in p]), encoding="utf-8")
+    print(f"[2/2] {out}", flush=True)
+    return 0
+
+
 def selftest() -> int:
     fails = []
 
@@ -180,6 +240,18 @@ def selftest() -> int:
     check(got == [(0, 900, "a"), (1800, 2500, "b1"), (2600, 3400, "b2"), (6000, 6900, "c")], "窓の中の行を転写し直しで差し替え、 窓の外の出力は捨てる")
     check(hms(3723000) == "1:02:03", "時刻を h:mm:ss に")
     check(parse_srt(to_srt(base)) == base, "SRT の書き出しと読み込みが往復する")
+    check([parse_window(w) for w in ("12:00-12:40", "1:20:00-1:21:15", "5-7.5")]
+          == [(720000, 760000), (4800000, 4875000), (5000, 7500)], "区間の指定を ms に")
+
+    def refuses(w):
+        try:
+            parse_window(w)
+        except SystemExit:
+            return True
+        return False
+
+    check(all(refuses(w) for w in ("12:40-12:00", "12:00", "1:75-2:00", "a-b")), "読めない区間・逆向きの区間は止まる")
+    check(shift([(1000, 2000, "a")], 720000) == [(721000, 722000, "a")], "区間の時刻を元の録音の時刻に戻す")
     print("whisper-transcribe selftest:", "ALL PASS" if not fails else f"FAIL {fails}")
     return 1 if fails else 0
 
@@ -199,7 +271,11 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--pad", type=int, default=10, help="転写し直す窓の前後に足す秒 (既定 10)")
     ap.add_argument("--from-srt", help="全体の転写は済んでいる SRT (同じ音声を whisper-cli で起こしたもの)。"
                                        "渡すと全体は転写し直さず、 ループ区間だけ -mc 0 で直す")
-    return transcribe(ap.parse_args(argv))
+    ap.add_argument("--window", action="append", help="この区間だけを起こす 開始-終了 ([h:]mm:ss か秒)。 何個でも")
+    args = ap.parse_args(argv)
+    if args.window and args.from_srt:
+        ap.error("--window と --from-srt は一緒に使えない")
+    return transcribe_windows(args) if args.window else transcribe(args)
 
 
 if __name__ == "__main__":

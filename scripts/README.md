@@ -32,6 +32,7 @@
 - **[audit-hooks.sh](audit-hooks.sh)** — 4 軸 hook 配信 audit (= silent malfunction の構造的検出、 (d) は自動部分のみ)
 - **[audit-public-repos.sh](audit-public-repos.sh)** — 全 public repo の leak 定期監査（週次 scheduled-task 対象）
 - **[audit-push-provenance.py](audit-push-provenance.py)** — ある session の commit を載せた push が、 他 session の (または trailer の無い) commit も一緒に公開していないかを、 各 repo の remote-tracking ref の reflog (`update by push`) と commit の `Agent-Session` trailer から事後に監査する。--selftest 内蔵。
+- **[board-photo-merge.py](board-photo-merge.py)** — 板書を直した後に撮った寄りの写真から、 直した所だけを広い写真の同じ位置に重ねる。 --selftest 内蔵。
 - **[book-lookup.py](book-lookup.py)** — 本の書誌・図書館の所蔵・価格と入手できるかを、 ISBN や書名からまとめて引く (CiNii Books / 図書館 OPAC / openBD / 紀伊國屋 / 楽天)。--selftest 内蔵。
 - **[bootstrap-stdio-mcps.sh](bootstrap-stdio-mcps.sh)** — generic auto-bootstrap library for self-hosted stdio MCPs.
 - **[bootstrap-stdio-mcps.test.sh](bootstrap-stdio-mcps.test.sh)** — self-test for the generic stdio MCP bootstrap library.
@@ -500,6 +501,7 @@
 - **[verify-form-guidance.py](verify-form-guidance.py)** — 官製様式の「記入要領 (赤字/青字)」 が提出物に残置していないか検出。
 - **[verify-prototype-feedback.py](verify-prototype-feedback.py)** — Verify a prototype-feedback record and its local packet.
 - **[verify-verbatim-move.py](verify-verbatim-move.py)** — 「移しただけ」 の変更を読まずに検算する: 指定 file から消えた行が、すべて移動先 (同じ file を含む) に追加行として現れるかを git の差分で数える。markdown link の深さの付け替えは --normalize-links で同一視する。
+- **[video-frame-sheet.py](video-frame-sheet.py)** — 長い録画から等間隔 (または指定の時刻) のコマを切り出し、 時刻の札つきの一覧 PNG に並べる。 --selftest 内蔵。
 - **[web-page-watch.py](web-page-watch.py)** — 公開 web ページの本文が変わったら知らせる (台帳の URL を定期に読み、 目印で切り出した本文の差分を state に残して、 macOS 通知と SessionStart 用の行を出す。 標準ライブラリだけで動き、 YAML 台帳のときだけ PyYAML が要る)
 - **[whisper-transcribe.py](whisper-transcribe.py)** — 録音を whisper.cpp で文字起こしし、 同じ語の繰り返し (ループ) が出た区間を自動で転写し直す。
 - **[with-gnu-userland.sh](with-gnu-userland.sh)** — macOS で Homebrew の GNU coreutils / sed / grep / findutils を PATH 先頭に差して command を走らせる (CI の ubuntu と同じ BSD/GNU 差を push 前に再現)

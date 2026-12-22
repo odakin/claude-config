@@ -1,7 +1,7 @@
 <!-- doc-meta
-when: 板書写真 PDF に close-up annotation を統合するとき
+when: 板書写真 PDF に close-up annotation を統合するとき + 板書を直した後に、 直した所だけを寄りで撮り直した写真があるとき (#corrected-close-up)
 category: office
-summary: 板書写真 PDF で「広域 + close-up annotation」 2 枚を 1 page に統合する手順 (= Keynote 手作業経路 〔黒板 theme + 透過 chalk PNG overlay〕 を推奨、 PIL inline composite は anchor 明確時のみ。 free-form 配置は user が掴んでドラッグ、 AppleScript で .key auto 生成 + slide PNG export までを台本化、 chalk-only RGBA mask threshold 100-140 + Gaussian blur 1.5 px の標準値、 板書 reflex の延長)
+summary: 板書写真 PDF で「広域 + close-up」 2 枚を 1 page に統合する手順。 直した後の撮り直しは、 同じ字が両方に写っているので scripts/board-photo-merge.py が射影変換で自動で重ねる。 注を後から置く場合 (= Keynote 手作業経路 〔黒板 theme + 透過 chalk PNG overlay〕 を推奨、 PIL inline composite は anchor 明確時のみ。 free-form 配置は user が掴んでドラッグ、 AppleScript で .key auto 生成 + slide PNG export までを台本化、 chalk-only RGBA mask threshold 100-140 + Gaussian blur 1.5 px の標準値、 板書 reflex の延長)
 -->
 # Chalkboard close-up merge — 板書写真の close-up annotation を広域写真に統合
 
@@ -12,6 +12,25 @@ summary: 板書写真 PDF で「広域 + close-up annotation」 2 枚を 1 page 
 これを「広域 1 枚に close-up 注を merge した 1 page」 に統合し、 close-up page を落として PDF を圧縮するための **decision flow + 実装 recipe** を以下に置く。
 
 初出: 2026-06-19 量子力学 (発展) 第10回、 ∫ℏ dk の ℏ が dk の Jacobian であることを示す「係数」 注を p4 close-up から p3 広域に merge。
+
+---
+
+## <a id="corrected-close-up"></a>先に見分ける — 寄りは「直した後の撮り直し」 か「注の追記」 か
+
+寄りに写っているのが**元の位置に書き直された字** (式の訂正・約分の線) なら、 下の 2 つの経路を使わない。
+周りの直していない字が両方の写真に写っているので、 置き場所・大きさ・傾きは字の対応から決まり、 人が合わせる所が無い:
+
+```bash
+python3 scripts/board-photo-merge.py board.pdf --wide 5 --close 6 --out board-new.pdf
+```
+
+- 道具がすること: 特徴点の対応 → 射影変換 → 明るさを合わせる → 字の違う所だけを差し替える → 寄りの頁を落とす。 ほかの頁は 1 byte も変えない
+- **確認の画像 (直す前と後の上下) を必ず開く**。 見る所 = 直した線が途中で切れていないか、 直す前の字が残っていないか、 黒板の縁や粉受けを差し替えていないか。 外れていれば `--region x0,y0,x1,y1` で場所を渡す
+- **差の出た画素だけを差し替えない** — 書き足した線が元の字に重なる所は差として出ず、 1 本の線が途切れる (実測)。 近い差をまとめた箱ごと替える
+- **縮める写真は、 2 倍で重ねてから面積平均で縮める** — 射影変換でそのまま縮めると字の線が細り、 差し替えた所だけ薄く見える (実測)
+- 元の PDF は控えに移してから置き換える (道具は入力への上書きを断る)
+
+寄りが、 広域に無い**注を足した**もので、 空いた場所に置く・矢印で引くなら、 下の表で選ぶ。
 
 ---
 
