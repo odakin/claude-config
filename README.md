@@ -64,7 +64,7 @@ To install the shared conventions for Codex without changing the Claude Code
 setup, run after cloning:
 
 ```bash
-./scripts/setup-codex.sh --repo-root .. --set-default-effort high --configure-safe-local
+./scripts/setup-codex.sh --repo-root .. --set-default-effort xhigh --configure-safe-local
 ```
 
 The installer creates user-local layer-4 entry points to this repository's

@@ -63,7 +63,7 @@ cd claude-config && ./setup.sh
 Claude Code の設定を変えずに同じ共有規約を Codex にも導入するには、clone 後に次を実行する:
 
 ```bash
-./scripts/setup-codex.sh --repo-root .. --set-default-effort high --configure-safe-local
+./scripts/setup-codex.sh --repo-root .. --set-default-effort xhigh --configure-safe-local
 ```
 
 この installer は本公開リポの layer-1 source を選ぶ user-local layer-4 entry point を作る。
