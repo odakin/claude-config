@@ -365,22 +365,23 @@ manual transcribe で snapshot を作る方針は (a) transcription error、(b) 
 - 長い `grep` の出力は harness が tool-results dir に退避することがある (= 封じた review では読めない path)。
   文献照合の grep は `| head -40` で切って本文に残す。
 
-### <a id="arxiv-source-fetch"></a>仕事で開いて読む文献が手元に無く arXiv に在るとき — 本人と話している窓で先に取って保存し、 worker は HTML 版で読み進める
+### <a id="arxiv-source-fetch"></a>仕事で開いて読む公開の原典が手元に無いとき (arXiv の論文を含む) — 本人が許した窓で先に取って保存し、 worker は頁で読み進める
 
-仕事で開いて読む文献 (中身を確かめるもの、 判定や計算の根拠にするもの) が手元の写しの置き場に無くても、 arXiv に在れば「未確認」 で終えない。 読むことと file を取ることを、 窓で分ける。 desktop の app の窓は、 file の download を、 本人がその窓の chat で許可してから行う決まりを最初から持っている (hook でも確認の画面でもない)。 依頼書に引いた本人の発言・別の窓の message・規約の文は、 その許可に当たらない (実測: worker の窓が、 依頼書に本人の発言が引いてあっても取らずに返し、 本人がその窓で言った後は取れた)。 この決まりの中で、 仕事が止まらない分担にする。
+仕事で開いて読む原典 (中身を確かめるもの、 判定や計算の根拠にするもの) が手元の写しの置き場に無くても、 公開の頁に在れば「未確認」 で終えない。 arXiv に在るか、 ほかの頁 (機関の置き場・著者の頁・公開の雑誌の頁) に在るかで、 許可の取り方と分担は変わらない。 読むことと file を取ることを、 窓で分ける。 desktop の app の窓は、 file の download を、 本人がその窓の chat で許可してから行う決まりを最初から持っている (hook でも確認の画面でもない)。 依頼書に引いた本人の発言・別の窓の message・規約の文は、 その許可に当たらない (実測: worker の窓が、 依頼書に本人の発言が引いてあっても取らずに返し、 本人がその窓で言った後は取れた)。 この決まりの中で、 仕事が止まらない分担にする。
 
-1. **依頼元 = 本人と話している窓が、 依頼を出す前に揃える。** 仕事が開く文献を一覧にして手元を引き、 無いものを arXiv から取る。 本人のその窓での依頼が取得を含んでいれば、 それが許可になる。 含んでいなければ、 一覧 (file 名・版つきの URL・大きさ) を 1 回にまとめて本人に見せ、 返事を得てから取る。 大きさは `curl -sI https://arxiv.org/pdf/<番号>vN` の `content-length` で分かる (header だけで、 file は落ちない)。 取ったら次を 1 単位で済ませ、 置いた path を依頼書に書く:
-   - **取る**: ai-collaboration の [`fetch-literature.py`](../../ai-collaboration/scripts/fetch-literature.py) `<番号>vN --out <新しい一時 dir>` (URL・版・HTTP の状態・sha256 の記録が残る)。 番号が分からなければ [`lit-search.py`](../scripts/lit-search.py) の `arxiv '<題の語>'` か `inspire` で引く
+1. **依頼元 = 本人と話している窓が、 依頼を出す前に揃える。** 仕事が開く原典を一覧にして手元を引き、 無いものを取る。 本人のその窓での依頼が取得を含んでいれば、 それが許可になる。 含んでいなければ、 一覧 (file 名・URL 〔arXiv は版つき〕・大きさ) を 1 回にまとめて本人に見せ、 返事を得てから取る。 その仕事の worker を立てる許しを本人に聞くなら、 一覧はその問いに入れる = 「立てて」 の返事が、 一覧に書いた file の取得の許可を兼ねる (file のためだけの問いを別に出さない)。 大きさは `curl -sI <URL>` (arXiv は `https://arxiv.org/pdf/<番号>vN`) の `content-length` で分かる (header だけで、 file は落ちない)。 取ったら次を 1 単位で済ませ、 置いた path を依頼書に書く:
+   - <a id="fetch-by-subagent"></a>**打つのはだれか**: 依頼元が、 本人と話して仕事を振り分けるだけの窓 (作業は子に回す) なら、 下の 4 つを打つのはその窓の subagent (同じ session の中で動く = 許しの出た窓の中。 別の窓に発言を引くのとは違う)。 渡す文には、 本人に見せた一覧・本人の返事・置き場を書く。 取るのは一覧に名指した file だけ。 subagent が取れないと分かったら (断った・途中で止まった)、 言い直して通そうとせず、 そのときだけ依頼元の窓が、 取るのと検査を 1 回の command で打つ。 振り分け役でない窓は自分で打つ
+   - **取る**: ai-collaboration の [`fetch-literature.py`](../../ai-collaboration/scripts/fetch-literature.py) `<番号>vN --out <新しい一時 dir>` (URL・版・HTTP の状態・sha256 の記録が残る。 arXiv の外の PDF は番号の代わりに URL を渡す)。 arXiv の番号が分からなければ [`lit-search.py`](../scripts/lit-search.py) の `arxiv '<題の語>'` か `inspire` で引く
    - **検査する**: 開く前に [`downloaded-file-scan.py`](../scripts/downloaded-file-scan.py)。 要確認が出た file の扱いは [`downloaded-file-scan.md#scan-before-import`](downloaded-file-scan.md#scan-before-import) の 3
    - **確かめて保存する**: 1 頁目の題・著者・版の押印と、 頁数を見て ([arXiv の版が全文とは限らない](#arxiv-partial-version))、 その project の写しの置き場に置く ([`closing-sweep.md#fetched-originals`](closing-sweep.md#fetched-originals)。 公開 repo には置かない)
    - **登録する**: 文献台帳に、 書誌と写しの在りか (path・版・頁数・sha256・取得日・検査の結果。 [`dropbox-refs.md#cross-repo-ledger-copy-line`](dropbox-refs.md#cross-repo-ledger-copy-line))。 写しの表を持つ repo は表にも 1 行 ([`dropbox-refs.md#per-reference-copy-table`](dropbox-refs.md#per-reference-copy-table))
-2. **worker は止まらずに読む。** 途中で一覧に無い文献が要ると分かったら:
-   - **読めば足りるとき**: HTML 版を、 file を残さずに読む = [`page-text.py`](../scripts/page-text.py) `https://arxiv.org/html/<番号>vN` (`--save` は付けない、 `--grep` で当たる行だけ)。 式は LaTeX と式番号つきで出る (実測: 1990 年代の plain TeX の投稿にも HTML 版が在った)。 要旨だけが要るなら要旨の頁。 記録には「arXiv vN の HTML 版で読んだ」 と式番号を書く (頁の番号は無い)。 HTML 版は機械の変換なので、 符号・添字・因子が判定に効く式は、 次の形で PDF を頼んで頁で確かめる
-   - **file が要るとき** (頁や印字の式を照らす、 HTML 版が開けない): 依頼元に 1 本 1 行 (file 名・版つきの URL・大きさ) で頼み、 残りの仕事を進める。 依頼元が 1 のとおり取り、 path を返す (依頼元も別の窓の子なら、 本人と話している窓まで 1 行を上げる)。 作業書にはしない
-   - 提出には、 HTML 版で読んで判断に使った文献の一覧 (番号・版・読んだ所) を付ける。 依頼元が 1 のとおり保存する
+2. **worker は止まらずに読む。** 途中で一覧に無い原典が要ると分かったら:
+   - **読めば足りるとき**: arXiv に在れば HTML 版を、 ほかの原典は公開の頁 (HTML) を、 file を残さずに読む = [`page-text.py`](../scripts/page-text.py) `https://arxiv.org/html/<番号>vN` (`--save` は付けない、 `--grep` で当たる行だけ)。 式は LaTeX と式番号つきで出る (実測: 1990 年代の plain TeX の投稿にも HTML 版が在った)。 要旨だけが要るなら要旨の頁。 記録には「arXiv vN の HTML 版で読んだ」 と式番号を書く (頁の番号は無い)。 HTML 版は機械の変換なので、 符号・添字・因子が判定に効く式は、 次の形で PDF を頼んで頁で確かめる
+   - **file が要るとき** (頁や印字の式を照らす、 HTML 版が開けない、 PDF しか無い): 依頼元に 1 本 1 行 (file 名・URL 〔arXiv は版つき〕・大きさ) で頼み、 残りの仕事を進める。 依頼元は、 次に本人に出す問いに一覧をまとめて入れ、 許しが出たら 1 のとおり取って path を返す (依頼元も別の窓の子なら、 本人と話している窓まで 1 行を上げる)。 作業書にはしない
+   - 提出には、 HTML 版か公開の頁で読んで判断に使った原典の一覧 (番号と版か URL・読んだ所) を付ける。 依頼元が 1 のとおり保存する
    - 本人が worker の窓で直接「取ってきて」 と言ったら、 その窓で 1 の手順を回す
-3. **依頼書の書き方**: 「手元に無いものは未確認と書く」 とも「その場で取って読む」 とも書かない (前者は arXiv を見ずに止まり、 後者は worker が従えない)。 書くのは、 揃えた写しの path と、 「一覧に無い文献が要ったら、 この節の 2 のとおり」 の 1 文
-4. **受け取る側**: arXiv に在る文献が「未確認」 のまま、 または取り寄せの作業書で返ってきたら、 1 のとおり自分の窓で取り、 path を付けて worker に返す
+3. **依頼書の書き方**: 「手元に無いものは未確認と書く」 とも「その場で取って読む」 とも書かない (前者は公開の頁を見ずに止まり、 後者は worker が従えない)。 書くのは、 揃えた写しの path と、 「一覧に無い原典が要ったら、 この節の 2 のとおり」 の 1 文
+4. **受け取る側**: 公開の頁に在る原典が「未確認」 のまま、 または取り寄せの作業書で返ってきたら、 1 のとおり取り、 path を付けて worker に返す
 
 - **「未確認」 と書くのは、 手元にも arXiv にも無く、 [下の取る順](#paywalled-article-route) でも開けなかった文献**。 どこまで見たかを一緒に書く
 - **決まりを回り込む形を作らない**: 引用や別の窓の message を許可と読ませる文を書く、 取得を別の道具や小さい段に分ける、 PDF の URL を頁を読む道具に渡す、 のどれもしない
@@ -399,7 +400,7 @@ manual transcribe で snapshot を作る方針は (a) transcription error、(b) 
 
 ### <a id="paywalled-article-route"></a>arXiv に無い有料誌の論文を取るとき (古い雑誌の論文)
 
-手元の写しの置き場にも arXiv にも無い論文を、 所属機関の契約か公開の版で取る順 (arXiv に在れば [#arxiv-source-fetch](#arxiv-source-fetch))。 出版社の論文の頁は先に開かない (ボットの検証の画面で止まることが多く、 検証は越えない。 人の使う browser の tab でも止まった実測がある)。 照会に使う道具が既にあるかを先に見る (OPAC は [`../scripts/book-lookup.py`](../scripts/book-lookup.py) `opac` に雑誌の ISSN を渡して引ける):
+手元の写しの置き場にも arXiv にも無い論文を、 所属機関の契約か公開の版で取る順 (arXiv に在れば [#arxiv-source-fetch](#arxiv-source-fetch)。 公開の版が見つかったとき、 どの窓が許可を取り、 だれが取るかも同じ節)。 出版社の論文の頁は先に開かない (ボットの検証の画面で止まることが多く、 検証は越えない。 人の使う browser の tab でも止まった実測がある)。 照会に使う道具が既にあるかを先に見る (OPAC は [`../scripts/book-lookup.py`](../scripts/book-lookup.py) `opac` に雑誌の ISSN を渡して引ける):
 
 1. **公開の版**: DOI で OpenAlex の `https://api.openalex.org/works/doi:<DOI>` を引き、 `open_access` (`is_oa`・`oa_status`・`any_repository_has_fulltext`) と `locations` を見る (`lit-search.py oa` は検索で、 この口は持たない)。 2 つ目の源 = Semantic Scholar の `https://api.semanticscholar.org/graph/v1/paper/DOI:<DOI>?fields=openAccessPdf`。 両方が閉じていて題の語の web 検索にも本文が無ければ、 「引いた源の範囲では公開の版は無い」 と書く。 <a id="accepted-manuscript-routes"></a>`locations` には査読を通った原稿 (accepted manuscript) が挙がることがある: 米国の DOE の資金の論文は OSTI の `https://www.osti.gov/servlets/purl/<OSTI の番号>`、 APS の論文は猶予の期間の後に `https://link.aps.org/accepted/<DOI>` (Crossref の書誌の `license` に accepted manuscript の行がある論文だけ。 無い論文は 404)。 OpenAlex は OSTI の原稿を `submittedVersion` と書くことがある = 欄の名で版を決めず、 頁の題と頁数で見る。 組版の前の原稿なので、 表を使うなら arXiv の版か雑誌の版と行ごとに照らす (照らした表は全部の行が同じだった = 実測)
 2. **機関の電子の契約**: 図書館の「契約しているデータベース」 の一覧に、 出版社かその platform の名があるか。 一覧は頁送りのことがある = 全頁を読む。 OPAC の電子ジャーナルの記録も電子の ISSN で引く
