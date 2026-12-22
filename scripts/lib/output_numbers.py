@@ -12,8 +12,8 @@ arXiv の番号の形 (4 桁 . 4〜5 桁) は除く。指数は 3 桁まで、�
 
 記録を探すのは呼び手が渡す repo の追跡済み作業ツリー。対象の拡張子は
 md / tex / txt / out / py / yaml / yml / sh / jl / R / wls / log。
-json / csv の data や未追跡 file は探さない。git grep -F -w で語の単位で
-探し、元の表記、末尾の 0 を落とした形、有効数字 4 桁に丸めた形を照合する。
+json / csv の data や未追跡 file は探さない。数の単位で (前後が語の文字でない
+所だけ) 探し、元の表記、末尾の 0 を落とした形、有効数字 4 桁に丸めた形を照合する。
 3 桁まで丸めると無関係な数字に一致した (実測)。記録の意味や出所が同じか、
 その記録が commit 済みかまでは確かめない。repo の選定は呼び手が担う。
 
@@ -24,6 +24,7 @@ git の失敗も一致なしとして扱うため、空の結果は検査の成�
 本 module は記録を変更せず、候補の存在で締めを自動停止させない。
 """
 import argparse
+import os
 import re
 import subprocess
 
@@ -83,30 +84,54 @@ def _variants(num):
 
 
 
-def numbers_recorded(nums, repos):
-    """共通規則に従う (module 冒頭を参照)。"""
+def tracked_texts(repo, pathspecs=()):
+    """repo の追跡済みの file を 1 本ずつ (path, 作業ツリーの bytes) で返す。 binary (頭に NUL) と読めない file は飛ばす。"""
+    rc, out = _git(["ls-files", "-z", "--"] + list(pathspecs), repo)
+    for name in (out.split("\0") if rc == 0 else []):
+        path = os.path.join(repo, name)
+        if not name or os.path.islink(path):
+            continue
+        try:
+            with open(path, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            continue
+        if b"\0" not in data[:8000]:
+            yield name, data
+
+
+TOKEN_RE = re.compile(rb"(?<!\w)-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?(?!\w)")
+
+
+def recorded_tokens(nums, repos):
+    """nums の全部の表記を、 記録を 1 回ずつ読むだけで探し、 在った表記の集合を返す。
+    呼び手は全部の出力の数を先に集めて 1 回だけ呼び、 結果を numbers_recorded / _number_fields の found に渡す
+    (出力ごと・語ごとに git grep で全 repo を探すと、 10 分でも終わらない session があった = 実測。
+    git grep は -e を並べても 1 語ずつ各行に当てるので、 1 回にまとめても速くならない)。"""
+    pats = {v.encode() for n in nums for v in _variants(n)}
+    found = set()
+    for repo in repos if pats else ():
+        for _name, data in tracked_texts(repo, RECORD_PATHSPECS):
+            got = set(TOKEN_RE.findall(data))
+            found |= pats & (got | {t[1:] for t in got if t.startswith(b"-")})
+    return {t.decode() for t in found}
+
+
+def numbers_recorded(nums, repos, found=None):
+    """共通規則に従う (module 冒頭を参照)。 found = recorded_tokens の結果 (まとめて探した後に使い回す)。"""
     if not nums or not repos:
         return []
-    want = {n: _variants(n) for n in nums}
-    pats = sorted({v for vs in want.values() for v in vs})
-    found = set()
-    for repo in repos:
-        args = ["grep", "-F", "-w", "-o", "-h", "--no-color"]   # -w = 0.5536 が 0.553612 の一部に一致しない
-        for v in pats:
-            args += ["-e", v]
-        args += ["--"] + RECORD_PATHSPECS
-        rc, out = _git(args, repo)
-        if rc == 0:
-            found.update(out.split())
-    return [n for n, vs in want.items() if any(v in found for v in vs)]
+    if found is None:
+        found = recorded_tokens(nums, repos)
+    return [n for n in nums if any(v in found for v in _variants(n))]
 
 
 
-def _number_fields(out, repos):
+def _number_fields(out, repos, found=None):
     nums = result_numbers(out)
     if not nums:
         return {}
-    return {"numbers": nums, "recorded": numbers_recorded(nums, repos)}
+    return {"numbers": nums, "recorded": numbers_recorded(nums, repos, found)}
 
 
 def selftest():
@@ -133,6 +158,12 @@ def selftest():
         assert _number_fields(sample, [tmp]) == {
             "numbers": ["0.23940", "0.5615", "7.6e-10"], "recorded": ["0.23940"]}
         assert _number_fields("no result", [tmp]) == {}
+        # まとめて 1 回で探しても、 出力ごとに探したときと同じ (符号つきの数が在っても、 符号の無い方を落とさない)
+        Path(tmp, "signed.md").write_text("value -0.4242 only\n", encoding="utf-8")
+        subprocess.run(["git", "add", "signed.md"], cwd=tmp, check=True)
+        both = recorded_tokens(["-0.4242", "0.4242", "0.9191"], [tmp])
+        assert numbers_recorded(["0.4242"], [tmp], both) == numbers_recorded(["0.4242"], [tmp]) == ["0.4242"]
+        assert numbers_recorded(["0.9191"], [tmp], both) == []
         assert numbers_recorded(["0.5615"], []) == []
     print("selftest: PASS (extraction, cap, rounding, tracked records, excluded data and token boundaries)")
     return 0

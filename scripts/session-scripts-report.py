@@ -67,7 +67,7 @@ try:
 except Exception:  # pragma: no cover - 古い配置
     _ccd = None
 
-from output_numbers import _number_fields
+from output_numbers import _number_fields, recorded_tokens, result_numbers, tracked_texts
 
 SCRIPT_EXT = {".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".ts", ".rb", ".pl", ".r", ".jl",
               ".wl", ".wls", ".m", ".nb", ".ipynb", ".lua", ".tcl", ".awk", ".sed", ".applescript", ".scpt"}
@@ -286,18 +286,34 @@ def distinctive_lines(body, k=4):
     return cand[:k]
 
 
-def search_saved(body, repos):
+DATA_EXT = (".json", ".jsonl", ".csv", ".tsv", ".svg")    # code の保存先にならない data
+
+
+def saved_lines(bodies, repos):
+    """bodies の特徴的な行を、 追跡済みの file を 1 回ずつ読むだけで探し、 {行: {"repo:path", …}} を返す
+    (1 行ごとに git grep で全 repo を探すと、 code を多く流した session では 10 分でも終わらない = 実測)。"""
+    where = {ln: set() for b in bodies for ln in distinctive_lines(b)}
+    keys = [(ln, ln.encode()) for ln in where]
+    for repo in repos if keys else ():
+        for name, data in tracked_texts(repo):
+            if name.lower().endswith(DATA_EXT):
+                continue
+            for ln, raw in keys:
+                if raw in data:
+                    where[ln].add(os.path.basename(repo) + ":" + name)
+    return where
+
+
+def search_saved(body, repos, where=None):
     lines = distinctive_lines(body)
     if not lines:
         return "⚠️", "未保存 (特徴的な行が無く探せない)"
+    if where is None:
+        where = saved_lines([body], repos)
     hits = {}
-    for repo in repos:
-        for ln in lines:
-            rc, out = _git(["grep", "-F", "-l", "-e", ln], repo)
-            if rc == 0:
-                for f in out.split():
-                    key = os.path.basename(repo) + ":" + f
-                    hits.setdefault(key, set()).add(ln)
+    for ln in lines:
+        for key in where.get(ln, ()):
+            hits.setdefault(key, set()).add(ln)
     if not hits:
         return "⚠️", "未保存 (探した repo: " + (", ".join(sorted(os.path.basename(r) for r in repos)) or "なし") + ")"
     best, got = max(hits.items(), key=lambda kv: len(kv[1]))
@@ -373,15 +389,18 @@ def report(session, pdirs, root, use_all, as_json):
     for p, ts in sorted(files.items(), key=lambda kv: kv[1]):
         mark, note = file_status(p)
         rows.append({"kind": "file", "time": ts[:19], "what": p, "mark": mark, "note": note})
+    where = saved_lines([body for _ts, _i, body, _e, _o in inline], repos)
+    outs = [out for _ts, _i, _b, _e, out in inline] + [out for _ts, _s, out in runs]
+    found = recorded_tokens(sorted({n for out in outs for n in result_numbers(out)}), repos)
     for ts, interp, body, err, out in inline:
-        mark, note = search_saved(body, repos)
+        mark, note = search_saved(body, repos, where)
         first = next((ln.strip() for ln in body.splitlines() if ln.strip()), "")[:90]
         if mark != "✅" and WRITES_FILE_RE.search(body):
             note += " — file を書き換える code (一度きりの置換なら、 結果は書き換えた file に入っている)"
         rows.append({"kind": "inline", "time": ts[:19], "what": interp + " (" + str(len(body.splitlines())) + " 行): " + first,
-                     "mark": mark, "note": note + (" — 失敗した実行" if err else ""), **_number_fields(out, repos)})
+                     "mark": mark, "note": note + (" — 失敗した実行" if err else ""), **_number_fields(out, repos, found)})
     for ts, script, out in runs:
-        f = _number_fields(out, repos)
+        f = _number_fields(out, repos, found)
         if f.get("numbers"):
             rows.append({"kind": "run", "time": ts[:19], "what": "実行: " + script, "mark": "·", "note": "script の実行の出力", **f})
     bad = sum(1 for r in rows if r["mark"] in ("⚠️", "❌", "🟡", "🔀"))
@@ -679,6 +698,9 @@ def selftest():
         check(mark == "🔀" and "moved/renamed.py" in why, "folder を改名した file は ❌ でなく 🔀 + 新しい path")
         check(search_saved(unsaved_body, [repo])[0] == "⚠️", "どこにも無い code は ⚠️")
         check(search_saved(saved_body, [repo])[0] == "✅", "commit 済みの file と同じ code は ✅")
+        both = saved_lines([saved_body, unsaved_body], [repo])
+        check([search_saved(b, [repo], both) for b in (saved_body, unsaved_body)] ==
+              [search_saved(b, [repo]) for b in (saved_body, unsaved_body)], "まとめて探しても 1 本ずつ探したときと同じ答え")
         check(inline[1][3] is True, "失敗した実行の印")
         check(touched_repos(calls, root) == [repo], "記録の path から repo を集める")
         rc, bad = report(sid[:8], [Path(t, "projects")], root, False, True)
