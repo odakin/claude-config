@@ -217,10 +217,19 @@ secret を git-crypt / openssl で **暗号化したことの確認** (= leak ga
 
 これは「安価な操作で expensive な操作を bypass する」 trait family の secret 取扱 domain での現れ。 `xxd` は「token 確認」 という目的に対して **安価すぎる手段** で、 「partial だから OK」 という illusion で leak risk を覆い隠す。
 
+<a id="env-state-without-value"></a>**環境変数に secret が入っているかは、 値を出さない形で見る**:
+
+```sh
+[ -z "$NAME" ] && echo 空 || echo 値あり
+```
+
+`echo "[${NAME-無い}]"` や `printenv NAME` は、 空のはずの変数が空でなかったとき (= 確かめが見つけたい状態そのもの) に、 値を会話の記録へ出す。 上の暗号化の確認と同じで、 失敗した側の出力に secret が出る形を使わない。
+人や別の session に渡す確かめの手順も同じ = 「うまくいっていなかったら何が表示されるか」 を読んでから渡す (実測: 「key が空になったか」 の手順に値の出る形を書き、 自分で走らせたところを自動の検査が止めた)。
+
 ## <a id="no-shell-rc-copies"></a>secret を shell rc に複製しない
 
 `~/.zshrc` / `~/.zshenv` / `~/.zprofile` に `export SECRET=...` を置くと、 正本が別にあっても
-3 つの理由で壊れる。 3 つ目が最も見えにくい:
+4 つの理由で壊れる。 3 つ目が最も見えにくい:
 
 1. **perm が弱い** — rc file の既定は 644 (world-readable)。 secret 置き場の 600 より緩い
 2. **どの網にも掛からない** — gitignore・暗号化 backup・`~/.secrets` を走査する durability
@@ -229,6 +238,8 @@ secret を git-crypt / openssl で **暗号化したことの確認** (= leak ga
    「`os.environ` に**無い** key だけ埋める」 実装なので、 shell の export が**勝つ**。
    ∴ 正本を rotate しても、 対話 shell から走らせる限り古い値が使われ続ける
    (= 「rotate したのに直らない」 の典型原因。 しかも成功したように見える)
+4. **道具の認証と支払いを黙って変える** — key の変数を見つけた CLI は、 login より先にそれを使うことがある
+   (実測: `claude -p` が subscription の login でなく API キーの前払いで払う = [`shell-env.md#api-key-beats-login`](shell-env.md#api-key-beats-login))
 
 **点検** (値を出さず件数のみ、 各マシンで。 期待 = すべて 0):
 
