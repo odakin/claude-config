@@ -1845,7 +1845,7 @@ LuaLaTeX が sandbox 内で `no writeable cache path` を報告し、その後�
 
 BibTeX の `.blg` の末尾にある `warning$ -- 0` は組込み関数の呼出し回数である。単なる `warning` の部分一致で警告と数えず、`Warning--` の診断行や終了時の error summary を見る。正常な `.blg` と警告を含む `.blg` の両方で判定を確かめ、LaTeX の最終 log の未定義引用も別に確認する。
 
-反復する log 集計、PDF 全フォント検査、確認頁のレンダリングには [latex-pdf-audit.py](../scripts/latex-pdf-audit.py) を使う。既存の [印刷 preflight](../scripts/pdf-print-preflight.py) はプリンタ向けの別契約であり、この検査は印刷忠実度を判定しない。
+反復する log 集計、PDF 全フォント検査、確認頁のレンダリングには [latex-pdf-audit.py](../scripts/latex-pdf-audit.py) を使う。既存の [印刷 preflight](../scripts/pdf-print-preflight.py) はプリンタ向けの別契約であり、この検査は印刷忠実度を判定しない。 <a id="overhang-without-log"></a>log が手元に無い PDF (査読で渡された原稿・配布物) では、本文の枠を越える行・語間の開きすぎた行・番号だけの行の式番号を、PDF の字の位置から [measure-pdf-layout.py](../scripts/measure-pdf-layout.py) `--overhang` で数える。字の箱は送り幅なので、件数は log の overfull の数と一致しない (実測) = 位置を頁の画像で確かめ、log があれば log の数を採る。
 
 ```sh
 python3 scripts/latex-pdf-audit.py paper.pdf --log paper.log --source paper.tex --json
