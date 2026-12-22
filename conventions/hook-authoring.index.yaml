@@ -394,6 +394,9 @@ sections:
   - id: blocked-part-in-message
     level: 2
     title: "§29. 止めた理由の文は、 入力の頭でなく当たった部分を名指す"
+  - id: sealed-sandbox-quiet
+    level: 2
+    title: "§30. 一覧と促しの hook は、 封じた作業場 (盲検の判定の窓) では黙る — 守りの hook は黙らせない"
   - id: related-docs
     level: 2
     title: "関連"

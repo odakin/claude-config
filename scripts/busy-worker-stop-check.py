@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""busy-worker-stop-check.py — 動いている (busy) worker session を止める操作 (`claude stop|kill|rm <id>`、 desktop の stop_session / archive_session) を、 本人に聞く前の 1 回目は止める (hook の engine。 正本 = conventions/multi-session-coordination.md#ask-before-stopping-a-busy-worker)。
+"""busy-worker-stop-check.py — 動いている (busy) worker session を止める操作 (`claude stop|kill|rm <id>`、 AI を起こした背景の Bash への TaskStop、 desktop の stop_session / archive_session) を、 本人に聞く前の 1 回目は止める (hook の engine。 正本 = conventions/multi-session-coordination.md#ask-before-stopping-a-busy-worker)。
 
 Why (実測): 見え方や model を直すために、 動いている worker を止めて起こし直すと、 止めた worker が読み込みに使った分の
 使用料がそのまま無駄になる (起こし直した session は同じ読み込みをもう一度やる)。 止めた worker の記録は残り、
@@ -38,6 +38,12 @@ Why (実測): 見え方や model を直すために、 動いている worker �
     起こした控え) かを見る (scripts/session-launch-check.py の touch_check = model・effort の切り替えと同じ判定。 起こしていない
     session は、 本人がこの窓の直近 3 回の発言でその session の id・題を出したときだけ通す。 規約 =
     conventions/multi-session-coordination.md#touch-only-own-sessions)。 Bash の `claude stop` は app の記録の親を持たないので見ない。
+  - TaskStop: tool_input.task_id の背景の Bash が、 この session の会話記録でまだ終わっておらず、 その command が AI の起動
+    (`claude -p`・`--print`・`codex exec` = scripts/codex-headless-launch-check.py と同じ切り方) なら対象 (実測: 見え方を直すために、
+    走っている盲検の `claude -p` を、 本人の「次から」 の指摘の 1 分後に TaskStop で止めた。 上の Bash の判定からは見えなかった)。
+    見張り・計算・Monitor・終わった作業は通す。 止める文は上と同じに 1 回目だけで、 本人が話した後の 2 回目は通す。 本人の最後の
+    入力 (起動より後) が止めるよう言っていれば (STOP_WORD =「止めて」「中止」 など。 同じ節が打ち消し・問いなら数えない) 1 回目から通す。
+    pid への `kill` は見ない。
   - Bash だけ: 本人が直前の発言で止めるよう明示に言ったなら、 command に `# stop-ok: <本人の発言の一部を逐語で>` を
     付けると、 その文字列が本人の最新の発言に在る時に限って 1 回目から通す (逐語でなければ通さない)。
 
@@ -58,6 +64,11 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "lib"))
 import session_model as sm  # noqa: E402
+try:
+    import owner_turn as ot  # noqa: E402
+    import session_background_tasks as bgt  # noqa: E402
+except Exception:  # pragma: no cover - partial checkout
+    ot = bgt = None
 
 RULE = "claude-config/conventions/multi-session-coordination.md#ask-before-stopping-a-busy-worker"
 CHILD_RULE = "claude-config/conventions/multi-session-coordination.md#tidy-after-child-turn-ends"
@@ -282,6 +293,62 @@ def _minutes_since(row: dict) -> str:
     return f"{max(0, int((time.time() * 1000 - started) / 60000))} 分前に起動"
 
 
+# The person's word that running work may be stopped, read only in the person's latest input after the work started.
+# Conservative like CLOSE_WORD: a missed word costs one more question, a wrong one stops the work.
+STOP_WORD = re.compile(r"(?:止|と)め(?:て|ろ|ちゃ|とい)|中止|ストップ|キャンセル|(?<![A-Za-z])(?:stop|kill|cancel)(?![A-Za-z])", re.I)
+MODEL_OPT = re.compile(r"(?:--model|-m)[=\s]+[\"']?([A-Za-z][\w.\[\]-]*)")
+
+
+def stop_said(text: str) -> bool:
+    for m in STOP_WORD.finditer(text or ""):
+        tail = CLAUSE_END.split(text[m.end():], 1)[0][:16]
+        if not (CLOSE_NOT_AFTER.search(tail) or CLOSE_NOT_BEFORE.search(text[max(0, m.start() - 12):m.start()])):
+            return True
+    return False
+
+
+def ai_launch(cmd: str) -> bool:
+    """Whether a background command runs an AI session (the reading of codex-headless-launch-check.py)."""
+    spec = _ilu.spec_from_file_location("headless_launch_check", os.path.join(HERE, "codex-headless-launch-check.py"))
+    hl = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(hl)
+    return bool(hl.claude_launches(cmd) or hl.exec_segments(cmd))
+
+
+def task_check(inp: dict) -> tuple[int, str]:
+    """TaskStop on a background Bash of this session that runs an AI session and has not ended: stopped before the person
+    was asked, like `claude stop` on a busy worker."""
+    ti, path = inp.get("tool_input") or {}, inp.get("transcript_path") or ""
+    tid = str(ti.get("task_id") or ti.get("shell_id") or "").strip()
+    if not tid or not path or bgt is None:
+        return 0, ""
+    rec = bgt.recorded_tasks(path).get(tid)
+    if not rec or rec.get("kind") != "bash" or rec.get("ended") or not ai_launch(rec.get("command") or ""):
+        return 0, ""
+    started = rec.get("started") or ""
+    latest = ot.latest_input(ot.owner_entries(path)) if ot is not None else []
+    if any(stop_said(e["text"]) for e in latest if str(e.get("ts") or "")[:19] > started[:19]):
+        return 0, ""
+    sid, key = inp.get("session_id") or "", f"task:{tid}"
+    st = load_state(sid)
+    h_ts, _ = last_human(path)
+    if st.get(key) and h_ts and h_ts > st[key]:
+        st.pop(key, None)
+        save_state(sid, st)
+        return 0, ""
+    st.setdefault(key, time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()))
+    save_state(sid, st)
+    m = MODEL_OPT.search(rec["command"])
+    model = m.group(1) if m else "model 不明"
+    ran = bgt._epoch(started) if started else 0
+    mins = f"{max(0, int((time.time() - ran) / 60))} 分動いた " if ran else ""
+    return 2, ("🛑 busy-worker-stop-check: 動いている AI の仕事を止める操作なので、 本人に聞く前の 1 回目は止めた。\n"
+               f"  - {tid}: {mins}{model} / {(rec.get('description') or '')[:80]}\n"
+               f"  本人に 1 行で聞く: 「{mins}{model} の仕事を止めますか。 止めずに続けることもできます」。 本人が答えた後なら同じ操作は通る。\n"
+               "  「次から」 の指摘は、 今の回を止める指示ではない (止めると、 ここまでの使用料と結果が無駄になる)。 見え方や手順を直したい"
+               f"だけなら、 今の回は走らせたまま次の回から直す。 規約 = {RULE}")
+
+
 def touch_gate(inp: dict) -> tuple[int, str]:
     """stop_session / archive_session of a desktop session this session did not start: the same check as the model
     and effort setters (scripts/session-launch-check.py touch_check, rule = TOUCH_RULE there). Fail-open."""
@@ -298,6 +365,8 @@ def touch_gate(inp: dict) -> tuple[int, str]:
 
 
 def check(inp: dict) -> tuple[int, str]:
+    if inp.get("tool_name") == "TaskStop":
+        return task_check(inp)
     rc, txt = touch_gate(inp)
     if rc:
         return rc, txt
@@ -553,6 +622,41 @@ def selftest() -> int:
         ok("stop-ok quoting the person's latest words → passes", rc == 0)
         rc, _ = run("Bash", {"command": cmd + "  # stop-ok: 止めてよいと言われた"}, sid="L5")
         ok("stop-ok with words the person did not say → blocked", rc == 2)
+        # TaskStop on a background Bash that runs an AI session
+        judge = "cd ~/paper-review-sandbox/x && env -u CLAUDECODE claude -p --model claude-fable-5-2 --effort xhigh 'Read the spec' > out.log 2>&1"
+
+        def bg(cmd: str, *after: tuple[str, str], ended: bool = False) -> None:
+            rows = [("2026-01-01T00:00:00.000Z", "盲検を頼む"),
+                    {"type": "assistant", "timestamp": "2026-01-01T00:01:00.000Z", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": cmd, "description": "盲検", "run_in_background": True}}]}},
+                    {"type": "user", "timestamp": "2026-01-01T00:01:01.000Z", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "Command running in background with ID: bjudge1. Output is being written to: /x"}]}}]
+            if ended:
+                rows.append(("2026-01-01T00:02:00.000Z", "<task-notification><task-id>bjudge1</task-id><status>completed</status></task-notification>"))
+            with open(tr, "w", encoding="utf-8") as fh:
+                for r in (*rows, *after):
+                    fh.write(json.dumps(r if isinstance(r, dict) else {"type": "user", "message": {"role": "user", "content": r[1]}, "timestamp": r[0]}, ensure_ascii=False) + "\n")
+
+        remark = ("2026-01-01T00:10:00.000Z", "見える窓で開かないとダメじゃない？ 次から間違えないように再発防止策を考えて。")
+        bg(judge, remark)
+        rc, txt = run("TaskStop", {"task_id": "bjudge1"}, sid="T1")
+        ok("TaskStop on a running claude -p after a remark about next time → blocked, with the model and the question", rc == 2 and "claude-fable-5-2" in txt and "止めますか" in txt)
+        rc, _ = run("TaskStop", {"task_id": "bjudge1"}, sid="T1")
+        ok("TaskStop again with no new word of the person's → still blocked", rc == 2)
+        bg(judge, remark, ("2099-01-01T00:00:00.000Z", "続けないで見える窓でやり直そう"))
+        rc, _ = run("TaskStop", {"task_id": "bjudge1"}, sid="T1")
+        ok("TaskStop after the person answered → passes", rc == 0)
+        bg(judge, ("2026-01-01T00:10:00.000Z", "その盲検は止めて"))
+        ok("TaskStop when the person's latest words say stop → passes at the first try", run("TaskStop", {"task_id": "bjudge1"}, sid="T2")[0] == 0)
+        for n, words in enumerate(("それ、止めてないよね", "止めていいの？", "don't stop it")):
+            bg(judge, ("2026-01-01T00:10:00.000Z", words))
+            ok(f"TaskStop: a negated or asked word ({words}) is not the person's word to stop", run("TaskStop", {"task_id": "bjudge1"}, sid=f"T3{n}")[0] == 2)
+        bg("codex exec -C /x 'go'", remark)
+        ok("TaskStop on a running codex exec → blocked", run("TaskStop", {"task_id": "bjudge1"}, sid="T4")[0] == 2)
+        bg("python3 ~/Claude/x/board.py watch --request r --session role-x", remark)
+        ok("TaskStop on a watch → passes", run("TaskStop", {"task_id": "bjudge1"}, sid="T5")[0] == 0)
+        bg(judge, remark, ended=True)
+        ok("TaskStop on a finished claude -p → passes", run("TaskStop", {"task_id": "bjudge1"}, sid="T6")[0] == 0)
+        ok("TaskStop on an id the transcript does not know → passes", run("TaskStop", {"task_id": "bother01"}, sid="T7")[0] == 0)
+        transcript(("2026-01-01T00:00:00.000Z", "その worker は止めて"))
         rc, _ = run("mcp__ccd_session_mgmt__stop_session", {"session_id": "local_00000000-0000-4000-8000-000000000000"}, sid="L6")
         ok("desktop stop_session on a busy session → blocked", rc == 2)
         busy_local = "local_00000000-0000-4000-8000-000000000000"

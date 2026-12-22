@@ -80,6 +80,9 @@
 #   $(...) + heredoc body の quote escape は本 hook では使わない (= 純 bash
 #   logic のみ、 Python heredoc 等の interop なし)。
 
+# 封じた作業場 (盲検の判定の窓) では黙る = 層1 hook-authoring.md#sealed-sandbox-quiet
+_ssb="$(readlink "${BASH_SOURCE[0]}" || printf %s "${BASH_SOURCE[0]}")"
+. "${_ssb%/*}/../scripts/lib/sealed-sandbox.sh" 2>/dev/null && sealed_sandbox_quiet && exit 0
 set -uo pipefail
 
 # Self-dogfood verified 2026-05-26 (= session that authored this hook).

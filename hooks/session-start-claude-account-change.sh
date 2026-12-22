@@ -35,6 +35,9 @@
 #   CLAUDE_ACCT_CHANGE_NO_STASH      1 なら stash 更新を skip (test 用)
 #   CLAUDE_PERSONAL_LAYER            個人層 dir を明示指定 (or 'none' で検出無効化、 find-personal-layer.sh 経由)
 
+# 封じた作業場 (盲検の判定の窓) では黙る = 層1 hook-authoring.md#sealed-sandbox-quiet
+_ssb="$(readlink "${BASH_SOURCE[0]}" || printf %s "${BASH_SOURCE[0]}")"
+. "${_ssb%/*}/../scripts/lib/sealed-sandbox.sh" 2>/dev/null && sealed_sandbox_quiet && exit 0
 set -uo pipefail  # -e は使わない (fail-open 契約と両立しないため、 hook-authoring.md#shebang-set-policy)
 
 CLAUDE_JSON="${CLAUDE_ACCT_CHANGE_CLAUDE_JSON:-$HOME/.claude.json}"

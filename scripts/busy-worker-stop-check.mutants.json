@@ -41,6 +41,18 @@
     {"name": "本人の苦情・問いの文も「wrap なしで」 の言葉と読む (直す前の判定)",
      "pairs": [["        if s.endswith((\"？\", \"?\")) or NO_WRAP_DROP.search(s):\n            continue", "        if False:\n            continue"]],
      "expect_fail": ["no_wrap_said: not those words"],
-     "expect_pass": ["no_wrap_said: the words that skip the wrap"]}
+     "expect_pass": ["no_wrap_said: the words that skip the wrap"]},
+    {"name": "TaskStop を見ない (直す前の形)",
+     "pairs": [["    if inp.get(\"tool_name\") == \"TaskStop\":\n        return task_check(inp)\n", ""]],
+     "expect_fail": ["TaskStop on a running claude -p after a remark about next time", "TaskStop on a running codex exec"],
+     "expect_pass": ["TaskStop on a watch → passes", "busy worker, no answer yet → blocked with model and minutes"]},
+    {"name": "AI の起動でない背景の作業 (見張り) まで止める",
+     "pairs": [[" or not ai_launch(rec.get(\"command\") or \"\"):\n", ":\n"]],
+     "expect_fail": ["TaskStop on a watch → passes"],
+     "expect_pass": ["TaskStop on a finished claude -p → passes"]},
+    {"name": "打ち消し・問いの「止めて」 も本人の許しと読む",
+     "pairs": [["        if not (CLOSE_NOT_AFTER.search(tail) or CLOSE_NOT_BEFORE.search(text[max(0, m.start() - 12):m.start()])):\n            return True\n    return False\n\n\ndef ai_launch", "        return True\n    return False\n\n\ndef ai_launch"]],
+     "expect_fail": ["TaskStop: a negated or asked word (止めていいの？)"],
+     "expect_pass": ["TaskStop when the person's latest words say stop"]}
   ]
 }

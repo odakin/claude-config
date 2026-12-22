@@ -40,7 +40,7 @@
 - **[browser-post-receiver.py](browser-post-receiver.py)** — browser の page が POST した本文を 1 回だけ受けて file に書く (127.0.0.1)
 - **[build-sensitive-terms.py](build-sensitive-terms.py)** — 実名などの literal gate (Tier B) の term 一覧を SoT から生成する。
 - **[busy-worker-stop-check.mutants.json](busy-worker-stop-check.mutants.json)** — busy-worker-stop-check.py の「文脈圧縮の要約の続きを本人の発言に数えない」 と「本人が親の窓で子を畳んでよいと言った後は、 子の待ちの中でも archive を 1 回目から通す」 の foil の歯 (修正の一部を外した mutant で、 その部分を見る check だけが落ちるか)。
-- **[busy-worker-stop-check.py](busy-worker-stop-check.py)** — 動いている (busy) worker session を止める操作 (`claude stop|kill|rm <id>`、 desktop の stop_session / archive_session) を、 本人に聞く前の 1 回目は止める (hook の engine。 正本 = conventions/multi-session-coordination.md#ask-before-stopping-a-busy-worker)。
+- **[busy-worker-stop-check.py](busy-worker-stop-check.py)** — 動いている (busy) worker session を止める操作 (`claude stop|kill|rm <id>`、 AI を起こした背景の Bash への TaskStop、 desktop の stop_session / archive_session) を、 本人に聞く前の 1 回目は止める (hook の engine。 正本 = conventions/multi-session-coordination.md#ask-before-stopping-a-busy-worker)。
 - **[calendar-app-occurrence.py](calendar-app-occurrence.py)** — Mac の Calendar.app にある繰り返し予定の「この回だけ」 をずらす / 飛ばす、 写しの系列を丸ごと消す (EventKit、 既定 dry-run)。
 - **[calendar-events.py](calendar-events.py)** — Google Calendar の event を機械で読む / 足す / 直す / 消す。
 - **[calendar_conflicts.mutants.json](calendar_conflicts.mutants.json)** — calendar_conflicts.py (予定の重なりの engine) の判定・台帳・通知・表示の要所を 1 か所ずつ外した mutant で、 selftest の該当 check が落ち、 隣の check は通り続けることを確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
@@ -119,6 +119,7 @@
 - **[check-script-layering.mutants.json](check-script-layering.mutants.json)** — check-script-layering.py の selftest の foil に歯があることを mutant で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[check-script-layering.py](check-script-layering.py)** — Detect duplicated cross-layer script engines and unreviewed lower-layer additions.
 - **[check-seal-attachments.py](check-seal-attachments.py)** — 印影画像の入った file を、file のまま相手に渡す前に止める (メール添付・共有・upload の出口用)。
+- **[check-sealed-sandbox-hooks.py](check-sealed-sandbox-hooks.py)** — 設定に配線された SessionStart・prompt・turn の終わりの hook を、 作り物の封じた作業場 (盲検の判定の窓の形) で 1 本ずつ回し、 何か出した hook と、 黙る作りの無い hook を名指す
 - **[check-session-carryover.py](check-session-carryover.py)** — 公開 repo の commit に、 同じ session で非公開の source から読んだ値 (金額・数・コードの並び) を持ち込ませない: commit gate (--staged、 違反で exit 1) + 過去の公開 commit の replay (--replay) + --selftest
 - **[check-session-shape.py](check-session-shape.py)** — SESSION.md の形 (案件ごとの現在地 + 正本への link) を commit と書き込みの瞬間に守る gate + fleet 走査
 - **[check-session-sot.py](check-session-sot.py)** — Detect durable-data accretion and bloat in SESSION.md files.
@@ -166,7 +167,8 @@
 - **[codex-app-launch.py](codex-app-launch.py)** — Codex の仕事を Codex アプリで進行が見え、 その窓から話しかけられる形で起こす (アプリを書き手にする)。
 - **[codex-close-one-pass.mutants.json](codex-close-one-pass.mutants.json)** — codex-thread-close.py が、 窓の残りでないものを残す理由に数えず、 本物の残りは残す所 (test_codex_close_one_pass.py) の試験に歯があることを、 要所を 1 か所ずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。
 - **[codex-close-readback-wiring.mutants.json](codex-close-readback-wiring.mutants.json)** — Codex の窓を閉じる道具 (親) が、 退役の読み戻しに、 退役の記録を持つ owner の掲示板 1 枚の event を全部 (note だけの話題も) 渡す配線を外した版で、 配線の試験が落ちるか (unittest の -v の行で読む)
-- **[codex-headless-launch-check.py](codex-headless-launch-check.py)** — 掲示板の依頼の worker や盲検の判定 session を headless の `codex exec` で起こす Bash を止め、 Codex アプリに出る起こし方を出す (理由を書けば通す。 hook の engine)。
+- **[codex-headless-launch-check.mutants.json](codex-headless-launch-check.mutants.json)** — codex-headless-launch-check.py の Claude の見えない起動の止め方 (盲検の判定の窓・掲示板の worker) と、 通す条件 (本人の発言・Remote Control・道具の試し) の歯。
+- **[codex-headless-launch-check.py](codex-headless-launch-check.py)** — 盲検の判定 session と掲示板の依頼の worker を、 本人に見えない形 (Codex の `codex exec`、 Claude の `claude -p` / `claude --bg`) で起こす Bash を起動の前に止め、 本人の app の一覧に出る起こし方を出す (本人の発言を引けば通す。 hook の engine)
 - **[codex-plain-wrap.mutants.json](codex-plain-wrap.mutants.json)** — codex-thread-close.py の締めの記録の読み方 (残りが在っても締めは回す = 確かめの終了値 3、 依頼を 2 つ持つ窓の確かめ、 手で書いた締めの文の空白、 記号の無い wrap、 締めの後の掲示板の仕事) の試験に歯があることを、 直しを 1 つずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。
 - **[codex-start-text-notice.mutants.json](codex-start-text-notice.mutants.json)** — codex-start-text-notice.py の foil の歯 (直しの一部を外した mutant で、 その部分を見る check だけが落ちるか): 環境の文を本人の発言に数えない・畳んだ窓と副窓を外す・前の文を書く道具では送らない・承認の記録が無ければ確かめたことにしない・送りの失敗を送ったと読まない。
 - **[codex-start-text-notice.py](codex-start-text-notice.py)** — 前の版の起動文で始まった Codex の窓に、 置き換わった文を起動文と同じ経路で知らせ、 窓が自分で確かめる口を渡す (scan / notice / check)。 --selftest。

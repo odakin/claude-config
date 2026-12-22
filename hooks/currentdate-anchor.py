@@ -45,6 +45,7 @@ Behavior 詳細:
 from __future__ import annotations
 
 import json
+import os
 import sys
 from datetime import date, timedelta
 
@@ -94,4 +95,14 @@ multi-day session で日付が進んだ場合、 reflex で旧 frame を使わ�
 
 
 if __name__ == "__main__":
+    # 封じた作業場 (盲検の判定の窓) では黙る = conventions/hook-authoring.md#sealed-sandbox-quiet
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "scripts", "lib"))
+    try:
+        import sealed_sandbox
+        if sealed_sandbox.quiet():
+            sys.exit(0)
+    except ImportError:
+        pass
+    finally:
+        sys.path.pop(0)
     sys.exit(main())

@@ -64,6 +64,9 @@
 # テスト用 env:
 #   CLAUDE_MCP_SCOPE_FORCE=1     SessionStart event check を skip + 必ず出力
 
+# 封じた作業場 (盲検の判定の窓) では黙る = 層1 hook-authoring.md#sealed-sandbox-quiet
+_ssb="$(readlink "${BASH_SOURCE[0]}" || printf %s "${BASH_SOURCE[0]}")"
+. "${_ssb%/*}/../scripts/lib/sealed-sandbox.sh" 2>/dev/null && sealed_sandbox_quiet && exit 0
 set -uo pipefail
 
 # ---------- 0. SessionStart 以外は silent ----------

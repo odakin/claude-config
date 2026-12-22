@@ -1462,4 +1462,14 @@ if __name__ == "__main__":
     if argv[:1] == ["--calibrate"] and len(argv) in (2, 3):
         calibrate(float(argv[1]), int(argv[2]) if len(argv) == 3 else 40)
         sys.exit(0)
+    # 封じた作業場 (盲検の判定の窓) では黙る = conventions/hook-authoring.md#sealed-sandbox-quiet
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "scripts", "lib"))
+    try:
+        import sealed_sandbox
+        if sealed_sandbox.quiet():
+            sys.exit(0)
+    except ImportError:
+        pass
+    finally:
+        sys.path.pop(0)
     sys.exit(hook_main())

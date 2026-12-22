@@ -28,6 +28,12 @@ if [ "$event" = "PreToolUse" ]; then
     exit 0
   fi
 fi
+# 封じた作業場 (盲検の判定の窓) では黙る = 層1 hook-authoring.md#sealed-sandbox-quiet (道具の呼び出しの前の段は守りなので今までどおり)
+case "$event" in
+  UserPromptSubmit|Stop|SessionStart)
+    _ssb="$(readlink "${BASH_SOURCE[0]}" || printf %s "${BASH_SOURCE[0]}")"
+    . "${_ssb%/*}/../scripts/lib/sealed-sandbox.sh" 2>/dev/null && sealed_sandbox_quiet && exit 0 ;;
+esac
 case "$event" in
   UserPromptSubmit) sub=hook-prompt ;;
   PreToolUse) sub=hook-pretool ;;

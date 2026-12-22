@@ -16,6 +16,9 @@
 #   UPSTREAM_PR_ENGINE            engine の path (test 用、 既定 = 本 repo の scripts/upstream-pr.py)
 # test = hooks/session-start-upstream-pr.test.sh
 
+# 封じた作業場 (盲検の判定の窓) では黙る = 層1 hook-authoring.md#sealed-sandbox-quiet
+_ssb="$(readlink "${BASH_SOURCE[0]}" || printf %s "${BASH_SOURCE[0]}")"
+. "${_ssb%/*}/../scripts/lib/sealed-sandbox.sh" 2>/dev/null && sealed_sandbox_quiet && exit 0
 set -u
 [ "${CLAUDE_UPSTREAM_PR:-1}" = "0" ] && exit 0
 command -v python3 >/dev/null 2>&1 || exit 0

@@ -62,6 +62,9 @@
 #     射程の外 = 実行系の行を持たない fence に、 既知のコマンド語でも flag 付きでもない
 #     コマンド (`uv run x.py` など) と行頭 `#` だけがある形は鳴らない。
 
+# 封じた作業場 (盲検の判定の窓) では黙る = 層1 hook-authoring.md#sealed-sandbox-quiet
+_ssb="$(readlink "${BASH_SOURCE[0]}" || printf %s "${BASH_SOURCE[0]}")"
+. "${_ssb%/*}/../scripts/lib/sealed-sandbox.sh" 2>/dev/null && sealed_sandbox_quiet && exit 0
 set -uo pipefail
 
 command -v jq >/dev/null 2>&1 || exit 0

@@ -1432,6 +1432,15 @@ hook の state (処理済みの記録・割り当て・既読) を「読む → 
 - 直し方: 判定が段 (単純な command・file・文) ごとに回るなら、 当たった段そのものと、 当てた規則 (いくつかある数え方のどれか) を文に出す。 段に分けない判定でも、 当たった語の前後を出す。 長さを切るなら、 当たった部分を中心に切る。
 - 試験: 当たる段を入力の頭以外に置いた case を足し、 止めの文にその段の語が出ることを確かめる (頭の段だけが当たる case では、 頭を出す実装も通る)。
 
+## <a id="sealed-sandbox-quiet"></a>§30. 一覧と促しの hook は、 封じた作業場 (盲検の判定の窓) では黙る — 守りの hook は黙らせない
+
+- 形: 判定の窓も本人の app で開くと、 user 層の hook が全部載る。 SessionStart の一覧 (期限・メール・ほかの窓)、 prompt の語に反応する促し、 turn の終わりの差し戻しが、 案件と関係の無い文や案件の手がかりを窓に入れる (実測: 最初の 2 番までに 13 本・約 1 万 5 千字)。 全部の hook を切る設定 ([#disableallhooks-kill-switch](#disableallhooks-kill-switch)) を使うと、 守りの hook も一緒に消える。
+- 決まり: **SessionStart・UserPromptSubmit・Stop・SubagentStop で一覧・促し・差し戻しを出す hook は、 頭 (stdin を読む前、 何かを書く前) で封じた作業場かを見て黙る。** 道具の呼び出しの前に走る守り (送信の門・保護フォルダの門・原稿と規則の門) には入れない。 両方の event に配線された hook は、 event を見分けてから黙る。
+  - shell: `. "<claude-config>/scripts/lib/sealed-sandbox.sh" 2>/dev/null && sealed_sandbox_quiet && exit 0` / python: `import sealed_sandbox; if sealed_sandbox.quiet(): sys.exit(0)` ([`scripts/lib/sealed_sandbox.py`](../scripts/lib/sealed_sandbox.py))。 engine に渡すだけの hook は、 同じ 2 行を engine の頭に置く。
+  - 見分けるのは session を始めたフォルダ (`CLAUDE_PROJECT_DIR`) で、 hook の作業 dir ではない = 起票した側の窓が作業場へ `cd` しただけで、 その窓の hook まで黙るのを防ぐ。
+- 試験: [`scripts/check-sealed-sandbox-hooks.py`](../scripts/check-sealed-sandbox-hooks.py) = 配線された hook を作り物の作業場で 1 本ずつ回し、 黙る作りの無い hook と、 何か出した hook を名指す。 後から足した hook もここで見つかる。 黙る作りを持たせない hook (守りと、 何も出さない hook) は、 理由つきで一覧に書く。
+- <a id="run-hooks-only-enclosed"></a>⚠️ **hook を試しに回すときは、 副作用が本物に届かない囲いの中で回す。 `HOME` を一時 dir に替えるだけでは囲いにならない** (実測: 一時 dir の `HOME` から本物の workspace と hook の置き場へ symlink を張って SessionStart の hook を回したところ、 設定を自動で当てる hook が symlink 越しに本物の hook のリンクを全部、 消える path へ張り替え、 launchd の登録も一時 dir の plist へ付け替えた。 hook のリンクが切れると、 その機械の全部の窓で守りの hook が黙って効かなくなる)。 macOS なら `sandbox-exec` で一時 dir の外への書き込み・設定の書き込み・囲いの外の process への signal・ネット・`launchctl` を断ち、 時間切れのときは process group ごと止める。 **囲いは、 断ったはずの操作を中から 1 つずつ試し、 通らないのを見てから使う** (実測: file の書き込みだけを断った囲いの中の `defaults write` が、 本物の設定に届いた = OS の設定の係が代わりに書く。 断つ決まりは `(deny user-preference-write)`、 signal は `(deny signal)(allow signal (target same-sandbox))`)。 囲いの無い機械では回さず、 file を読む検査だけにする。
+
 ## <a id="related-docs"></a>関連
 
 - `claude-config/setup.sh §Step 2 install_hooks()` — 配信機構の正本 (= delivery 軸 (a) symlink + (b) settings.json を atomic 化する reference implementation。 (c) logic は hook script 側、 (d) invoke 経路は claude-code harness 側で別 layer)
