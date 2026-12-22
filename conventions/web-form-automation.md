@@ -1,7 +1,7 @@
 <!-- doc-meta
 when: 過負荷・レガシー・validation の噛み合わない web サイトの入力フォームを browser automation (Chrome MCP 等) で代行するとき
 category: web
-summary: flaky web form 入力の一般則 — 送信結果はレスポンスページで判断しない (過負荷サイトは POST 成功後にエラーページを返す、重複確認画面 = 前回送信成功の証拠、#submit-truth-is-server-state)、画面の受付完了は照合済みを意味しない (受付と審査が別段のサイト、#async-validation-after-accept)、公開 read API の cache による false negative (#read-api-cache-lag)、radio/checkbox は click より form_input 直接設定 (#form-input-over-click)、動的 combobox は form_input 不可、多言語ペア validation の非対称発火と「同値を両欄に焼く」回避 (#language-pair-validation)、metadata 自動取り込みの著者順 verify (#imported-metadata-verify)、リトライ規律 (フォーム状態は保存されない前提で SoT から再入力)、upload POST だけの 503 はサイズ原因と早断定しない (#upload-only-503)、**同じサイトを繰り返し打つなら操作列を生成物にする step driver harness (#step-driver-harness = 値の正本 → steps → 読み戻し照合の 3 層、 実体 scripts/lib/web_driver.py、 element 不在は throw せず missing / 往復には wait / 生 HTML を返さない / 行狙いは literal 一致、 消えない人間の 4 段 = login・upload・送信・CAPTCHA)**、 読み仮名欄の字種はラベル「かな」 でもカタカナ限定のことがある = 注記・エラー文で決める (#kana-reading-field)
+summary: flaky web form 入力の一般則 — 送信結果はレスポンスページで判断しない (過負荷サイトは POST 成功後にエラーページを返す、重複確認画面 = 前回送信成功の証拠、#submit-truth-is-server-state)、画面の受付完了は照合済みを意味しない (受付と審査が別段のサイト、#async-validation-after-accept)、公開 read API の cache による false negative (#read-api-cache-lag)、radio/checkbox は click より form_input 直接設定 (#form-input-over-click)、動的 combobox は form_input 不可、多言語ペア validation の非対称発火と「同値を両欄に焼く」回避 (#language-pair-validation)、metadata 自動取り込みの著者順 verify (#imported-metadata-verify)、リトライ規律 (フォーム状態は保存されない前提で SoT から再入力)、upload POST だけの 503 はサイズ原因と早断定しない (#upload-only-503)、**同じサイトを繰り返し打つなら操作列を生成物にする step driver harness (#step-driver-harness = 値の正本 → steps → 読み戻し照合の 3 層、 実体 scripts/lib/web_driver.py、 element 不在は throw せず missing / 往復には wait / 生 HTML を返さない / 行狙いは literal 一致、 消えない人間の 4 段 = login・upload・送信・CAPTCHA)**、 読み仮名欄の字種はラベル「かな」 でもカタカナ限定のことがある = 注記・エラー文で決める (#kana-reading-field)、 別の欄を選ぶと選択肢が作り直される select (#dependent-select-rebuilt)、 添付を tool で済ませる = 押した時に作られる file の欄・上がった file の SHA-256 の読み戻し・確認用 PDF を保存せずに読む (#file-upload-by-tool)、 登録した後にしか欄が見えないサイトでは欄を読んでから値の表を作る (#fields-visible-after-registration)
 -->
 # flaky web form への browser-automation 入力の一般則
 
@@ -45,6 +45,8 @@ JS が絡む form では、要素への click が **event handler の都合で�
 ## <a id="dynamic-combobox"></a>4. 動的 combobox (select2 系) は値の直接設定が効かない
 
 options を JS が遅延 populate する combobox (select2 等) は、直接設定しようとすると「Option not found. Available: ""」になる。click で開いてから選ぶ必要がある。**任意項目なら skip も選択肢** — 粘って全体を遅らせない。
+
+<a id="dependent-select-rebuilt"></a>**普通の select でも、 別の欄を選ぶと選択肢が作り直されるものがある** (実測: 月を選ぶと日の選択肢が作り直され、 値が `09` から `9` に変わって、 先に読んだ値では選べなくなった)。 元になる欄 (年・月) を先に入れ、 作り直された選択肢を読み直してから、 それに従う欄 (日) を入れる。 1 つの batch に続けて並べると途中で止まり、 後ろの欄が入らないまま残る。
 
 ## <a id="language-pair-validation"></a>5. 多言語ペア validation の非対称発火
 
@@ -127,7 +129,7 @@ field 名 / 保存関数名 / 画面遷移 / 行追加関数 を **1 回実測�
 ### 消えない人間の 4 段 (技術的限界ではなく設計上の線)
 
 - **ログイン / 2FA** — ID/PW は agent が打たない。 画面を出して所有者が打つ
-- **file upload** — page の JS はローカルディスクを読めない。 tool 側に upload 機能が無ければ人間 1 操作
+- **file upload** — page の JS はローカルディスクを読めない。 tool 側に upload 機能が無ければ人間 1 操作 (機能があるときの打ち方 = [#file-upload-by-tool](#file-upload-by-tool))
 - **最終送信** — 外部への不可逆操作は所有者の明示 OK が要る
 - **CAPTCHA / bot 保護** — 実ブラウザ + 人の click は可、 headless 無人化はしない (回避と自動化の線)
 
@@ -158,3 +160,24 @@ site 側 driver の selftest からは `audit_steps(steps)` を呼ぶだけで�
 - **拒否されたら**: 字種を切り替えて再試行する。 氏名そのものの誤りと早断定しない。
 - **値の正本**: 氏名の読みは 1 形 (例: カタカナ) で持ち、 字種の変換は form ごとに行う。
   サイトごとの要求字種は、 そのサイトを繰り返し打つなら実測台帳 ([#step-driver-harness](#step-driver-harness)) に書く。
+
+## <a id="file-upload-by-tool"></a>11. 添付の欄 — 押した時に作られる file の欄と、 上がった file の確かめ
+
+browser の tool に file の欄へ file を置く機能 (`file_upload` など) があれば、 添付も tool で済む。
+
+- <a id="file-input-created-on-click"></a>**頁に `input[type=file]` が無く、 「ファイル選択」 のボタンを押した時に script が作る形がある** (実測 = jQuery の upload の plugin)。
+  そのまま押すと OS の選択画面が開き、 tool からは見えない。 page の script で `HTMLInputElement.prototype.click` を、 `type` が `file` のときは何もせずに戻り、 ほかは元の関数を呼ぶ形に替えてからボタンを押すと、
+  選択画面は開かずに欄だけができる → 検索系の tool で ref を取り、 file を置くと、 plugin が自分で上げる。 欄ごとに「押す → ref を取る → 置く → 上がったのを読む」 を繰り返す。 替えた関数は頁を読み込み直すと元に戻る = 頁を移ったら入れ直す
+- <a id="uploaded-file-readback"></a>**上がった file を読み戻して、 手元と同じ中身かを確かめる**: 頁に出る file の link を page の `fetch` で読み、 `crypto.subtle.digest('SHA-256', …)` の値を手元の `shasum -a 256` と比べる。
+  画面に出る file 名は差し替えの前と後で同じになるので、 名前では版を見分けられない。 差し替えるたびと、 最終送信の直前に比べる
+- <a id="preview-pdf-as-attachment"></a>**確認用の PDF が保存の形 (`Content-Disposition: attachment`) で返るサイト**: `fetch` → `Blob` (`application/pdf`) → 頁の上に重ねた `iframe` で出すと、 file を保存せずに読め、 所有者にも同じ画面で見せられる。
+  描き終わる前の screenshot は一面が黒くなる (実測) = 待って撮り直す。 受付の記録に使う画面は、 受付番号が入ったのを読んでから撮る
+
+## <a id="fields-visible-after-registration"></a>12. 登録した後にしか欄が見えないサイト — 値の表は欄を読んでから作る
+
+公開の頁や要項から欄を推測して値の表を先に作ると、 登録してから食い違いが出る (実測: 文章の欄に下限の字数があり、 用意した 2 つの長さのどちらも使えなかった。 表に無い欄が 5 つ以上あった)。
+
+- **値の表を作る段の最初に、 登録とログインだけを所有者に済ませてもらう** (締切の日に初めて登録しない)。 欄の名前・字数の上限と**下限**・選択肢・行を足せる数の上限・file の大きさの上限・自動ログアウトまでの時間を読んでから表を作る。
+  登録の前に作った表には、 欄ごとに「画面で読んだ」 か「見込み」 かを書く
+- **説明の字数と、 欄が受け付ける字数が違うことがある** (実測: 説明は 50 字以内、 `maxlength` は 30) = 短い方に合わせ、 入れた後に欄の値を読み戻して切れていないかを見る
+- **送信の後に、 入れた値と欄の一覧を控えに書き直す** = 次の回の表の元になる
