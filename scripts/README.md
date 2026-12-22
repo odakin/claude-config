@@ -329,7 +329,6 @@
 - **[mark-handled-read.py](mark-handled-read.py)** — 見張っている Gmail ラベルの未読のうち、 「対応済み」 と記録で言えるものだけを既読にする engine。
 - **[mcp-stdio-smoke.py](mcp-stdio-smoke.py)** — stdio の MCP サーバを 1 回起動し、 initialize と tools/list を送って tool の一覧が返るかを確かめる。--selftest 内蔵。
 - **[md-note-to-tex.py](md-note-to-tex.py)** — Markdown のノートを、 手元の TeX preamble に載る骨格 (raw/) へ機械で変える (正本が md、 TeX が写しのときの写し作りの前半。 構造だけ)。
-- **[measure-pdf-layout.mutants.json](measure-pdf-layout.mutants.json)** — measure-pdf-layout.py の selftest に歯があることを、 本文の枠を越える行の数え方 (目次の行・式番号)を 1 つずつ壊した mutant で確かめる spec (check-foil-teeth.py が読む)。
 - **[measure-pdf-layout.py](measure-pdf-layout.py)** — 組版された PDF の版面を実測する — 「指定したのに効いていない」 を目視でなく数値で捕まえる (用紙・罫線・ラベルの位置、 log の無い PDF で本文の枠を越える行・番号だけの行の式番号).
 - **[memory-budget-pay.py](memory-budget-pay.py)** — 予算 gate に止められた memory file (CLAUDE.md) の「払い」 を 1 コマンドにする (余裕の表示 / 候補の順位 / 1 行の退避 / entry の graduate)
 - **[migrate-session-shape.py](migrate-session-shape.py)** — SESSION.md の日付つき節を SESSION-archive へ verbatim MOVE し、 「案件ごとの現在地 + 正本への link」 の形へ一括で寄せる (既定 dry-run)
