@@ -15,7 +15,7 @@ setup.sh が `~/.claude/hooks/` に symlink する hook 群 (`*.sh` / `*.py` の
 - **[chat-file-ref-enforce.test.sh](chat-file-ref-enforce.test.sh)** — logic + incident-replay selftest
 - **[chat-math-display-fix.py](chat-math-display-fix.py)** — MessageDisplay: 返事の文のうち desktop の Code タブが生の TeX のまま出す数式を、 意味を変えずに描ける形へ書き換えて、 画面の表示だけを差し替える (会話記録と Claude が読む文は元のまま)
 - **[chat-math-display-fix.test.sh](chat-math-display-fix.test.sh)** — 表示の hook (MessageDisplay) と、 chat-math-render-guard の直す部品・追記・差し戻しの後の判定・数式でない `$` の selftest
-- **[chat-math-render-guard.py](chat-math-render-guard.py)** — Stop: 最終発話の数式 (`\(…\)` / `$…$` / `$$…$$` / `\[…\]`) のうち desktop の Code タブが生 TeX のまま出す形を、 本体の判定式を写して見つけ、 直した形を添えて追記させる
+- **[chat-math-render-guard.py](chat-math-render-guard.py)** — Stop: 最終発話の数式 (`\(…\)` / `$…$` / `$$…$$` / `\[…\]`) のうち desktop の Code タブが生 TeX のまま出す形と、 アプリが知らない TeX の命令を、 本体の判定式を写して見つけ、 直した形を添えて追記させる
 - **[chat-math-render-guard.test.sh](chat-math-render-guard.test.sh)** — logic + incident-replay selftest
 - **[chat-math-render-guard.truth.json](chat-math-render-guard.truth.json)** — アプリの部品に描かせた数式の正解の表 — chat-math-render-guard.py の判定式を実物と突き合わせる試験 (chat-math-render-guard.test.sh の §D) が読む
 - **[chat-path-base-nudge.sh](chat-path-base-nudge.sh)** — PostToolUse(Bash): 作業ディレクトリが session を始めたフォルダから離れたとき、 chat の file 参照 (link の href・inline code の dir/file.ext) を右パネルが開く基準は変わらないことを、 session × 作業ディレクトリごとに 1 回だけ知らせる
