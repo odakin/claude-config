@@ -169,6 +169,14 @@ if not (candidate.get("title") or {}).get("ja"):
 
 silent fallback (= `TBA` で render) は drift を隠す。 「データが揃ってないなら script は止まる」 が筋。
 
+### <a id="flags-read-from-sys-argv"></a>Pattern: 引数を `"--check" in sys.argv` の形で見る道具は、 `--help` や打ち間違いで本番の出力を書き直す
+
+flag を文字列の有無だけで見る script は、 知らない引数を受け取っても何も言わず、 既定の動作 (= 出力を書く) に進む。
+使い方を見ようとした `--help` でも、 `--chek` のような打ち間違いでも、 表・図・記録が書き直される (実測)。
+
+- 出力を書く道具は、 flag が 1 つでも argparse で読む (`--help` は使い方だけを出して終わり、 知らない引数は exit 2 で止まる)
+- 直したら、 `--help`・在りもしない flag・`--check` の 3 つを回し、 `git status` で何も書かれていないことを見る
+
 ### Pattern: 出力の書き込みは「生成 → parse 検証 → write」 の順
 
 edit script が SoT file (YAML / JSON / 構造化 md) を書き換えるとき、 **新しい内容を
