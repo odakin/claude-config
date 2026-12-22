@@ -1,0 +1,43 @@
+{
+  "_comment": "measure-pdf-layout.py の selftest に歯があることを、 本文の枠を越える行の数え方 (目次の行・式番号)を 1 つずつ壊した mutant で確かめる spec (check-foil-teeth.py が読む)。 結果は終了値を 1 行に畳んで照合する。",
+  "target": "measure-pdf-layout.py",
+  "run": "sh -c 'if python3 \"$0\" --selftest >/dev/null 2>&1; then echo \"[PASS] selftest\"; else echo \"[FAIL] selftest\"; fi' {}",
+  "mutants": [
+    {
+      "name": "contents rows counted as loose",
+      "pairs": [
+        [
+          "gaps[-1] <= 5 * r[\"size\"] and ",
+          ""
+        ]
+      ],
+      "expect_fail": [
+        "selftest"
+      ]
+    },
+    {
+      "name": "number on its display row counted as lone",
+      "pairs": [
+        [
+          "numbered and EQ_NUMBER.match(r[\"text\"])",
+          "numbered"
+        ]
+      ],
+      "expect_fail": [
+        "selftest"
+      ]
+    },
+    {
+      "name": "number counted into the row width",
+      "pairs": [
+        [
+          "if numbered else r[\"x1\"]",
+          "if False else r[\"x1\"]"
+        ]
+      ],
+      "expect_fail": [
+        "selftest"
+      ]
+    }
+  ]
+}

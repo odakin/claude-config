@@ -200,9 +200,11 @@ def selftest_overhang(fitz) -> bool:
     page.insert_text((200, 340), "E = m c2 + something long", fontsize=10)
     at_right(340, "(7)")                                # 式と同じ行の番号
     at_right(380, "(8)")                                # 番号だけの行
-    page.insert_text((left, 420), "3", fontsize=10)     # 目次の形 (大きな空きが 1 つ)
-    page.insert_text((left + 14, 420), "The first section of it", fontsize=10)
+    page.insert_text((left, 420), "3", fontsize=10)     # 目次の形 = 語が少なく、 番号の後の空きが語間の中央値になる
+    page.insert_text((left + 16, 420), "The second part", fontsize=10)
     at_right(420, "11")
+    page.insert_text((200, 460), "F = m a", fontsize=10)
+    page.insert_text((right + 0.7 - fitz.get_text_length("(9)", fontsize=10), 460), "(9)", fontsize=10)   # 番号の端の小さな出
     made = fitz.open("pdf", doc.tobytes())
     got = overhang(made)
     ok = True
@@ -213,7 +215,7 @@ def selftest_overhang(fitz) -> bool:
         print(f"  {name}: {'OK' if hit else 'NG ' + str(got)}")
 
     check("本文の枠を行から取る", got["block"] and abs(got["block"][0] - left) <= 0.5 and abs(got["block"][1] - right) <= 0.5)
-    check("越えた行は 1 本、 量は 6 pt", len(got["right"]) == 1 and abs(got["right"][0][2] - 6) < 0.3 and not got["left"])
+    check("越えた行は 1 本、 量は 6 pt (式番号の端は数えない)", len(got["right"]) == 1 and abs(got["right"][0][2] - 6) < 0.3 and not got["left"])
     check("開きすぎは 1 本 (目次の行は数えない)", len(got["loose"]) == 1 and got["loose"][0][3].startswith("the"))
     check("番号だけの行は (8) だけ", [i[2] for i in got["lone"]] == ["(8)"])
     check("語間の閾値を上げると開きすぎは 0", overhang(made, loose_em=9.0)["loose"] == [])
