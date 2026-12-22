@@ -25,7 +25,7 @@ Dropbox は disk 容量節約のため、 一定期間 access していない fi
 
 ### <a id="file-provider-upload-status"></a>macOS の同期フォルダに置いたファイルのアップロードを確認する
 
-Dropbox の File Provider モードでは、対象ファイルを名指ししてアップロード状態を確認できる。`isUploaded = 1;` は File Provider がサーバーへのアップロード済みと報告している状態。保存直後に `0` なら数秒おいて同じファイルを照会する。納品時はコピー元との一致とアップロード状態をそれぞれ確かめる。共有先のアカウントからの閲覧可否は共有設定で照合する。[File Provider の isUploaded](https://developer.apple.com/documentation/fileprovider/nsfileprovideritemprotocol/isuploaded)
+Dropbox の File Provider モードでは、対象ファイルを名指ししてアップロード状態を確認できる。`isUploaded = 1;` は File Provider がサーバーへのアップロード済みと報告している状態。保存直後に `0` なら数秒おいて同じファイルを照会する。納品時はコピー元との一致とアップロード状態をそれぞれ確かめる。共有先のアカウントからの閲覧可否は共有設定で照合する。同じ出力の `isShared` では判定しない (編集者のいる共有フォルダでも `0` と出た、実測)。参加者は API で読む ([`dropbox-api-access.md#sharing-read-recipes`](dropbox-api-access.md#sharing-read-recipes) の `list_folder_members`)。[File Provider の isUploaded](https://developer.apple.com/documentation/fileprovider/nsfileprovideritemprotocol/isuploaded)
 
 ```sh
 /usr/bin/fileproviderctl evaluate "$path" |

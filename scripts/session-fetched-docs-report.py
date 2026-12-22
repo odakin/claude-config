@@ -28,7 +28,7 @@
   arXiv → 探した repo の追跡済み file の path にその番号があれば ✅ (path)、 無ければ ⚠️ 保存なし。 読んだ版 (vN) と違う版の写しだけが在れば
      ⚠️ 別の版 (後の版で値が改められていることがある = 実測)。 読んだ版か写しの版が分からないときは版を見ない
   手元の PDF → repo の dropbox-refs (共有のクラウドの置き場への symlink、 層1 dropbox-refs.md) を通る path は ✅ 共有の置き場
-     (git の外と分かる印)。 ほかは在れば大きさと sha256 で追跡済みの PDF と照合し、 同じものがあれば ✅ (path)、 無ければ ⚠️ 保存なし。
+     (git の外と分かる印)。 ほかは在れば大きさと sha256 で追跡済みの PDF (PDF を追跡せず同じ名の .txt だけを追跡する置き場の PDF も) と照合し、 同じものがあれば ✅ (path)、 無ければ ⚠️ 保存なし。
      もう無ければ ❌ (取得した元が分からないので、 記録の command を見て決める)
   ⚠️ / ❌ は 1 件ずつ決める: 判定・計算・引用の根拠に使ったなら版を固定して取り直し、 原物の置き場へ。
   使っていない (開いただけ・別の論文だった・自分で作った図) なら保存せず、 報告に理由を 1 行。
@@ -203,8 +203,17 @@ def _sha(path):
 
 
 def find_by_id(aid, files):
-    pat = re.compile(r"(?<![\d.])" + re.escape(aid) + r"(?![\d])")
+    # 古い番号 (hep-th/9901001) の / は file 名に使えない = - か _ に替えた名も同じ番号と読む
+    pat = re.compile(r"(?<![\d.])" + "[/_-]".join(re.escape(x) for x in aid.split("/")) + r"(?![\d])")
     return [os.path.basename(r) + ":" + f for r, fs in files.items() for f in fs if pat.search(f)]
+
+
+def kept_pdfs(repo, fs):
+    """追跡済みの PDF と、 PDF は git の外で同じ名の .txt (抽出した本文) だけを追跡する置き場の PDF。"""
+    known = set(fs)
+    return [f for f in fs if f.lower().endswith(".pdf")] + [
+        f[:-4] + ".pdf" for f in fs if f.endswith(".txt") and f[:-4] + ".pdf" not in known
+        and os.path.exists(os.path.join(repo, f[:-4] + ".pdf"))]
 
 
 def find_by_content(path, files):
@@ -213,9 +222,7 @@ def find_by_content(path, files):
         digest = None
         hits = []
         for r, fs in files.items():
-            for f in fs:
-                if not f.lower().endswith(".pdf"):
-                    continue
+            for f in kept_pdfs(r, fs):
                 full = os.path.join(r, f)
                 try:
                     if os.path.getsize(full) != size:
@@ -253,7 +260,7 @@ def other_version_only(aid, versions, hits):
     読んだ版か写しの版が分からない (版の指定なし・名に vN が無い) ときは判定しない。"""
     saved = set()
     for h in hits:
-        m = re.search(re.escape(aid) + r"(v\d+)", h)
+        m = re.search("[/_-]".join(re.escape(x) for x in aid.split("/")) + r"(v\d+)", h)
         if not m:
             return ""
         saved.add(m.group(1))
@@ -469,6 +476,16 @@ def selftest():
         check(other_version_only("2501.00077", {"v4", "v5"}, ["proj:refs/X_2501.00077v4.txt"]) == "", "読んだ版の写しが在れば返さない")
         check(other_version_only("2501.00077", {"v5"}, ["proj:refs/X_2501.00077.txt"]) == "", "写しの版が分からなければ判定しない")
         check(other_version_only("2501.00077", set(), ["proj:refs/X_2501.00077v4.txt"]) == "", "読んだ版が分からなければ判定しない")
+        slash = {"/r/proj": ["refs/Doe_hep-th-9901001v3.txt"]}
+        check(find_by_id("hep-th/9901001", slash) and other_version_only("hep-th/9901001", {"v3"}, ["proj:" + slash["/r/proj"][0]]) == "",
+              "古い番号の / を - に替えた名も、 同じ番号の写しと読む")
+        check(not find_by_id("hep-th/9901001", {"/r/proj": ["refs/Doe_hep-ph-9901001v3.txt"]}), "別の分野の同じ数字は拾わない")
+        outside, same = os.path.join(repo, "refs", "ignored.pdf"), os.path.join(t, "same.pdf")
+        for p in (outside, same):
+            with open(p, "wb") as f:
+                f.write(b"%PDF-1.4 ignored copy")
+        check(find_by_content(same, {repo: ["refs/ignored.txt"]}) and not find_by_content(same, {repo: ["refs/other.txt"]}),
+              "PDF が git の外でも、 同じ名の text を追跡していれば中身で照らす")
         old_rec = {"2501.00077": {"versions": {"v5"}, "time": "2026-01-01T00:00:00", "cmd": "x"}}
         got = judge(old_rec, {}, {"/r/proj": ["refs/X_2501.00077v4.txt"]})
         check(got[0]["mark"] == "⚠️" and "別の版 (v4)" in got[0]["note"], "別の版の写しだけの原典は ⚠️ で並ぶ")
