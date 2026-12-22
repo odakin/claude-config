@@ -29,7 +29,8 @@
      ⚠️ 別の版 (後の版で値が改められていることがある = 実測)。 読んだ版か写しの版が分からないときは版を見ない
   手元の PDF → repo の dropbox-refs (共有のクラウドの置き場への symlink、 層1 dropbox-refs.md) を通る path は ✅ 共有の置き場
      (git の外と分かる印)。 ほかは在れば大きさと sha256 で追跡済みの PDF (PDF を追跡せず同じ名の .txt だけを追跡する置き場の PDF も) と照合し、 同じものがあれば ✅ (path)、 無ければ ⚠️ 保存なし。
-     もう無ければ ❌ (取得した元が分からないので、 記録の command を見て決める)
+     もう無ければ ❌ (取得した元が分からないので、 記録の command を見て決める)。 同じ名の file が repo に在れば、 その path を添える
+     (実測: `for f in a.pdf b.pdf; do … "$DIR/$f"` で repo の原物を読むと、 名だけを相対 path と読んで ❌ と出た。 中身は照らしていないので数からは外さない)
   ⚠️ / ❌ は 1 件ずつ決める: 判定・計算・引用の根拠に使ったなら版を固定して取り直し、 原物の置き場へ。
   使っていない (開いただけ・別の論文だった・自分で作った図) なら保存せず、 報告に理由を 1 行。
 
@@ -237,6 +238,12 @@ def find_by_content(path, files):
         return []
 
 
+def find_by_name(path, files):
+    """もう無い path と同じ名の、 追跡済みの PDF (中身は照らせない)。"""
+    name = os.path.basename(path)
+    return [os.path.basename(r) + ":" + f for r, fs in files.items() for f in fs if os.path.basename(f) == name]
+
+
 def is_build_product(path):
     return os.path.exists(os.path.splitext(path)[0] + ".tex")
 
@@ -299,7 +306,9 @@ def judge(arxiv, local, files):
         else:
             if is_build_product(real):
                 continue
-            mark, note = "❌", "もう無い (取得した元は記録の command で確かめる)"
+            same = find_by_name(real, files)
+            mark, note = "❌", "もう無い (取得した元は記録の command で確かめる)" + (
+                "。 同じ名の file が repo に在る (中身は照らしていない): " + ", ".join(same[:3]) if same else "")
         rows.append({"kind": "local", "time": rec["time"][:19], "what": path, "mark": mark, "note": rec["how"] + " — " + note})
     return rows
 
@@ -489,6 +498,10 @@ def selftest():
         old_rec = {"2501.00077": {"versions": {"v5"}, "time": "2026-01-01T00:00:00", "cmd": "x"}}
         got = judge(old_rec, {}, {"/r/proj": ["refs/X_2501.00077v4.txt"]})
         check(got[0]["mark"] == "⚠️" and "別の版 (v4)" in got[0]["note"], "別の版の写しだけの原典は ⚠️ で並ぶ")
+        lost = {os.path.join(t, "gone", n): {"time": "2026-01-01T00:00:00", "how": "x"} for n in ("kept.pdf", "nowhere.pdf")}
+        got = {os.path.basename(r["what"]): r for r in judge({}, lost, {"/r/proj": ["refs/kept.pdf"]})}
+        check(got["kept.pdf"]["mark"] == "❌" and "proj:refs/kept.pdf" in got["kept.pdf"]["note"]
+              and "同じ名" not in got["nowhere.pdf"]["note"], "もう無い PDF に、 同じ名の追跡済みの file を添える (❌ のまま)")
         check(rows["arXiv:2401.00001 (版の指定なし)"]["mark"] == "✅", "名前に番号がある保存は ✅ (版が違っても)")
         check(rows["arXiv:2402.00002 (版の指定なし)"]["mark"] == "⚠️", "保存の無い番号は ⚠️")
         check(rows[os.path.join(drop, "given.pdf")]["mark"] == "✅", "取り込み口の PDF は中身で照合して ✅ (名前が違っても)")
