@@ -805,7 +805,7 @@ origin: 長い変更 task で既存の commit/push 規則と dirty nudge が在�
 
 0. **今この turn で自分でやれるなら、 やる** (= 手順にしない。 [`concise-output.md#user-facing-steps`](../conventions/concise-output.md#user-facing-steps) の 4)
 1. **既配線の自動適用に載っていないか確かめる** — 例: git pull 後の session 開始で冪等に再走する installer。 載っていれば手順は書かず「次の session 開始で自動」 とだけ言う (= 確かめずに手順を書くと、 不要な作業と覚える負担だけを渡す)
-2. **載っていなければ自動適用に足す** (冪等・fail-open・完了で沈黙)。 入口の選び方・判断の要らない作業は点検でなく実行・他人の機械では依存する側が配線を持ち込む、 の作り方 = [§8.12g](#self-provisioning-prerequisites)
+2. **載っていなければ自動適用に足す** (冪等・fail-open・完了で沈黙)。 入口の選び方・判断の要らない作業は点検でなく実行・他人の機械では依存する側が配線を持ち込む、 の作り方 = [§8.12g](#self-provisioning-prerequisites)。 人が「AI にこう頼む」 と覚えておく手順なら、 AI の側の義務として入口の指示に書く = [`shared-repo.md#rule-as-agent-duty`](../conventions/shared-repo.md#rule-as-agent-duty)
 3. **人手が本当に要る** (認証・物理操作・人の判断・外部への送信) なら、 **条件付きで出続ける carrier** に載せる: 期限つき TODO、 または特定マシン・特定状態でだけ session 開始時に出る発火 ([`multi-machine-state.md#machine-gated-pending-action`](../conventions/multi-machine-state.md#machine-gated-pending-action))。 完了を機械的に判定して自然に止める
 4. chat に書く手順は carrier の**中身の写し**として添え、 その carrier を名指しする。 chat だけで渡さない
 

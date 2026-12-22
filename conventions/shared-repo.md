@@ -230,6 +230,19 @@ collaborator 本人の連絡先（メールアドレス等）や PII を layer 2
 
 <a id="l2-digest-guarded-line"></a>**配布 source の守られた行を直したら、 配り先の CLAUDE.md の commit も guard が止める** (実測): source の行が規則の正本を指す参照の行 (guard の守る区画) なら、 source を本人の答えで当てても、 その答えは source の file にしか効かない。 配布器が配り先の CLAUDE.md に書いた同じ行の変更は、 配り先の commit で別に承認を求められる。 本人に問う時点で、 source と配り先の CLAUDE.md を並べて、 1 つの答えで全部を当てられるようにする (配り先の一覧 = 配布器の `--check` が古いと出す target)。 agent の入口の文書は別の窓の答えでは当てない ([`agent-rule-ownership.md#owner-answer-in-another-window`](agent-rule-ownership.md#owner-answer-in-another-window) の 7) ので、 本人と話していない worker は配り先の分を当てずに依頼元へ返す。 止められた変更は配り先の作業ツリーに残さず、 自分が書いた分だけ戻す = 残すと、 その repo で別の窓が打つ commit に巻き込まれる ([`multi-session-coordination.md#staging-window-race`](multi-session-coordination.md#staging-window-race))。 戻した後も、 配布器を回し直せば同じ形が出る。
 
+<a id="l2-digest-layer1-source"></a>**配る規則が所有者の選好でないなら、 配る文の源も layer 1 に置く** (実測): 誰の仕事にも当てはまる規則を共有リポの入口に配るとき、 配る文の源だけを所有者の layer 3 に置くと、 規則の正本 (layer 1) と配る文が別の file に分かれ、 片方だけが直る。 規約の file の中に、 印で囲んだ配る文を置き、 配布器にそこを読ませる。 layer 3 に残すのは配る先の一覧だけ (非公開のリポの名前を含むので公開できない)。 上の「手で足された行」 の検査は、 源のあるリポの履歴を見る形にする = 所有者のリポの履歴だけを見ると、 源を言い直した次の配布が、 前の文を「手で足された行」 と数えて止まる。
+
+<a id="rule-as-agent-duty"></a>**共著者に使ってほしい手順は、 人への連絡でなく、 相手の AI の義務として入口に書く**: 「こういうときは AI にこう頼んで」 と人に知らせる形は、 知らされた人がその瞬間に思い出したときだけ動く ([`../docs/convention-design-principles.md#human-memory-not-a-carrier`](../docs/convention-design-principles.md#human-memory-not-a-carrier))。 入口の file に「AI は、 〜のとき、 頼まれなくても〜する」 と書けば、 相手が手順を知らなくても、 その場面の会話の中で始まる。 書くのは 3 つ = 始まる場面 (AI が言い出したときと、 人が迷っているときの両方)、 AI がすること、 自分で実行できない環境での代わり (人が貼るだけの依頼文など)。
+
+<a id="digest-behavior-trial"></a>**入口に書いた文が AI を動かすかは、 配る前に小さく試す** (実測):
+
+1. 作業ツリーの外に、 作り物の小さなリポを 2 つ作り、 片方の CLAUDE.md にだけ新しい節を入れる。 同じ相談の文を headless で 1 回ずつ渡して比べる。
+2. 個人の設定・規約・hook を読ませない (`--setting-sources project`)。 読ませると、 新しい節でなく手元の規約の効き目を測る。
+3. 返事の文でなく、 tool の呼び出しと、 子に渡した依頼の全文で判定する (`--output-format stream-json --verbose`)。 依頼の全文を読むと、 節に書き忘れた線が見える (実測: 「直す案は渡さない」 と書いていない版では、 子への依頼に著者の直す案が入った。 1 文足した版では入らなかった)。
+4. 節が使わせる道具を止めた走りも 1 回回し、 実行できない環境での代わりが動くかを見る。
+5. 走らせる前に、 支払い元を確かめる ([`shell-env.md#api-key-beats-login`](shell-env.md#api-key-beats-login))。
+6. 各 1 回の走りで言えるのは「動くことがある」 まで。 率は言わない。 別の vendor の AI で試していなければ、 そう書く。
+
 ### <a id="style-checker-mirror"></a>機械化できる style subset は layer 1 engine + layer 2 mirror にする
 
 American spelling のように複数 project で再利用できる検査アルゴリズムは layer 1 に正本を置く。project がその style を採用したという意味上の規則は layer 2 の CLAUDE.md digest が所有し、layer 1 script は選好そのものを全 project へ強制しない。標準 engine は [`scripts/check-american-spelling.py`](../scripts/check-american-spelling.py) で、curated word list、TeX comment / identifier masking、Python figure-string scan、`brit-ok` 例外、positive / negative / scope selftest を所有する。
