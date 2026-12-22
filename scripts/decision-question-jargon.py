@@ -989,6 +989,12 @@ def selftest() -> int:
 
 def main(argv) -> int:
     if not argv or argv[0] in ("auto", "-"):
+        try:   # 封じた作業場 (盲検の判定の窓) では黙る = conventions/hook-authoring.md#sealed-sandbox-quiet
+            import sealed_sandbox
+            if sealed_sandbox.quiet():
+                return 0
+        except ImportError:
+            pass
         try:
             inp = json.load(sys.stdin)
         except Exception:

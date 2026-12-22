@@ -470,6 +470,12 @@ def stop_check(entries):
 
 def hook_stop_main():
     """Stop hook の入口 (hooks/ の薄い file から呼ぶ)。 1 turn に 1 回だけ差し戻す。 fail-open。"""
+    try:   # 封じた作業場 (盲検の判定の窓) では黙る = conventions/hook-authoring.md#sealed-sandbox-quiet
+        import sealed_sandbox
+        if sealed_sandbox.quiet():
+            return 0
+    except ImportError:
+        pass
     try:
         data = json.load(sys.stdin)
         path = data.get("transcript_path") or ""

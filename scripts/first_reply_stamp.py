@@ -479,6 +479,13 @@ HANDLERS = {"session-start": handle_session_start, "prompt": handle_prompt, "sto
 def hook_main(flavor: str, kind: str) -> int:
     if flavor not in {"claude", "codex"} or kind not in HANDLERS:
         return 0
+    try:   # 封じた作業場 (盲検の判定の窓) では黙る = conventions/hook-authoring.md#sealed-sandbox-quiet
+        sys.path.insert(0, str(SCRIPT_DIR / "lib"))
+        import sealed_sandbox
+        if sealed_sandbox.quiet():
+            return 0
+    except ImportError:
+        pass
     try:
         raw = sys.stdin.read()
         event = json.loads(raw) if raw.strip() else {}

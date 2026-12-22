@@ -625,6 +625,8 @@
 - **[lib/run_log.py](lib/run_log.py)** — 検査 script の出力を「証跡 file」 として残す helper (= 後から「いつ何を出したか」 を再構成できるようにする)。
 - **[lib/same_sender.py](lib/same_sender.py)** — 扱っている便の相手 (差出人・宛先) から届いて、 まだ記録していない受信を並べる (相手の照合の述語と Gmail の検索。 --selftest)
 - **[lib/seal_artifact.py](lib/seal_artifact.py)** — 画像の押印 (ハンコ画像) が入った成果物に、作る時に印を付け、出口で見つける。
+- **[lib/sealed-sandbox.sh](lib/sealed-sandbox.sh)** — sourceable: この session が封じた作業場 (盲検の判定の窓) で始まったかを見分ける (説明と python の版 = 同じ dir の sealed_sandbox.py。 その --selftest が両方の答えを照らす)
+- **[lib/sealed_sandbox.py](lib/sealed_sandbox.py)** — ある dir が、 封じた作業場 (盲検の判定の窓の作業 dir) の中かを CLAUDE.md の 1 行目で見分ける共通の部品 (hook と道具の両方が使う。 shell の版 = 同じ dir の sealed-sandbox.sh)
 - **[lib/sensitive-terms.sh](lib/sensitive-terms.sh)** — 実名 gate (Tier B) の検出語 file を読む共通部品 (source して使う、 bash 3.2 可)
 - **[lib/session_background_tasks.py](lib/session_background_tasks.py)** — 1 つの Claude Code session が仕掛けて今も生きている背景の作業 (Bash の run_in_background・前景から背景へ移った command・Monitor) を並べ、 見張りか・Monitor の残り秒を付ける (照合の道具 child-wrap-check.py と締めの手順 conventions/closing-sweep.md#stop-own-watches の共通の部品。 `<id|self>` で CLI)。
 - **[lib/session_model.py](lib/session_model.py)** — a Claude Code session's actual model, read from its transcript (never from a title or a tag).

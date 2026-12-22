@@ -179,6 +179,12 @@ def evaluate(entries: list[dict], now: float | None = None, app_until: float | N
 
 
 def stop_main() -> int:
+    try:   # 封じた作業場 (盲検の判定の窓) では黙る = conventions/hook-authoring.md#sealed-sandbox-quiet
+        import sealed_sandbox
+        if sealed_sandbox.quiet():
+            return 0
+    except ImportError:
+        pass
     try:
         payload = json.load(sys.stdin)
     except Exception:
