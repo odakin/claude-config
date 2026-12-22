@@ -144,6 +144,7 @@ install が通ったのに server がまともに起動しない・接続でき�
 **Fix**:
 - 一時: `unset ANTHROPIC_API_KEY` してから作業
 - 恒久: shell 起動 file (`.zshenv` / `.zprofile` / `.zshrc` / `~/.config/`) を grep して export 元を除去。 出所不明な場合は `launchctl getenv ANTHROPIC_API_KEY` や Terminal.app / iTerm2 の per-profile plist も確認 (= GUI で env を渡している可能性)。 詳細な env var 二層防御は [`shell-env.md`](shell-env.md)
+- key を export したまま、 agent が起こす `claude` だけを login で払わせるなら、 利用者の `settings.json` の `env` で空にする ([`shell-env.md#api-key-beats-login`](shell-env.md#api-key-beats-login))
 
 ⚠️ RC は claude.ai OAuth (subscription) 必須で API key auth を拒否する upstream 制約 (= `#50977` feature request、 [§要件](#requirements-and-selfheal) 参照)。 「動いていたのに動かなくなった」 系は API key を後から export した回帰が疑わしい。
 

@@ -338,6 +338,43 @@ Claude Code の入力欄では、 行頭に `!` を付けた行が shell の com
 - 本人が端末に打った後なら、 渡した command が走った前提で進めない = 何が走ったか (履歴の該当の行・出力) を先に確かめ、 手順を言い直す
 - 元に戻せない操作をする script は、 違う引数・違う状態で起こされても既定で止まる形 (dry-run が既定・前提の確かめ) にしておく = 誤って起こされても何も起きない
 
+## <a id="api-key-beats-login"></a>環境の API キーは login より先に使われる — agent が起こす `claude` が何で払うか
+
+shell の起動 file が `ANTHROPIC_API_KEY` を export していると、 その値は agent の Bash にも入る。 そこから起こした `claude -p` は、 subscription の login があっても key の前払いの残高で払い、 そのことを知らせない。 残高が尽きると「Credit balance is too low」 で止まる。
+
+作り物の key と login を使い、 手元の偽の受け口に届いた credential を見た結果 (実測):
+
+| 起こし方 | login あり + key あり | login なし + key あり |
+|---|---|---|
+| `claude -p` | key で払う | key で払う (止まらない) |
+| `claude --bg` | login で払う。 その設定フォルダで key を一度承認していると key で払う | 送らない |
+| `claude -p`、 settings の `env` で key が空 | login で払う | 「Not logged in」 で止まる |
+| `claude --bg`、 settings の `env` で key が空 | login で払う (承認していても) | 送らない |
+
+**見分け方**: `claude -p --output-format stream-json --verbose` の最初の event の `apiKeySource` (`none` = login)。 `claude auth status` は、 `authMethod` が `claude.ai` でも `apiKeySource` の行があれば key で払う。
+
+**直し = 利用者の `settings.json` の `env` で空にする**:
+
+```json
+{ "env": { "ANTHROPIC_API_KEY": "" } }
+```
+
+- settings の `env` は変数を消せず、 値を置くことしかできない。 空の値は key が無いのと同じに扱われ、 Bash とそこから起こした子にも空のまま渡る。 だから、 script の中から起こした `claude -p` にも、 子が利用者の設定を読まない形 (`--setting-sources project`) にも効く (実測)
+- command の前に `env -u ANTHROPIC_API_KEY` を足す hook では足りない。 hook が見るのは Bash の command の文字だけで、 script の中・loop・別の言語から起こした `claude` は通り抜ける (実測)
+- `settings.json` は機械ごとの file なので、 何台も使うなら宣言を同期される場所に置き、 session の開始時に毎回当て直す ([`multi-machine-state.md#gate-rules-reassert-every-session`](multi-machine-state.md#gate-rules-reassert-every-session))
+
+**効かない場合**: key を export した端末で、 利用者の設定を読まない `--setting-sources` を付けて直に起こすと key で払う (実測)。 根本は、 shell の起動 file で key を export しないこと。
+
+**変わること**: login の切れた設定フォルダでは、 黙って払う代わりに「Not logged in」 で止まる。 login のあるフォルダを `CLAUDE_CONFIG_DIR` で指すか、 本人が login し直す。 key を環境から読む別の道具には空の文字列が渡るので、 要る道具には key の file を直に読ませる。
+
+**key で払いたいとき**: その 1 行にだけ、 key の読み方を渡す設定を付ける (実測で key で払う)。 key の値は command にも記録にも出ない。 `ANTHROPIC_API_KEY=… claude -p` と前に書く形は、 settings の空の値が使われるので key では払わない。
+
+```bash
+claude -p --settings '{"apiKeyHelper":". <key を export している file>; printenv ANTHROPIC_API_KEY"}' '…'
+```
+
+CLI の版が上がって動きが変わったかは、 費用をかけずに確かめ直せる: `python3 scripts/probe-headless-record-clause.py --run --mode billing`。
+
 ## <a id="bound-command-runtime"></a>Bind reusable command runtimes at installation
 
 A successful `python3` invocation in one shell does not establish the runtime
