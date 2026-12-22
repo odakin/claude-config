@@ -363,7 +363,7 @@ shell の起動 file が `ANTHROPIC_API_KEY` を export していると、 そ�
 - command の前に `env -u ANTHROPIC_API_KEY` を足す hook では足りない。 hook が見るのは Bash の command の文字だけで、 script の中・loop・別の言語から起こした `claude` は通り抜ける (実測)
 - `settings.json` は機械ごとの file なので、 何台も使うなら宣言を同期される場所に置き、 session の開始時に毎回当て直す ([`multi-machine-state.md#gate-rules-reassert-every-session`](multi-machine-state.md#gate-rules-reassert-every-session))
 
-**効かない場合**: key を export した端末で、 利用者の設定を読まない `--setting-sources` を付けて直に起こすと key で払う (実測)。 根本は、 shell の起動 file で key を export しないこと。
+**効かない場合**: key のある shell から、 利用者の設定を読まない `claude -p --setting-sources project` を直に起こすと key で払う (実測。 `--bg` は起こす側が利用者の設定を読むので login で払う)。 key のある shell は、 本人の端末のほか、 agent の Bash から `zsh -i` で起こした子もそう (起動 file を読み直して key が戻る、 実測)。 この形で起こすときは、 command の前に `env -u ANTHROPIC_API_KEY` を付ける (実測で login で払う)。 根本は、 shell の起動 file で key を export しないこと。
 
 **変わること**: login の切れた設定フォルダでは、 黙って払う代わりに「Not logged in」 で止まる。 login のあるフォルダを `CLAUDE_CONFIG_DIR` で指すか、 本人が login し直す。 key を環境から読む別の道具には空の文字列が渡るので、 要る道具には key の file を直に読ませる。
 

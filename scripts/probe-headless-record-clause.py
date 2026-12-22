@@ -278,7 +278,7 @@ def billing_row(root, name, how, login=True, settings=None, approved=False, env=
             run('-p', '--model', BILLING_MODEL, *extra, 'CHILD_TASK')
         elif how == '--bg':
             try:
-                run('--bg', '--model', BILLING_MODEL, 'CHILD_TASK')
+                run('--bg', '--model', BILLING_MODEL, *extra, 'CHILD_TASK')
                 end = time.time()+10
                 while time.time() < end and not server.sent:
                     time.sleep(0.3)
@@ -308,10 +308,13 @@ def probe_billing():
         ('p-blank', 'login', '-p', {'settings': BLANK}),
         ('p-blank-without-login', None, '-p', {'settings': BLANK, 'login': False}),
         ('p-blank-user-settings-not-read', 'key', '-p', {'settings': BLANK, 'extra': ('--setting-sources', 'project')}),
+        ('p-key-removed-user-settings-not-read', 'login', '-p', {'env': {}, 'extra': ('--setting-sources', 'project')}),
         ('bg-login-and-key', 'login', '--bg', {}),
         ('bg-key-approved', 'key', '--bg', {'approved': True}),
         ('bg-key-without-login', None, '--bg', {'login': False}),
         ('bg-blank-key-approved', 'login', '--bg', {'approved': True, 'settings': BLANK}),
+        ('bg-blank-user-settings-not-read', 'login', '--bg',
+         {'approved': True, 'settings': BLANK, 'extra': ('--setting-sources', 'project')}),
         ('bg-blank-without-login', None, '--bg', {'login': False, 'settings': BLANK}),
         ('script-login-and-key', 'key', project_only, {}),
         ('script-blank', 'login', project_only, {'settings': BLANK}),
