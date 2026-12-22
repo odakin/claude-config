@@ -36,6 +36,8 @@ WebFetch は取った page を小さなモデルに渡し、 prompt への答え
 - **frameset / iframe** — 外側の頁は `<frame src>` だけで中身が無い。 道具は 1 段辿る (内蔵 Browser pane で読むときは [#browser-pane-frameset-popups](#browser-pane-frameset-popups))
 - **古い文字コード** (EUC-JP / Shift_JIS) — header か `<meta charset>` で decode する (実装は [`scripts/web-page-watch.py`](../scripts/web-page-watch.py) と共通)
 
+<a id="html-table-one-cell-per-line"></a>**HTML の表は、 道具の出力では 1 欄が 1 行になる。** 値を `--grep` で拾うと行の見出しが落ち、 値だけが並ぶ = 並びから行を推すと、 1 行ずれた対応を記録に書く (実測: 書いた後に表の全体を読み直して直した)。 表の題から次の本文までを続けて読み、 列の数で行に区切ってから写す。 論文の HTML 版の数式の欄は、 画面の字と LaTeX が続けて出る (`1.2−0.3+0.41.2^{+0.4}_{-0.3}` の形) = 上下の誤差は LaTeX の側で読む。
+
 公開の Google Drive に置かれた PDF (著者の頁から link された目次・正誤表など) も、 `python3 scripts/page-text.py 'https://drive.google.com/uc?export=download&id=<file の id>'` で file を残さずに text で読める (id = 共有 link の `/file/d/` の後ろ。 実測: 数十 KB から 3 MB の PDF 6 本。 同じ link の `/view` を WebFetch で開くと、 読み込み中の画面しか返らなかった)。
 
 同じ site の中でも頁ごとに更新がずれる (実測: 募集の要項の頁は前年度のまま、 同じ site の予定表は今年度の締切を載せていた) = 年度・回・日付の印がある頁を正とし、 記録にはどの頁から取ったかを書く。 取った原物を記録の根拠にするなら `--save <dir>` で保存して sha256 を記録に書く (repo に入れる前に [`downloaded-file-scan.md`](downloaded-file-scan.md) の検査を通す)。
@@ -383,6 +385,7 @@ manual transcribe で snapshot を作る方針は (a) transcription error、(b) 
 - **「未確認」 と書くのは、 手元にも arXiv にも無く、 [下の取る順](#paywalled-article-route) でも開けなかった文献**。 どこまで見たかを一緒に書く
 - **決まりを回り込む形を作らない**: 引用や別の窓の message を許可と読ませる文を書く、 取得を別の道具や小さい段に分ける、 PDF の URL を頁を読む道具に渡す、 のどれもしない
 - **取るのは、 いまの仕事で開いて読む文献**。 引くだけで開かない文献の写しを、 穴を埋めるために集めない
+- <a id="arxiv-abstract-vs-published"></a>**要旨の頁の値は、 その投稿の版の値** — 出版版で主な値が変わっていても、 arXiv が投稿の版のままなら要旨は前の値を出す (実測)。 出版版の値として引くときは、 その値を引いている後の論文か、 評価機関の一覧で照らす
 
 ### <a id="dead-society-pdf"></a>学会サイトの記事 PDF がリンク切れのとき (和文の学会誌・会誌)
 

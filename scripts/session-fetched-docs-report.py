@@ -25,7 +25,8 @@
      空白をバックスラッシュで逃がした path は戻して読む (実測: 空白の後ろの断片を相対 path と読み「もう無い」 と出した)
 
 判定:
-  arXiv → 探した repo の追跡済み file の path にその番号 (版の有無を問わない) があれば ✅ (path)、 無ければ ⚠️ 保存なし
+  arXiv → 探した repo の追跡済み file の path にその番号があれば ✅ (path)、 無ければ ⚠️ 保存なし。 読んだ版 (vN) と違う版の写しだけが在れば
+     ⚠️ 別の版 (後の版で値が改められていることがある = 実測)。 読んだ版か写しの版が分からないときは版を見ない
   手元の PDF → repo の dropbox-refs (共有のクラウドの置き場への symlink、 層1 dropbox-refs.md) を通る path は ✅ 共有の置き場
      (git の外と分かる印)。 ほかは在れば大きさと sha256 で追跡済みの PDF と照合し、 同じものがあれば ✅ (path)、 無ければ ⚠️ 保存なし。
      もう無ければ ❌ (取得した元が分からないので、 記録の command を見て決める)
@@ -246,11 +247,29 @@ def shared_store(path):
     return os.path.basename(root)
 
 
+def other_version_only(aid, versions, hits):
+    """読んだ版 (versions) がどれも保存の名に無く、 別の版の写しだけが在れば、 その版の並びを返す (無ければ "")。
+    版が違うと値も違うことがある (実測: 後の版で主な値が改められていたのに、 前の版の写しを見て ✅ と出ていた)。
+    読んだ版か写しの版が分からない (版の指定なし・名に vN が無い) ときは判定しない。"""
+    saved = set()
+    for h in hits:
+        m = re.search(re.escape(aid) + r"(v\d+)", h)
+        if not m:
+            return ""
+        saved.add(m.group(1))
+    return ",".join(sorted(saved)) if versions and saved and not versions & saved else ""
+
+
 def judge(arxiv, local, files):
     rows = []
     for aid, rec in sorted(arxiv.items(), key=lambda kv: kv[1]["time"]):
         hits = find_by_id(aid, files)
         ver = ",".join(sorted(rec["versions"])) or "版の指定なし"
+        other = other_version_only(aid, rec["versions"], hits)
+        if other:
+            rows.append({"kind": "arxiv", "time": rec["time"][:19], "what": "arXiv:" + aid + " (" + ver + ")", "mark": "⚠️",
+                         "note": "別の版 (" + other + ") の写しだけ在る: " + ", ".join(hits[:3])})
+            continue
         rows.append({"kind": "arxiv", "time": rec["time"][:19], "what": "arXiv:" + aid + " (" + ver + ")",
                      "mark": "✅" if hits else "⚠️",
                      "note": ("保存あり: " + ", ".join(hits[:3])) if hits else "保存なし (取得: " + rec["cmd"] + ")"})
@@ -446,6 +465,13 @@ def selftest():
         check(arxiv["2405.00005"]["versions"] == {"v2"}, "WebFetch の URL の版も取る")
         check(arxiv["hep-th/9901001"]["versions"] == {"v3"}, "版を取る")
         rows = {r["what"]: r for r in judge(arxiv, local, tracked_files([repo]))}
+        check(other_version_only("2501.00077", {"v5"}, ["proj:refs/X_2501.00077v4.txt"]) == "v4", "別の版の写しだけなら、 その版を返す")
+        check(other_version_only("2501.00077", {"v4", "v5"}, ["proj:refs/X_2501.00077v4.txt"]) == "", "読んだ版の写しが在れば返さない")
+        check(other_version_only("2501.00077", {"v5"}, ["proj:refs/X_2501.00077.txt"]) == "", "写しの版が分からなければ判定しない")
+        check(other_version_only("2501.00077", set(), ["proj:refs/X_2501.00077v4.txt"]) == "", "読んだ版が分からなければ判定しない")
+        old_rec = {"2501.00077": {"versions": {"v5"}, "time": "2026-01-01T00:00:00", "cmd": "x"}}
+        got = judge(old_rec, {}, {"/r/proj": ["refs/X_2501.00077v4.txt"]})
+        check(got[0]["mark"] == "⚠️" and "別の版 (v4)" in got[0]["note"], "別の版の写しだけの原典は ⚠️ で並ぶ")
         check(rows["arXiv:2401.00001 (版の指定なし)"]["mark"] == "✅", "名前に番号がある保存は ✅ (版が違っても)")
         check(rows["arXiv:2402.00002 (版の指定なし)"]["mark"] == "⚠️", "保存の無い番号は ⚠️")
         check(rows[os.path.join(drop, "given.pdf")]["mark"] == "✅", "取り込み口の PDF は中身で照合して ✅ (名前が違っても)")

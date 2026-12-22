@@ -365,6 +365,7 @@
 - **[pdf-review-render.py](pdf-review-render.py)** — 様式の PDF を目視用の PNG にする。 住所・口座・電話の行は塗ってから書き出す。--selftest 内蔵。
 - **[pdf-shrink-images.py](pdf-shrink-images.py)** — PDF の大きな絵 (写真・背景) だけを JPEG に詰め直して軽くし、 文字と線はそのまま残す (メールに付けられる大きさにするとき。 全頁の文字の一致と絵の差を確かめてから書く)
 - **[pdf-side-by-side.py](pdf-side-by-side.py)** — 2 つの PDF の同じ箇所を左右に並べた比較頁を作る: 案を決めるのは source でなく組版された姿。
+- **[pdf-table-rows.py](pdf-table-rows.py)** — PDF の表の頁を、 語の座標から視覚の行に組み直して 1 行ずつ出す — 隣の行の値を取り違えずに表を写すため。--selftest 内蔵。
 - **[pdf-to-text.py](pdf-to-text.py)** — PDF の本文を grep できる plain text にする — 合字・行末ハイフン・柱・頁番号を直し、直した数を報告する。--selftest 内蔵 (network 不要)。
 - **[pdf_form_fill.py](pdf_form_fill.py)** — 雛形 PDF への直接印字エンジン（library。anchor 印字 / NFKC 照合 / #+ redact / font subset / 内蔵検証 / 600dpi ラスタ化、office-automation.md#pdf-prefill-direct の汎用実装。単票向け — 派生 sheet 数式導出付き workbook は excel-osascript 経路）
 - **[pending-cards.py](pending-cards.py)** — この session が出した card のうち押されていないものを、 turn の終わりごとに取り下げて一番下に出し直させ、 最新の返事に点呼の 1 行を書かせる (Stop hook の本体)。 見張りが card を出した依頼を拾い直さないための照会と、 過去の会話記録での流し直しも持つ
