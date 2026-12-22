@@ -1,4 +1,4 @@
-// Google Classroom course engine: create / update, invite (parallel), announcements and coursework readback, roster match by address, coursework list, short answers without names; takes a googleapis classroom client, no imports.
+// Google Classroom course engine: create / update, invite (parallel), announcements, assignments with attachments and their readback, roster match by address, coursework list, short answers without names; takes a googleapis classroom client, no imports.
 //
 // Every function takes the `classroom` client (googleapis `google.classroom({version: "v1", auth})`) as its
 // first argument, so the caller owns the credentials and the googleapis install; this module needs neither.
@@ -230,9 +230,52 @@ export async function listCourseWork(classroom, courseId) {
   return out.sort((a, b) => String(b.creationTime).localeCompare(String(a.creationTime)));
 }
 
+// Create an assignment with the teacher's own Drive files attached (materials.driveFile, VIEW; the file needs no
+// sharing). It is always created as a DRAFT, invisible to students: read it back with checkCourseWork, then publish
+// it with publishCourseWork, so a wrong text or attachment never reaches the class. Refuses a title the course
+// already has (draft or published), so a rerun does not post twice. dueAt / maxPoints as in checkCourseWork.
+export async function createCourseWork(classroom, courseId, { title, description, dueAt = null, maxPoints = null, driveFileIds = [], workType = "ASSIGNMENT" }) {
+  if (!courseId || !title || typeof description !== "string") throw new Error("courseId, title and description are required");
+  const requestBody = { title, description: description.replace(/(?:\r?\n)+$/, ""), workType, state: "DRAFT" };
+  if (dueAt !== null) {
+    requireTimezone(dueAt);
+    const u = new Date(dueAt);
+    if (u.getTime() <= Date.now()) throw new Error(`dueAt is in the past: ${dueAt}`);
+    requestBody.dueDate = { year: u.getUTCFullYear(), month: u.getUTCMonth() + 1, day: u.getUTCDate() };
+    requestBody.dueTime = { hours: u.getUTCHours(), minutes: u.getUTCMinutes() };
+  }
+  if (maxPoints !== null) requestBody.maxPoints = maxPoints;
+  if (driveFileIds.length) requestBody.materials = driveFileIds.map((id) => ({ driveFile: { driveFile: { id }, shareMode: "VIEW" } }));
+  let pageToken;
+  do {
+    const res = await classroom.courses.courseWork.list({ courseId, courseWorkStates: ["PUBLISHED", "DRAFT"], pageSize: 100, pageToken });
+    const same = (res.data.courseWork || []).find((w) => w.title === title);
+    if (same) throw new Error(`the course already has a coursework with this title: ${same.id} (${same.state})`);
+    pageToken = res.data.nextPageToken;
+  } while (pageToken);
+  const { data } = await classroom.courses.courseWork.create({ courseId, requestBody });
+  return { id: data.id, state: data.state };
+}
+
+// Publish a draft only if it still equals the expected record, then read the published one back.
+// Returns the last readback; when the draft differs, nothing is published and result.published is false.
+export async function publishCourseWork(classroom, courseId, courseWorkId, expected) {
+  const draft = await checkCourseWork(classroom, courseId, courseWorkId, { ...expected, state: "DRAFT" });
+  if (!draft.ok) return { ...draft, published: false };
+  await classroom.courses.courseWork.patch({ courseId, id: courseWorkId, updateMask: "state", requestBody: { state: "PUBLISHED" } });
+  return { ...(await checkCourseWork(classroom, courseId, courseWorkId, { ...expected, state: "PUBLISHED" })), published: true };
+}
+
+function requireTimezone(dueAt) {
+  if (typeof dueAt !== "string" || !/T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(dueAt) || !Number.isFinite(Date.parse(dueAt))) {
+    throw new Error("expected dueAt must have an explicit timezone, or be null");
+  }
+}
+
 // Read one coursework and compare its publication settings with an explicit expected record.
 // Only final line breaks are ignored in descriptions; spaces and internal newlines still matter.
 // dueAt must include a timezone, or be null for no deadline; maxPoints null means ungraded.
+// driveFileIds (optional) = the attached Drive files must be exactly these, each shared as VIEW.
 // This is GET-only. UI-only settings (such as the late-submission lock) remain unverified.
 export async function checkCourseWork(classroom, courseId, courseWorkId, expected) {
   if (!courseId || !courseWorkId) throw new Error("courseId and courseWorkId are required");
@@ -242,11 +285,7 @@ export async function checkCourseWork(classroom, courseId, courseWorkId, expecte
   if (expected.maxPoints !== null && (!Number.isFinite(expected.maxPoints) || expected.maxPoints < 0)) {
     throw new Error("expected maxPoints must be a nonnegative number or null");
   }
-  if (expected.dueAt !== null && (typeof expected.dueAt !== "string" ||
-      !/T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(expected.dueAt) ||
-      !Number.isFinite(Date.parse(expected.dueAt)))) {
-    throw new Error("expected dueAt must have an explicit timezone, or be null");
-  }
+  if (expected.dueAt !== null) requireTimezone(expected.dueAt);
   const { data: w } = await classroom.courses.courseWork.get({ courseId, id: courseWorkId });
   const d = w.dueDate;
   const t = w.dueTime || {};
@@ -268,6 +307,11 @@ export async function checkCourseWork(classroom, courseId, courseWorkId, expecte
     dueAt: dueAt === (expected.dueAt === null ? null : new Date(expected.dueAt).toISOString()),
   };
   if (expected.workType !== undefined) checks.workType = posted.workType === expected.workType;
+  if (expected.driveFileIds !== undefined) {
+    const ids = (w.materials || []).map((m) => (m.driveFile?.shareMode === "VIEW" ? m.driveFile.driveFile?.id : null));
+    checks.attachments = JSON.stringify([...ids].sort()) === JSON.stringify([...expected.driveFileIds].sort());
+    posted.attachments = (w.materials || []).map((m) => m.driveFile?.driveFile?.title || Object.keys(m)[0]);
+  }
   const result = {
     ok: Object.values(checks).every(Boolean), checks, posted,
     unverified: ["lateSubmissionLock"],

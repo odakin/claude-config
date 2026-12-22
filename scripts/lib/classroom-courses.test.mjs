@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {
   summarize, createCourse, updateCourse, createAnnouncement, checkAnnouncement, inviteMembers, rosterStatus, emailsFromRosterText,
-  gradeHistory, shortAnswers, listCourseWork, checkCourseWork,
+  gradeHistory, shortAnswers, listCourseWork, checkCourseWork, createCourseWork, publishCourseWork,
 } from "./classroom-courses.mjs";
 
 const apiError = (status, code) => Object.assign(new Error(status), { code, response: { status: code, data: { error: { status, message: status } } } });
@@ -236,6 +236,55 @@ await check("coursework readback rejects incomplete expectations and propagates 
   assert.equal(c.calls.length, 0);
   const denied = { courses: { courseWork: { get: async () => { throw apiError("PERMISSION_DENIED", 403); } } } };
   await assert.rejects(checkCourseWork(denied, "c", "w", sampleExpected), /PERMISSION_DENIED/);
+});
+
+// A tiny in-memory course: create stores, get reads, patch changes the state. Attachments get a title from the server.
+function courseClient(existing = [], corrupt = (w) => w) {
+  const store = [...existing];
+  const calls = [];
+  return { store, calls, courses: { courseWork: {
+    list: async (args) => { calls.push("list"); return { data: args.pageToken
+      ? { courseWork: store.slice(1) } : { courseWork: store.slice(0, 1), nextPageToken: store.length > 1 ? "p2" : undefined } }; },
+    create: async ({ requestBody }) => { calls.push("create"); const w = corrupt({ ...requestBody, id: "new-work",
+      materials: requestBody.materials?.map((m) => ({ driveFile: { shareMode: m.driveFile.shareMode, driveFile: { ...m.driveFile.driveFile, title: "sheet.pdf" } } })) });
+      store.push(w); return { data: w }; },
+    get: async ({ id }) => { calls.push("get"); return { data: store.find((w) => w.id === id) }; },
+    patch: async ({ id, updateMask, requestBody }) => { calls.push("patch"); assert.equal(updateMask, "state");
+      Object.assign(store.find((w) => w.id === id), requestBody); return { data: {} }; },
+  } } };
+}
+const plan = { title: "Demo sheet", description: "Read the sheet.\n", dueAt: "2099-01-07T23:59:00+09:00", maxPoints: null, driveFileIds: ["file-1"], workType: "ASSIGNMENT" };
+
+await check("assignment is created as a draft with its attachment, then published after the readback", async () => {
+  const c = courseClient([{ id: "old", title: "Other", state: "PUBLISHED" }]);
+  const made = await createCourseWork(c, "course-demo", plan);
+  assert.deepEqual(made, { id: "new-work", state: "DRAFT" });
+  assert.deepEqual(c.store[1].dueTime, { hours: 14, minutes: 59 });
+  assert.equal(c.store[1].maxPoints, undefined);
+  const r = await publishCourseWork(c, "course-demo", made.id, plan);
+  assert.equal(r.ok && r.published, true);
+  assert.equal(r.posted.state, "PUBLISHED");
+  assert.deepEqual(r.posted.attachments, ["sheet.pdf"]);
+});
+
+await check("a draft that differs from the plan is not published", async () => {
+  for (const corrupt of [(w) => ({ ...w, description: "Read" }), (w) => ({ ...w, materials: undefined }),
+    (w) => ({ ...w, materials: [{ driveFile: { shareMode: "EDIT", driveFile: { id: "file-1" } } }] })]) {
+    const c = courseClient([], corrupt);
+    const { id } = await createCourseWork(c, "course-demo", plan);
+    const r = await publishCourseWork(c, "course-demo", id, plan);
+    assert.equal(r.ok || r.published, false);
+    assert.equal(c.calls.includes("patch"), false);
+  }
+});
+
+await check("the same title on a later page, a past deadline and a deadline without a timezone stop before create", async () => {
+  const dup = courseClient([{ id: "a", title: "Other", state: "PUBLISHED" }, { id: "b", title: plan.title, state: "DRAFT" }]);
+  await assert.rejects(createCourseWork(dup, "c", plan), /already has .* b \(DRAFT\)/);
+  const c = courseClient();
+  await assert.rejects(createCourseWork(c, "c", { ...plan, dueAt: "2001-01-01T00:00:00Z" }), /past/);
+  await assert.rejects(createCourseWork(c, "c", { ...plan, dueAt: "2099-01-07T23:59:00" }), /timezone/);
+  assert.equal(dup.calls.includes("create") || c.calls.includes("create"), false);
 });
 
 console.log(`classroom-courses selftest: ${n} passed`);

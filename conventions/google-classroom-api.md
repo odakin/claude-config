@@ -49,6 +49,7 @@ scope を足したら token を取り直す (consent を 1 回)。 同じ OAuth 
 - ⚠️ 未検証: 同じ課題の「生徒はクラスメイトに返信できます」 も同じ制限を受けるか (画面で投稿するときに同じ文言が出るかを見れば分かる)
 - API の既定値が画面の既定値と違う項目: `submissionModificationMode` は API の既定が `MODIFIABLE_UNTIL_TURNED_IN` (提出後は編集不可)、 画面の既定は「生徒は解答を編集できます」 = `MODIFIABLE`。 画面と同じにしたいなら明示する
 - 締切の要らない課題 (配点つきの任意レポート・下書き・一括投稿) は API で作ってよい
+- <a id="coursework-with-attachment"></a>**file を添付した課題を API で出す = 下書き → 読み戻し → 公開の 2 段** (実測): `courses.courseWork.create` の `materials` に、 お知らせと同じ `{driveFile: {driveFile: {id}, shareMode: "VIEW"}}` を入れる (file は先生本人の Drive に上げておき、 共有の設定は触らない。 公開した後の file の権限に、 受講者の group の閲覧が付いていた)。 `state: "DRAFT"` で作れば受講者に見えないまま題・本文・期限・添付を読み戻せて、 `courseWork.patch` (`updateMask: "state"`、 `PUBLISHED`) で公開できる = 文が欠けた課題や別の file が、 直す前に全員に見えるのを防ぐ。 engine の `createCourseWork` (同じ題の課題が下書きにでもあれば止まる) → `publishCourseWork` (下書きが案と違えば公開しない、 公開した後にもう一度読み戻す)。 照合は下の `checkCourseWork` に `driveFileIds` を渡す。 MCP などの課題を作る道具に添付の欄が無いことがある = 本文の入った課題を先に出さず、 添付の入る口を使う
 
 ## <a id="invite-members"></a>メンバーの追加 = 招待だけ
 
@@ -86,4 +87,4 @@ scope を足したら token を取り直す (consent を 1 回)。 同じ OAuth 
 
 ## 実装の置き場所
 
-engine = [`scripts/lib/classroom-courses.mjs`](../scripts/lib/classroom-courses.mjs) (クラスの作成・変更・招待・添付つきお知らせとその読み戻しの照合・名簿と参加者の突き合わせ・採点の履歴の集計・課題の一覧・短答の回答の取り出し)。 googleapis の classroom client を引数で受け取るので、 この module 自体は外部 module を import しない = 認証と googleapis の install は呼び元が持つ。 hermetic test = [`scripts/lib/classroom-courses.test.mjs`](../scripts/lib/classroom-courses.test.mjs) (偽の client、 `node` で直接実行)。 MCP server と CLI (認証・引数の解釈・提出の取り込み) は owner の private な MCP 設定 repo (`gmail-mcp-config`) にあり、 engine を re-export の shim で読む。 上の挙動はその実装で確かめたもの。
+engine = [`scripts/lib/classroom-courses.mjs`](../scripts/lib/classroom-courses.mjs) (クラスの作成・変更・招待・添付つきのお知らせと課題、 その読み戻しの照合・名簿と参加者の突き合わせ・採点の履歴の集計・課題の一覧・短答の回答の取り出し)。 googleapis の classroom client を引数で受け取るので、 この module 自体は外部 module を import しない = 認証と googleapis の install は呼び元が持つ。 hermetic test = [`scripts/lib/classroom-courses.test.mjs`](../scripts/lib/classroom-courses.test.mjs) (偽の client、 `node` で直接実行)。 MCP server と CLI (認証・引数の解釈・提出の取り込み) は owner の private な MCP 設定 repo (`gmail-mcp-config`) にあり、 engine を re-export の shim で読む。 上の挙動はその実装で確かめたもの。
