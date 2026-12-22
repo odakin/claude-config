@@ -176,6 +176,7 @@ skill としての入口 = 誰でも使える `/wrap` ([`../skills/wrap/SKILL.md
 「この一文から、 owner または特定の第三者について、 いつ・何を・何件・どうなったかが分かるか」。
 分かるなら書かない (来歴は「実測」 とだけ)。 迷ったら書かない。 境界の全文 = [`../CLAUDE.md#owner-activity-facts`](../CLAUDE.md#owner-activity-facts) / [`#non-identifier-content-leak`](../CLAUDE.md#non-identifier-content-leak) / [`#third-party-facts`](../CLAUDE.md#third-party-facts)。
 commit 前に `git diff --cached` を 1 回読み、 `scripts/check-activity-facts.py` (Tier E) の WARN 行を読む。
+査読・検品の指摘から上げた文は、 語の照合に加えて指摘の一覧と 1 文ずつ並べて読む ([`confidential-repo-boundary.md#hoist-from-review-findings`](confidential-repo-boundary.md#hoist-from-review-findings))。
 
 ## <a id="concurrent"></a>1.5 同時に走る締めと分担する (掲示板の touch)
 
@@ -208,7 +209,7 @@ commit 前に `git diff --cached` を 1 回読み、 `scripts/check-activity-fac
   契約 = [`../CONVENTIONS.md#session-no-durable-record`](../CONVENTIONS.md#session-no-durable-record) / [`#readme-style`](../CONVENTIONS.md#readme-style)、
   gate に止められたときの直し方 = [`memory-file-slimming.md#session-shape-gate`](memory-file-slimming.md#session-shape-gate)。
 - 節を移した・名前を変えたら、 その節を指す参照を同じ commit で直す。
-- 生成物は手で直さず生成し直す。 手で書く file の一部だけが生成区画 (`AUTO-… BEGIN` と `END` の印で囲まれた区画) のときも同じで、 区画の中に足した文は次の作り直しで消える (実測 = 共有 repo に配る規則を区画に直接足して消えた)。 区画に入れたい規則は生成の元に足して作り直す: 本 repo に file を足した・doc-meta を変えたら `python3 scripts/generate-tree.py --write` (新しい file は `git add` の後) → `--check` が 0。 他の repo の生成索引も、 その repo の生成器で。
+- 生成物は手で直さず生成し直す。 手で書く file の一部だけが生成区画 (`AUTO-… BEGIN` と `END` の印で囲まれた区画) のときも同じで、 区画の中に足した文は次の作り直しで消える (実測 = 共有 repo に配る規則を区画に直接足して消えた)。 区画に入れたい規則は生成の元に足して作り直す: 本 repo に file を足した・doc-meta を変えたら `python3 scripts/generate-tree.py --write` (新しい file は `git add` の後) → `--check` が 0。 他の repo の生成索引も、 その repo の生成器で。 本 repo の `scripts/`・`hooks/` に file を足すと CLAUDE.md の生成区画 (file 数の行) も変わり、 索引だけを commit すると CI が落ちる (実測) = 依頼書が CLAUDE.md の変更を禁じている窓は、 file を足す前に、 この行をだれが commit するかを依頼元に聞く。
 - 道具の振る舞いを変えたら、 その道具を説明している doc (repo の CLAUDE.md・使い方の節・層1 規約) を全部直す。 grep は関係 repo 全体に
   (Bash tool の素の `grep -r` は ignore された dir を飛ばす = `command grep -r`、 [`shell-env.md#bash-tool-grep-ignores-gitignore`](shell-env.md#bash-tool-grep-ignores-gitignore))。
 
