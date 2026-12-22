@@ -32,6 +32,11 @@
       "hint": "pty の上限を Claude.app が使い切っている"
     },
     {
+      "match": "Credit balance is too low",
+      "doc": "conventions/shell-env.md#api-key-beats-login",
+      "hint": "login でなく、 環境の ANTHROPIC_API_KEY の前払いで払っている。 残高を足す前に、 key を空にして login で払わせる"
+    },
+    {
       "match": "Remote Control is not enabled for your account",
       "doc": "conventions/remote-control-server.md#ts-version-mismatch",
       "hint": "組織の設定でなく、 CLI が古い (v2.1.139 未満) ことが多い"
