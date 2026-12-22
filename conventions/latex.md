@@ -1726,7 +1726,7 @@ Claude Code の desktop app のファイル欄 (右パネル) は、 Markdown �
 写し先は設定の持ち主の同期フォルダで、 共同編集者には見えない。 共同編集者と PDF を共有フォルダでやりとりする仕組みは [`repo-history-growth.md#generated-binaries`](repo-history-growth.md#generated-binaries) の節。
 
 ## <a id="gitignore"></a>.gitignore
-**LaTeX 生成 PDF はリポに含める（ignore しない）。** 共同編集者がコンパイル環境を持っていない場合でも最新の PDF を参照できるようにするため。`*.pdf` を ignore する場合は `!<main>.pdf` で除外対象から外す。
+**LaTeX 生成 PDF はリポに含める（ignore しない）。** 共同編集者がコンパイル環境を持っていない場合でも最新の PDF を参照できるようにするため。`*.pdf` を ignore する場合は `!<main>.pdf` で除外対象から外す。 repo の根の file だけを外すなら `!/<main>.pdf` と先頭に `/` を付ける = `/` の無い `!<名>.pdf` はサブフォルダの同じ名の file も追跡の候補に戻し、 作業用の dir に置いた同じ名の写し (試しの版の図など) が untracked として並ぶ (実測)。
 
 共有リポでは共同編集者のために .gitignore に LaTeX 中間ファイルのパターンを明記する（`~/.gitignore_global` に頼らない）:
 ```
