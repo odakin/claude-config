@@ -133,8 +133,8 @@
       "name": "別件の問いへの「あとで」 も card の答えにする",
       "pairs": [
         [
-          " and _answer_covers(entries, o, group, names) for o in later_rows",
-          " for o in later_rows"
+          "        return _answer_covers(entries, row, group, names)\n    asks = _box_asks(entries, 0, row)\n",
+          "        return True\n    asks = _box_asks(entries, 0, row)\n"
         ]
       ],
       "expect_fail": [
@@ -217,6 +217,97 @@
       ],
       "expect_pass": [
         "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
+      ]
+    },
+    {
+      "name": "断りの答えを読まない (「あとで」 だけを読む = 直す前の形)",
+      "pairs": [
+        [
+          "DECLINE_WORDS.fullmatch(_words(entries[row]))",
+          "False"
+        ]
+      ],
+      "expect_fail": [
+        "箱への断り・先送りの答え → 以後聞かせない"
+      ],
+      "expect_pass": [
+        "箱の「あとで」 → 黙る",
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
+      ]
+    },
+    {
+      "name": "断りの語が文のどこかに在れば断りと数える",
+      "pairs": [
+        [
+          "DECLINE_WORDS.fullmatch(_words(entries[row]))",
+          "DECLINE_WORDS.search(_words(entries[row]))"
+        ]
+      ],
+      "expect_fail": [
+        "断りでない答え → 断りと数えない"
+      ],
+      "expect_pass": [
+        "箱への断り・先送りの答え → 以後聞かせない"
+      ]
+    },
+    {
+      "name": "箱が聞いていなくても断りの語を読む",
+      "pairs": [
+        [
+          "    return bool(asks and asks[-1] and DECLINE_WORDS",
+          "    return bool(DECLINE_WORDS"
+        ]
+      ],
+      "expect_fail": [
+        "箱が聞いていないときの「いらない」 → card の断りと決めない"
+      ],
+      "expect_pass": [
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
+      ]
+    },
+    {
+      "name": "取り下げた仕事の引き受けを掲示板で引かない (直す前の形)",
+      "pairs": [
+        [
+          "                and not (t in withdrawn and (SKIP_MARK in reasons.get(t, \"\") or (c[\"ts\"] and now - c[\"ts\"] > EXPIRE_SECONDS)))}\n",
+          "                and t not in withdrawn}\n"
+        ]
+      ],
+      "expect_fail": [
+        "取り下げた後に別の窓が掲示板で引き受けた → 聞かせない"
+      ],
+      "expect_pass": [
+        "掲示板で引き受け済み → 黙る"
+      ]
+    },
+    {
+      "name": "「つとも」 を起こす答えに数えない",
+      "pairs": [
+        [
+          "(?:枚|件|つ)とも|全部",
+          "(?:枚|件)とも|全部"
+        ]
+      ],
+      "expect_fail": [
+        "「起こして」 の言い方の幅"
+      ],
+      "expect_pass": [
+        "「起こして」 と答えたのに起きていない → 起こさせ"
+      ]
+    },
+    {
+      "name": "承知の答えを起こす答えに数えない",
+      "pairs": [
+        [
+          "YES_WORDS.fullmatch(words) and asks",
+          "False and asks"
+        ]
+      ],
+      "expect_fail": [
+        "箱への承知の答え → 起こさせ、 聞き直させない"
+      ],
+      "expect_pass": [
+        "「起こして」 と答えたのに起きていない → 起こさせ"
       ]
     }
   ]

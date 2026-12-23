@@ -28,7 +28,7 @@
     か env PENDING_CARDS_BOARD_ROOTS (`:` 区切り)。
   - 鎖の状態 = started (どれかの card が押された・同じ依頼を直接起こした・掲示板で引き受け済み) / waiting (流れたので
     取り下げ、 箱の答えを待っている) / withdrawn (わざと取り下げた) / expired (最初の card から 7 日) / later (最初の card の
-    後に本人が「あとで」) / pending (それ以外 = 点呼に載せる)。
+    後に本人が断った・先送りした) / pending (それ以外 = 点呼に載せる)。
   - 流れた card (flow_reason) = 今の turn より前の turn に出した押されていない card のうち、 出してから FLOW_MIN_SECONDS を
     過ぎ、 (1) その後に本人が話した (2) その後の返事の字数が FLOW_CHARS 以上 (3) 出してから FLOW_SECONDS 以上、 のどれか。
     今の turn に出した card と、 出して間もない card は、 後ろにどれだけ積もっても流れたと数えない (出した直後の
@@ -39,7 +39,8 @@
   - waiting = 点呼の差し戻し (FLOW_HEAD の段) が名指した card を取り下げたか、 取り下げの reason に ASK_MARK を書いたもの。
     reason に SKIP_MARK (`[聞かない]`) が在れば withdrawn (別の窓に頼み直したなど、 わざと取り下げた)。
   - 本人の「起こして」 (said_start) = 今の turn の本人の発言が START_WORDS の形で、 その前の箱が別件を聞いていないもの。
-    「あとで」 も同じく、 直前の箱が別件を聞いていたなら card への答えと数えない。
+    断り・先送り (「あとで」 と、 DECLINE_WORDS の形 = 「いらない」「今はいい」「見送り」「明日やる」 など) も同じく、 直前の箱が
+    別件を聞いていたなら card への答えと数えない。 「あとで」 のほかの形は、 箱がその仕事を聞いた後だけ読む。
   - 箱が card の件を聞いている (asks_about) = 今の turn の最後の `wrap_up` の ask が「始めますか・起こしますか・押しますか」 の
     形で、 「待っている仕事」 か card の語か、 鎖の仕事の名前を含む。
   - 2 人目になる card = 同じ鎖の card が押された後に出た、 まだ押されていない card (取り下げの結果を読む前に出し直し、
@@ -153,8 +154,22 @@ FLOW_MIN_SECONDS = 180   # 出した直後 = この間は、 流れていても�
 # (「甲の worker を起こしますか」) は、 card を経ずに起こす問いと区別できないので見ない
 ASK_VERB = re.compile(r"(?:始め|起こし|押し)(?:て|ます)")
 ASK_GENERIC = re.compile(r"(?:card|カード)(?!に).*(?:始め|起こし|押し)(?:て|ます)|待っている仕事", re.I | re.S)
-START_WORDS = re.compile(r"(?:(?:card|カード|仕事)を?)?(?:\d+(?:枚|件)とも|全部|ぜんぶ|両方)?を?(?:起こして|始めて|はじめて|起こす|始める)(?:ください)?",
-                         re.I)
+START_WORDS = re.compile(r"(?:(?:card|カード|仕事)を?)?(?:[\d一二三四五六七八九十]+(?:枚|件|つ)とも|全部|ぜんぶ|両方(?:とも)?)?を?"
+                         r"(?:起こして|始めて|はじめて|起こす|始める)(?:ください|下さい|よ|ね)?", re.I)
+# 承知の短い答え。 箱が「〜を始めますか？」 と聞いた後だけ「起こして」 と同じに読む
+YES_WORDS = re.compile(r"(?:はい|うん|ええ|ok|おっけー|おけ|了解|いいよ|どうぞ|お願い|頼む|頼みます|よろしく|やって|進めて|始めていい|始めてよい)"
+                       r"(?:です|よ|ね|します|ください|下さい|お願い|お願いします)*", re.I)
+# 断り・先送りの短い答え (全体がこの形のときだけ)。 「いい」「いいよ」 は承知の意味になるので入れない。 この形に無い言い方は、
+# hook の文が「聞かないで取り下げ直す」 (SKIP_MARK) 手を agent に渡す
+DECLINE_WORDS = re.compile(
+    r"(?:それは|これは|その件は|いや|もう|今は|いまは|今日は|まだ|とりあえず)*"
+    r"(?:(?:あとで|後で)(?:いい|良い|やる|する|押す|考える|見る|お願い|頼む)?|(?:いら|要ら)ない|不要|結構|けっこう"
+    r"|(?<=もう)いい|(?<=今は)いい|(?<=いまは)いい|(?<=今日は)いい|(?<=まだ)いい|(?<=まだ)"
+    r"|やめ(?:て|る|とく|ておく|ときます|ておきます|よう|た)|取りやめ|中止|キャンセル|なし(?:で|にして)?"
+    r"|(?:し|やら|始め|はじめ|起こさ)(?:ない|なくて(?:いい|良い|よい|大丈夫)|ないで(?:いい)?)"
+    r"|見送(?:り|る|って|ります|ろう)|保留(?:で|にして)?|(?:ちょっと)?待って"
+    r"|(?:また)?(?:明日|あした|来週|今度|週末|別の日|あとで|後で)(?:に|で)?(?:やる|する|して|いい|お願い|回す)?)"
+    r"(?:です|だ|よ|ね|な|わ|や|かな|から|ください|下さい|お願い|します)*")
 OVERRIDE = "[再起票]"
 LATER_WORDS = {"あとで", "あとで押す", "後で", "後で押す", "あとでおす"}
 SESSION_TOOLS = ("start_session", "spawn_task")
@@ -441,7 +456,9 @@ def cards(entries: list[dict], now: float | None = None, use_app_records: bool =
     board_done: set[str] = set()
     if use_app_records:
         rids = {c["request_id"] for t, c in found.items()
-                if c["request_id"] and t not in started and t not in withdrawn}
+                if c["request_id"] and t not in started
+                # 取り下げて箱の答えを待つ仕事も、 別の窓が引き受けたら聞かない (わざと取り下げたもの・7 日を過ぎたものは引かない)
+                and not (t in withdrawn and (SKIP_MARK in reasons.get(t, "") or (c["ts"] and now - c["ts"] > EXPIRE_SECONDS)))}
         if rids:
             taken = _board_taken_ids(rids, app_until)
             board_done = {t for t, c in found.items() if c["request_id"] in taken}
@@ -490,6 +507,21 @@ def asks_about(ask: str, names: list[str], every: bool = False) -> bool:
         return True
     hit = [n for n in names if n and n[:12] in ask]
     return bool(hit) and (len(hit) == len(names) or not every)
+
+
+def _words(e: dict) -> str:
+    """本人の短い答えを、 空白と句読点を除いて。"""
+    return re.sub(r"[\s「」『』。、，,!！?？.…・〜~]", "", _owner_words(e))
+
+
+def _declined(entries: list[dict], row: int, group: list[dict], names: list[str]) -> bool:
+    """本人の発言 (row) が、 この依頼への断り・先送りか。 点呼の行への答えは「あとで」 の形だけ (箱が聞いていないときの
+    「いらない」 は、 返事の中の別の問いへの答えかもしれない)。 箱がこの仕事を聞いた後なら、 断りの形を全部読む。"""
+    if _owner_words(entries[row]) in LATER_WORDS:
+        return _answer_covers(entries, row, group, names)
+    asks = _box_asks(entries, 0, row)
+    return bool(asks and asks[-1] and DECLINE_WORDS.fullmatch(_words(entries[row]))
+                and _answer_covers(entries, row, group, names))
 
 
 def _answer_covers(entries: list[dict], row: int, group: list[dict], names: list[str]) -> bool:
@@ -544,7 +576,7 @@ def chains(entries: list[dict], now: float | None = None, use_app_records: bool 
     for c in cs:
         by.setdefault(c["key"], []).append(c)
     names = [short_name(c["title"]) for c in cs]
-    later_rows = [o for o in owner_rows(entries) if _owner_words(entries[o]) in LATER_WORDS]
+    spoken = owner_rows(entries)
     flow_rows = feedback_rows(entries, FLOW_HEAD)
     out = []
     for key, group in by.items():
@@ -559,7 +591,7 @@ def chains(entries: list[dict], now: float | None = None, use_app_records: bool 
             st = "closed"
         elif latest["status"] == "expired" or (origin and now - origin > EXPIRE_SECONDS):
             st = "expired"
-        elif any(o > first["row"] and _answer_covers(entries, o, group, names) for o in later_rows):
+        elif any(o > first["row"] and _declined(entries, o, group, names) for o in spoken):
             st = "later"
         elif latest["status"] == "withdrawn":
             st = "waiting"
@@ -649,8 +681,10 @@ def said_start(entries: list[dict], names: list[str], owners: list[int]) -> int 
     """今の turn に本人が「起こして」 と答えた行 (card の件への答えと読めるものだけ)。 無ければ None。"""
     start = current_turn_start(entries)
     for o in reversed([o for o in owners if o >= start]):
-        words = re.sub(r"[\s「」。、!！.]", "", _owner_words(entries[o]))
-        if START_WORDS.fullmatch(words) and _box_was_ours(entries, o, names):
+        words = _words(entries[o])
+        asks = _box_asks(entries, 0, o)
+        if (START_WORDS.fullmatch(words) and _box_was_ours(entries, o, names)) or (
+                YES_WORDS.fullmatch(words) and asks and asks_about(asks[-1], names)):
             return o
     return None
 

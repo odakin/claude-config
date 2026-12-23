@@ -111,14 +111,21 @@ def _card_list(cs: list[dict], copies: dict[str, str] | None = None) -> str:
     return "、 ".join(parts)
 
 
-PRESSED = "もう押されて始まっていた card は起こし直さず、 そのことを 1 行だけ返す"
+PRESSED = "もう押されて始まっていた card・別の窓が引き受けていた仕事は起こし直さず、 そのことを 1 行だけ返す"
+
+
+def _decline_text(jobs: list[dict]) -> str:
+    return ("本人が断った・先送りしたなら (どんな言い方でも)、 もう聞かない = "
+            f"dismiss_task をもう一度出し、 reason に {pc.SKIP_MARK} と書く (「無い」 旨の返事でよい、 以後この仕事は聞かない): "
+            f"{_card_list([ch['latest'] for ch in jobs])}")
 
 
 def _near_text(n: int) -> str:
     """card が返事のそばに在る turn に添える文。 起こすかを聞く場所は点呼の行だけ = 箱で聞かせる文を入れない。"""
     return (f"締めの箱を出すなら、 要約の 1 文目を「押されていない card が {n} 枚あります」 にする。 箱の問いは別件に空け、 "
             "card の件は入れない (card は返事のそばに在り、 押せば始まる)。 "
-            f"本人が「起こして」 と言ったら、 まだ押されていない card だけを start_session の proposal_id で起こし、 {PRESSED}。")
+            f"本人が「起こして」 と言ったら、 まだ押されていない card だけを start_session の proposal_id で起こし、 {PRESSED}。 "
+            f"要らないと言ったら、 dismiss_task で取り下げる (reason に {pc.SKIP_MARK})。")
 
 
 def reason_double() -> str:
@@ -172,7 +179,8 @@ def reason_ask(jobs: list[dict], copies: dict[str, str] | None = None) -> str:
     """答えを待っている仕事を、 この turn の箱で聞かせる文。"""
     return "\n".join([
         f"{pc.ASK_HEAD}: {'・'.join(ch['name'] for ch in jobs)}。 本人が答えるまで (「起こして」・「あとで」・最初の card から 7 日)、 "
-        "返事のたびに箱で聞く (箱は次の turn の箱で置き換わる。 まだ答えが無いだけで、 見送られたのではない)。",
+        "返事のたびに箱で聞く (箱は次の turn の箱で置き換わる)。",
+        _decline_text(jobs) + "。 答えがまだ無いなら、 次のとおり聞く。",
         f"wrap_up を呼び直す: {_box_spec(jobs)}。 本文は出し直さない。",
         _busy_box(jobs),
         f"本人が「起こして」 と答えた turn で: {_start_how(jobs, copies)}。 {PRESSED}。"])
@@ -774,6 +782,46 @@ def selftest() -> int:
         x.event()
         x.say("知らせ。")
         check("「あとで」 の後の turn → 二度と聞かせない", _run_stop(x.write(d)) == "" and _run_stop(x.write(d), active=True) == "")
+        def silent_after(word: str) -> bool:
+            y = answered(word)
+            y.say("分かりました。")
+            first = _run_stop(y.write(d))
+            y.event()
+            y.box()
+            y.say("知らせ。")
+            return first == "" and _run_stop(y.write(d)) == "" and _run_stop(y.write(d), active=True) == ""
+        no = ["いらない", "やめて", "それはもういい", "あとでいいよ", "明日やる", "見送り", "今はいい", "今は起こさない", "まだ", "不要です。",
+              "起こさなくていい", "また今度", "やめとく", "待って"]
+        bad = [w for w in no if not silent_after(w)]
+        check("箱への断り・先送りの答え → 以後聞かせない" + (f" (外れ: {bad})" if bad else ""), not bad)
+        ok_words = ["いいよ", "はい", "図の色を先に直して", "明日のポスターは刷った？", "まだ止まってない？"]
+        bad = [w for w in ok_words if silent_after(w)]
+        check("断りでない答え → 断りと数えない" + (f" (外れ: {bad})" if bad else ""), not bad)
+        def started_by(word: str) -> bool:
+            y = answered(word)
+            y.say("分かりました。")
+            r = _reason(_run_stop(y.write(d)))
+            return pc.START_HEAD in r and pc.ASK_HEAD not in r
+        bad = [w for w in ("はい", "いいよ", "お願いします", "OK", "進めて", "1 件とも起こして") if not started_by(w)]
+        check("箱への承知の答え → 起こさせ、 聞き直させない" + (f" (外れ: {bad})" if bad else ""), not bad)
+        x = answered("それは来月の会議が終わってから考えるわ")
+        x.say("分かりました。")
+        rs = _reason(_run_stop(x.write(d)))
+        check("形に無い断り方 → 聞かせる文が、 [聞かない] で取り下げ直す手を渡す",
+              pc.ASK_HEAD in rs and pc.SKIP_MARK in rs and "どんな言い方でも" in rs and "task_frs1" in rs)
+        x.feedback(rs)
+        x.tool("mcp__ccd_session__dismiss_task", {"task_id": "task_frs1", "reason": "本人が断った [聞かない]"},
+               "Task task_frs1 had already left the queue (dismissed earlier, or displaced by newer suggestions).")
+        x.say("もう聞きません。")
+        check("[聞かない] で取り下げ直した → 以後聞かせない", _run_stop(x.write(d), active=True) == "")
+        x = fresh(ago=400)
+        x.human("いらない")
+        x.say(f"図 3 は外します。\n{mark} 1 枚: 見張りの直し")
+        check("箱が聞いていないときの「いらない」 → card の断りと決めない", pc.FLOW_HEAD in _reason(_run_stop(x.write(d))))
+        for w in ("2つとも起こして", "２つとも起こして", "二つとも起こして", "両方とも起こして", "起こしてください"):
+            if not pc.START_WORDS.fullmatch(w):
+                bad.append(w)
+        check("「起こして」 の言い方の幅 (つとも・漢数字・ください)" + (f" (外れ: {bad})" if bad else ""), not bad)
         x = asked()
         x.box("図 2 の軸はどちらにしますか？", ("左", "あとで"))
         x.say("🃏 待っている仕事 1 件: 見張りの直し")
@@ -1086,8 +1134,16 @@ def selftest() -> int:
         check("掲示板に引き受けが無い → 止める", '"block"' in _run_stop(pb))
         ev("20990101T000010Z-claude-bbbb10", "claim", now - 60)
         check("掲示板で引き受け済み → 黙る", _run_stop(pb) == "")
+        tw2 = _T(now - 3600)
+        tw2.event()
+        tw2.card("task_jjj2", "別の窓が引き受けた [opus]", "20990101T000009Z-claude-aaaa09")
+        tw2.dismiss("task_jjj2", reason="流れたので [箱で聞く]")
+        tw2.say("取り下げました。")
+        pw2 = tw2.write(d)
+        check("取り下げた後に別の窓が掲示板で引き受けた → 聞かせない", _run_stop(pw2) == "" and _run_stop(pw2, active=True) == "")
         ev("20990101T000011Z-claude-bbbb11", "release", now - 30)
         check("引き受けの後の release → また止める", '"block"' in _run_stop(pb))
+        check("取り下げた仕事も、 引き受けの後の release → また箱で聞かせる", pc.ASK_HEAD in _reason(_run_stop(pw2)))
 
         # ---- 掲示板の request id (見張りが拾い直さない依頼) ----
         check("押されていない card の request id を引く / わざと取り下げた依頼は引かない",
