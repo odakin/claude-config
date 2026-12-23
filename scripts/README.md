@@ -469,6 +469,7 @@
 - **[sot-registry-add.py](sot-registry-add.py)** — check-sot-drift.py の registry に topic を足す前に検査し、 通ったものだけ registry の書式で末尾に追記する
 - **[sot-registry-edit.py](sot-registry-edit.py)** — check-sot-drift.py の registry を topic 単位の操作で行ごと書き換える (comment と書式を保つ)
 - **[spawn-dispatch-dedupe.py](spawn-dispatch-dedupe.py)** — 同じ依頼に worker session を 2 つ起動させない検出 (chip の二重起票) の CLI。
+- **[stale-inability-claims.py](stale-inability-claims.py)** — 経路の台帳に行ができた後も、 ほかの文書に残っている「できない・読めない・本人だけ」 の文を並べる (読むだけ・止めない)。
 - **[stale-worktree-changes.mutants.json](stale-worktree-changes.mutants.json)** — stale-worktree-changes.py (持ち主の決まっていない未 commit の古さの台帳) の要所を 1 か所ずつ外した mutant で、 selftest の該当 check が落ち、 隣の check は通り続けることを確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[stale-worktree-changes.py](stale-worktree-changes.py)** — 持ち主の決まっていない未 commit の変更を、 path ごとに「この内容をいつから見ているか」 で測る台帳と網。
 - **[stalled_windows.mutants.json](stalled_windows.mutants.json)** — lib/stalled_windows.py の selftest の foil に歯があることを、 要所を 1 か所ずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。
