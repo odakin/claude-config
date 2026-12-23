@@ -122,7 +122,7 @@ for i, p in enumerate(d):
 
 頁の並びも見る: 終幕の頁の直前に「まとめ」 の頁があるか (規則と確かめ方の正本 = [`giving-talks.md#summary-slide`](giving-talks.md#summary-slide))。 組版の error にも見た目の崩れにも出ない欠けなので、 画像を見るこの段で数える。
 
-記号も見る: 頁を 1 枚ずつ、 その頁だけを開いた人に読めない記号が無いか、 書き下せば収まる略号が無いか (規則と確かめ方の正本 = [`giving-talks.md#slide-symbols`](giving-talks.md#slide-symbols))。 これも組版の error に出ない。
+記号も見る: 頁を 1 枚ずつ、 その頁に定義も、 どの頁に定義があるかの一言も無い記号が残っていないか、 書き下せば収まる略号が無いか (規則と確かめ方の正本 = [`giving-talks.md#slide-symbols`](giving-talks.md#slide-symbols))。 これも組版の error に出ない。
 
 全頁を 1 枚に並べて見る = [`../scripts/pdf-contact-sheet.py`](../scripts/pdf-contact-sheet.py) `deck.pdf --cols 3` (頁をまたぐ揃い = 題の行数・余白・色の配分と、 どの頁がはみ出したかが一度に見える。 図の PDF の束も `figures/*.pdf` で並べられる。 透明な図は `--bg` の色の上)。 1 枚の一覧で気になった頁だけを上の snippet で大きく出す。 図の中の文字の大きさは一覧では判断しない = 原寸の頁で見る ([`matplotlib-figure-qa.md#draw-at-placed-size`](matplotlib-figure-qa.md#draw-at-placed-size))。
 

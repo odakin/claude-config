@@ -198,8 +198,8 @@ Geroch の plan は、言いたいことの**分割**:
   書き方・仕上げの前の確かめ) の正本は英語版 [giving-talks.md#summary-slide](giving-talks.md#summary-slide)。
 - <a id="slide-symbols"></a>**頁の記号: 略号を足す前に書き下した形で頁を組み、 説明の無い記号を残さない。** 書き下した頁が
   はみ出すか読めないときだけ略号を置く。 ノートや検算の script の略号を頁に写さない。 分野の標準でない記号は、
-  使う頁ごとに意味を添える。 規則の本文 (字の重なり・定義の頁・仕上げの前の確かめ・他の人が書いた頁を入れるとき) の
-  正本は英語版 [giving-talks.md#slide-symbols](giving-talks.md#slide-symbols)。
+  使う頁ごとに意味を添える。 定義を添えると頁が混むときは、 すぐ次の定義の頁に移し、 使う頁には次の頁にあると書く。
+  規則の本文 (字の重なり・定義の頁・仕上げの前の確かめ・他の人が書いた頁を入れるとき) の正本は英語版 [giving-talks.md#slide-symbols](giving-talks.md#slide-symbols)。
 
 ### <a id="abstract-as-invitation"></a>提出する abstract の書き方 (field notes、Geroch の原文には無い)
 
