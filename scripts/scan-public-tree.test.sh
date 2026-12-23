@@ -279,6 +279,21 @@ else
   check ng "T16: 最新の行が 0 の repo を、 最新の行が finding の repo より先に回す ($out)"
 fi
 
+# ---- (17) 本人が「この repo では載せる」 と承認した語 (origin の <owner>/<name> で引く) は、 棚卸しでも承認として読む:
+# 一時 repo の origin が仮の値だった間、 承認が必ず空になり、 承認済みの語が棚卸しのたびに当たっていた (実測) ----
+LAYER17="$T/layer17"; mkdir -p "$LAYER17"
+: > "$LAYER17/.claude-personal-layer"
+printf '# mock layer\n' > "$LAYER17/CLAUDE.md"
+printf 'MOCK_CONSENT_TERM\n' > "$LAYER17/sensitive-terms.txt"
+printf '{"repo": "mockowner/mocksite", "tier": "terms", "string": "MOCK_CONSENT_TERM"}\n' > "$LAYER17/leak-guard-consents.jsonl"
+C17="$(mk_repo consent17 'MOCK_CONSENT_TERM を載せた頁。')"
+out="$(CLAUDE_PERSONAL_LAYER="$LAYER17" CLAUDE_STATE_DIR="$T/state17a" "$SELF" --repo "$C17" 2>/dev/null)"; rc=$?
+[ "$rc" -eq 1 ] && grep -q 'tier-b' <<< "$out" \
+  && check ok "T17: foil: origin が承認の repo でなければ当たる" || check ng "T17: foil: origin が承認の repo でなければ当たる (rc=$rc: $out)"
+git -C "$C17" remote add origin git@example.invalid:mockowner/mocksite.git
+out="$(CLAUDE_PERSONAL_LAYER="$LAYER17" CLAUDE_STATE_DIR="$T/state17b" "$SELF" --repo "$C17" 2>/dev/null)"; rc=$?
+[ "$rc" -eq 0 ] && check ok "T17b: 承認した repo の origin なら 0 finding" || check ng "T17b: 承認した repo の origin なら 0 finding (rc=$rc: $out)"
+
 echo
 echo "==== RESULT: PASS=$PASS FAIL=$FAIL ===="
 [ "$FAIL" -eq 0 ] || exit 1

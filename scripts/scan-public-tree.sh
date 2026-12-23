@@ -320,7 +320,13 @@ scan_one() {
     # 仮の remote (network に出ない local の値)。 作業リポの機密の検査 (Tier D-2 = check-confidential-leak.py) は
     # remote のある repo でだけ動くので、 remote の無い一時 repo では棚卸しのたびに黙って素通りしていた
     # (2026-11-09 まで、 実測 = カナリアは remote ありで止まり、 無しで通る)
-    git remote add origin "$tmp" 2>/dev/null
+    # 値は元の repo の origin の URL を写す: 本人が「この repo では載せる」 と承認した語 (leak-guard-consent.py) は
+    # origin の <owner>/<name> で引くので、 仮の値だと承認が必ず空になり、 承認済みの語が棚卸しのたびに当たっていた (実測)。
+    # この一時 repo から通信する command は無い。 念のため push 先は手元の path にしておく
+    local src_url
+    src_url="$(git -C "$repo" remote get-url origin 2>/dev/null)"
+    git remote add origin "${src_url:-$tmp}" 2>/dev/null
+    git remote set-url --push origin "$tmp" 2>/dev/null
     # -f = .gitignore を無視。 実 repo で tracked な file が ignore 対象のことがある
     git add -A -f 2>/dev/null
   )
