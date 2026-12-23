@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: 論文 merger 等の構造 issue を体系 audit するとき + 自分の 2 点関数・自己エネルギーを文献の結果と比べるとき (#offshell-2pt-literature-comparison) + 出版済みの論文の正誤表の本文を書く・縮めるとき (#erratum-text) + 高階微分の逆伝播関数でどちらの極が負ノルムかを言う前 (#negative-norm-pole-assignment) + 統計量で型 (外れ値・ばらつき・2 群) を分けると書く前・その較正を組むとき (#classifier-claim-calibration) + 合成の計算で「この仕組みでは観測のこの形は作れない」 と書く前 (#mechanism-exclusion-range) + 合成データに実データと同じ拾い方を当てるとき・2 本の合成の code を照らすとき (#synthetic-selection-unit / #fresh-noise-both-sides) + 区間の集まりと 1 つの区間の含んだ率を比べるとき (#equal-length-interval-comparison) + 測定や総説を読み込んだ表の入力が今も最新かを投稿の前に確かめるとき (#input-freshness-audit) + 表の入力を直した後に何が動くかを確かめるとき (#input-fix-propagation) + 共有の数値の道具 (積分・峰の判定) を直した後に印字の数が動かないかを確かめるとき (#shared-tool-fix-impact) + 測定の表で 1 測定を名指す・抜く案を書く前 (#named-measurement-needs-physics) + 積分路や規約で分けた項に物理の名前を付けたとき・分解の恒等式から測定の予言を立てるとき・近似と全体を比 (割合) で比べるとき (#decomposition-label-check) + 平面波で書いた関係 (ユニタリ性・光学定理) を外線が波束の振幅に使う式を確かめるとき (#plane-wave-relation-between-packets) + 外線が波束の振幅を、 時間積分に上下限を付けて出すとき (#finite-interval-wave-packet-amplitude) + 論文の図の曲線が caption の言う式で描かれているかを確かめるとき (#figure-curve-vs-equation) + 自分の数値解を論文の図 (raster の図も) と重ねて照らすとき (#raster-figure-overlay) + 他の論文の観測の上限・見込みを自分の量と並べるとき (#quoted-bound-definition) + 見積もりを別の前提に広げて「この数は変わらない」 と書く前 (#newly-binding-limit-after-assumption-change)
+when: 論文 merger 等の構造 issue を体系 audit するとき + 自分の 2 点関数・自己エネルギーを文献の結果と比べるとき (#offshell-2pt-literature-comparison) + 出版済みの論文の正誤表の本文を書く・縮めるとき (#erratum-text) + 高階微分の逆伝播関数でどちらの極が負ノルムかを言う前 (#negative-norm-pole-assignment) + 統計量で型 (外れ値・ばらつき・2 群) を分けると書く前・その較正を組むとき (#classifier-claim-calibration) + 合成の計算で「この仕組みでは観測のこの形は作れない」 と書く前 (#mechanism-exclusion-range) + 合成データに実データと同じ拾い方を当てるとき・2 本の合成の code を照らすとき (#synthetic-selection-unit / #fresh-noise-both-sides) + 区間の集まりと 1 つの区間の含んだ率を比べるとき (#equal-length-interval-comparison) + 決めた線で記録を数えて率を出すとき・小さい分母の率を 2 つ比べるとき (#blind-count-stages) + 測定や総説を読み込んだ表の入力が今も最新かを投稿の前に確かめるとき (#input-freshness-audit) + 表の入力を直した後に何が動くかを確かめるとき (#input-fix-propagation) + 共有の数値の道具 (積分・峰の判定) を直した後に印字の数が動かないかを確かめるとき (#shared-tool-fix-impact) + 測定の表で 1 測定を名指す・抜く案を書く前 (#named-measurement-needs-physics) + 積分路や規約で分けた項に物理の名前を付けたとき・分解の恒等式から測定の予言を立てるとき・近似と全体を比 (割合) で比べるとき (#decomposition-label-check) + 平面波で書いた関係 (ユニタリ性・光学定理) を外線が波束の振幅に使う式を確かめるとき (#plane-wave-relation-between-packets) + 外線が波束の振幅を、 時間積分に上下限を付けて出すとき (#finite-interval-wave-packet-amplitude) + 論文の図の曲線が caption の言う式で描かれているかを確かめるとき (#figure-curve-vs-equation) + 自分の数値解を論文の図 (raster の図も) と重ねて照らすとき (#raster-figure-overlay) + 他の論文の観測の上限・見込みを自分の量と並べるとき (#quoted-bound-definition) + 見積もりを別の前提に広げて「この数は変わらない」 と書く前 (#newly-binding-limit-after-assumption-change)
 category: paper
 summary: multi-paper merger 等の forward ref / 重複 subsection / structure issue を Phase1 機械検出 + Phase2 section-by-section AI 精読 + findings.yaml で体系 audit。 桁で離れた比・入れ替わる点・閾値の主張の検査 (#extreme-ratio-and-crossing) も持つ
 -->
@@ -726,6 +726,21 @@ giving-talks の題の基準 (主題 / レベル / 引き / 既知語、 平叙�
 2. 長さは、 重なりを 1 回だけ数えた、 合わせた範囲の長さで測る。 足し算の長さは、 重なる区間で相手に余分な長さを与える。
 3. 各区間を、 まん中を動かさずに同じ比で伸び縮みさせるなら、 **合わせた長さが相手と等しくなる比を解く**。 合わせた長さは比について切れ目なく増えるので、 二分法で必ず解ける。 そろえた後の長さ ÷ 相手の長さを印字して、 1 になっていることを見る。
 4. 別の code での確かめは、 比を解かずにできる: 点 v に初めて届く比 q = min |v − 中心| ÷ 半幅 を出し、 その比での合わせた長さが相手の長さを越えていなければ、 v は含まれる。
+
+## <a id="blind-count-stages"></a>決めた線で記録を数えて率を出す解析は、 段ごとに開けて段ごとに commit する — 分母の小さい率は、 正規近似の区間で比べない
+
+**Pattern** (実測): 記録の一覧から条件に合うものを拾い、 率を出し、 前もって決めた線に当てる仕事は、 決めの文を先に固定しても 3 か所で「見る前に決めた」 が崩れる。 道具を試す間に本当の数が見える / 条件を通る件数が足りず、 決めた線では「決まらない」 としか言えない欄が出る / 数を見た後に足した分けが、 先に決めた欄と同じ顔で並ぶ。
+
+**Rule**:
+
+1. **道具は、 照らす相手の値をでたらめな数に置き換えて、 全部の表を出す段まで通す** — 分母・組・誤差は本物のまま、 結果を決める列だけを乱数にする。 欄の形・丸め・小さい分母に率を出さない決まりの誤りは、 これで本当の率を見ずに見つかる。 置き換えに関わらない本当の数 (件数など) が見えたら、 見えた物を並べて記録に申告する。
+2. **件数だけを先に出す** — 率を出す前に、 条件を通る件数だけを出して commit する。 「決まらない」 に決まった欄がここで分かり、 もう 1 つ読む欄を、 率を見る前に名指せる。 名指した欄は、 主の欄と分けて書く。
+3. **率は決めた順に 1 表ずつ出し、 1 表ずつ commit する** — 決めの文・道具・件数・各表・後から足した決めの時刻の並びを、 結果の file に 1 つの表で残す。 検収する人は、 その並びを commit の時刻と照らせる。
+4. **数を見た後に足した分けには、 判定の線を当てない** — 節の分け方は [#classifier-claim-calibration](#classifier-claim-calibration) の 1。 分けを何通り試したかも書く (1 つの分けで偶然に 5% で出る差でも、 独立な 10 通りを試せば、 どれかに出る確率は 4 割)。
+5. **2 本目の code が入力の読み手を共有していたら、 そう書く** — 全部の欄が一致しても、 読み違いは見えない (理由 = [#synthetic-selection-unit](#synthetic-selection-unit))。
+6. <a id="small-denominator-rate-difference"></a>**2 つの率の差は、 片方の分母でも小さければ、 差 ± 1.96 × 標準誤差 で判定しない** — 率が 0 か 1 に近いと標準誤差が小さく出て、 本当は同じ率でも「差がある」 になる。 二項分布の全部の組を足した確率は、 分母 20 と 100 で、 率 5% なら 27%、 10% なら 13%。 それぞれの率の Wilson の区間から組む形 (Newcombe の方法) なら、 同じ 2 つで 4% 以下。 使う形は、 予定の分母でこの確率を計算してから、 率を見る前に決める。
+7. <a id="sum-of-nominal-rates"></a>**件数ごとに名目の率が違う区間は、 含んだ数を、 1 件ずつの名目の率の和と比べる** — 順序統計量の区間は、 測定の本数で名目の率が飛び飛びに決まり、 「90% の区間」 と呼んでも 90% ちょうどにならない。 決まった 1 つの率と比べると、 本数の並びが片寄りに見える。 ずれの大きさは Σp(1 − p) の平方根で測る。 この基準は、 拾い方が測定どうしの散らばりに依らないときのもの = 散らばりの大きさで拾ったなら、 拾った後の基準を合成で出して並べる ([#post-selection-baseline](#post-selection-baseline))。
+8. <a id="unknown-label-is-not-random"></a>**機械で付けた札の「分からない」 を、 無作為な残りとして読まない** — 札の付けられなさは欄の書き方 (名前が入るか種類が入るか) で決まり、 それに連れて中身の種類も分かれる (何で分かれたかの読み方 = [#split-explanation-needs-count](#split-explanation-needs-count))。 結果がその組に集まったら、 読む前に、 値を伏せて文献で札を付け直す (手順 = `ai-collaboration/conventions/cold-eyes-isolation.md#literature-labels`)。
 
 ## <a id="flagged-formula-consumption"></a>付録に「この式は誤り」 の注記が残っているときは、 本文が消費しているかを機械で引き、 本文の数値の出所を辿る
 
