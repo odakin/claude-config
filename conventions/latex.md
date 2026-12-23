@@ -691,6 +691,11 @@ mode 切替で作り、 各案を組んで数箇所ずつの左右比較を渡�
   macro の定義をそれに替える (他の用途を変えない)。 宣言し直しは log に `LaTeX Font Info: Redeclaring math alphabet` と出る (情報、 警告ではない)。
   `\DeclareMathAlphabet` は太字の版 (`\boldmath`) にも同じ font を当てる。 太字を分けるなら `\SetMathAlphabet{\mathsf}{bold}{…}` で、
   その family に太字の形があるかを `.fd` で見る (CM Bright の OT1 版に太字の斜体は無い)。
+- <a id="typeface-available-everywhere"></a>**その family が誰の環境にもあるかを、 選ぶ前に見る** — 共著者の手元や投稿先 (arXiv など) でも組まれる原稿では、
+  Type 1 の版がどの package から来て、 TeX Live のどの collection に入るかを確かめる (`kpsewhich <font>.pfb` と、
+  `tlmgr info --only-installed <package>` の collection の行)。 Latin Modern (`lm`) は collection-fontsrecommended、 CM Bright の Type 1 版 (`hfbright`) は
+  collection-fontsextra で (TeX Live 2025 で確認)、 小さく入れた環境には後の方が無いことがある = 無ければ Type 3 に落ちる。
+  見た目が近い候補どうしなら、 どこにでもある family を推す。
 - **斜体は段落の折れを動かしうる** — 斜体の text font を数式に使うと、 字の送り幅は同じでも、 次に置く上付き・下付きが italic correction の分だけ
   右へずれる (PDF の字の位置で 0.3〜0.5 pt、 実測)。 文中の式の幅が増えて段落が折れ直す (頁数は同じまま)。 確かめは
   [`compare-tex-builds.py`](../../ai-collaboration/scripts/compare-tex-builds.py) の `--lines` (頁ごとの行の折れ、 空白だけの違いは別に数える) と
