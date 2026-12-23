@@ -48,6 +48,9 @@ sections:
   - id: report-after-result
     level: 3
     title: "完了の知らせは、 操作の結果を読んでから送る"
+  - id: deliverable-reaches-receiver
+    level: 3
+    title: "保存・再利用・引き継ぎを頼まれた成果物は、 受け手が普段の入口から開けて初めて完了"
   - id: review-handoff
     level: 3
     title: "作ったものの検収を別 session に頼むとき — 作業書に書くことと、 受け手の進め方"
