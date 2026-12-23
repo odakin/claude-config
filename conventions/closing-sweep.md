@@ -331,7 +331,8 @@ desktop app の窓 (子 session を起こし、 archive できる窓) の手順�
      それでも箱が出なければ、 返事に「閉じるなら、 この窓で『閉じて』 と一言」 と書いて turn を終え、
      本人がそう言った次の turn に、 その turn の最後の呼び出しとして `archive_session` に `"self"` を渡す (会話はその結果で終わる = 報告は前の turn に書いておく)。
      どちらの口も本人の操作か本人の言葉を経る (auto mode では `archive_session` が確認を出さずに通ることがある = 本人の言葉の前に打たない)。
-     `ask` つきでボタンが出るか・押した後の動きと、 `archive_session` の `"self"` の振る舞いは tool の説明から書いた (未実測) = 回した窓は、 どちらの口で閉じたかと結果を報告に書き、 この段を直す。
+     <a id="wrap-close-button-measured"></a>実測 (閉じる口を出した窓を会話記録と app の記録で照らした): `archive` の action は、 締めと push が済んだ窓でも断られるほうが多く、 そのときの主な口は返事のボタン「閉じて」 になる (押すと本人の「閉じて」 が届き、 次の turn の `archive_session` で窓は閉じた)。
+     `"self"` の archive は打った所で会話が切れ、 記録の最後は「[Request interrupted by user for tool use]」 か「The user doesn't want to proceed with this tool use」 になる = 本人が断った印ではない (窓は archive 済みになっていた)。 閉じたかは、 この行でなく app の記録の `isArchived` で読む。
    - 閉じない理由が残ったら閉じる口を出さない。 理由を道具の語のまま本人に書く。
 
 Codex は段 1 で上の Codex の子の照合を使う。締めるモデルを指定しているときは [同じチャットのモデル切替](#codex-wrap-model) を入口にする。本人が閉じることも頼み、段 3 の残件確認が通ったら、アプリに `set_thread_archived` がある場合はこのチャットを archive する。<a id="codex-wrap-note-before-archive"></a>archive の直前に、掲示板の元の依頼へ `締めの記録:` で始まる note を 1 本書く (何を移し・push したかを 1 文)。自分を archive すると締めの turn が終わらないまま切れ、閉じる道具 ([`scripts/codex-thread-close.py`](../scripts/codex-thread-close.py) の `WRAP_NOTE_HEAD`) はこの note をその thread の wrap の記録と読む (実測: 自分を archive した 3 つの窓が、どれも「wrap の記録が無い」 と読まれた)。操作が使えない場合は締めの結果を報告して本人に閉じてもらう。

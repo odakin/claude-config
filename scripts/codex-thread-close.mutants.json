@@ -88,6 +88,18 @@
       ]
     },
     {"name": "別担当の保全の受領だけで時刻の差分を外す (作業ツリーの現物の処置を求めない = 直す前の形)", "pairs": [["                    if cleared:  # 保全の受領は中身の所在を言うだけ = 作業ツリーの現物の処置は別に要る\n                        cdisp = worktree_dispositions(top, sorted(cleared))\n                        bare = [path for path in sorted(cleared) if not cdisp.get(path)]\n                        if bare:\n                            out.append(f\"{top}: 保全の受領はあるが、 作業ツリーに残る現物の処置が記録されていない \"\n                                       f\"({len(bare)} 件: \" + \", \".join(bare[:5]) + \")\" + DISPOSE_HINT)\n", ""]], "expect_fail": ["別担当の保全の受領だけでは閉じない"], "expect_pass": ["持ち主と期日の記録 (keep)"]},
-    {"name": "「戻してよい」 の記録だけで、 保全の照合の無い時刻の差分を外す", "pairs": [["owned = {path: d for path, d in disp.items() if d and d.get(\"type\") in (\"keep\", \"handoff\")}", "owned = {path: d for path, d in disp.items() if d}"]], "expect_fail": ["保全の照合の無い時刻の差分は「戻してよい」 の記録だけでは外れない"], "expect_pass": ["別担当の保全の受領だけでは閉じない"]}
-  ]
+    {"name": "「戻してよい」 の記録だけで、 保全の照合の無い時刻の差分を外す", "pairs": [["owned = {path: d for path, d in disp.items() if d and d.get(\"type\") in (\"keep\", \"handoff\")}", "owned = {path: d for path, d in disp.items() if d}"]], "expect_fail": ["保全の照合の無い時刻の差分は「戻してよい」 の記録だけでは外れない"], "expect_pass": ["別担当の保全の受領だけでは閉じない"]},
+    {"name": "この窓が手放した依頼も数える (直す前の判定)",
+     "pairs": [["            row[\"let_go\"] = let_go(v[\"events\"], rid, v[\"by_worker\"], {tid, *roles})\n", "            row[\"let_go\"] = \"\"\n"]],
+     "expect_fail": ["release: この窓が引き受けて手放した依頼は、 次の依頼にも開いた依頼にも数えない"],
+     "expect_pass": ["release: 引き受けた後に手放した role-w の依頼は次の依頼 (手放したのは別の窓)"]},
+    {"name": "手放した後の引き受け直しを見ない",
+     "pairs": [["            held, gone = e[\"event_id\"], \"\"\n", "            held = e[\"event_id\"]\n"]],
+     "expect_fail": ["release: 手放した後にまた引き受けたら数える"],
+     "expect_pass": ["release: 手放した後に担当がこの窓の役に移されたら数える"]},
+    {"name": "手放した後の担当の移しを見ない",
+     "pairs": [["        elif kind == \"handover\" and gone and (e.get(\"target\") or {}).get(\"session_id\") in ours:\n", "        elif False:\n"]],
+     "expect_fail": ["release: 手放した後に担当がこの窓の役に移されたら数える"],
+     "expect_pass": ["release: 手放した後にまた引き受けたら数える"]}
+]
 }

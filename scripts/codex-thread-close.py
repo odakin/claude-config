@@ -19,7 +19,10 @@ conventions/multi-session-coordination.md#codex-thread-close。
     のうち、 受け取り (accept) も取り下げ (abandoned) もされていないもの。 今の担当が thread の claim に使った役 (role id)
     で、 閉じておらず誰も引き受けていない依頼 = 次の依頼 (残す)。 担当と状態は掲示板の reducer (ai-collaboration
     board/board_workflow.py、 隣に無ければ同じ遷移の写し) で読む = request の `assignee`、 assignee の handover で移り、
-    release で引受待ちに戻る (reviewer の handover の `target` は担当でない)。 本文に名が出ただけで、 担当・検収役・次に動く人の
+    release で引受待ちに戻る (reviewer の handover の `target` は担当でない)。 この thread が引き受けて手放した (release) 依頼は、
+    開いた依頼にも次の依頼にも数えず注記に落とす = 手放しは畳むための引き継ぎで、 続きは別の窓が掲示板から取る (Claude の子の
+    照合 child-wrap-check.py と同じ線)。 手放した後にこの thread がまた引き受けたか、 担当がこの thread の役に移されたら数える。
+    自分が依頼元か検収役の依頼は、 手放しても数える。 本文に名が出ただけで、 担当・検収役・次に動く人の
     どれもこの thread でなく、 この thread が使った役でもない依頼は、 注記に落とす (まだ誰も引き受けていない依頼も。
     引き受けた窓を読めない依頼と、 掲示板が読めないときは残す)。 掲示板の root は --board-root か env CODEX_THREAD_CLOSE_BOARD_ROOTS
     (無ければ CHILD_WRAP_BOARD_ROOTS、 os.pathsep 区切り、 glob 可)。 層1 に既定は無い。
@@ -70,8 +73,11 @@ subcommand:
       後、 締めの済んだ窓が、 本人に言われるまで開いたままだった)。 頼んだ窓が閉じていれば --fallback の窓 (後を継いだ指揮役) へ。
       終わりを知らせて 1 時間たっても閉じていなければ、 もう 1 回だけ知らせる。
   wraps [--by THREAD] [--board-root R]... [--json]   頼んで、 まだ閉じていない締めの一覧 = 状態・担当 (頼んだ窓)・次の 1 手・期限。 閉じたのを
-      読み戻すまで残る。 この道具の文を手で `codex queue` に入れた締めも、 担当の分からない行として載る (予約は送り手を運ばない。
+      読み戻すまで残る (頼んでから 3 日の分)。 この道具の文を手で `codex queue` に入れた締めも、 担当の分からない行として載る (予約は送り手を運ばない。
       知らせは --fallback の窓へ)。 この機械の記録だけを読む = 別の窓の見張り (tell を回すもの) が止まっていても、 頼んだ窓が自分の点呼で引ける。
+  reassign THREAD [--to WINDOW] [--board-root R]...   一覧に残る締めの担当を、 別の窓 (完全な id、 Codex か Claude。 無ければ打った窓) に移す。
+      締めを頼んだ窓を閉じる前に、 後を見る窓へ渡す口 = 移した後は一覧も tell もその窓を担当と読む。 台帳に 1 行足すだけで、 相手の窓には
+      何も送らない (次の 1 手を出すので、 頼むなら message で伝える)。
   archive THREAD [--board-root R]... [--evidence TEXT]   照合が通ったときだけ使い捨ての app-server の thread/archive を呼び
       (model は呼ばない)、 状態 DB で archived を確かめ、 台帳に書いて戻す 1 行を出す。 通らなければ理由を出して止める (exit 1)。
       アプリか daemon がその thread を開いている (書き手の lock) ときも止める = 開いている書き手は古い rollout の場所を持った
@@ -1285,6 +1291,8 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
                 row["settled_review"], delivery = result
                 if delivery:
                     delegated.append(delivery)
+        if v["by_worker"] and v["root"] not in unreadable:
+            row["let_go"] = let_go(v["events"], rid, v["by_worker"], {tid, *roles})
         if row["how"] == ["named"] and reducer and v["root"] not in unreadable:
             actual = reducer(v["events"], now)
             # Text mentioned in somebody else's case is informational. An unresolved role, a
@@ -1322,6 +1330,9 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
             if who in roles and st.get("claim") is None and st.get("status") not in CLOSED_BOARD:
                 if (bt['root'],bt['dir'].parent.name,bt['dir'].name,e['event_id']) in retirements:
                     continue
+                if any(r.get("let_go") and (r["request"], r["thread"], r["project"]) == (e["event_id"], bt["dir"].name, bt["dir"].parent.name)
+                       for r in out):
+                    continue
                 nxt.append({"thread": bt["dir"].name, "project": bt["dir"].parent.name, "request": e["event_id"],
                             "role": who, "status": st.get("status")})
     wrap_notes = sorted(e["created_at"] for bt in threads for e in bt["events"]
@@ -1329,6 +1340,25 @@ def board_links(tid: str, threads: list[dict], unique8: bool) -> dict:
                         and isinstance(e.get("created_at"), str) and _names_thread(e.get("actor") or {}, tid))
     return {"requests": out, "roles": sorted(roles), "next": nxt, "unreadable": bool(unreadable), "custody": custody, "delegated": delegated, "settlements": [
         receipt for group in receipts.values() for receipt in group], "wrap_notes": wrap_notes}
+
+
+def let_go(events: list[dict], request_id: str, mine: list[dict], ours: set[str]) -> str:
+    """The event with which this thread gave the request back (its own claim released, by itself or by a proxy: a release
+    is matched to the claim it answers, not to its poster), '' while it still owes something there: it claimed again, the
+    assignee was moved to a role of this thread afterwards, or it is the request's requester or reviewer."""
+    claims, held, gone = {e.get("event_id") for e in mine if e.get("kind") == "claim"}, "", ""
+    for e in sorted((e for e in events if e.get("request_id") == request_id or e.get("event_id") == request_id),
+                    key=lambda e: str(e.get("created_at") or "")):
+        kind = e.get("kind")
+        if kind == "request" and any(e is m for m in mine):
+            return ""
+        if kind == "claim" and e.get("event_id") in claims:
+            held, gone = e["event_id"], ""
+        elif kind == "release" and held and e.get("reply_to") == held:
+            held, gone = "", str(e.get("event_id") or "")
+        elif kind == "handover" and gone and (e.get("target") or {}).get("session_id") in ours:
+            gone = ""
+    return "" if gone and (reduce_request(events, request_id).get("reviewer") or {}).get("session_id") in ours else gone
 
 
 def _names_thread(actor: dict, tid: str) -> bool:
@@ -1810,6 +1840,9 @@ def judge(tid: str, thread: dict, row: dict | None, links: dict, evidence: str |
         if r.get("note_handoffs"):
             notes.extend(f"{r['request']}: 引継ぎの記録 {proof['note']} は依頼 {proof['request']} で正式引受 {proof['claim']}"
                          for proof in r["note_handoffs"])
+            continue
+        if r.get("let_go"):
+            notes.append(f"{r['request']}: 引き受けを手放した ({r['let_go']}) = 続きは掲示板に残る")
             continue
         if r.get("mention_only"):
             notes.append(f"{r['request']}: 本文中の言及、正式な手番は他の窓")
@@ -2339,7 +2372,7 @@ def open_wraps(now: float) -> list[dict]:
     """The latest wrap request of each thread that is not settled: the ledger's (cmd_wrap) and the app tool's
     (app_wraps). It stays here after its end was reported, until the thread reads back as archived. `told` = the states
     already reported for that request, each with its time."""
-    p, last, told = ledger_path(), {}, {}
+    p, last, told, moved = ledger_path(), {}, {}, {}
     for line in p.read_text(encoding="utf-8").splitlines() if p.exists() else []:
         try:
             r = json.loads(line)
@@ -2350,6 +2383,8 @@ def open_wraps(now: float) -> list[dict]:
             last[t] = r
         elif ev == "wrap_told":
             told.setdefault((t, int(float(r.get("asked_ts") or 0))), {})[r.get("state")] = float(r.get("told_ts") or 0)
+        elif ev == "wrap_owner":
+            moved[(t, int(float(r.get("asked_ts") or 0)))] = r.get("to") or {}
         elif ev in ("wrap_retry_reserved", "wrap_hold"):
             last.pop(t, None)  # the held-turn recovery has its own steps and its own watch
     for r in app_wraps(now):
@@ -2365,7 +2400,7 @@ def open_wraps(now: float) -> list[dict]:
     for t, r in last.items():
         at = float(r.get("asked_ts") or 0)
         if now - at < TELL_DAYS * 86400:
-            out.append(dict(r, told=told.get((t, int(at)), {})))
+            out.append(dict(r, told=told.get((t, int(at)), {}), asked_by=moved.get((t, int(at))) or r.get("asked_by") or {}))
     return out
 
 
@@ -2427,6 +2462,32 @@ def cmd_wraps(a) -> int:
     if not rows and not a.json:
         print("(頼んで閉じていない締めなし)")
     return 1 if rows else 0
+
+
+def cmd_reassign(a) -> int:
+    """Move the duty of one asked wrap to another window (measured: the window that asked was closed while the app held the
+    thread open, and the list kept a closed window as its owner). One ledger line; nothing is sent."""
+    tid, now = resolve(a.thread), now_ts()
+    r = next((r for r in open_wraps(now) if r["thread"] == tid), None)
+    if r is None or (state_rows([tid]) or [{}])[0].get("archived"):
+        print(f"⛔ {tid[:13]} は、 頼んで閉じていない締めの一覧に無い (`wraps` で見る) = 移すものが無い", file=sys.stderr)
+        return 1
+    to = asking_window()
+    if a.to:
+        if not re.fullmatch(NATIVE_ID, a.to.strip().lower()):
+            print("⛔ --to は窓の完全な id で渡す", file=sys.stderr)
+            return 2
+        to = {"agent": "codex" if state_rows([a.to.strip().lower()]) else "claude", "id": a.to.strip().lower()}
+    if not to:
+        print("⛔ 打った窓の id が 1 つに決まらない = --to に担当の窓の完全な id を渡す", file=sys.stderr)
+        return 2
+    if to["id"] == tid or to["agent"] == "codex" and (state_rows([to["id"]]) or [{}])[0].get("archived"):
+        print(f"⛔ {to['id'][:13]} は閉じた窓か、 閉じる窓そのもの = 担当にできない", file=sys.stderr)
+        return 1
+    old = (r.get("asked_by") or {}).get("id") or "unknown"
+    ledger_append({"event": "wrap_owner", "thread": tid, "asked_ts": r["asked_ts"], "from": old, "to": to})
+    print(f"→ {tid[:13]} の締めの担当を {old[:13]} から {to['id'][:13]} ({to['agent']}) に移した")
+    return cmd_wraps(argparse.Namespace(by=to["id"], board_root=a.board_root, json=False)) and 0
 
 
 CLOCK_REASON = "本人と話している途中かもしれない"  # the reason that only time removes (judge)
@@ -2994,6 +3055,10 @@ def _selftest() -> int:
     write_thread(root, "2026-11-09-r7", [
         request("R7", "role-w", "2026-11-09T08:00:00Z"),
         claim("R7", "role-w", "2026-11-09T08:01:00Z", task="99999999 (Codex)")])
+    write_thread(root, "2026-11-09-r9", [
+        request("R9", "role-w", "2026-11-09T10:00:00Z"),
+        claim("R9", "role-w", "2026-11-09T10:01:00Z"),
+        v2("release", "L-R9", "R9", "role-w", "2026-11-09T10:30:00Z", agent="codex", task="workflow", reply_to="C-R9")])
     write_thread(root, "2026-11-09-touch", [  # a path-touch note: its own id as request_id, no request event
         v2("note", "TOUCH1", "TOUCH1", T, "2026-11-09T09:00:00Z", agent="codex", task="wrap")])
     write_thread(root, "2026-11-09-r8", [  # a claim named by the full thread id
@@ -3010,7 +3075,18 @@ def _selftest() -> int:
     nxt = sorted(n["request"] for n in board_links(T, bt, unique8=True)["next"])
     check("担当の handover: role-w から外へ移した依頼は次の依頼でない", "R3" not in nxt)
     check("担当の handover: role-w へ移した依頼は次の依頼", "R4" in nxt)
-    check("release: 引き受けた後に手放した role-w の依頼は次の依頼", "R5" in nxt)
+    check("release: 引き受けた後に手放した role-w の依頼は次の依頼 (手放したのは別の窓)", "R5" in nxt)
+    check("release: この窓が引き受けて手放した依頼は、 次の依頼にも開いた依頼にも数えない", "R9" not in nxt and
+          [r["let_go"] for r in board_links(T, bt, unique8=True)["requests"] if r["request"] == "R9"] == ["L-R9"])
+    r9 = next(t["events"] for t in bt if t["dir"].name.endswith("-r9"))
+    mine9 = [e for e in r9 if e["kind"] in ("claim", "release")]
+    again = dict(claim("R9", "role-w", "2026-11-09T11:00:00Z"), event_id="C2-R9")
+    back = v2("handover", "H-R9", "R9", REQ, "2026-11-09T11:00:00Z", reply_to="R9",
+              target={"agent": "codex", "session_id": "role-w"}, handover_role="assignee")
+    check("release: 手放した後にまた引き受けたら数える", let_go(r9 + [again], "R9", mine9 + [again], {T, "role-w"}) == "")
+    check("release: 手放した後に担当がこの窓の役に移されたら数える", let_go(r9 + [back], "R9", mine9, {T, "role-w"}) == "")
+    check("release: 自分が出した依頼は、 引き受けを手放しても数える", let_go(r9, "R9", r9, {T, "role-w"}) == "")
+    check("release: 別の引き受けへの手放しは、 この窓の手放しでない", let_go(r9, "R9", [again], {T, "role-w"}) == "")
     check("foil: reviewer の handover の target は担当でない", "R6" not in nxt)
     check("foil: 別の窓が role-w で引き受け中の依頼は次の依頼でない", "R7" not in nxt)
     check("次の依頼の全体 = R2・R4・R5", nxt == ["R2", "R4", "R5"])
@@ -3209,8 +3285,10 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--selftest", action="store_true")
     sub = ap.add_subparsers(dest="cmd")
-    for name in ("list", "parent", "check", "wrap", "hold", "wait", "tell", "wraps", "archive", "unarchive"):
+    for name in ("list", "parent", "check", "wrap", "hold", "wait", "tell", "wraps", "reassign", "archive", "unarchive"):
         p = sub.add_parser(name)
+        if name == "reassign":
+            p.add_argument("--to", default="", help="新しい担当の窓の完全 ID (無し = 打った窓)")
         if name == "wraps":
             p.add_argument("--by", default="", help="締めを頼んだ窓の完全 ID (無し = 全部)")
             p.add_argument("--json", action="store_true")
@@ -3247,7 +3325,7 @@ def main(argv=None) -> int:
     if a.selftest:
         return _selftest()
     fn = {"list": cmd_list, "parent": cmd_parent, "check": cmd_check, "wrap": cmd_wrap, "hold": cmd_hold_wrap,
-          "wait": cmd_wait, "tell": cmd_tell, "wraps": cmd_wraps, "archive": cmd_archive,
+          "wait": cmd_wait, "tell": cmd_tell, "wraps": cmd_wraps, "reassign": cmd_reassign, "archive": cmd_archive,
           "unarchive": cmd_unarchive}.get(a.cmd)
     if not fn:
         ap.print_help()

@@ -147,6 +147,38 @@ class Tell(unittest.TestCase):
             rows = self.rows()
         self.assertEqual([r['overdue'] and '読めない' in r['state'] for r in rows], [True], 'unreadable is not settled')
 
+    def reassign(self, to='', env=None, **kw):
+        a = SimpleNamespace(**dict({'thread': OLD, 'to': to, 'board_root': ['/board']}, **kw))
+        out, err = io.StringIO(), io.StringIO()
+        with patch.dict(NS, {'resolve': lambda t: t, 'asking_window': lambda: env or {}}), redirect_stdout(out), redirect_stderr(err):
+            rc = G['cmd_reassign'](a)
+        self.printed = out.getvalue() + err.getvalue()
+        return rc
+
+    def test_the_duty_moves_to_the_window_that_takes_it(self):
+        self.asked()
+        self.ended()
+        self.assertEqual(self.reassign(to=NEXT), 0)
+        self.send.assert_not_called()
+        self.assertEqual(([r['owner'] for r in self.rows(NEXT)], self.rows(PARENT)), ([NEXT], []))
+        self.assertEqual([x[0] for x in self.tell()], [NEXT], 'the end is told to the new owner')
+        self.assertEqual(self.reassign(env={'agent': 'claude', 'id': DESK}), 0, 'no --to: the window that types it')
+        self.assertEqual([r['owner'] for r in self.rows()], [DESK])
+        self.asked(at=T0 + 100)
+        self.assertEqual([r['owner'] for r in self.rows()], [PARENT], 'a later request is a duty of its own asker')
+
+    def test_a_duty_is_not_moved_to_nobody(self):
+        self.assertEqual(self.reassign(to=NEXT), 1, 'nothing asked')
+        self.asked()
+        before = self.log.read_text()
+        self.assertEqual((self.reassign(), self.reassign(to='01a2')), (2, 2), 'no single window, not a full id')
+        self.assertEqual(self.reassign(to=OLD), 1, 'the window to be closed')
+        self.archived = {NEXT: 1}
+        self.assertEqual(self.reassign(to=NEXT), 1, 'a closed window')
+        self.archived = {OLD: 1}
+        self.assertEqual(self.reassign(to=NEXT), 1, 'already closed: no duty left')
+        self.assertEqual(self.log.read_text(), before, 'a refusal leaves no line')
+
     def test_the_app_holding_the_window_changes_the_route_not_the_duty(self):
         self.asked()
         self.ended()

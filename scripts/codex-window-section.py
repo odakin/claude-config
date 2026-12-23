@@ -17,7 +17,8 @@
                    --final = 仕事の終わりの 1 回 (表示中と分かるときだけ見送る)
       exit 0 = よい / 3 = 呼び出しを 1 つ打ってもう一度 / 4 = あとで・見送る / 2 = 答えられない (仕事に進む)
   codex-window-section.py empty [--keep NAME]...
-      道具が作った区画のうち、 中身の無いものを消す呼び出し (--keep の名は出さない)。 exit 0 = 無い / 3 = 在る
+      道具が作った区画のうち、 中身の無いものを消す呼び出し。 --keep の名と、 人が畳んでおく区画の名 (place か plan --folded が
+      この機械で読んだもの = 控えに残る) は出さない。 exit 0 = 無い / 3 = 在る
   codex-window-section.py show
       今の区画の名前・id・畳み・中の窓を、 並びの順に出す (見るだけ。 アプリの外の端末からも使える)。 exit 0 = 読めた / 2 = 読めない
   --selftest
@@ -212,6 +213,14 @@ class Ledger:
 
     def made(self):
         return self.data['made'] if self.usable else {}
+
+    def folded(self, board=None, name=None):
+        """The names of the sections the owner keeps folded, as last read from each board's settings; with `board`, first
+        record its name (none = that board has no folded section now). `empty` keeps them without being told."""
+        if board is not None:
+            got = {k: v for k, v in (self.data.get('folded') or {}).items() if k != board}
+            self.data['folded'] = {**got, **({board: name} if name else {})}
+        return set((self.data.get('folded') or {}).values()) if self.usable else set()
 
     def settle(self, me, calls, now):
         """A section is ours only by the id in a successful answer to a "create" this tool asked this window for. The first
@@ -676,6 +685,12 @@ def selftest(verbose=False):
                 app.do(w, json.loads(c))
             app.do('c', LIST)
             check((place(app, 'c', 'tools', '--final')[0], app.shown(0)), (0, 'fc'), 'nothing moves another window in a folded section')
+            # both sections empty, and no --keep: the folded one stays by its name in the settings this machine read
+            for w in 'cdf':
+                app.shut(w)
+            check(app.empties('c'), [i for i, n, _ in app.sections if n == '例の案件'], 'empty without --keep: the folded section stays, a case\'s goes')
+            with open(app.led, encoding='utf-8') as fh:
+                check(list(json.load(fh)['folded'].values()), ['雑務'], 'the folded name is kept beside the sections this tool made')
             os.environ['CODEX_PLACEMENT_HOST'] = 'another'
             check(place(app, 'c', 'tools'), (0, 'よい = この機械では区画を使わない'), 'a machine the setting does not name')
             put('board.options.json', '{')
@@ -751,8 +766,13 @@ def main(argv=None, db=None, ledger=None, now=None):
             print('よい = この窓は区画に入れない' if sec else 'よい = この機械では区画を使わない')
             return 0
         a.section, a.desk, a.if_exists, a.folded = to
+        kept = (os.path.realpath(os.path.expanduser(a.board)), (sec.get('folded') or {}).get('name'))
+    else:
+        kept = ('', a.section) if a.cmd == 'plan' and a.folded else None
     with Ledger(ledger or ledger_path()) as led:
         led.settle(a.thread, calls, now)
+        if kept:
+            led.folded(*kept)
         nxt = None if a.cmd == 'empty' else second_move(calls, a.thread, names, a.desk, led.made())
         if nxt:   # it moves another window: say why, so the window does not stop at it
             print('この窓を区画の末尾に置く 2 手目 = 直前の窓をこの窓の前に戻す (区画の中の表示の順だけが変わる)。 ' + say(nxt))
@@ -765,7 +785,7 @@ def main(argv=None, db=None, ledger=None, now=None):
         sections = [(i, n, [k for k in keys if not (k.startswith(THREAD) and k[len(THREAD):] in closed)]) for i, n, keys in sections]
         led.give_up(a.thread)
         if a.cmd == 'empty':
-            rows = empties(sections, led.made(), used, now, a.keep)
+            rows = empties(sections, led.made(), used, now, {*a.keep, *led.folded()})
             print('\n'.join(f'「{n}」 は道具が作った空の区画。 ' + say(call('delete_sidebar_section', sectionId=i)) for i, n in rows) or '消せる空の区画は無い')
             return 3 if rows else 0
         nxt = plan(sections, names, a.section, a.thread, a.desk, led.made(), a.if_exists, order=not a.folded)

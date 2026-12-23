@@ -50,6 +50,12 @@
       "pairs": [["a.if_exists, order=not a.folded)", "a.if_exists)"]],
       "expect_fail": ["a folded section is only joined"],
       "expect_pass": ["desks that come in their usual order"]
+    },
+    {
+      "name": "空の区画を消す口が、 畳む区画の名を控えから読まない (直す前の判定)",
+      "pairs": [["{*a.keep, *led.folded()}", "a.keep"]],
+      "expect_fail": ["empty without --keep: the folded section stays"],
+      "expect_pass": ["a kept name stays though empty"]
     }
   ]
 }
