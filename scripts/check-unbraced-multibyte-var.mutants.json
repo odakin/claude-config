@@ -1,5 +1,5 @@
 {
-  "_comment": "check-unbraced-multibyte-var.py の selftest の foil に歯があることを、 述語・読み方・終了値の一部を外した mutant 8 本で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。 expect_pass は、 その foil が他の foil の失敗に引きずられずに判定していることを見る。",
+  "_comment": "check-unbraced-multibyte-var.py の selftest の foil に歯があることを、 述語・読み方・終了値の一部を外した mutant 14 本で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。 expect_pass は、 その foil が他の foil の失敗に引きずられずに判定していることを見る。",
   "target": "check-unbraced-multibyte-var.py",
   "run": "python3 {} --selftest",
   "fail_marker": "  FAIL ",
@@ -68,6 +68,54 @@
       ],
       "expect_fail": ["内部の例外"],
       "expect_pass": ["git repo でなければ exit 3"]
+    },
+    {
+      "name": "角括弧: 逆斜線の付いた [ も角括弧と読む",
+      "pairs": [
+        ["        c = vals[i][0]\n        if c == 0x5C:\n            i += 2\n            continue\n        if c != 0x5B:", "        c = vals[i][0]\n        if c != 0x5B:"]
+      ],
+      "expect_fail": ["(文字どおりの括弧) は当たらない"],
+      "expect_pass": ["角括弧: grep '[^。]*' は当たる"]
+    },
+    {
+      "name": "角括弧: UTF-8 の前置きを見ない",
+      "pairs": [
+        ["        if _utf8_locale(data[start:m.start()]) or any(e <= m.start() for e in exports):", "        if any(e <= m.start() for e in exports):"]
+      ],
+      "expect_fail": ["UTF-8 の前置きは当たらない"],
+      "expect_pass": ["export した後だけ当たらない"]
+    },
+    {
+      "name": "角括弧: LC_ALL=C の前置きも UTF-8 とみなす",
+      "pairs": [
+        ["            return got[key] not in (b\"C\", b\"POSIX\")", "            return True"]
+      ],
+      "expect_fail": ["LC_ALL=C の前置きは当たる", "export LC_ALL=C の後は当たる"],
+      "expect_pass": ["UTF-8 の前置きは当たらない"]
+    },
+    {
+      "name": "角括弧: 命令の位置を見ない (ほかの命令の引数の grep も数える)",
+      "pairs": [
+        ["        if lead:\n            continue  # 命令の位置でない (ほかの命令の引数)\n", ""]
+      ],
+      "expect_fail": ["grep を引数に取る命令"],
+      "expect_pass": ["角括弧: grep -F は当たらない"]
+    },
+    {
+      "name": "角括弧: --staged が足した行に絞らない",
+      "pairs": [
+        ["brackets.extend(format_bracket(path, h) for h in wide if h[0] in added)", "brackets.extend(format_bracket(path, h) for h in wide)"]
+      ],
+      "expect_fail": ["前からある角括弧の行では止めない"],
+      "expect_pass": ["足した行の角括弧だけでも exit 1"]
+    },
+    {
+      "name": "角括弧: 当たりを出すだけで止めない",
+      "pairs": [
+        ["    if findings or brackets:\n        return 1\n    if unread:\n        print(\"%s (%d file を読めない: %s)\" % (NOT_RUN, len(unread), \", \".join(unread[:3])), file=sys.stderr)\n        return 3\n    return 0\n\n\ndef run_paths", "    if findings:\n        return 1\n    if unread:\n        print(\"%s (%d file を読めない: %s)\" % (NOT_RUN, len(unread), \", \".join(unread[:3])), file=sys.stderr)\n        return 3\n    return 0\n\n\ndef run_paths"]
+      ],
+      "expect_fail": ["足した行の角括弧だけでも exit 1"],
+      "expect_pass": ["足した違反の行で exit 1"]
     }
   ]
 }
