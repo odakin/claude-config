@@ -65,6 +65,10 @@ CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)[^\n]*?(?<!`)\1(?!`)")
 MATH = re.compile(r"\$\$.*?\$\$|\$(?=\S)[^$\n]*?(?<=\S)\$(?!\d)", re.S)
 LINE_SUFFIX = re.compile(r":\d+(?::\d+)?(?:-\d+)?$")   # editor-style `file.py:12` / `:12:3`
 LINE_ANCHOR = re.compile(r"^L\d+(?:-L?\d+)?$")   # GitHub / editor line refs, not headings
+# `[title](#local_<uuid>)` opens another session in the Claude desktop app; a saved chat or a record of
+# one carries it. It has no path and names no place in the file. Only the exact form is excused: with a
+# path in front, or with anything but a full uuid, it is an ordinary anchor and is checked.
+APP_SESSION_LINK = re.compile(r"^local_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 _cache: dict[Path, set] = {}
 
 
@@ -198,7 +202,9 @@ def iter_markdown_sources(base: Path, repos: list[str], skip_git_ignored: bool =
         yield p
 
 
-def is_checkable_fragment(frag: str) -> bool:
+def is_checkable_fragment(frag: str, path_part: str = "") -> bool:
+    if not path_part and APP_SESSION_LINK.match(frag):
+        return False
     return not LINE_ANCHOR.match(frag) and "<" not in frag and ">" not in frag
 
 
@@ -255,7 +261,7 @@ def scan(base: Path, repos: list[str]) -> tuple[dict[str, list[str]], int]:
             continue
         for m in LINK.finditer(live_markdown(text)):
             path_part, _suffix, frag = split_target(m.group(1))
-            if not frag or not is_checkable_fragment(frag):
+            if not frag or not is_checkable_fragment(frag, path_part):
                 continue
             try:
                 dest = resolve(src, path_part).resolve()
@@ -371,6 +377,9 @@ def selftest() -> int:
             "```md\n[y](#inside-fence)\n```\n"
             "line ref [c](#L53) and range [d](#L10-L20)\n"
             "placeholder [e](#<slug>)\n"
+            "session link [s](#local_01234567-89ab-cdef-0123-456789abcdef)\n"
+            "not a session link [s1](#local_notes), [s2](#local_01234567-89ab-cdef-0123)\n"
+            "with a path [s3](d.md#local_01234567-89ab-cdef-0123-456789abcdee)\n"
             "backticked label is still a link [`name`](#really-missing)\n"
             "double-backtick example `` [`name`](#in-double-span) `` is not a link\n"
             "an unclosed `` run does not hide [g](#after-unclosed-run)\n"
@@ -385,6 +394,10 @@ def selftest() -> int:
         check("link inside a fenced block is not checked", "inside-fence" not in keys)
         check("#L53 / #L10-L20 line refs are not checked", not ({"L53", "L10-L20"} & keys))
         check("<slug> placeholder is not checked", "<slug>" not in keys)
+        check("a desktop-app session link (#local_<uuid>, no path) is not checked",
+              "local_01234567-89ab-cdef-0123-456789abcdef" not in keys)
+        check("other #local_... anchors, and the same form behind a path, are still checked  [foil]",
+              {"local_notes", "local_01234567-89ab-cdef-0123", "local_01234567-89ab-cdef-0123-456789abcdee"} <= keys)
         check("a real link whose label is backticked is still checked  [foil for over-stripping]",
               "really-missing" in keys)
         check("a `# comment` inside a fence does not create an anchor",

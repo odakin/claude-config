@@ -396,7 +396,7 @@ def target_problem(repo: Path, f: str, target: str, after: str | None) -> str:
     pp, _suffix, frag = split_target(target)
     dest_rel = os.path.normpath(os.path.join(os.path.dirname(f), unquote(pp))) if pp else f
     inside = not (dest_rel == ".." or dest_rel.startswith("../") or os.path.isabs(dest_rel))
-    checkable = bool(frag) and _cma.is_checkable_fragment(frag) and dest_rel.endswith(".md")
+    checkable = bool(frag) and _cma.is_checkable_fragment(frag, pp) and dest_rel.endswith(".md")
     if after is None or not inside:
         dest = ((repo / f).resolve().parent / unquote(pp)) if pp else (repo / f)
         if not _exists(dest):
