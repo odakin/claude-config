@@ -246,7 +246,7 @@ printf '2 0 9 * * *\n' > "$TMP/Library/Application Support/install-launchd-cron/
 PATH="$BIN:$PATH" LCRON_LA_DIR="$LA" LCRON_LOG_DIR="$TMP/log" CLAUDE_BIN="$BIN/claude" HOME="$TMP" \
   sh "$ENGINE" --label-prefix "$PREFIX" --workdir "$TMP" --gate "sh -c 'exit 69'" --routine "g|cmd|$GT|0 9 * * *" --ensure >"$TMP/out" 2>"$TMP/err"
 c="$(gcmd g)"
-if printf '%s' "$c" | grep -q '_g=\$?' && ! printf '%s' "$c" | grep -q ' || exit 0; exec ' && printf '%s' "$c" | grep -q 'PIN-MARK' \
+if grep -q '_g=\$?' <<< "$c" && ! grep -q ' || exit 0; exec ' <<< "$c" && grep -q 'PIN-MARK' <<< "$c" \
    && grep -q "ensure update: g" "$TMP/out"; then ok "--ensure が旧形の関門を新形に直す (pin は残す)"
 else ng "out=$(cat "$TMP/out") err=$(cat "$TMP/err") cmd=$c"; fi
 

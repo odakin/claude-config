@@ -82,7 +82,7 @@ assert "--user-data" in a and a[a.index("--user-data") + 1] == ud
 assert d["StandardOutPath"].endswith("/logs/claude-account-mirror.log")
 PY
 grep -q "^bootstrap gui/" "$CALLS" && ok "bootstrap" || ng "bootstrap が呼ばれない: $(cat "$CALLS")"
-echo "$out" | grep -q "入れた" && ok "入れた と出る" || ng "出力: $out"
+grep -q "入れた" <<< "$out" && ok "入れた と出る" || ng "出力: $out"
 
 echo "T2 入れ直し"
 before="$(pl)"; : > "$CALLS"
@@ -93,14 +93,14 @@ out="$(run 2>&1)"; rc=$?
 
 echo "T3 --status"
 out="$(run --status 2>&1)"
-echo "$out" | grep -q "読み込み済み" && echo "$out" | grep -q "app の点検: Claude 9.1.0 → ok" && ok "状態" || ng "状態: $out"
+grep -q "読み込み済み" <<< "$out" && grep -q "app の点検: Claude 9.1.0 → ok" <<< "$out" && ok "状態" || ng "状態: $out"
 
 echo "T4 --uninstall"
 : > "$CALLS"
 out="$(run --uninstall 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && [ ! -f "$PL" ] && grep -q "^bootout" "$CALLS" && ok "外す" || ng "rc=$rc / $out"
 out="$(run --status 2>&1)"
-echo "$out" | grep -q "未導入" && ok "外した後の状態 = 未導入" || ng "状態: $out"
+grep -q "未導入" <<< "$out" && ok "外した後の状態 = 未導入" || ng "状態: $out"
 
 echo "T5 account が 1 つ"
 rm -rf "$UD/claude-code-sessions/$B"
@@ -109,7 +109,7 @@ out="$(run 2>&1)"; rc=$?
 
 echo "T6 macOS 以外"
 out="$(FAKE_UNAME=Linux run 2>&1)"; rc=$?
-[ "$rc" -eq 0 ] && echo "$out" | grep -q "macOS 専用" && [ ! -f "$PL" ] && ok "何もしない" || ng "rc=$rc / $out"
+[ "$rc" -eq 0 ] && grep -q "macOS 専用" <<< "$out" && [ ! -f "$PL" ] && ok "何もしない" || ng "rc=$rc / $out"
 
 echo "install-claude-app-account-mirror.test.sh: $PASS ok, $FAIL fail"
 [ "$FAIL" -eq 0 ]

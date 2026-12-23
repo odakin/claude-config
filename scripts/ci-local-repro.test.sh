@@ -31,12 +31,12 @@ rc=0
 out="$(TMPDIR="$T" bash "$TOOL" --repo "$R" --at "$GOOD" --at "$BAD" --userland native \
   --tail 3 -- sh probe.sh 2>&1)" || rc=$?
 [ "$rc" -eq 1 ]
-printf '%s\n' "$out" | grep -qE "\($GOOD\) +native +rc=0$"
-printf '%s\n' "$out" | grep -qE "\($BAD\) +native +rc=3$"
+grep -qE "\($GOOD\) +native +rc=0$" <<< "$out"
+grep -qE "\($BAD\) +native +rc=3$" <<< "$out"
 
 # 2. 空の HOME: 失敗行に添えられた HOME は work dir 配下で、 呼び元の HOME ではない
-printf '%s\n' "$out" | grep -qE '\| HOME=.*ci-local-repro\.[^/]+/home-[0-9]+$'
-if printf '%s\n' "$out" | grep -qxF "    | HOME=$HOME"; then
+grep -qE '\| HOME=.*ci-local-repro\.[^/]+/home-[0-9]+$' <<< "$out"
+if grep -qxF "    | HOME=$HOME" <<< "$out"; then
   echo "caller HOME leaked into the run" >&2
   exit 1
 fi
@@ -70,7 +70,7 @@ if [ "$(uname -s)" = Linux ] || bash "$SCRIPT_DIR/with-gnu-userland.sh" true >/d
   out="$(TMPDIR="$T" bash "$TOOL" --repo "$R" --userland gnu \
     -- sh -c 'stat --version 2>/dev/null | head -n 1 | grep -qE "GNU|uutils"' 2>&1)" || rc=$?  # Ubuntu 26.04 の stat は uutils (GNU 互換の Rust 版)
   [ "$rc" -eq 0 ]
-  printf '%s\n' "$out" | grep -qE " gnu +rc=0$"
+  grep -qE " gnu +rc=0$" <<< "$out"
 else
   echo "SKIP: GNU userland check (no GNU stat on this machine)"
 fi

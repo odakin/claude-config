@@ -138,7 +138,7 @@ while IFS=: read -r subdir mcpname; do
 
   # 既登録なら skip (= 冪等 / fast path)
   # claude mcp list の format: "<mcp-name>: <type> - ..." or "<mcp-name> <type>"
-  if printf '%s\n' "$current_mcps" | grep -qE "^${mcpname}[: ]"; then
+  if grep -qE "^${mcpname}[: ]" <<< "$current_mcps"; then
     continue
   fi
 
