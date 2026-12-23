@@ -82,7 +82,8 @@ Why (実測、 正本 = conventions/multi-session-coordination.md#tidy-after-chi
   (`claude@<host>`) で子が claim / submit した request (actor.task の頭の transcript id 8 字か actor.session_id で引く)。
   開いている依頼 = 子が claim して受け取られておらず、 子が今も持っているもの + 子が claim に使った役 (role id) か子の id
   宛ての、 まだ誰も受け取っていない request (次の依頼 = 使い回し)。 子が手放した依頼 (release・担当の引き継ぎ・lease の
-  切れた後の別の session の claim = 掲示板が claim を外す 3 つ) は数えない = 子が手放したのは、 依頼元が子を畳むと決めた
+  切れた後の別の session の claim = 掲示板が claim を外す 3 つ) と、 依頼元が取り下げた依頼 (abandoned = 掲示板の終わりは受け取りと
+  取り下げの 2 つ。 実測: 取り下げた常駐の依頼が、 係の子を「開いている依頼がある」 のまま残した) は数えない = 子が手放したのは、 依頼元が子を畳むと決めた
   印 (答えの見込みが立たない待ちは、 待ちを掲示板に残して子を畳み、 答えが来たら新しい窓が引き受ける。 実測: 外の答えを
   待つだけの次の依頼で子が何時間も「開いている」 と数えられて残った)。 手放した時刻は受け取りと同じく「片づいた時刻」 で、
   Stop の網はその時刻ごとに止め直す。
@@ -1683,9 +1684,13 @@ def _let_go_at(es: list[dict], cli: str, instance: str) -> str:
     return at
 
 
+ENDED = ("accept", "abandoned")  # the board's two ends of a request (ai-collaboration board/board_workflow.py)
+
+
 def board_state(cli: str, events: list[dict], instance: str, as_of: str = "") -> dict:
     """The child's requests on the board: claimed (this machine), open ones, the ones it let go of, and when the last of
-    them was settled (accepted, or let go of by the child). A request the child let go of is not the child's open work:
+    them was settled (accepted, withdrawn by its requester, or let go of by the child). A withdrawn request is over like an
+    accepted one, but is no receipt (accepted_at does not move). A request the child let go of is not the child's open work:
     letting go is the requester's decision to fold the child, the wait lives on the board, and a new window takes the
     request up (measured: the requester's next request to the child's role, waiting on an answer from outside the child's
     window, kept the child for hours as "open"). A wait the requester keeps the child for (its question to the person,
@@ -1705,15 +1710,17 @@ def board_state(cli: str, events: list[dict], instance: str, as_of: str = "") ->
             roles.add(sid)
     accepted = {rid: max(str(e.get("created_at") or "") for e in es if e.get("kind") == "accept")
                 for rid, es in by_req.items() if any(e.get("kind") == "accept" for e in es)}
+    withdrawn = {rid: max(str(e.get("created_at") or "") for e in es if e.get("kind") == "abandoned")
+                 for rid, es in by_req.items() if rid not in accepted and any(e.get("kind") == "abandoned" for e in es)}
     released = {}
     for rid in mine:
-        if rid not in accepted:
+        if rid not in accepted and rid not in withdrawn:
             at = _let_go_at(by_req.get(rid, []), cli, instance)
             if at:
                 released[rid] = at
-    open_ = sorted(r for r in mine if r not in accepted and r not in released)
+    open_ = sorted(r for r in mine if r not in accepted and r not in withdrawn and r not in released)
     for rid, es in by_req.items():
-        if rid in mine or rid in accepted:
+        if rid in mine or rid in accepted or rid in withdrawn:
             continue
         req = next((e for e in es if e.get("kind") == "request"), None)
         tgt = str(((req or {}).get("assignee") or {}).get("session_id") or "")
@@ -1721,12 +1728,15 @@ def board_state(cli: str, events: list[dict], instance: str, as_of: str = "") ->
             open_.append(rid)
     threads = {rid: str(by_req[rid][0].get("thread_id") or rid) for rid in set(mine) | set(open_) if by_req.get(rid)}
     done = bool(mine) and not open_
-    acc = [accepted[r] for r in mine if r in accepted]
+    acc, gone = [accepted[r] for r in mine if r in accepted], [withdrawn[r] for r in mine if r in withdrawn]
     return {"claimed": sorted(mine), "open": open_, "threads": threads, "released": sorted(released),
+            "withdrawn": sorted(r for r in mine if r in withdrawn),
             "accepted_at": max(acc, default="") if done else "",
             # the Stop net stops once per (child, settled_at, state): letting go later is a new settle (measured: the
             # net stopped once at the accept, and stayed silent after the next request was let go of)
-            "settled_at": max(acc + list(released.values()), default="") if done else ""}
+            "settled_at": max(acc + gone + list(released.values()), default="") if done else "",
+            "settled_how": "" if not done else max([(t, "受け取り") for t in acc] + [(t, "取り下げ") for t in gone]
+                                                   + [(t, "手放し") for t in released.values()], default=("", ""))[1]}
 
 
 def children_of(parent_local: str, days: float | None = CHILD_DAYS) -> list[dict]:
@@ -1912,6 +1922,7 @@ def finished_state(child: dict, parent_local: str, parent_path: str, events: lis
     b = board_state(child["cli"], events, instance, as_of)
     row["threads"], row["accepted_at"], row["settled_at"] = b["threads"], b["accepted_at"], b["settled_at"]
     row["released"] = [b["threads"].get(r, r) for r in b["released"]]
+    row["settled_how"] = b["settled_how"]
     if not b["claimed"]:
         row["state"] = "no-board"
         return row
@@ -1950,7 +1961,7 @@ def finished_state(child: dict, parent_local: str, parent_path: str, events: lis
     # child, who applies in the same window (measured: folding the child between a question and its answer a minute
     # later, then raising a new window that read the earlier window's context again). A let-go request or a wrap
     # request = the requester decided to fold, and the question does not keep the child.
-    held = [r for r in b["claimed"] if r not in b["released"]]
+    held = [r for r in b["claimed"] if r not in b["released"] and r not in b["withdrawn"]]
     tied = tied_asks((asks() if callable(asks) else asks) or [], held, as_of) if held and not wraps else []
     waiting = [t for t in tied if t["status"] == "open" and not t["deferred"] and t["at"]
                and (ASKED_HOLD_H is None or now - _epoch(t["at"]) < ASKED_HOLD_H * 3600)]
@@ -2309,9 +2320,8 @@ STATE_WORDS = {"due": "規則 10 の番 (wrap を頼んでいない)", "wrapped"
 
 
 def _settled_words(r: dict) -> str:
-    """'受け取り HH:MM' or '手放し HH:MM' (the child let go of its last request after the last accept)."""
-    at = r.get("settled_at") or r.get("accepted_at") or ""
-    return ("手放し " if at and at != (r.get("accepted_at") or "") else "受け取り ") + _local_hm(at)
+    """'受け取り HH:MM', '取り下げ HH:MM' or '手放し HH:MM' = how the last of the child's requests was settled."""
+    return (r.get("settled_how") or "受け取り") + " " + _local_hm(r.get("settled_at") or r.get("accepted_at") or "")
 
 
 def render_finished(rows: list[dict]) -> str:
@@ -2397,7 +2407,7 @@ def own_open_requests(cli: str, events: list[dict], instance: str, kid_clis: set
         m = ID8.match(str(a.get("task") or ""))
         if a.get("instance") != instance or not (str(a.get("session_id") or "") == cli or (m and m.group(1) == cli[:8])):
             continue
-        if any(e.get("kind") in ("accept", "abandoned") for e in es):
+        if any(e.get("kind") in ENDED for e in es):
             continue
         holder, state, sub, lease = "", "requested", "", ""
         reviewer = str((req.get("initial_reviewer") or {}).get("session_id") or a.get("session_id") or "")
@@ -4070,9 +4080,9 @@ def selftest() -> int:
         # (measured shape: the requester's next request to the child's role waited on an answer from outside the child's
         # window, and the child released it with the task "workflow")
         RL = {k: f"20260102T000000Z-claude-{0xc0 + i:06x}" for i, k in enumerate(
-            ["rel", "rel2", "relonly", "reclaim", "taken", "relb", "relb2"])}
+            ["rel", "rel2", "relonly", "reclaim", "taken", "relb", "relb2", "wd", "wd2", "wdopen", "wdopen2"])}
         for k, n in [("rel", "c2000001"), ("relonly", "c2000002"), ("reclaim", "c2000003"), ("taken", "c2000004"),
-                     ("relb", "c2000005")]:
+                     ("relb", "c2000005"), ("wd", "c2000006"), ("wdopen", "c2000007")]:
             role = f"role-proj-{k}"
             event("request", RL[k], "2026-01-02T00:00:00", task="parent", sid=bp_c, assignee={"agent": "claude", "session_id": role})
             event("claim", RL[k], "2026-01-02T00:01:00", task=f"{n} (opus)", sid=role)
@@ -4081,6 +4091,12 @@ def selftest() -> int:
                 event("accept", RL[k], "2026-01-02T01:10:00", task="b0000000 (opus)", sid="role-proj-owner-review")
             elif k == "relonly":
                 event("release", RL[k], "2026-01-02T00:40:00", task="workflow", sid=role)
+            elif k in ("wd", "wdopen"):  # a standing request the requester withdrew, and a next one to the same role
+                event("abandoned", RL[k], "2026-01-02T00:45:00", task="parent", sid=bp_c)
+                event("request", RL[k + "2"], "2026-01-02T00:46:00", task="parent", sid=bp_c,
+                      assignee={"agent": "claude", "session_id": role})
+                if k == "wd":  # never claimed, withdrawn too
+                    event("abandoned", RL["wd2"], "2026-01-02T00:47:00", task="parent", sid=bp_c)
             elif k == "reclaim":
                 event("release", RL[k], "2026-01-02T00:20:00", task="workflow", sid=role)
                 event("claim", RL[k], "2026-01-02T00:30:00", task=f"{n} (opus)", sid=role)
@@ -4181,6 +4197,12 @@ def selftest() -> int:
         ok("finished: released without any accept → due, timed from the release",
            st["relonly"] == "due" and r_ro.get("settled_at", "").startswith("2026-01-02T00:40") and r_ro.get("hours") is not None)
         ok("finished: released, then claimed again by the child → open", st["reclaim"] == "open")
+        r_wd = rows.get(cases["wd"][0], {})
+        ok("finished: every request withdrawn by the requester → due, timed from the withdrawal, not a receipt",
+           st["wd"] == "due" and r_wd.get("settled_at", "").startswith("2026-01-02T00:45") and r_wd.get("accepted_at") == ""
+           and "取り下げ " in render_finished([r_wd]) and "受け取り " not in render_finished([r_wd]).split("—")[0])
+        ok("finished: one request withdrawn, the next one to the child's role still open → open, only the open one named",
+           st["wdopen"] == "open" and len(rows[cases["wdopen"][0]]["open"]) == 1)
         ok("finished: another worker claimed it after the child's lease ran out → due (the child let go)",
            st["taken"] == "due" and rows.get(cases["taken"][0], {}).get("settled_at", "").startswith("2026-01-02T00:25"))
         line_due = _accept_line(rows[cases["due"][0]], "")
