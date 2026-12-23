@@ -3,7 +3,9 @@
 なぜ (正本 = conventions/multi-session-coordination.md#pending-card-rollcall):
   自動の知らせや別の session の message で始まった turn では worker を直接起こせず、 card しか出せない。 card は
   出した時点の会話の中にだけ描かれ、 その後に返事が積もると最新の返事から上に流れて見えなくなる (実測)。 だから
-  押されていない card は turn の終わりごとに取り下げて一番下に出し直し、 点呼の 1 行と締めの箱のボタンも残す。
+  押されていない card は turn の終わりごとに取り下げて一番下に出し直し、 点呼の 1 行も書く。 card が一番下に在れば
+  本人は押すだけで起こせるので、 締めの箱では起こすかを聞かない (同じことを 2 か所で聞くと、 2 つめの答えは、 もう
+  始まった窓への空振りになる = 実測)。 箱で聞くのは、 一番下に出せなかった card だけ。
   本人が「あとで」 と言った card と、 最初に出してから 7 日を過ぎた card は出し直さない。
 
 述語:
@@ -30,6 +32,10 @@
     user の行から (tool_result を運ぶ行と Stop hook の差し戻しは turn を始めない)。
   - 取り下げたまま = 点呼の差し戻し (REISSUE_HEAD を含む Stop hook の差し戻し) がその card の id を名指した後に
     取り下げ、 同じ鎖の新しい card が無い鎖 (出し直しを落とした)。
+  - 一番下に出せなかった鎖 (箱で聞く) = 続きの Stop (どれかの hook の差し戻しの後の Stop) の時点で、 前の turn の card が
+    上に流れたまま残っている鎖 (取り下げが通らなかった・差し戻しに従わなかった・差し戻しが出なかった) と、 取り下げた後の
+    出し直しが REFUSED_MAX 回断られた鎖。 わざと取り下げた鎖 (出し直しを試していない) は入らない。
+  - 箱が card を起こすかを聞いている = 今の turn の最後の `wrap_up` の ask が BOX_ASKS_CARD に当たる。
   - 2 人目になる card = 同じ鎖の card が押された後に出た、 まだ押されていない card (取り下げの結果を読む前に出し直し、
     取り下げが押されていた返事だった形)。 題か prompt に `[再起票]` があれば数えない (本人が 2 つ目を求めた)。
   - 本人の発言 = user の行のうち `origin.kind == "human"` (自動の知らせ = task-notification・別の session の message
@@ -127,10 +133,18 @@ REQUEST = re.compile(r"request `(\d{8}T\d{6}Z-[a-z]+-[0-9a-f]{6})`")
 EXPIRE_SECONDS = 7 * 86400
 ROLLCALL_MARK = "🃏 押されていない card"
 REISSUE_HEAD = "🔁 押されていない card を一番下に出し直す"
+STUCK_HEAD = "🗳 一番下に出せなかった card は、 締めの箱で起こすかを聞く"
+DOUBLE_HEAD = "🗳 締めの箱から、 card を起こすかの問いを外す"
+REFUSED_MAX = 2   # 取り下げた後の出し直しがこの回数断られたら、 出し直しを求めるのをやめて箱で聞く
+# 箱の問いが「card を起こすか・押すか」 か。 「…を card にして起こしますか」 (やり方の問い) は card の後の「に」 で外す。
+# 過去の箱の問いを流して、 当たる形と当たらない形を確かめた。 card の語の無い問い (「甲の worker を起こしますか」) は、 card を
+# 経ずに起こす問いと区別できないので見ない
+BOX_ASKS_CARD = re.compile(r"(?:card|カード)(?!に).*(?:起こし|押し)(?:て|ます)", re.I | re.S)
 OVERRIDE = "[再起票]"
 LATER_WORDS = {"あとで", "あとで押す", "後で", "後で押す", "あとでおす"}
 SESSION_TOOLS = ("start_session", "spawn_task")
 DISMISS_TOOLS = ("dismiss_task",)
+BOX_TOOLS = ("wrap_up",)
 
 
 def _blocks(e: dict) -> list:
@@ -247,6 +261,12 @@ def owner_rows(entries: list[dict]) -> list[int]:
 def short_name(title: str) -> str:
     """The work a card's title names, without its model and the tags of the older form."""
     return window_names.work_of(title) or (title or "").strip()
+
+
+def _key(prompt: str, title: str) -> str:
+    """依頼の鎖の鍵 = hand-off 文の掲示板の request id、 無ければ仕事の名前。"""
+    m = REQUEST.search(prompt or "")
+    return ("request:" + m.group(1)) if m else ("name:" + short_name(title))
 
 
 def _app_started_ids(task_ids: set[str], since: float, until: float | None = None) -> set[str]:
@@ -366,7 +386,7 @@ def cards(entries: list[dict], now: float | None = None, use_app_records: bool =
                     rid = rq.group(1) if rq else None
                     found[m.group("tid")] = {"task_id": m.group("tid"), "title": title, "name": short_name(title),
                                              "ts": _ts(e), "row": i, "request_id": rid, "input": dict(inp),
-                                             "key": ("request:" + rid) if rid else ("name:" + short_name(title))}
+                                             "key": _key(str(inp.get("prompt") or ""), title)}
                 pid = inp.get("proposal_id")
                 if pid and not b.get("is_error") and "error" not in text[:200].lower():
                     started.add(str(pid))
@@ -504,9 +524,14 @@ def second_worker_cards(chs: list[dict], now: float | None = None) -> list[dict]
     return out
 
 
+def feedback_rows(entries: list[dict], head: str, since: int = -1) -> list[int]:
+    """この hook の差し戻しのうち、 head の段を持つ行。"""
+    return [i for i, e in enumerate(entries) if i > since and _is_stop_feedback(e) and head in _text_of(e)]
+
+
 def reissue_feedback_rows(entries: list[dict], since: int = -1) -> list[int]:
     """点呼の差し戻し (この hook が出した出し直しの指示) の行。"""
-    return [i for i, e in enumerate(entries) if i > since and _is_stop_feedback(e) and REISSUE_HEAD in _text_of(e)]
+    return feedback_rows(entries, REISSUE_HEAD, since)
 
 
 def dropped_chains(entries: list[dict], chs: list[dict], now: float | None = None) -> list[dict]:
@@ -530,6 +555,48 @@ def dropped_chains(entries: list[dict], chs: list[dict], now: float | None = Non
             if not (ch["origin_ts"] and now - ch["origin_ts"] > EXPIRE_SECONDS):
                 out.append(ch)
     return out
+
+
+def refused_reissues(entries: list[dict], ch: dict) -> int:
+    """最後の card を取り下げた後に、 同じ依頼の card を出そうとして出なかった回数 (app か hook が断った。 card を経ずに
+    直接起こした「Started session」 は数えない)。"""
+    row = ch["latest"].get("withdrawn_row")
+    if row is None:
+        return 0
+    tried: set[str] = set()
+    n = 0
+    for e in entries[row + 1:]:
+        for b in _blocks(e):
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_use" and str(b.get("name") or "").endswith(SESSION_TOOLS):
+                inp = b.get("input") if isinstance(b.get("input"), dict) else {}
+                if not inp.get("proposal_id") and _key(str(inp.get("prompt") or ""), str(inp.get("title") or "")) == ch["key"]:
+                    tried.add(str(b.get("id")))
+            elif b.get("type") == "tool_result" and str(b.get("tool_use_id")) in tried:
+                text = _result_text(b)
+                if not PROPOSED.search(text) and not text.lstrip().startswith("Started session"):
+                    n += 1
+    return n
+
+
+def stuck_chains(entries: list[dict], chs: list[dict], now: float | None = None) -> list[dict]:
+    """一番下に出せなかった鎖 (続きの Stop で読む) = 前の turn の card が上に流れたまま残るものと、 出し直しが断られたもの。"""
+    return reissue_due(entries, chs) + [ch for ch in dropped_chains(entries, chs, now)
+                                        if refused_reissues(entries, ch) >= REFUSED_MAX]
+
+
+def box_asks_card(entries: list[dict]) -> bool:
+    """今の turn の最後の締めの箱 (wrap_up) が、 card を起こすかを聞いているか。"""
+    ask = ""
+    for e in entries[max(current_turn_start(entries), 0):]:
+        if e.get("type") != "assistant":
+            continue
+        for b in _blocks(e):
+            if isinstance(b, dict) and b.get("type") == "tool_use" and str(b.get("name") or "").endswith(BOX_TOOLS):
+                inp = b.get("input") if isinstance(b.get("input"), dict) else {}
+                ask = str(inp.get("ask") or "")
+    return bool(BOX_ASKS_CARD.search(ask))
 
 
 def pending_request_ids(entries: list[dict], now: float | None = None, use_app_records: bool = True) -> set[str]:
@@ -557,10 +624,21 @@ def pending_threads(entries: list[dict], now: float | None = None, use_app_recor
     return out
 
 
-def rollcall_line(active: list[dict]) -> str:
-    names = "・".join(ch["name"] for ch in active)
-    tail = "起こします" if len(active) == 1 else "全部起こします"
-    return f"{ROLLCALL_MARK} {len(active)} 枚: {names} — 押すか「起こして」 の一言で{tail}"
+def rollcall_line(near: list[dict], stuck: list[dict] | None = None) -> str:
+    """点呼の 1 行。 起こす方法は card 1 枚につき 1 か所だけに書く: near (返事のそばに在る) = この行、 stuck (一番下に
+    出せなかった) = 締めの箱。"""
+    def names(chs):
+        return "・".join(ch["name"] for ch in chs)
+    stuck = stuck or []
+    press = "押すと始まります" if len(near) == 1 else "押すか「全部起こして」 で始まります"
+    box = "一番下に出せなかったので、 起こすかは下の箱で聞きます"
+    if not stuck:
+        tail = press
+    elif not near:
+        tail = box
+    else:
+        tail = f"{names(near)} は{press}。 {names(stuck)} は{box}"
+    return f"{ROLLCALL_MARK} {len(near) + len(stuck)} 枚: {names(list(near) + list(stuck))} — {tail}"
 
 
 def has_rollcall(text: str, n: int) -> bool:

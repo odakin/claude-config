@@ -8,8 +8,12 @@
                         - 押されていない card (同じ依頼の出し直しは 1 本に結ぶ) が前の turn に出たまま = 取り下げて一番下に出し直す
                         - 押されていない card があるのに、 今の turn の最終発話に点呼の行 (「🃏 押されていない card N 枚」) が無い
                         - 同じ依頼の card が押された後に出た card が残っている (押すと 2 人目の worker になる) = 取り下げる
-                      出し直しの指示を出した後の Stop (stop_hook_active) では、 名指した card を取り下げたまま出し直して
-                      いない形だけを見る (同じ turn に 2 回まで)。 最終発話が空・読めない記録・例外は黙る (fail-open)。
+                        - card が返事のそばに在る (または出し直す) のに、 締めの箱でも起こすかを聞いている = 箱の問いを外す
+                      続きの Stop (stop_hook_active = どれかの hook の差し戻しの後) で見るのは次の 3 つ:
+                        - 名指した card を取り下げたまま出し直していない (同じ turn に 2 回まで)
+                        - 一番下に出せなかった card が残っている = 締めの箱で起こすかを聞く (同じ turn に 1 回)
+                        - 上の、 箱でも聞いている形 (同じ turn に 1 回)
+                      最終発話が空・読めない記録・例外は黙る (fail-open)。
                       出し直す card の元の入力は env PENDING_CARDS_STATE_DIR (既定 ~/.claude/state/pending-cards) の
                       <session>/<task_id>.json に写す (会話が圧縮されて元の呼び出しが context に無いときに読む)。
   --session ID        その session の card の一覧・依頼の鎖・押されていない card が名指す掲示板の request id を JSON で出す
@@ -106,17 +110,50 @@ def _card_list(cs: list[dict], copies: dict[str, str] | None = None) -> str:
     return "、 ".join(parts)
 
 
-def _box_text(n: int) -> str:
+PRESSED = "もう押されて始まっていた card は起こし直さず、 そのことを 1 行だけ返す"
+
+
+def _near_text(n: int) -> str:
+    """card が返事のそばに在る turn に添える文。 起こすかを聞く場所は点呼の行だけ = 箱で聞かせる文を入れない。"""
+    return (f"締めの箱を出すなら、 要約の 1 文目を「押されていない card が {n} 枚あります」 にする。 箱の問いは別件に空け、 "
+            "card の件は入れない (card は返事のそばに在り、 押せば始まる)。 "
+            f"本人が「起こして」 と言ったら、 まだ押されていない card だけを start_session の proposal_id で起こし、 {PRESSED}。")
+
+
+def reason_double() -> str:
+    return (f"{pc.DOUBLE_HEAD}: card は返事のそばに在り、 点呼の行だけで足ります。 2 か所で聞くと、 本人は同じことを 2 回答え、 "
+            "2 つめの答えは、 もう始まった窓への空振りになります。\n"
+            "wrap_up を、 この問いとボタンを外して (要約はそのまま) 呼び直す。 別件の問いが在れば、 それを入れてよい。")
+
+
+def reason_stuck(near: list[dict], stuck: list[dict], copies: dict[str, str] | None = None) -> str:
+    """一番下に出せなかった card が残る turn の文 = ここでだけ、 箱で起こすかを聞かせる。"""
+    n, m = len(near) + len(stuck), len(stuck)
     # 1 枚のときに「1 枚とも」 は日本語にならない = ボタンは「起こして」、 2 枚以上は「N 枚とも起こして」
-    button = "起こして" if n == 1 else str(n) + " 枚とも起こして"
-    start = "その card を起こす" if n == 1 else "全部起こす"
-    return ("締めの箱を出すなら、 要約の 1 文目を「押されていない card が " + str(n) + " 枚あります」 にし、 問いが空いていれば"
-            "「待っている card " + str(n) + " 枚を起こしますか？」 + ボタン「" + button + "」「あとで」 にする。 "
-            "本人が「起こして」 と答えたら、 その turn で start_session に proposal_id だけを渡して" + start + "。")
+    button = "起こして" if m == 1 else f"{m} 枚とも起こして"
+    gone = [ch["latest"] for ch in stuck if ch["status"] == "withdrawn"]
+    above = [ch["latest"] for ch in stuck if ch["status"] != "withdrawn"]
+    out = [f"{pc.STUCK_HEAD}: {_card_list([ch['latest'] for ch in stuck])}。 本人の目の前に押す物が無いので、 この turn だけ箱で聞く。",
+           f"1. wrap_up を呼び直す: 要約の 1 文目 =「押されていない card が {n} 枚あります」、 問い =「待っている card {m} 枚を"
+           f"起こしますか？」、 ボタン =「{button}」「あとで」。",
+           "2. 返事の終わりに次の 1 行を書く (本文は出し直さない。 点呼の行を既に書いていれば、 その行をこれに直して書く):\n"
+           f"  {pc.rollcall_line(near, stuck)}",
+           "箱の問いが別件で要るなら、 箱はその件のままにし、 行の「起こすかは下の箱で聞きます」 を「「起こして」 の一言で始まります」 "
+           "にする (聞くのは 1 か所だけ)。",
+           "本人が「起こして」 と答えた turn で: "]
+    how = []
+    if above:
+        how.append(f"start_session に proposal_id だけを渡して起こす = {_card_list(above)}")
+    if gone:
+        how.append("出し直しが断られて card が無いので、 元の入力の写しを読み、 initiation を user_asked にして start_session = "
+                   f"{_card_list(gone, copies)}")
+    out[-1] += " / ".join(how) + f"。 {PRESSED}。"
+    out.append(f"正本 = {RULE}")
+    return "\n".join(out)
 
 
 def reason_for(active: list[dict], due: list[dict], second: list[dict], need_line: bool,
-               copies: dict[str, str] | None = None) -> str:
+               copies: dict[str, str] | None = None, double: bool = False) -> str:
     n = len(active)
     out = []
     if due:
@@ -144,7 +181,9 @@ def reason_for(active: list[dict], due: list[dict], second: list[dict], need_lin
             f"返事で、 card の上で Start を押すか、 要らなければ閉じるよう本人に頼む: {_card_list(edited)}")
     if n and (need_line or due):
         out.append("返事の終わりに次の 1 行をそのまま足す (本文は出し直さない。 既に点呼の行があって数が違うだけなら、 この行の数に直す):\n"
-                   f"  {pc.rollcall_line(active)}\n" + _box_text(n))
+                   f"  {pc.rollcall_line(active)}\n" + _near_text(n))
+    if double:
+        out.append(reason_double())
     out.append(f"正本 = {RULE}")
     return "\n".join(out)
 
@@ -158,15 +197,22 @@ def reason_dropped(dropped: list[dict], copies: dict[str, str] | None = None) ->
 
 def evaluate(entries: list[dict], now: float | None = None, app_until: float | None = None,
              stop_hook_active: bool = False) -> dict:
-    """turn の終わりの判定。 → {active, due, second, need_line, dropped, block}。"""
+    """turn の終わりの判定。 → {active, due, second, need_line, dropped, stuck, double, block}。"""
     chs = pc.chains(entries, now=now, app_until=app_until)
     active = pc.active_chains(chs)
-    res = {"active": active, "due": [], "second": [], "need_line": False, "dropped": [], "block": False}
+    res = {"active": active, "due": [], "second": [], "need_line": False, "dropped": [], "stuck": [], "double": False,
+           "block": False}
+    asks = pc.box_asks_card(entries)
     if stop_hook_active:
         start = pc.current_turn_start(entries)
+        stuck = pc.stuck_chains(entries, chs, now=now)
         if len(pc.reissue_feedback_rows(entries, start)) <= MAX_REISSUE_FEEDBACK:
-            res["dropped"] = pc.dropped_chains(entries, chs, now=now)
-        res["block"] = bool(res["dropped"])
+            res["dropped"] = [ch for ch in pc.dropped_chains(entries, chs, now=now) if ch not in stuck]
+        if not res["dropped"]:   # 出し直しの途中なら、 それが済んでから (次の Stop で) 箱の問いを見る
+            if stuck and not asks and not pc.feedback_rows(entries, pc.STUCK_HEAD, start):
+                res["stuck"] = stuck
+            res["double"] = bool(asks and active and not stuck and not pc.feedback_rows(entries, pc.DOUBLE_HEAD, start))
+        res["block"] = bool(res["dropped"] or res["stuck"] or res["double"])
         return res
     final = _final_text(entries)
     if not final.strip():
@@ -174,7 +220,8 @@ def evaluate(entries: list[dict], now: float | None = None, app_until: float | N
     res["due"] = pc.reissue_due(entries, chs)
     res["second"] = pc.second_worker_cards(chs, now=now)
     res["need_line"] = bool(active) and not pc.has_rollcall(final, len(active))
-    res["block"] = bool(res["due"] or res["second"] or res["need_line"])
+    res["double"] = bool(active) and asks
+    res["block"] = bool(res["due"] or res["second"] or res["need_line"] or res["double"])
     return res
 
 
@@ -209,9 +256,12 @@ def stop_main() -> int:
         if r["dropped"]:
             copies = save_inputs(session, [ch["latest"] for ch in r["dropped"]])
             reason = reason_dropped(r["dropped"], copies)
+        elif r["stuck"]:
+            copies = save_inputs(session, [ch["latest"] for ch in r["stuck"]])
+            reason = reason_stuck([ch for ch in r["active"] if ch not in r["stuck"]], r["stuck"], copies)
         else:
             copies = save_inputs(session, [ch["latest"] for ch in r["due"]])
-            reason = reason_for(r["active"], r["due"], r["second"], r["need_line"], copies)
+            reason = reason_for(r["active"], r["due"], r["second"], r["need_line"], copies, r["double"])
         print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
     except Exception:
         return 0
@@ -348,6 +398,13 @@ class _T:
                else f"Task {task} withdrawn — the chip is no longer shown to the user.")
         self.tool("mcp__ccd_session__dismiss_task", {"task_id": task}, res)
 
+    def box(self, ask: str = "", labels: tuple = ()):
+        """締めの箱 (wrap_up)。 ask が空 = 問いの無い箱。"""
+        inp = {"recap": "押されていない card が 1 枚あります。"}
+        if ask:
+            inp.update(ask=ask, actions=[{"label": x} for x in labels])
+        self.tool("mcp__ccd_turn__wrap_up", inp, "Wrap-up recorded.")
+
     def say(self, text: str):
         self.rows.append({"type": "assistant", "timestamp": self._tick(),
                           "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}})
@@ -409,17 +466,26 @@ def selftest() -> int:
         rs = _reason(out)
         check("今の turn の card・点呼なし → 止める (点呼の行だけ、 出し直しは無し)",
               '"block"' in out and "1 枚: 検収係の RCA" in rs and pc.REISSUE_HEAD not in rs)
-        check("card 1 枚の止める文: ボタンは「起こして」 (「1 枚とも」 と言わない)、 点呼の行は「全部」 と言わない",
-              "ボタン「起こして」「あとで」" in rs and "1 枚とも" not in rs and "全部起こします" not in rs
-              and "の一言で起こします" in rs)
+        def asks_in_box(text: str) -> bool:   # 箱で起こすかを聞かせる文が在るか
+            return "起こしますか" in text or "ボタン =" in text or "ボタン「" in text
+        check("card 1 枚の止める文: 起こす方法は「押す」 だけ、 箱で起こすかを聞かせない",
+              "1 枚: 検収係の RCA — 押すと始まります\n" in rs and not asks_in_box(rs)
+              and "要約の 1 文目を「押されていない card が 1 枚あります」" in rs)
+        t2c = _T(now - 3600)
+        t2c.event()
+        t2c.card("task_two1", "甲の仕事 [opus]", None)
+        t2c.card("task_two2", "乙の仕事 [opus]", None)
+        t2c.say("card を 2 枚出しました。")
+        rs2 = _reason(_run_stop(t2c.write(d)))
+        check("card 2 枚の止める文: 「押すか「全部起こして」」 の 1 行だけ、 箱で起こすかを聞かせない",
+              "2 枚: 甲の仕事・乙の仕事 — 押すか「全部起こして」 で始まります\n" in rs2 and not asks_in_box(rs2)
+              and "要約の 1 文目を「押されていない card が 2 枚あります」" in rs2)
+        check("起こす文は、 もう押された card を起こし直さず 1 行だけ返させる", "起こし直さず" in rs and "起こし直さず" in rs2)
         two = [{"name": "甲の仕事"}, {"name": "乙の仕事"}]
-        check("card 2 枚の文: ボタンは「2 枚とも起こして」、 点呼の行は「全部起こします」",
-              "ボタン「2 枚とも起こして」「あとで」" in _box_text(2) and "全部起こす" in _box_text(2)
-              and pc.rollcall_line(two).endswith("の一言で全部起こします"))
         check("点呼の行の検出は文の末尾の言い方に依らない (1 枚の新しい形も 2 枚の形も見つける)",
               pc.has_rollcall(pc.rollcall_line([{"name": "甲の仕事"}]), 1) and pc.has_rollcall(pc.rollcall_line(two), 2)
               and not pc.has_rollcall(pc.rollcall_line(two), 1))
-        t.say(f"card を出しました。\n{mark} 1 枚: 検収係の RCA — 押すか「起こして」 の一言で起こします")
+        t.say(f"card を出しました。\n{mark} 1 枚: 検収係の RCA — 押すと始まります")
         check("今の turn の card・点呼あり → 黙る (出し直しの要らない形)", _run_stop(t.write(d)) == "")
         check("stop_hook_active (出し直しの指示の後でない) → 黙る", _run_stop(t.write(d), active=True) == "")
 
@@ -432,6 +498,7 @@ def selftest() -> int:
         check("前の turn の card → 点呼の行があっても止めて出し直させる",
               '"block"' in out and pc.REISSUE_HEAD in rs and "task_aaa1" in rs and "dismiss_task" in rs)
         check("出し直しの指示は取り下げと出し直しを別の応答に分けさせる", "同じ応答に並べない" in rs)
+        check("出し直しの指示も、 箱で起こすかを聞かせない (出し直せば返事のそばに在る)", not asks_in_box(rs))
         try:
             with open(copy, encoding="utf-8") as fh:
                 cp = json.load(fh)
@@ -644,6 +711,126 @@ def selftest() -> int:
         check("起こした側の記録に積まれた「started your proposal」 → 押された (起きた session が消された後も)", _run_stop(pg) == "")
         check("流し直し (時刻つき) では積まれた知らせを使わない",
               len(evaluate(pc.load_entries(pg), now=now - 3000, app_until=now - 3000)["active"]) == 1)
+
+        # ---- 起こすかを聞く場所は 1 か所だけ (点呼の行か締めの箱) ----
+        ask1 = "待っている card 1 枚を起こしますか？"
+        nx = _T(now - 3600)
+        nx.event()
+        nx.card("task_dbl1", "二重の問い [opus]", None)
+        nx.box(ask1, ("起こして", "あとで"))
+        nx.say(f"card を出しました。\n{mark} 1 枚: 二重の問い — 押すと始まります")
+        rs = _reason(_run_stop(nx.write(d)))
+        check("card がこの turn に出ていて、 箱でも起こすかを聞いた → 箱の問いを外させる", pc.DOUBLE_HEAD in rs and not asks_in_box(rs))
+        nx.feedback(rs)
+        nx.say("直しません。")
+        check("箱の問いを外す知らせは同じ turn に 1 回だけ", _run_stop(nx.write(d), active=True) == "")
+        nx.event()
+        nx.box("メールの下書きを送ってよいですか？", ("送って", "待って"))
+        nx.say(f"次の turn。\n{mark} 1 枚: 二重の問い")
+        rs = _reason(_run_stop(nx.write(d)))
+        check("箱の問いが別件 → 外させない (出し直しだけ)", pc.REISSUE_HEAD in rs and pc.DOUBLE_HEAD not in rs)
+        nx.feedback(rs)
+        nx.dismiss("task_dbl1")
+        nx.card("task_dbl2", "二重の問い [opus]", None)
+        nx.box(ask1, ("起こして", "あとで"))
+        nx.say(f"出し直しました。\n{mark} 1 枚: 二重の問い — 押すと始まります")
+        check("出し直した後に箱で起こすかを聞いた → 続きの Stop でも外させる", pc.DOUBLE_HEAD in _reason(_run_stop(nx.write(d), active=True)))
+        nx.box()
+        check("問いの無い箱を呼び直した → 黙る", _run_stop(nx.write(d), active=True) == "")
+        nl = _T(now - 3600)
+        nl.event()
+        nl.card("task_ltr1", "あとでの card [opus]", None)
+        nl.say(f"{mark} 1 枚: あとでの card")
+        nl.human("あとで")
+        nl.say("分かりました。")
+        nl.event()
+        nl.say("見張り。")
+        check("「あとで」 と答えた card → 出し直さず、 箱でも聞かせない (通常の Stop と続きの Stop)",
+              _run_stop(nl.write(d)) == "" and _run_stop(nl.write(d), active=True) == "")
+        check("箱の問いの読み分け: card を起こすか・押すか だけに当たる",
+              all(pc.BOX_ASKS_CARD.search(x) for x in (ask1, "3 枚の card をここから起こしますか？", "甲の worker のカードを押しますか？",
+                                                       "乙の card を押して起こしますか？"))
+              and not any(pc.BOX_ASKS_CARD.search(x) for x in (
+                  "甲の worker を起こしますか？", "card の件は、 実装へ進めますか？", "この仕事もカードにして見える窓で起こしますか？",
+                  "押されていないカードを、 一番下に出し直す形にしますか？")))
+
+        # 一番下に出せなかった card (上に流れたまま) → 箱で聞かせる
+        def above(names: list[str], reply: str = "Session not found — cannot look up task {t}."):
+            """前の turn に出した card を、 この turn の差し戻しの後も取り下げられなかった会話。"""
+            x = _T(now - 3600)
+            x.event()
+            for k, nm in enumerate(names):
+                x.card(f"task_abv{len(names)}{k}", f"{nm} [opus]", None)
+            x.say(f"{mark} {len(names)} 枚: {'・'.join(names)}")
+            x.event()
+            x.say("見張り。")
+            x.feedback(_reason(_run_stop(x.write(d))))
+            for k in range(len(names)):
+                t_id = f"task_abv{len(names)}{k}"
+                x.tool("mcp__ccd_session__dismiss_task", {"task_id": t_id}, reply.format(t=t_id))
+            x.say(f"出し直せませんでした。\n{mark} {len(names)} 枚: {'・'.join(names)}")
+            return x
+        a1 = above(["流れた仕事"])
+        rs = _reason(_run_stop(a1.write(d), active=True))
+        check("流れたまま残る turn (1 枚) → 箱で聞かせ、 点呼の行では聞かない",
+              pc.STUCK_HEAD in rs and f"問い =「{ask1}」、 ボタン =「起こして」「あとで」" in rs and "1 枚とも" not in rs
+              and "1 枚: 流れた仕事 — 一番下に出せなかったので、 起こすかは下の箱で聞きます" in rs and "押すと始まります" not in rs
+              and "proposal_id" in rs and "user_asked" not in rs)
+        a1.feedback(rs)
+        a1.say("聞きません。")
+        check("箱で聞かせる知らせは同じ turn に 1 回だけ", _run_stop(a1.write(d), active=True) == "")
+        a1b = above(["流れた仕事"])
+        a1b.box(ask1, ("起こして", "あとで"))
+        a1b.say(f"{mark} 1 枚: 流れた仕事 — 一番下に出せなかったので、 起こすかは下の箱で聞きます")
+        check("流れたまま残る turn で箱が聞いている → 黙る (外させない)", _run_stop(a1b.write(d), active=True) == "")
+        rs = _reason(_run_stop(above(["甲", "乙"]).write(d), active=True))
+        check("流れたまま残る turn (2 枚) → ボタンは「2 枚とも起こして」",
+              "待っている card 2 枚を起こしますか？" in rs and "ボタン =「2 枚とも起こして」「あとで」" in rs)
+        ah = _T(now - 3600)
+        ah.event()
+        ah.card("task_oth1", "別の hook の後 [opus]", None)
+        ah.say(f"{mark} 1 枚: 別の hook の後")
+        ah.event()
+        ah.feedback("別の hook の差し戻し")
+        ah.say(f"追記です。\n{mark} 1 枚: 別の hook の後")
+        check("出し直しの差し戻しが出ないまま続きの Stop に来た → 箱で聞かせる", pc.STUCK_HEAD in _reason(_run_stop(ah.write(d), active=True)))
+        am = above(["流れた仕事"])
+        am.card("task_new1", "新しい仕事 [opus]", None)
+        am.say(f"{mark} 2 枚: 流れた仕事・新しい仕事")
+        rs = _reason(_run_stop(am.write(d), active=True))
+        check("そばの card と流れた card が混じる → 箱は流れた 1 枚だけ、 行は 1 枚ずつ 1 か所",
+              f"「{ask1}」" in rs and "要約の 1 文目 =「押されていない card が 2 枚あります」" in rs
+              and "2 枚: 新しい仕事・流れた仕事 — 新しい仕事 は押すと始まります。 流れた仕事 は一番下に出せなかった" in rs)
+
+        # 取り下げた後の出し直しが断られた card (card がもう無い) → 2 回断られたら箱で聞かせ、 元の入力の写しで起こさせる
+        no_card = ("Nothing was proposed. The user is working over Remote Control and may not see a session card, so do not "
+                   "mention a card or suggest a session on this turn; carry on with what you were doing.")
+        rf = _T(now - 3600)
+        rf.event()
+        rf.card("task_rfs1", "断られた仕事 [opus]", None)
+        rf.say(f"{mark} 1 枚: 断られた仕事")
+        rf.event()
+        rf.say("見張り。")
+        rf.feedback(_reason(_run_stop(rf.write(d))))
+        rf.dismiss("task_rfs1")
+        rf.tool("mcp__ccd_session__start_session", _T.card_input("断られた仕事 [opus]"), no_card)
+        rf.say("断られました。")
+        rs = _reason(_run_stop(rf.write(d), active=True))
+        check("出し直しが 1 回断られた → もう 1 回出し直させる (箱ではまだ聞かない)", "出し直していません" in rs and pc.STUCK_HEAD not in rs)
+        rf.feedback(rs)
+        rf.tool("mcp__ccd_session__start_session", _T.card_input("断られた仕事 [opus]"), no_card)
+        rf.say("また断られました。")
+        rs = _reason(_run_stop(rf.write(d), active=True))
+        check("出し直しが 2 回断られた → 箱で聞かせ、 元の入力の写しと user_asked で起こさせる",
+              pc.STUCK_HEAD in rs and ask1 in rs and "user_asked" in rs and "task_rfs1.json" in rs and "proposal_id" not in rs)
+        ds = _T(now - 3600)
+        ds.event()
+        ds.card("task_dir1", "直接起こした仕事 [opus]", None)
+        ds.dismiss("task_dir1")
+        for _ in range(2):
+            ds.tool("mcp__ccd_session__start_session", _T.card_input("直接起こした仕事 [opus]"), 'Started session "x" (session_id: local_3).')
+        es = pc.load_entries(ds.write(d))
+        check("取り下げた後に直接起こした → 断られた回数に数えない", pc.refused_reissues(es, pc.chains(es)[0]) == 0)
 
         # ---- 出し直さない形 ----
         # 「あとで」 = その鎖は以後も出し直さない・点呼しない。 その後の新しい card だけを数える
