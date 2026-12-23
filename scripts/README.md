@@ -214,6 +214,7 @@
 - **[expand-display-math.py](expand-display-math.py)** — Expand the manuscript's display-math wrapper macros into real environments.
 - **[explain-sensitive-hits.py](explain-sensitive-hits.py)** — 実名 gate (Tier B) の finding を「どの種類の term が・どの行で」 当たったかに分解する (手元で判断する道具)。
 - **[find-openpyxl-writers.py](find-openpyxl-writers.py)** — 「openpyxl で読んで保存する script」 × 「その script が読む雛形が図形・form control・画像を持つ」 を列挙する fleet 検出 (紙から黙って消える経路の棚卸し、 office-automation.md#openpyxl-destroys-drawings)。
+- **[find-unsaved-files.py](find-unsaved-files.py)** — 一時 dir (scratchpad・共有の notes フォルダ) の file のうち、 中身がどの repo にも無いものを数えて並べる。 --selftest 内蔵。
 - **[first_reply_stamp.py](first_reply_stamp.py)** — 最初の返信の自己同定 stamp (I7) を hook で支える共通 logic (Claude / Codex)
 - **[fix-bib-unicode.py](fix-bib-unicode.py)** — Unicode→LaTeX 変換スクリプト
 - **[fix-md-links.py](fix-md-links.py)** — markdown の相対 link のうち着地先 file が無いものを分類し、答えが一意に決まる 2 型 (../ の段数ずれ・git が記録した改名) だけ直す。解決は renderer と同じ (symlink は実体 path、%XX decode、`:行番号` 無視、code span・fence・$数式$ の中は link でない)、書換えは link target の終端まで一致した時だけ・保護領域の外だけ、書換え後に「差は link target の中だけ・新しい着地先は全て実在・対象 file ごとに差が在る」 を自己検証する。--selftest 内蔵。

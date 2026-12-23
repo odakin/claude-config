@@ -783,6 +783,9 @@ def run(base: Path, dest: Path, exclude, dry: bool, quiet: bool, recent_days: in
     run_md(base, dest, exclude, md_rules or [], tex_jobs, name_jobs, state_dir, dry, quiet)
     lock = Path(tempfile.gettempdir()) / f"sync-built-pdfs-{os.getuid()}.lock"
     if not take_lock(lock):
+        # hook の回 (quiet) は黙って退く。 手で回した人には、 写していないことを言う (「0 件」 も出ないと写ったと読む、 実測)
+        if not quiet:
+            print("別の回が写している最中 = この回は写していない。 数秒おいてもう一度回し、 写しと元を cmp で比べる", file=sys.stderr)
         return 0
     try:
         jobs = tex_jobs + md_jobs(base, dest, md_rules or [], name_jobs, exclude, load_md_manifest(state_dir))

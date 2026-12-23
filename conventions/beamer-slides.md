@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: Beamer/metropolis または編集可能な PPTX / Keynote で研究スライドを作る・直すとき + 既存デッキの「同じ感じ」を引き継ぐとき + 「最新のデザインでかっこよく」 と頼まれたとき (#design-from-principles) + 原則から組んだデッキの組版と言葉の罠 (#principled-deck-pitfalls) + 本人が Keynote で直している既存の .key の何枚もの頁に同じ印を足すとき (#keynote-mark-existing-key)
+when: Beamer/metropolis または編集可能な PPTX / Keynote で研究スライドを作る・直すとき + 既存デッキの「同じ感じ」を引き継ぐとき + 「最新のデザインでかっこよく」 と頼まれたとき (#design-from-principles) + 原則から組んだデッキの組版と言葉の罠 (#principled-deck-pitfalls) + 議論や講演で使っている最中のデッキを直して差し替えるとき (#replace-deck-in-use) + 本人が Keynote で直している既存の .key の何枚もの頁に同じ印を足すとき (#keynote-mark-existing-key)
 category: paper
 summary: 研究スライドの技術規約 (= Beamer の build・font・section・page label / 既存デッキの構成・意匠・素材を分けて継承 / editable PPTX の共通 artifact-tool helper / Keynote 読戻し + PDF 出荷 / 既存の .key に AppleScript で印 (画像) を足して書き出しの前後で確かめる / 全頁 visual QA / QR payload と link 検査。giving-talks.md〔中身/作法〕と相補)
 -->
@@ -123,6 +123,16 @@ for i, p in enumerate(d):
 頁の並びも見る: 終幕の頁の直前に「まとめ」 の頁があるか (規則と確かめ方の正本 = [`giving-talks.md#summary-slide`](giving-talks.md#summary-slide))。 組版の error にも見た目の崩れにも出ない欠けなので、 画像を見るこの段で数える。
 
 全頁を 1 枚に並べて見る = [`../scripts/pdf-contact-sheet.py`](../scripts/pdf-contact-sheet.py) `deck.pdf --cols 3` (頁をまたぐ揃い = 題の行数・余白・色の配分と、 どの頁がはみ出したかが一度に見える。 図の PDF の束も `figures/*.pdf` で並べられる。 透明な図は `--bg` の色の上)。 1 枚の一覧で気になった頁だけを上の snippet で大きく出す。 図の中の文字の大きさは一覧では判断しない = 原寸の頁で見る ([`matplotlib-figure-qa.md#draw-at-placed-size`](matplotlib-figure-qa.md#draw-at-placed-size))。
+
+### <a id="replace-deck-in-use"></a>使っている最中のデッキを直して差し替える (実測)
+
+議論や講演の間に、 同期フォルダの PDF を開いたまま何度も直すときの順番。 組めない版・直していない頁の動いた版を、 相手の前で開かせないため。
+
+1. **別の dir で組む** (tex・macro・`build.sh` を写す)。 repo の PDF と同期フォルダの写しは、 確かめが済むまで前の版のまま。
+2. **前の版と頁ごとに画素で比べる** = [`../scripts/pdf-render-equal.py`](../scripts/pdf-render-equal.py)。 違う頁が、 直した頁と、 番号の動いた頁だけなのを見る。 頁を足した・外したときは頁の対応がずれるので、 題で組にして比べる。
+3. **本文に書いた頁の番号を引き直す**。 頁を足す・外すたびに、 地の文の「page 7」「page B3」 は黙って古くなる (LaTeX の相互参照でない)。 `grep -n 'page' deck.tex` を全部、 組んだ PDF の番号と照らす。
+4. **差し替え、 写しが元と同じかを `cmp` で見る**。 同期の道具は、 別の回が走っている間は写さずに終わる ([`latex.md#built-pdf-phone-sync`](latex.md#built-pdf-phone-sync))。
+5. **版ごとに tex を commit し、 版の表に 1 行足す** (写しにあった時間・commit・枚数・前の版との違い)。 PDF は版ごとには commit しない ([`repo-history-growth.md#generated-binaries`](repo-history-growth.md#generated-binaries))。 どの版を使ったかが後で分かっても、 commit の tex から組み直せる。 組み直した PDF の sha256 は、 組んだ時刻が入るので前と同じにならない = 文字と頁の画像で比べる。
 
 ## <a id="generate-figures-not-scavenge"></a>10. 図は「拾う」のでなく「生成する」
 
