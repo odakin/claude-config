@@ -9,12 +9,12 @@
 #
 # usage:
 #   preview-md-math.sh [--out DIR] [--no-open] FILE.md [FILE.md ...]
-#     --out DIR   出力先 (既定 = 最初の FILE が在る git repo の build/preview、
-#                 repo の外なら FILE と同じ dir の .preview)
+#     --out DIR   出力先 (既定 = 最初の FILE が在る git repo の build/preview。 その repo が build/ を無視していなければ、
+#                 未追跡の file を残さないように repo の外の一時 dir。 repo の外の FILE なら同じ dir の .preview)
 #     --no-open   変換だけして開かない (環境変数 NO_OPEN=1 でも同じ)
 #   出力した HTML の path を 1 行ずつ stdout に出す。
 #
-# 出力先は git の管理外に置く (repo の .gitignore に build/ を足す)。
+# 出力先は git の管理外に置く (repo の .gitignore に build/ があれば repo の中、 無ければ一時 dir)。
 # 変換した HTML は、 その時点の内容の写しで、 .md を直しても更新されない。
 # .md を編集した turn では、 もう一度変換してから見せる。
 # MathJax は CDN から読むので、 offline では数式が描かれない。
@@ -41,7 +41,9 @@ guard="$self/../hooks/chat-math-render-guard.py"
 first_dir="$(cd "$(dirname "${files[0]}")" && pwd)"
 root="$(git -C "$first_dir" rev-parse --show-toplevel 2>/dev/null || true)"
 if [ -z "$out" ]; then
-  if [ -n "$root" ]; then out="$root/build/preview"; else out="$first_dir/.preview"; fi
+  if [ -z "$root" ]; then out="$first_dir/.preview"
+  elif git -C "$root" check-ignore -q build/preview/x.html; then out="$root/build/preview"
+  else out="${TMPDIR:-/tmp}"; out="${out%/}/md-preview/$(basename "$root")"; fi
 fi
 mkdir -p "$out"
 
