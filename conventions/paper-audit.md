@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: 論文 merger 等の構造 issue を体系 audit するとき + 自分の 2 点関数・自己エネルギーを文献の結果と比べるとき (#offshell-2pt-literature-comparison) + 出版済みの論文の正誤表の本文を書く・縮めるとき (#erratum-text) + 高階微分の逆伝播関数でどちらの極が負ノルムかを言う前 (#negative-norm-pole-assignment) + 統計量で型 (外れ値・ばらつき・2 群) を分けると書く前・その較正を組むとき (#classifier-claim-calibration) + 合成の計算で「この仕組みでは観測のこの形は作れない」 と書く前 (#mechanism-exclusion-range) + 合成データに実データと同じ拾い方を当てるとき・2 本の合成の code を照らすとき (#synthetic-selection-unit / #fresh-noise-both-sides) + 区間の集まりと 1 つの区間の含んだ率を比べるとき (#equal-length-interval-comparison) + 決めた線で記録を数えて率を出すとき・小さい分母の率を 2 つ比べるとき (#blind-count-stages) + 測定や総説を読み込んだ表の入力が今も最新かを投稿の前に確かめるとき (#input-freshness-audit) + 表の入力を直した後に何が動くかを確かめるとき (#input-fix-propagation) + 共有の数値の道具 (積分・峰の判定) を直した後に印字の数が動かないかを確かめるとき (#shared-tool-fix-impact) + 測定の表で 1 測定を名指す・抜く案を書く前 (#named-measurement-needs-physics) + 積分路や規約で分けた項に物理の名前を付けたとき・分解の恒等式から測定の予言を立てるとき・近似と全体を比 (割合) で比べるとき (#decomposition-label-check) + 平面波で書いた関係 (ユニタリ性・光学定理) を外線が波束の振幅に使う式を確かめるとき (#plane-wave-relation-between-packets) + 外線が波束の振幅を、 時間積分に上下限を付けて出すとき (#finite-interval-wave-packet-amplitude) + 論文の図の曲線が caption の言う式で描かれているかを確かめるとき (#figure-curve-vs-equation) + 自分の数値解を論文の図 (raster の図も) と重ねて照らすとき (#raster-figure-overlay) + 他の論文の観測の上限・見込みを自分の量と並べるとき (#quoted-bound-definition) + 見積もりを別の前提に広げて「この数は変わらない」 と書く前 (#newly-binding-limit-after-assumption-change)
+when: 論文 merger 等の構造 issue を体系 audit するとき + 自分の 2 点関数・自己エネルギーを文献の結果と比べるとき (#offshell-2pt-literature-comparison) + 出版済みの論文の正誤表の本文を書く・縮めるとき (#erratum-text) + 高階微分の逆伝播関数でどちらの極が負ノルムかを言う前 (#negative-norm-pole-assignment) + 統計量で型 (外れ値・ばらつき・2 群) を分けると書く前・その較正を組むとき (#classifier-claim-calibration) + 合成の計算で「この仕組みでは観測のこの形は作れない」 と書く前 (#mechanism-exclusion-range) + 合成データに実データと同じ拾い方を当てるとき・2 本の合成の code を照らすとき (#synthetic-selection-unit / #fresh-noise-both-sides) + 区間の集まりと 1 つの区間の含んだ率を比べるとき (#equal-length-interval-comparison) + 決めた線で記録を数えて率を出すとき・小さい分母の率を 2 つ比べるとき (#blind-count-stages) + 測定や総説を読み込んだ表の入力が今も最新かを投稿の前に確かめるとき (#input-freshness-audit) + 表の入力を直した後に何が動くかを確かめるとき (#input-fix-propagation) + 共有の数値の道具 (積分・峰の判定) を直した後に印字の数が動かないかを確かめるとき (#shared-tool-fix-impact) + 測定の表で 1 測定を名指す・抜く案を書く前 (#named-measurement-needs-physics) + 積分路や規約で分けた項に物理の名前を付けたとき・分解の恒等式から測定の予言を立てるとき・近似と全体を比 (割合) で比べるとき (#decomposition-label-check) + 平面波で書いた関係 (ユニタリ性・光学定理) を外線が波束の振幅に使う式を確かめるとき (#plane-wave-relation-between-packets) + 外線が波束の振幅を、 時間積分に上下限を付けて出すとき (#finite-interval-wave-packet-amplitude) + 論文の図の曲線が caption の言う式で描かれているかを確かめるとき (#figure-curve-vs-equation) + 自分の数値解を論文の図 (raster の図も) と重ねて照らすとき (#raster-figure-overlay) + 「主要な効果は X」「和をとると消える」「原因は X」 と書く前 (#effect-statement-off-symmetry) + 他の論文の観測の上限・見込みを自分の量と並べるとき (#quoted-bound-definition) + 見積もりを別の前提に広げて「この数は変わらない」 と書く前 (#newly-binding-limit-after-assumption-change)
 category: paper
 summary: multi-paper merger 等の forward ref / 重複 subsection / structure issue を Phase1 機械検出 + Phase2 section-by-section AI 精読 + findings.yaml で体系 audit。 桁で離れた比・入れ替わる点・閾値の主張の検査 (#extreme-ratio-and-crossing) も持つ
 -->
@@ -1059,6 +1059,19 @@ bare 作用が一階形式 (vierbein + 独立な接続) で、 誘導作用が�
 6. **演算子の作用と確率**: 「$E$ は $|n\rangle$ に $(1-\eta)^n$ を返す」 型。 固有ベクトル・固有値・Born 則の確率を分けて書く (「$|n\rangle$ は固有ベクトルで固有値が確率」)。
 
 付随して出る帰属の型: 複数の方法を持つ論文の 1 つの図だけを引くときは、 その図の光源・装置を論文で確かめる (論文全体を単一の方法で要約しない) / 総説に載っていない後年の数値を総説に帰属させない / 装置の実装の数 (検出器が 2 個で区画が 8) を混同しない。 検査の手 = 式の直後の文ごとに「この文が真になる条件は式のどの変数の範囲か」 を 1 行で書き、 条件が書けない文は限定を足す。 盲検に出すときは、 新しく足した式・数値だけでなく**足した文**も再導出の対象に挙げる (訂正は新しい一般化を持ち込む = `ai-collaboration/conventions/cold-eyes-isolation.md#revised-target-second-round`)。
+
+## <a id="effect-statement-off-symmetry"></a>「主要な効果は X」「和をとると消える」「原因は X」 と書く前に、 例で対称な値に置いた量を動かし、 和の段ごとに確かめる
+
+**Pattern** (実測): 一般式は正しいのに、 効果についての一文が、 一般式でなく計算した例から書かれている。 例は見やすさのために、 量のいくつかを対称な値 (左右を等しくする・中心をそろえる・ずれを 0 にする) に置き、 その値でだけ消える項がある。 式の検算も数表の再現も同じ値を使うので、 この誤りを出さない。 式の成立範囲を超える散文の型は [#post-formula-generalization-traps](#post-formula-generalization-traps)、 こちらは例の置き方から来る型。
+
+**Check** (効果を言う文ごとに):
+
+1. **対称な値に置いた量を全部並べ、 1 つずつ一般の値に動かして一般式を評価する** — 「主要な効果は X」 と呼んだ項を、 消えていた項が越えるか、 全体の符号が変わるなら、 条件を文に入れるか言い直す。 どれだけずらすと変わるかを、 実際に起こるずれの大きさと並べる。
+2. **「和をとると消える」 は、 和の段を分けて言う** — 1 つの終状態 / 一部の和 / 全部の和 の段ごとに値を出し、 どの段で消えるかを文に書く。 段が違えば、 何を測れば見えるかが変わる (全部の和で消える項が、 一部の和では残ることがある)。
+3. **「この極限で消える」 も 1 と 2 に掛ける** — 対称な値のままの極限と、 一般の値での極限を別に取る。 何を固定した極限かの書き方 = [#regime-premise-in-lab-quantities](#regime-premise-in-lab-quantities) の 3。
+4. **「原因は X」 と書く前に、 X を 0 にした極限で自分の一般式を評価する** — 効果が残れば、 X は原因でないか、 原因の一部でしかない。 消えたときは、 X と一緒に 0 になった量がほかに無いかを見る (合成の対照で同じことを確かめる形 = [#control-fixed-factors](#control-fixed-factors))。
+5. **任意の振幅で成り立つ式を模型の振幅だけで評価したら、 測定値も入れて、 大きさと符号を並べる** — 式は一般でも、 書いた大きさと符号は模型のもの。 測定値の無い領域は、 無いと書く。
+6. **丸めた入力から再現できない印字の値は、 その値を出す入力を逆に解いて、 丸めた入力と両方を書く** — 大きい位相の余弦が典型: 入力に比例する位相 φ は、 入力の相対の丸め ε で φε だけ動くので、 φε が 1 に近いと、 丸めた入力からは値も符号も決まらない。 逆に解いた入力が丸めの幅の中にあれば、 印字は誤りでなく桁の不足 = 入力の桁を増やす。 丸めた札が 2 つあるときの読み方 = [#two-labels-one-parameter](#two-labels-one-parameter)。
 
 ## <a id="conclusion-rule-against-own-cases"></a>結論の規則は、 本文の表の全部の行に当てて確かめる — 範囲が広がった規則は、 列挙でなく理由で書き直す
 
