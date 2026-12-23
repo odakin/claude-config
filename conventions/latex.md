@@ -480,6 +480,8 @@ LuaTeX-ja は英数字と和文の間に空き (xkanjiskip) を入れる。 半�
 - 見出しの penalty (`\@secpenalty`) を 0 にしても、 この空きには効かなかった (実測) = 見出しの命令を疑う前に、 `\needspace` を抜いて組み比べる。 切り分けは、 行を 20 本ほど + 見出し + 背の高い `\fbox` だけの小さな文書を設定ごとに組み、 見出しが何頁に出たかを `pdftotext -f N -l N` で比べると速い
 - **逆の側 = 箇条書きの前の小見出しだけが頁の下に残る**: 小見出しの後の `\nopagebreak` の後に `\vspace` を挟むと、 そこと `itemize` の頭で切れる。 `\begin{itemize}` の直前に `\nopagebreak\@beginparpenalty=10000 ` を置く (環境の中で書けば外に漏れない)。 組んだ後は、 頁ごとの本文の最後の行が小見出しの語だけになっていないかを `pdftotext -layout` で全頁見る (文を 1 行足すたびに頁の境が動くので、 目で見た 1 回では足りない)
 - <a id="unbreakable-box-leaves-gap"></a>**折れない枠も同じ空きを作る**: `breakable` の無い tcolorbox は、 頁の残りに入らないと枠ごと次の頁に送られ、 前の頁の下が大きく空く。 読むだけの長い枠 (前提・考え方) は `breakable` にし、 途中で切れると読みにくい枠 (設問) だけを折れないままにする (実測: 読むだけの枠を折れる形にして文を 1 行詰めると、 全体が 1 頁縮んだ)
+- <a id="heading-in-breakable-box"></a>**折れる枠の中の見出しも頁の下に残る**: `breakable` の枠の中で `\textbf{…}` の行を見出しに使うと、 枠が見出しの直後で切れる (実測)。 `\Needspace` に頼らず、 見出しの命令の終わりを `\par\nopagebreak` にする (`\newcommand{\kai}[1]{\par\medskip{\large\textbf{#1}}\par\nopagebreak}`。 段落の間の空きの前に penalty が入るので効く)
+- <a id="inline-fraction-line-gap"></a>**行の中の `\dfrac` が上下の行とくっつく**: 前置きで `\normallineskip=3pt \normallineskiplimit=2pt \lineskip=3pt \lineskiplimit=2pt` とする = 行どうしの空きが 2pt を切る所だけ 3pt 空く。 `\normallineskip` の側も変えるのは、 minipage・`\parbox`・それで組む tcolorbox の枠の中で `\lineskip` が `\normallineskip` に戻るから (LaTeX の本体の `\@arrayparboxrestore`)
 
 ## <a id="tcolorbox-footnotes-to-page"></a>tcolorbox の枠の中の脚注を、 本文と同じ番号で頁の下に出す
 
