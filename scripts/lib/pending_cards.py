@@ -623,17 +623,18 @@ def loose_answer(entries: list[dict], group: list[dict], names: list[str], spoke
     → (行, もう agent に読ませたか)。 無ければ None。
     言葉は断りのことも、 別の話・問い返しのこともあり、 機械では分けられない (過去の答えを当てて確かめた)。 だから
     ANSWER_HEAD の段で 1 度だけ agent に読ませ、 その turn のうちに聞き直さなければ、 断りと数える。 読ませる前に
-    turn が途切れた (本人の中断など) ときは数えず、 次の turn の終わりに読ませる。"""
-    c = group[-1]
-    row, name = c.get("withdrawn_row"), short_name(c["title"])
+    turn が途切れた (本人の中断など) ときは数えず、 次の turn の終わりに読ませる。 断りと数えた仕事は、 同じ依頼の
+    card を出し直しても断られたまま (「あとで」 と同じ = 最初に取り下げた card の後の言葉から見る)。"""
+    rows = [c["withdrawn_row"] for c in group if c.get("withdrawn_row") is not None]
+    name = short_name(group[-1]["title"])
     for o in reversed(spoken):
-        if row is None or o <= row:
+        if not rows or o <= rows[0]:
             return None
         if not _last_ask(entries, o) or not _answer_covers(entries, o, group, names):
             continue        # 別件の問いへの答え
         if _is_start(entries, o, names):
             return None
-        told = [r for r in feedback_rows(entries, ANSWER_HEAD, o) if c["task_id"] in _text_of(entries[r])]
+        told = [r for r in feedback_rows(entries, ANSWER_HEAD, o) if any(c["task_id"] in _text_of(entries[r]) for c in group)]
         end = next((s for s in starter_rows(entries) if s > told[0]), len(entries)) if told else len(entries)
         return None if _asked_again(entries, o + 1, end, name) else (o, bool(told))
     return None
@@ -668,7 +669,7 @@ def chains(entries: list[dict], now: float | None = None, use_app_records: bool 
         group.sort(key=lambda c: c["row"])
         first, latest = group[0], group[-1]
         origin = first["ts"] or 0.0
-        answer = None
+        loose = loose_answer(entries, group, names, spoken)
         if any(c["status"] == "started" for c in group):
             st = "started"
         elif latest["status"] == "withdrawn" and not _asked_withdrawal(entries, latest, flow_rows):
@@ -677,18 +678,17 @@ def chains(entries: list[dict], now: float | None = None, use_app_records: bool 
             st = "closed"
         elif latest["status"] == "expired" or (origin and now - origin > EXPIRE_SECONDS):
             st = "expired"
-        elif any(o > first["row"] and _declined(entries, o, group, names) for o in spoken):
+        elif (loose and loose[1]) or any(o > first["row"] and _declined(entries, o, group, names) for o in spoken):
             st = "later"
         elif latest["status"] == "withdrawn":
-            loose = loose_answer(entries, group, names, spoken)
-            st = "later" if loose and loose[1] else "waiting"
-            answer = loose[0] if loose and st == "waiting" else None
+            st = "waiting"
         elif latest["status"] == "edited":
             st = "edited"
         else:
             st = "pending"
         out.append({"key": key, "name": latest["name"], "request_id": latest["request_id"], "cards": group,
-                    "latest": latest, "origin_ts": origin, "status": st, "answer": answer})
+                    "latest": latest, "origin_ts": origin, "status": st,
+                    "answer": loose[0] if loose and st == "waiting" else None})
     out.sort(key=lambda ch: ch["latest"]["row"])
     return out
 

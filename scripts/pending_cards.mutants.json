@@ -314,8 +314,8 @@
       "name": "読ませた後に聞き直さなくても、 聞き続ける (直す前の形)",
       "pairs": [
         [
-          "            st = \"later\" if loose and loose[1] else \"waiting\"\n",
-          "            st = \"waiting\"\n"
+          "        elif (loose and loose[1]) or any(o > first[\"row\"]",
+          "        elif any(o > first[\"row\"]"
         ]
       ],
       "expect_fail": [
@@ -330,8 +330,8 @@
       "name": "読ませずに断りと数える (「起こして」 のほかは全部やめる形)",
       "pairs": [
         [
-          "            st = \"later\" if loose and loose[1] else \"waiting\"\n",
-          "            st = \"later\" if loose else \"waiting\"\n"
+          "        elif (loose and loose[1]) or any(o > first[\"row\"]",
+          "        elif loose or any(o > first[\"row\"]"
         ]
       ],
       "expect_fail": [
@@ -449,6 +449,22 @@
       ],
       "expect_pass": [
         "箱は別件で、 1 行が誘った「起こして」 → その仕事を起こさせ"
+      ]
+    },
+    {
+      "name": "出し直した card で、 断りを忘れる",
+      "pairs": [
+        [
+          "        if not rows or o <= rows[0]:\n",
+          "        if not rows or group[-1].get(\"withdrawn_row\") is None or o <= rows[-1]:\n"
+        ]
+      ],
+      "expect_fail": [
+        "聞くのをやめた仕事の card を出し直しても"
+      ],
+      "expect_pass": [
+        "読んで、 聞き直さなかった → その turn でも",
+        "形に無い言葉 → 言葉を見せて"
       ]
     }
   ]
