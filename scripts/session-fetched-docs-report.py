@@ -100,6 +100,24 @@ def _expand_at(cmd, pos, raw, cwd):
     return ssr._expand(p, ssr._cwd_at(cmd, pos, cwd))
 
 
+def _in_assigned_dir(cmd, raw, cwd, p):
+    """p が無い file のとき、 同じ command で変数に入れた dir の下に同じ名の file が在ればその path を返す (無ければ p のまま)。
+    実測: `R="<置き場>" && python3 - "$R" <<'EOF'` の中の `fitz.open(f"{R}/title.pdf")` は、 dir が code の変数にあるので
+    path の切り出しでは名前だけが残り、 記録の cwd の下で探して、 在る原典を何十件も「もう無い」 と出した。"""
+    if os.path.exists(p):
+        return p
+    rel = re.sub(r"^\{\w+\}/+", "", raw)
+    for m in ssr.ASSIGN_RE.finditer(cmd):
+        d = ssr._subst(m.group(3), ssr._vars_at(cmd, m.start()))
+        if not d or "$" in d:
+            continue
+        d = ssr._expand(d, ssr._cwd_at(cmd, m.start(), cwd))
+        for name in (rel, os.path.basename(raw)):
+            if os.path.isfile(os.path.join(d, name)):
+                return os.path.normpath(os.path.join(d, name))
+    return p
+
+
 def collect(calls, drop_dirs=DROP_DIRS):
     """(arxiv, local) を返す。 arxiv = {id: {"versions": set, "time": 最初の時刻, "cmd": 先頭}}、
     local = {path: {"how": 取得の形, "time": 最初の時刻}}。"""
@@ -169,6 +187,8 @@ def collect(calls, drop_dirs=DROP_DIRS):
         reader = bool(PDF_READER_RE.search(cmd))
         for pos, raw in ssr.path_args(cmd, "pdf"):
             p = _expand_at(cmd, pos, raw, cwd)
+            if p and reader:
+                p = _in_assigned_dir(cmd, raw, cwd, p)
             if p and any(os.path.realpath(p).startswith(d + os.sep) for d in drops):
                 add_local(p, "取り込み口の file (" + os.path.dirname(p) + ")", ts)
             elif p and reader:
@@ -467,6 +487,13 @@ def selftest():
         call(38, "Bash", {"command": "curl -sL https://arxiv.org/abs/2503.00016 | head"})
         call(35, "Bash", {"command": "python3 /x/ai-collaboration/scripts/pdf-locator-grep.py \"" + lib
                                      + "/Located title.pdf\" --dump /tmp/located.txt"})
+        # dir を shell の変数に入れ、 heredoc の code に引数で渡して f"{R}/…" で開く形 (実測): 前は名前だけを cwd の下で探して ❌ と出した
+        Path(share, "sub", "Opened through a variable.pdf").write_bytes(b"%PDF-1.4 dir kept in a variable")
+        call(39, "Bash", {"command": "R=\"" + os.path.join(repo, "dropbox-refs", "sub") + "\" && python3 - \"$R\" <<'EOF'\nimport fitz, sys\n"
+                                     "R = sys.argv[1]\nd = fitz.open(f\"{R}/Opened through a variable.pdf\")\nEOF"})
+        # cd の後に行き先の指定 (2>&1) が付く形でも、 その後の相対の path は cd 先で解く (実測)
+        Path(share, "sub", "After a redirected cd.pdf").write_bytes(b"%PDF-1.4 read after cd with a redirection")
+        call(40, "Bash", {"command": "cd \"" + os.path.join(repo, "dropbox-refs", "sub") + "\" 2>&1 && pdfinfo \"After a redirected cd.pdf\""})
         Path(proj, sid + ".jsonl").write_text("\n".join(json.dumps(r) for r in recs) + "\n", encoding="utf-8")
 
         calls = ssr.read_calls(Path(proj, sid + ".jsonl"))
@@ -545,6 +572,10 @@ def selftest():
         loc = rows.get(os.path.join(lib, "Located title.pdf"))
         check(loc is not None and loc["mark"] == "⚠️" and "読む道具" in loc["note"],
               "pdf-locator-grep.py に渡した PDF も読む道具に渡した原典として数える")
+        var = [r for k, r in rows.items() if k.endswith("Opened through a variable.pdf")]
+        check(len(var) == 1 and var[0]["mark"] == "✅", "変数に入れた dir の下の PDF は、 その dir で解く (cwd の下で探して ❌ にしない)")
+        red = [r for k, r in rows.items() if k.endswith("After a redirected cd.pdf")]
+        check(len(red) == 1 and red[0]["mark"] == "✅", "cd の後に 2>&1 が付いても、 cd 先で解く")
         res = []
         _capture(lambda: res.append(report(sid[:8], [Path(t, "projects")], root, True, False, drop_dirs=(drop,))))
         check(res == [(0, 23)], "保存なし・もう無い = 23 (2402.00002・hep-th/9901001・2405.00005・2407.00007・quant-ph/0311107・2501.00014・2502.00015・"
