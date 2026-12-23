@@ -23,5 +23,5 @@ description: 作業の仕上げ (締めの sweep)。 user が `/wrap` (または
 ## claude-config への改善案は PR で出す (既定)
 
 1 の表で「層1」 に置くと決めたもの (誰にでも効く手順・道具の壊れ方・規約の穴・雛形の不足) は手元だけに置かず、 claude-config に入れる。
-claude-config に push できない人は fork して PR を出す。 **出すのが既定** = 1 件ごとに user に可否を聞かない (止めるのは user が止めたときだけ)。
-手順・境界・確かめ方の正本 = [closing-sweep.md#upstream-pr](../../conventions/closing-sweep.md#upstream-pr)。 出した PR は link と要約を報告に書く。
+claude-config に push できない人は fork して PR を出す。 **出すのが既定** = 締めの終わりに、 出す PR を全部並べて 1 回だけ user に聞いてから出す (PR ごとには聞かない)。
+何を上げるか = [closing-sweep.md#upstream-pr](../../conventions/closing-sweep.md#upstream-pr)、 流れと確認の正本 = [upstream-pr.md](../../conventions/upstream-pr.md)。 出した PR は link と要約を報告に書く。
