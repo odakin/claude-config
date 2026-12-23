@@ -59,6 +59,10 @@
 (依頼元が自分の窓で回す 1 行 = closing-sweep.md#delegated-reply-knowledge-check)。
 差し戻しは 1 turn に 1 回 (自分の差し戻しが同じ turn にあれば見ない。 他の hook の差し戻しの後は判定する =
 conventions/hook-authoring.md#stop-hook-active-other-hooks)。 hooks/ の入口の file は保護された file で、 置くには本人の裁定が要る。
+締めに入る前に model の切り替えを頼んで止まった turn (待ち) は差し戻さない。 照合は、 切り替わった後に締めが始まった turn で求める =
+その turn に /wrap の印が無くても、 待ちを覚えていて見る (条件 = _switch_wait / _closing_after_wait、 規則 =
+conventions/closing-sweep.md#model-switch-wait。 実測: 切り替えを頼む返事で終えた turn を差し戻した。 待ちを外すだけだと、 本人が
+「切り替えた」 と答えた締めの turn には印が無く、 照合が黙って効かなくなる)。
 
 OS: macOS / Linux / Windows (Git Bash・PowerShell) で同じに動く (標準 library、 Python 3.8+、 出力は UTF-8)。
 """
@@ -399,19 +403,26 @@ def tail_entries(path, max_bytes=4_000_000):
 WRAP_SKILLS = ("wrap", "wrap-close")
 
 
-def _is_wrap_turn(span):
-    if _turn_head(span[0]) in tuple("/" + n for n in WRAP_SKILLS):
-        return True
-    for e in span:
+def _tool_uses(entry):
+    """assistant の行の tool_use の block (無ければ [])。"""
+    content = (entry.get("message") or {}).get("content") if entry.get("type") == "assistant" else None
+    return [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"] if isinstance(content, list) else []
+
+
+def _wrap_marks(entries):
+    """締めの印 (/wrap・/wrap-close の発言、 その skill の本文、 Skill tool の起動) のある行の位置。"""
+    out = []
+    for i, e in enumerate(entries):
         t = _text(e) if e.get("type") == "user" else ""
-        if t.startswith("Base directory for this skill:") and t.splitlines()[0].rstrip("/ ").endswith(
+        if _turn_head(e) in tuple("/" + n for n in WRAP_SKILLS):
+            out.append(i)
+        elif t.startswith("Base directory for this skill:") and t.splitlines()[0].rstrip("/ ").endswith(
                 tuple(sep + "skills" + sep + n for n in WRAP_SKILLS for sep in ("/", "\\"))):
-            return True
-        for b in (e.get("message") or {}).get("content") or [] if e.get("type") == "assistant" else []:
-            if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Skill" \
-                    and str((b.get("input") or {}).get("skill", "")).split(":")[-1] in WRAP_SKILLS:
-                return True
-    return False
+            out.append(i)
+        elif any(b.get("name") == "Skill" and str((b.get("input") or {}).get("skill", "")).split(":")[-1] in WRAP_SKILLS
+                 for b in _tool_uses(e)):
+            out.append(i)
+    return out
 
 
 def _delegated_targets(span):
@@ -425,22 +436,70 @@ def _delegated_targets(span):
     return out
 
 
-def stop_check(entries):
-    """締めの turn で処分の照合が通っていなければ、 差し戻しの理由を返す (それ以外は None)。 締めを worker に渡した依頼を
-    受け取った turn (scripts/wrap-delegate-spec.py の骨で渡した依頼) も締めの turn = 対象の session の id の --check が要る。"""
-    heads = [i for i, e in enumerate(entries) if _turn_head(e) is not None]
-    if not heads:
-        return None
-    span = entries[heads[-1]:]
-    targets = _delegated_targets(span)
-    wrap_turn = _is_wrap_turn(span)
-    if not wrap_turn and not targets:
-        return None
-    if any(e.get("type") == "user" and BLOCK_MARK in _text(e) for e in span):
-        return None  # 自分の差し戻しは 1 turn に 1 回 (stop_hook_active だけでは見ない = 他の hook の差し戻しの後も判定する)
+# 締めに入る前に model の切り替えを頼んで止まった turn (待ち) の読み方。 規則 = conventions/closing-sweep.md#model-switch-wait。
+# 待ちの文 = 1 つの文の中に、 model の語 + 切り替えの語 + 頼みかこれからの形。 済んだ形 (「切り替えてから締めました」) は数えない。
+# re.A = 英字の語の境を日本語の隣でも効かせる (conventions/shell-multibyte-truncation.md#python-word-boundary-cjk)
+SWITCH_MODEL = re.compile(r"モデル|メニュー|\bmodel\b|\bmenu\b|opus|sonnet|haiku|fable|\bsol\b|astra", re.I | re.A)
+SWITCH_VERB = re.compile(r"切り?替[えわ]|切替|選[んび]|\bswitch(?:ing)?\b|\bchange\b|\bpick\b|\bselect\b", re.I | re.A)
+SWITCH_ASK = re.compile(r"ください|下さい|もらえ|いただけ|頂け|ほしい|欲しい|お願い|要り|必要|[ただ]ら|[てで]から|まで|次第|待ち|待[っつ]|"
+                        r"後[にの、]|\bplease\b|\bonce\b|\bafter\b|\bthen\b|\bwait", re.I | re.A)
+SWITCH_DONE = re.compile(r"(?:ました|した|済み(?:です)?|済)[\s*)）」]*$")
+THIS_WINDOW = re.compile(r"この窓|この session|頼み直|\bthis (?:window|session)\b", re.I | re.A)
+# 締めが始まった印 = この session を読む締めの道具を python で走らせた (名を grep・sed しただけ・--selftest は数えない)
+SWEEP_RUN = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:python[0-9.]*|py)\s+(?:-\S+\s+)*\S*(?:session-scripts-report|session-claims-report|"
+                       r"session-open-questions-report|session-fetched-docs-report|session-reply-knowledge-report|subagent-reports|"
+                       r"headless-worker-reports)\.py(?![^\n;&|]*--(?:selftest|help))")
+# 待ちの後の「締めてよい」 の一言。 切り替わっていれば短い合図でも読み、 切り替わっていなければ「この model のまま締めて」 だけを読む
+GO_SWITCHED = re.compile(r"切り?替|切替|[替変]えた|選んだ|このまま|opus|sonnet|haiku|fable|締め(?:て|よう|る)|仕上げ(?:て|よう)|\bwrap|"
+                         r"\bswitch|^\s*(?:go\b|ok\b|はい|うん|よし|どうぞ|お願い|よろしく|続けて|進めて|やって|始めて)", re.I | re.A)
+GO_SAME = re.compile(r"このまま(?!待)|締め(?:て|よう)|仕上げて|\bwrap\s*(?:して|しよう)", re.I | re.A)
+
+
+def _asks_switch(text):
+    return any(SWITCH_MODEL.search(s) and SWITCH_VERB.search(s) and SWITCH_ASK.search(s) and not SWITCH_DONE.search(s)
+               for s in re.split(r"[。\n！!？?]", text))
+
+
+def _entry_model(entry):
+    m = str((entry.get("message") or {}).get("model") or "") if entry.get("type") == "assistant" else ""
+    return "" if m.startswith("<") else m   # <synthetic> = API の誤りの行
+
+
+def _switch_asks(entries):
+    """[(行の位置, その行の model)] = model の切り替えを頼む文を書いた行。 読むのは返事・締めの箱 (wrap_up の問いと要約)・
+    起こした窓に送った message (この窓の話のときだけ = 子の窓の切り替えの話を数えない)。"""
+    out = []
+    for i, e in enumerate(entries):
+        model = _entry_model(e)
+        if not model:
+            continue
+        texts = [_text(e)]
+        for b in _tool_uses(e):
+            inp, name = b.get("input") or {}, str(b.get("name") or "")
+            if name.endswith("wrap_up"):
+                texts.append("%s\n%s" % (inp.get("ask") or "", inp.get("recap") or ""))
+            elif name.endswith(("SendMessage", "send_message")) and THIS_WINDOW.search(str(inp.get("message") or "")):
+                texts.append(str(inp.get("message")))
+        if any(_asks_switch(t) for t in texts):
+            out.append((i, model))
+    return out
+
+
+def _ran_sweep(entries):
+    return any(b.get("name") == "Bash" and SWEEP_RUN.search(str((b.get("input") or {}).get("command", "")))
+               for e in entries for b in _tool_uses(e))
+
+
+def _blocked(entries):
+    return any(e.get("type") == "user" and BLOCK_MARK in _text(e) for e in entries)
+
+
+def _passed_checks(entries):
+    """通った照合 (--check で欠け 0 件) の command の list。"""
     runs, passed = {}, []
-    for e in span:
-        for b in (e.get("message") or {}).get("content") or [] if isinstance((e.get("message") or {}).get("content"), list) else []:
+    for e in entries:
+        content = (e.get("message") or {}).get("content")
+        for b in content if isinstance(content, list) else []:
             if not isinstance(b, dict):
                 continue
             if b.get("type") == "tool_use" and b.get("name") == "Bash":
@@ -452,20 +511,105 @@ def stop_check(entries):
                 out = c if isinstance(c, str) else " ".join(x.get("text", "") for x in c or [] if isinstance(x, dict))
                 if "欠け・根拠の無いもの 0 件" in out:
                     passed.append(runs[b.get("tool_use_id")])
+    return passed
+
+
+def _switch_wait(entries, marks):
+    """最後の締めの印の後が、 model の切り替えを待って止まった形なら (最後に頼んだ行の位置, 頼んだ model)、 でなければ None。
+    頼む前に締めの道具を回していれば締めは始まっている = 待ちでない。 前の締めの印の後にも頼んでいて model がもう替わっているなら、
+    替わった先の model がもう一度頼んでも待ちにしない (切り替えの済んだ窓が、 頼む文を書くだけで照合を外せないように)。"""
+    asks = [a for a in _switch_asks(entries) if a[0] > marks[0]] if marks else []
+    mine = [a for a in asks if a[0] > marks[-1]] if marks else []
+    if not mine:
+        return None
+    model = mine[0][1]
+    ask_at = [i for i, m in mine if m == model][-1]
+    if _ran_sweep(entries[marks[-1] + 1:ask_at]):
+        return None
+    if any(i < marks[-1] and m != model and not _passed_checks(entries[i:]) for i, m in asks):
+        return None
+    return ask_at, model
+
+
+def _is_prompt(entry):
+    """turn を始める行 (本人の発言・別 session の message・app の知らせ)。 hook の差し戻しと tool の結果は数えない。"""
+    origin = entry.get("origin")
+    return entry.get("type") == "user" and (_turn_head(entry) is not None or (
+        isinstance(origin, dict) and origin.get("kind") not in (None, "human")))
+
+
+def _closing_after_wait(entries, ask_at, wait_model):
+    """待ちの後に締めが始まっていて、 照合が通っていなければ True。 始まった印 = 締めの道具を回した turn か、 「締めてよい」 の一言
+    (model が替わっていれば本人・別 session の短い合図、 替わっていなければ本人の「このまま締めて」 だけ)。 どちらも無い turn
+    (待ちの間の別の話) は見ない = 待ちは残り、 締めが始まった turn で求める。 差し戻しは turn に 1 回、 一言だけを印にした差し戻しは待ちに 1 回。"""
+    after = entries[ask_at + 1:]
+    if _passed_checks(after):
+        return False
+    prompts = [i for i, e in enumerate(after) if _is_prompt(e)]
+    turn = after[prompts[-1]:] if prompts else after
+    if _blocked(turn):
+        return False
+    if _ran_sweep(turn):
+        return True
+    if prompts and _blocked(after[prompts[0]:]):   # 待ちと同じ turn の中の差し戻しは、 締めの差し戻しに数えない
+        return False
+    for n, i in enumerate(prompts):
+        models = [m for m in map(_entry_model, after[i:prompts[n + 1] if n + 1 < len(prompts) else None]) if m]
+        if not models:
+            continue
+        switched, head, origin = models[-1] != wait_model, _turn_head(after[i]), after[i].get("origin") or {}
+        if head is None and switched and origin.get("kind") == "peer":   # 起こした窓が切り替えて「wrap を続けて」 と送った形
+            head = str(origin.get("body") or re.sub(r"<[^>]*>", " ", _text(after[i])))
+        if head and (GO_SWITCHED if switched else GO_SAME).search(head):
+            return True
+    return False
+
+
+def stop_check(entries):
+    """締めの turn で処分の照合が通っていなければ、 差し戻しの理由を返す (それ以外は None)。 締めを worker に渡した依頼を
+    受け取った turn (scripts/wrap-delegate-spec.py の骨で渡した依頼) も締めの turn = 対象の session の id の --check が要る。
+    締めの前に model の切り替えを頼んで止まった turn は差し戻さず、 切り替わった後に締めが始まった turn で求める (_switch_wait)。"""
+    heads = [i for i, e in enumerate(entries) if _turn_head(e) is not None]
+    if not heads:
+        return None
+    span = entries[heads[-1]:]
+    targets = _delegated_targets(span)
+    marks = _wrap_marks(entries)
+    wait = _switch_wait(entries, marks)
+    wrap_turn = bool(marks) and marks[-1] >= heads[-1] and not wait
+    closing = bool(wait) and _closing_after_wait(entries, *wait)
+    if not (wrap_turn or closing or targets):
+        return None
+    blocked = _blocked(span)  # 自分の差し戻しは 1 turn に 1 回 (stop_hook_active だけでは見ない = 他の hook の差し戻しの後も判定する)
+    passed = _passed_checks(span)
     missing = [t for t in targets if not any(t in c for c in passed)]
-    if missing:
+    if missing and not blocked:
         return ("締めを渡した依頼 (対象 = session " + "・".join(missing) + ") を受け取った turn で、 " + BLOCK_MARK + "。 "
                 "依頼元も自分の窓で `python3 %s %s --delegated --check <worker の処分の file>` を通す (Stop hook はこの session の"
                 " 会話記録の中の --check しか見ない = worker の窓で通しても数えない)。 処分の file の path は worker の提出にある。\n"
                 "正本 = claude-config/conventions/closing-sweep.md#delegated-reply-knowledge-check"
                 % (HERE / "session-reply-knowledge-report.py", missing[0]))
-    if passed or not wrap_turn:
+    if not closing and (blocked or passed or not wrap_turn):
         return None
-    return ("締め (/wrap) の turn で、 " + BLOCK_MARK + "。 "
+    return (("model の切り替えを待っていた締めが始まった turn で、 " if closing else "締め (/wrap) の turn で、 ") + BLOCK_MARK + "。 "
             "`python3 %s <session id の先頭 8 字>` で候補 (文脈圧縮の要約が「未決」 と書いた項目・本人の問いとその返事・"
             "圧縮より前の返事) を出し、 1 件ずつ読んで記録し、 処分 (記録済み / 足した / 不要) を file に書いて `--check <file>` を通す。\n"
             "報告に「足したものは無い」「すべて記録済み」 と書いていたら、 照合の後の件数で言い直す (全文は出し直さず、 書き足す)。\n"
-            "正本 = claude-config/conventions/closing-sweep.md#reply-knowledge" % (HERE / "session-reply-knowledge-report.py"))
+            "%s\n"
+            "正本 = claude-config/conventions/closing-sweep.md#reply-knowledge" % (
+                HERE / "session-reply-knowledge-report.py",
+                "この turn が締めより先に頼まれた別の仕事なら、 照合は締めるときに回す (このまま turn を終えてよい)。" if closing else
+                "締めに入る前に model の切り替えを頼んで止まる turn なら、 照合は切り替わった後の締めで回す "
+                "(このまま turn を終えてよい = 同 doc #model-switch-wait)。"))
+
+
+def _with_last_message(entries, text):
+    """Stop の入力の最後の返事が会話記録にまだ書かれていなければ足す (待ちの文は最後の返事に出る)。"""
+    if not isinstance(text, str) or not text.strip() or any(
+            text.strip() in _text(e) for e in entries[-40:] if e.get("type") == "assistant"):
+        return entries
+    model = next((m for m in map(_entry_model, reversed(entries)) if m), "")
+    return entries + [{"type": "assistant", "message": {"model": model, "content": [{"type": "text", "text": text}]}}]
 
 
 def hook_stop_main():
@@ -481,7 +625,8 @@ def hook_stop_main():
         path = data.get("transcript_path") or ""
         if not path or not os.path.isfile(path):
             return 0
-        reason = stop_check(tail_entries(path))
+        entries = tail_entries(path)
+        reason = stop_check(_with_last_message(entries, data.get("last_assistant_message"))) if entries else None
     except Exception:
         return 0
     if reason:
@@ -981,6 +1126,81 @@ def selftest():
     expect("締めの途中に打った発言の後も締めの turn として差し戻す", stop_check([wrap, skill, mid, said("締めた")]) is not None, True)
     expect("締めの途中に打った発言の前に照合が通っていれば通す",
            stop_check([wrap, skill, bash(cmd, "t1"), result("t1", "欠け・根拠の無いもの 0 件"), mid, said("締めた")]), None)
+    # 締めに入る前に model の切り替えを頼んで止まった turn (待ち) は差し戻さず、 切り替わった後に締めが始まった turn で求める
+    # (conventions/closing-sweep.md#model-switch-wait)。 model の名は合成
+    def by(model, text, *tools):
+        return {"type": "assistant", "message": {"model": "claude-%s-0" % model, "content": [
+            {"type": "tool_use", "id": "x%d" % n, "name": name, "input": inp} for n, (name, inp) in enumerate(tools)]
+            + ([{"type": "text", "text": text}] if text else [])}}
+
+    def peer(body):
+        return {"type": "user", "isMeta": True, "origin": {"kind": "peer", "body": body, "name": "親の窓 [opus]"},
+                "message": {"content": "Another Claude session sent a message:\n<cross-session-message from-name=\"親の窓 [opus]\">\n%s\n"
+                                       "</cross-session-message>" % body}}
+    ask = "この窓は Fable です。 締めに入る前に、 model のメニューで Opus の最新を選んでから、 下のボタンで知らせてください。"
+    wait = [wrap, skill, by("fable", ask)]
+    listing = by("opus", "", ("Bash", {"command": "cd /w && python3 scripts/session-scripts-report.py abcd1234"}))
+    ok_run = [bash(cmd, "t9"), result("t9", "欠け・根拠の無いもの 0 件")]
+    expect("待ち: 切り替えを頼んで止まった turn は差し戻さない", stop_check(wait), None)
+    for t in ("model の menu で Opus に切り替えてから「切り替えた」 と送ってもらえれば、 締めを始めます。",
+              "Opus に切り替わったら締めます。", "この窓は Fable なので、 締めの前に Opus への切り替えが必要です。",
+              "切り替え待ちです (model = Fable → Opus)。", "Please switch this window to Opus from the model menu, then say go."):
+        expect("待ちの文: " + t, stop_check([wrap, skill, by("fable", t)]), None)
+    for t in ("締めました。", "Opus に切り替えてから締めました。", "model を Opus に切り替えていただいたので、 締めました。",
+              "この窓は Fable です。 知見を正本に移して commit しました。"):
+        expect("待ちの文でない (差し戻す): " + t, stop_check([wrap, skill, by("fable", t)]) is not None, True)
+    expect("待ち: 締めの箱 (wrap_up) の問いだけに書いた形", stop_check([wrap, skill, by("fable", "この窓は Fable です。", (
+        "mcp__x__wrap_up", {"ask": "model を Opus に切り替えてもらえますか？", "recap": "締めはまだ始めていない。"}))]), None)
+    expect("待ち: 起こした窓に頼み直しを送った形", stop_check([human("Skill で"), skill, by("fable", "", (
+        "SendMessage", {"to": "p", "message": "この窓は Fable のまま = Opus に切り替えてから wrap を頼み直してください"})),
+        by("fable", "親の窓に送りました。")]), None)
+    expect("子の窓の切り替えを送っただけの締めは待ちでない", stop_check([wrap, skill, by("opus", "", (
+        "SendMessage", {"to": "c", "message": "model を Opus に切り替えてから始めてください"})), by("opus", "締めた")]) is not None, True)
+    expect("model の読めない行の頼む文は待ちにしない", stop_check([wrap, skill, said(ask)]) is not None, True)
+    expect("締めの道具を回した後に頼む文を書いても待ちにしない",
+           stop_check([wrap, skill, listing, by("opus", "次の窓は model を Fable に切り替えてください。")]) is not None, True)
+    expect("道具の名を grep しただけなら待ちのまま", stop_check([wrap, skill, by("fable", "", (
+        "Bash", {"command": "grep -n x scripts/session-reply-knowledge-report.py; python3 scripts/session-reply-knowledge-report.py --selftest"})),
+        by("fable", ask)]), None)
+    expect("待ちの間の別 session の知らせに答えた turn は差し戻さない", stop_check(wait + [peer("受け取りました"), by("fable", "了解")]), None)
+    expect("待ちの間の別の問いに答えた turn は差し戻さない", stop_check(wait + [human("次の会議はいつ？"), by("fable", "木曜です")]), None)
+    expect("切り替えに失敗した一言にもう一度頼んだ turn は差し戻さない",
+           stop_check(wait + [human("切り替えた"), by("fable", "まだ Fable です。 model のメニューで Opus を選んでください。")]), None)
+    after = wait + [human("切り替えた")]
+    w_block = stop_check(after + [by("opus", "締めた")])
+    expect("切り替わった後の締め (/wrap の印なし) は差し戻す", bool(w_block) and BLOCK_MARK in w_block and "待っていた" in w_block, True)
+    expect("切り替わった後の締めで照合が通れば通す", stop_check(after + ok_run + [by("opus", "締めた")]), None)
+    expect("切り替わった後の締めで照合が落ちたままは差し戻す", stop_check(after + [
+        bash(cmd, "t9"), result("t9", "欠け・根拠の無いもの 1 件"), by("opus", "締めた")]) is not None, True)
+    expect("切り替わった後の締めの差し戻しも turn に 1 回", stop_check(after + [by("opus", "締めた"), own_fb, by("opus", "書き足した")]), None)
+    expect("切り替わった後に /wrap を打ち直した締めも差し戻す", stop_check(wait + [wrap, skill, by("opus", "締めた")]) is not None, True)
+    expect("切り替わった後の model がもう一度頼む文を書いても待ちにしない",
+           stop_check(wait + [wrap, skill, by("opus", "締めた。 " + ask)]) is not None, True)
+    expect("前の締めが照合を通っていれば、 次の締めの待ちは待ち",
+           stop_check(wait + [human("切り替えた")] + ok_run + [by("opus", "締めた"), wrap, skill, by("opus", ask.replace("Opus", "Sonnet"))]), None)
+    other = wait + [human("先に表を直して"), by("opus", "直した")]
+    expect("切り替わった後でも、 先に頼まれた別の仕事の turn は差し戻さない", stop_check(other), None)
+    expect("その後に締めの道具を回した turn は差し戻す", stop_check(other + [human("では"), listing, by("opus", "締めた")]) is not None, True)
+    expect("差し戻しを使った後でも、 後の turn で締めの道具を回せば差し戻す", stop_check(
+        after + [by("opus", "先に表を直した"), own_fb, by("opus", "済"), human("では"), listing, by("opus", "締めた")]) is not None, True)
+    expect("替えずに「このまま締めて」 と言われた締めは差し戻す", stop_check(wait + [human("このまま締めて"), by("fable", "締めた")]) is not None, True)
+    expect("起こした窓が切り替えて続けさせた締めは差し戻す", stop_check(wait + [peer("切り替えました。 wrap を続けて"), by("opus", "締めた")])
+           is not None, True)
+    expect("切り替わる前に差し戻された待ち (前の版の hook) の後の締めも差し戻す",
+           stop_check([wrap, skill, by("fable", ask), own_fb, by("fable", ask), human("切り替えた"), by("opus", "締めた")]) is not None, True)
+    expect("待ちの文が記録に未着なら Stop の入力の返事で読む",
+           stop_check(_with_last_message([wrap, skill, by("fable", "", ("Read", {}))], ask)), None)
+    expect("記録に在る返事は足さない", len(_with_last_message(wait, ask)), len(wait))
+    expect("決まりを述べただけで頼んでいない返事は待ちでない (差し戻す)", stop_check([wrap, skill, by(
+        "opus", "決まりでは Fable の窓は Opus に切り替えます。 この窓は Opus なので、 締めは終わりです。")]) is not None, True)
+    expect("道具を回した締めの差し戻しも turn に 1 回", stop_check(after + [listing, by("opus", "締めた"), own_fb, by("opus", "書き足した")]), None)
+    expect("替わっていない窓の短い返事 (はい・お願い) は締めの合図にしない",
+           stop_check(wait + [human("お願い、 会議の時刻も教えて"), by("fable", "木曜の 10 時です")]), None)
+    expect("待ちの turn の中で差し戻されて、 頼む文を書き直さずに止まった窓の後の締めも差し戻す",
+           stop_check(wait + [own_fb, by("fable", "照合は後で回します"), human("切り替えた"), by("opus", "締めた")]) is not None, True)
+    model_cmd = human("<command-name>/model</command-name>\n<command-message>model</command-message>")
+    expect("待ちの後に app が書く /model の行を挟んでも読む", [stop_check(wait + [model_cmd, peer(b), by("opus", "x")]) is not None for b in (
+        "wrap skill で仕上げてください", "結果の file を push しました")], [True, False])
     # 締めを渡した依頼を受け取った turn (受け取りの直後の hook が印を出す = wrap-delegate-spec.py の accept_lines)
     acc = bash("python3 board.py accept --request 20260101T000000Z-claude-000001", "a1")
     mark = {"type": "attachment", "attachment": {"type": "hook_additional_context",
