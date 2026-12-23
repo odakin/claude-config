@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
 """generate-tree.py — CLAUDE.md 構造 tree (conventions/hooks/scripts) + CONVENTIONS.md 冒頭列挙 +
-conventions/README.md (カテゴリ index) を単一 source から自動生成 (= 三重手動同期の design-out)。
+conventions/README.md (カテゴリ index) + conventions/INDEX.md (用事から引く短い索引) を単一 source から自動生成 (= 三重手動同期の design-out)。
 
 源 (single source of truth):
   * conventions/*.md   … 各 file 冒頭の doc-meta HTML comment frontmatter:
                              <!-- doc-meta
-                             when: <いつ読むか 1 行>
+                             when: <いつ読むか 1 行。 場面は ` + ` で足す。 conventions/INDEX.md に載るのは
+                                    最初の場面だけ = 頼む人の用事の語で、 短く>
                              category: <harness-core|office|mail|paper|macos|research-domain|web|infra>
                              summary: <1 行説明 (長くて良い)>
                              -->
                          `X.ja.md` で `X.md` が実在するものは翻訳 variant (doc-meta 不要、親 entry に併記)。
-                         README.md (= 本 script の生成物) は対象外。
+                         README.md / INDEX.md (= 本 script の生成物) は対象外。
   * hooks/ scripts/ scripts/<subdir>/ … 各 file header の説明 1 行目
                          (.py = module docstring 1 行目 / .sh 等 = shebang 直後の最初の # comment /
                           .mjs .js 等 = shebang 直後の最初の // comment /
                           .html = 先頭 3 行内の <!-- --> comment。 いずれも先頭の "<basename> — " prefix は strip)。
 
-生成先 (5 箇所、 いずれも marker で機械管理 — 手編集禁止):
+生成先 (6 箇所、 いずれも marker で機械管理 — 手編集禁止):
   1. CLAUDE.md          … <!-- AUTO-TREE:<name> BEGIN --> 〜 <!-- AUTO-TREE:<name> END -->
                           (name = conventions / hooks / scripts、 構造 tree の code fence 内)。
                           ⚠️ 2026-09-01 auto-load 税 縮退: conventions 行の説明は when (= trigger、
@@ -26,6 +27,8 @@ conventions/README.md (カテゴリ index) を単一 source から自動生成 (
                           効くのは trigger 列 (memory-file-slimming.md の生成側適用)。
   2. CONVENTIONS.md     … <!-- AUTO-ENUM BEGIN --> 〜 <!-- AUTO-ENUM END --> (冒頭の全列挙 blockquote)
   3. conventions/README.md … file 全体を生成 (カテゴリ別 index、 when + summary)
+  3b. conventions/INDEX.md … file 全体を生成 (1 規約 1 行 = 名前 + when の最初の場面。 個人層の無い人の Claude / Codex が
+                          用事から規約を引く入口なので、 Read 1 回で末尾まで入る大きさ 〔INDEX_MAX_BYTES〕 に保つ)
   4. hooks/README.md    … file 全体を生成 (hook 全列挙 + 説明 1 行目)
   5. scripts/README.md  … file 全体を生成 (script + subdir 〔lib / formcase〕 全列挙 + 説明 1 行目。
                           subdir の一覧 = SCRIPTS_SUBDIRS = CLAUDE.md の tree 行と共通の源)
@@ -33,18 +36,25 @@ conventions/README.md (カテゴリ index) を単一 source から自動生成 (
         その script だけ黙って落ち、 --check は「index に無い」 とだけ言う (2026-09-12 実測)。
 
 新規 file を足すとき: conventions/*.md なら doc-meta を書く / scripts・hooks なら header 1 行目に説明を
-書く → `git add` → `--write` で 5 箇所へ同時反映。 忘れても `--check` (CI = run-all-checks.sh /
+書く → `git add` → `--write` で 6 箇所へ同時反映。 忘れても `--check` (CI = run-all-checks.sh /
 pre-commit = .claude/pre-commit-extra.sh) が drift を検出する。
 ⚠️ 新規 file を追加する turn は、対象 file を明示的に stage してから --write / --check。
 stage 前の成功は「新規 file を含めて同期済み」の証拠にならない。
+
+--check は生成物の同期のほかに、 索引へ辿り着く道も見る (どれも exit 1):
+  * conventions/INDEX.md が INDEX_MAX_BYTES を越えていないか / 1 行の場面が INDEX_LINE_MAX_CHARS を越えていないか
+  * 入口の file (ENTRY_FILES) が conventions/INDEX.md を名指しているか
+「正本が在る・参照が切れていない」 だけでは、 個人層を持たない人の入口から辿れるかは分からない
+(docs/convention-design-principles.md#reachable-from-every-entry、 実際に辿り着くかの実測 = scripts/entry-reach-trial.py)。
+
 ⚠️ 源は **git-tracked (cached/staged) file のみ** (git 不在時は disk fallback): untracked file
 (= 並列 session の未 commit 作業・一時 file) を tree に載せると、 committed checkout で --check を
 回す CI と結果が割れるため。 新 file が tree に出ないときはまず `git add`。 --write / --check は、 源の dir に
 登録も ignore もされていない file があれば 1 行で出す (= git add を忘れた新しい file。 終了値は変えない)。
 
 Usage:
-  generate-tree.py --write      # 5 生成物を再生成 (in place)
-  generate-tree.py --check      # 再生成せず比較、 drift があれば exit 1 (源の validation error は exit 2)
+  generate-tree.py --write      # 6 生成物を再生成 (in place)
+  generate-tree.py --check      # 再生成せず比較、 drift・索引の大きさ・入口の行の欠けがあれば exit 1 (源の validation error は exit 2)
   generate-tree.py --selftest   # hermetic fixture (tempdir) による回帰テスト
 
 public-safe / stdlib only / macOS・Linux 両対応 (CI から呼ばれる)。
@@ -84,6 +94,21 @@ SCRIPTS_SUBDIRS = {
                  "title": "様式の案件 pipeline の engine "
                           "(入口 = formcase.py、 規約 = conventions/form-case-pipeline.md)"},
 }
+
+# conventions/INDEX.md の上限 (UTF-8 の byte)。 越えた分は後ろの規約から見えなくなる。 値の根拠 (実測) = この大きさいっぱいの
+# 同じ形の file は Read でも Bash の cat でも 1 回で末尾まで入り、 33 KB の file は cat で途中から切られた (Read は入った)。
+INDEX_MAX_BYTES = 28000
+INDEX_LINE_MAX_CHARS = 160
+# 規約を引く人が最初に読む file。 ここから索引を名指していないと、 規約が在っても行き当たらない。
+ENTRY_FILES = (
+    "CONVENTIONS.md",
+    "templates/root-CLAUDE.md.default",
+    "templates/root-AGENTS.md.default",
+    "templates/personal-layer/CLAUDE.md.template",
+    "codex/HOME-AGENTS.md",
+    "codex/skills/claude-config-operations/SKILL.md",
+)
+GENERATED_CONVENTIONS = ("README.md", "INDEX.md")
 
 
 def _force_utf8_stdio():
@@ -207,7 +232,7 @@ def unregistered_sources(root: Path) -> list:
     rows = []
     for rel in out.decode("utf-8", "replace").split("\0"):
         name = rel.rsplit("/", 1)[-1]
-        if not rel or name == "README.md" or name.startswith(".") or name.endswith(".pyc") or "__pycache__" in rel:
+        if not rel or name in GENERATED_CONVENTIONS or name.startswith(".") or name.endswith(".pyc") or "__pycache__" in rel:
             continue
         rows.append(rel)
     return sorted(rows)
@@ -222,7 +247,7 @@ def collect_conventions(root: Path, errors: list, tracked=None):
     conv = root / "conventions"
     entries = []
     for p in sorted(conv.glob("*.md")):
-        if p.name == "README.md" or not _listed(p, tracked):
+        if p.name in GENERATED_CONVENTIONS or not _listed(p, tracked):
             continue
         if is_variant(p.name, conv):
             entries.append((p.name, None))
@@ -308,7 +333,7 @@ def render_tree_conventions(entries):
             items.append((name, f"{parent} の日本語版"))
         else:
             items.append((name, meta["when"]))
-    lines = ["├── conventions/          # ドメイン固有規約 (各行の説明 = doc-meta の when 〔いつ読むか〕。 詳細 summary + カテゴリ index = conventions/README.md)"]
+    lines = ["├── conventions/          # ドメイン固有規約 (各行の説明 = doc-meta の when 〔いつ読むか〕。 用事から引く短い索引 = conventions/INDEX.md、 詳細 summary + カテゴリ index = conventions/README.md)"]
     lines += _tree_lines(items)
     return lines
 
@@ -372,6 +397,7 @@ def render_enum(entries):
         i += 1
     return (
         "> ドメイン固有規約は `conventions/` に分離 (**全列挙** = `conventions/*.md` の全 file・名前順、 "
+        "用事から引く索引 = [conventions/INDEX.md](conventions/INDEX.md)、 "
         "カテゴリ別 index = [conventions/README.md](conventions/README.md)。 本列挙・CLAUDE.md 構造 tree・README は "
         "`scripts/generate-tree.py` が各 file 冒頭の doc-meta frontmatter から自動生成 — 新規 file は doc-meta を書いて "
         "`--write` を回せば全生成物へ同時反映、 drift は CI / pre-commit の `--check` が検出。 "
@@ -397,6 +423,7 @@ def render_readme(entries):
         "# conventions/ — カテゴリ別 index",
         "",
         f"layer 1 (public) のドメイン固有規約 {n_docs} file をカテゴリ別に列挙する。"
+        "用事から引く短い索引は [INDEX.md](INDEX.md)、"
         "全 file の名前順 1 行列挙は [CONVENTIONS.md](../CONVENTIONS.md) 冒頭、"
         "リポ全体の構造 tree は [CLAUDE.md](../CLAUDE.md) を参照。",
         "",
@@ -415,6 +442,99 @@ def render_readme(entries):
             lines.append(f"  - {meta['summary']}")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
+
+
+_OPEN, _CLOSE = "(〔「『[（", ")〕」』]）"
+_SCENE_END = re.compile(r"(?:とき|時|前|瞬間|常時)$")
+_TAIL_PAREN = re.compile(r"\s*\([^()]*\)$")
+
+
+def split_scenes(when: str) -> list:
+    """when を「いつ読むか」 の場面ごとに分ける。 括弧の中では切らない。
+
+    区切り = ` + ` と、 場面の終わりの語 (とき・前・瞬間 …) の直後の ` / `・`・`。 後ろの 2 つは場面の中の
+    並べ書き (「外部 service / アプリを…」) にも使われるので、 手前が場面の終わりの形のときだけ区切りと読む。"""
+    parts, cur, depth, i = [], "", 0, 0
+    while i < len(when):
+        ch = when[i]
+        if ch in _OPEN:
+            depth += 1
+        elif ch in _CLOSE:
+            depth = max(0, depth - 1)
+        if depth == 0:
+            step = 0
+            if when.startswith(" + ", i):
+                step = 3
+            elif _SCENE_END.search(_TAIL_PAREN.sub("", cur).rstrip()):
+                step = 3 if when.startswith(" / ", i) else 1 if ch == "・" else 0
+            if step:
+                parts.append(cur.strip())
+                cur, i = "", i + step
+                continue
+        cur += ch
+        i += 1
+    parts.append(cur.strip())
+    return [p for p in parts if p]
+
+
+def index_scene(when: str):
+    """(最初の場面, ほかの場面が在るか)。 末尾の括弧書きが言い換え (= …) や anchor (#…) だけなら落とす。"""
+    scenes = split_scenes(when)
+    return re.sub(r"\s*\((?:=|#)[^()]*\)$", "", scenes[0]), len(scenes) > 1
+
+
+def render_index(entries):
+    """conventions/INDEX.md — 用事から規約を引く短い索引 (1 規約 1 行)。"""
+    docs = [(name, meta) for name, meta in entries if meta is not None]
+    lines = [
+        "<!-- doc-meta",
+        "when: 用事を始める前 (用事に合う規約があるかを引く)",
+        "category: harness-core",
+        "summary: 用事から引く短い索引 (scripts/generate-tree.py の生成物)",
+        "-->",
+        "# 用事から引く規約の索引",
+        "",
+        f"規約 {len(docs)} 本を 1 行ずつ、 file 名 — いつ読むか、 で並べる。 用事に合う行があれば、 その規約 (この file と同じ dir) を開いてから始める。",
+        "行末の「ほか」 = 読む場面がほかにもある。 合う行が見当たらないときは、 全部の場面と要約を用事の語で引く: "
+        "`grep -n '<用事の語>' README.md` (この file と同じ dir)。",
+        "この file は `scripts/generate-tree.py --write` が各規約の冒頭の `when` から作る (手で直さない)。",
+        "",
+    ]
+    for cat, title in CATEGORIES:
+        rows = [(name, meta) for name, meta in docs if meta["category"] == cat]
+        if not rows:
+            continue
+        lines += [f"## {title}", ""]
+        for name, meta in rows:
+            scene, more = index_scene(meta["when"])
+            # 数は出さない: 場面を足すたびに索引の行が変わり、 並列の session の差分が増える
+            lines.append(f"- `{name}` — {scene}" + (" (ほか)" if more else ""))
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+# 生成ブロックの中の link は案内と数えない (案内の文は手で書く行に要る)
+_AUTO_BLOCK = re.compile(r"<!-- AUTO-ENUM BEGIN.*?<!-- AUTO-ENUM END", re.S)
+
+
+def reach_problems(root: Path, entries, index_text: str) -> list:
+    """索引が 1 回で読めて、 入口から名指されているか。 破れを 1 行ずつ返す。"""
+    problems = []
+    size = len(index_text.encode("utf-8"))
+    if size > INDEX_MAX_BYTES:
+        problems.append(f"conventions/INDEX.md: {size} byte > {INDEX_MAX_BYTES} byte = 1 回で末尾まで読めない "
+                        "(各規約の doc-meta の when の最初の場面を短くする)")
+    for name, meta in entries:
+        if meta is not None and len(index_scene(meta["when"])[0]) > INDEX_LINE_MAX_CHARS:
+            problems.append(f"conventions/{name}: when の最初の場面が {INDEX_LINE_MAX_CHARS} 字を越える "
+                            "(索引に載るのは最初の場面だけ = 短く言い、 残りは ` + ` で後ろに分ける)")
+    for rel in ENTRY_FILES:
+        path = root / rel
+        if not path.is_file():
+            problems.append(f"{rel}: 入口の file が無い (generate-tree.py の ENTRY_FILES)")
+        elif "conventions/INDEX.md" not in _AUTO_BLOCK.sub("", path.read_text(encoding="utf-8")):
+            problems.append(f"{rel}: 入口なのに conventions/INDEX.md を名指していない = ここから来た人は規約に行き当たらない")
+    return problems
 
 
 # ---------------------------------------------------------------- splicing
@@ -439,7 +559,7 @@ def splice(text: str, begin_tag: str, end_tag: str, new_body_lines, label: str, 
 
 
 def build_outputs(root: Path):
-    """{path: new_text} と validation errors を返す。"""
+    """({path: new_text}, validation errors, 索引へ辿り着く道の破れ) を返す。"""
     errors = []
     tracked = tracked_files(root)
     conv_entries = collect_conventions(root, errors, tracked=tracked)
@@ -449,7 +569,7 @@ def build_outputs(root: Path):
     subdirs = [(n, SCRIPTS_SUBDIRS[n]["title"], collect_dir_files(root, f"scripts/{n}", errors, tracked=tracked)[0])
                for n in sub_names]
     if errors:
-        return {}, errors  # 源が不正なら render しない (不正 category 等で render が壊れるため)
+        return {}, errors, []  # 源が不正なら render しない (不正 category 等で render が壊れるため)
 
     outputs = {}
     claude_md = root / "CLAUDE.md"
@@ -468,6 +588,8 @@ def build_outputs(root: Path):
     outputs[conv_md] = text
 
     outputs[root / "conventions" / "README.md"] = render_readme(conv_entries)
+    index_text = render_index(conv_entries)
+    outputs[root / "conventions" / "INDEX.md"] = index_text
     outputs[root / "hooks" / "README.md"] = render_dir_readme(
         "Claude Code hooks", "hooks", hooks,
         "setup.sh が `~/.claude/hooks/` に symlink する hook 群 (`*.sh` / `*.py` のみ install 対象、 "
@@ -475,13 +597,13 @@ def build_outputs(root: Path):
     outputs[root / "scripts" / "README.md"] = render_dir_readme(
         "運用 script 群", "scripts", scripts,
         "リポ全体の構造 tree = [CLAUDE.md](../CLAUDE.md)。", subdirs=subdirs)
-    return outputs, errors
+    return outputs, errors, reach_problems(root, conv_entries, index_text)
 
 
 # ---------------------------------------------------------------- modes
 
 def run(root: Path, check: bool) -> int:
-    outputs, errors = build_outputs(root)
+    outputs, errors, unreachable = build_outputs(root)
     unregistered = unregistered_sources(root)
     if unregistered:
         print("⚠️ git に登録されていない file は生成物に入らない: " + ", ".join(unregistered)
@@ -515,7 +637,9 @@ def run(root: Path, check: bool) -> int:
             with open(path, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(new_text)
             print(f"📝 {rel}: regenerated")
-    return 1 if (check and drift) else 0
+    for line in unreachable:
+        print(f"❌ {line}")
+    return 1 if (check and (drift or unreachable)) else 0
 
 
 def selftest() -> int:
@@ -554,8 +678,11 @@ def selftest() -> int:
             "```", "",
         ]), encoding="utf-8")
         (tmp / "CONVENTIONS.md").write_text("\n".join([
-            "# 規約", "<!-- AUTO-ENUM BEGIN -->", "<!-- AUTO-ENUM END -->", "本文", "",
+            "# 規約", "用事の前に conventions/INDEX.md を引く", "<!-- AUTO-ENUM BEGIN -->", "<!-- AUTO-ENUM END -->", "本文", "",
         ]), encoding="utf-8")
+        for rel in ENTRY_FILES[1:]:
+            (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+            (tmp / rel).write_text("用事の前に <base>/claude-config/conventions/INDEX.md を引く\n", encoding="utf-8")
 
         # 1) write → 内容検証
         rc = run(tmp, check=False)
@@ -582,6 +709,45 @@ def selftest() -> int:
         readme = (tmp / "conventions" / "README.md").read_text(encoding="utf-8")
         check("AUTO-GENERATED" in readme and "alpha を使うとき" in readme, "README に when")
         check("エンジニアリング一般" in readme and "論文・発表・研究文書" in readme, "README にカテゴリ見出し")
+
+        # 1b) 索引: 1 規約 1 行、 最初の場面だけ、 翻訳 variant は載せない
+        index = tmp / "conventions" / "INDEX.md"
+        text = index.read_text(encoding="utf-8")
+        check(re.findall(r"^- `([^`]+)`", text, re.M) == ["beta.md", "alpha.md"], "索引に全規約が 1 行ずつ (variant は無し)")
+        check(split_scenes("remote (WiFi ADB + CDP) を使うとき + 直すとき") == ["remote (WiFi ADB + CDP) を使うとき", "直すとき"],
+              "括弧の中の + では切らない")
+        check(split_scenes("外部 service / アプリを操作するとき") == ["外部 service / アプリを操作するとき"],
+              "場面の中の並べ書きの / では切らない")
+        check(split_scenes("甲を組むとき / 乙を読むとき・丙の前") == ["甲を組むとき", "乙を読むとき", "丙の前"],
+              "場面の終わりの直後の / と ・ では切る")
+        check(index_scene("甲の前 (= 乙の瞬間) + 丙") == ("甲の前", True) and index_scene("甲 (乙) のとき (#x)") == ("甲 (乙) のとき", False),
+              "言い換えと anchor の括弧だけを落とし、 ほかの場面が在るかを出す")
+
+        # 1c) 索引へ辿り着く道の破れは --check が止める (壊す前は通ることも見る)
+        check(run(tmp, check=True) == 0, "壊す前の --check は exit 0")
+        index.write_text("\n".join(l for l in text.splitlines() if "alpha.md" not in l) + "\n", encoding="utf-8")
+        check(run(tmp, check=True) == 1, "索引から 1 規約が漏れたら exit 1")
+        run(tmp, check=False)
+        for rel in ENTRY_FILES:
+            keep = (tmp / rel).read_text(encoding="utf-8")
+            (tmp / rel).write_text(keep.replace("conventions/INDEX.md を引く", "conventions/ を見る"), encoding="utf-8")
+            check(run(tmp, check=True) == 1, f"入口 {rel} の行が欠けたら exit 1")
+            (tmp / rel).write_text(keep, encoding="utf-8")
+        alpha = tmp / "conventions" / "alpha.md"
+        keep = alpha.read_text(encoding="utf-8")
+        alpha.write_text(keep.replace("alpha を使うとき", "あ" * INDEX_LINE_MAX_CHARS + "のとき"), encoding="utf-8")
+        run(tmp, check=False)
+        check(run(tmp, check=True) == 1, "最初の場面が長すぎたら、 書き直した後でも exit 1")
+        alpha.write_text(keep, encoding="utf-8")
+        body = "<!-- doc-meta\nwhen: " + "い" * (INDEX_LINE_MAX_CHARS - 2) + "とき\ncategory: infra\nsummary: s\n-->\n"
+        many = [tmp / "conventions" / f"many-{i:03d}.md" for i in range(INDEX_MAX_BYTES // INDEX_LINE_MAX_CHARS)]
+        for path in many:
+            path.write_text(body, encoding="utf-8")
+        run(tmp, check=False)
+        check(run(tmp, check=True) == 1, "索引が 1 回で読める大きさを越えたら、 書き直した後でも exit 1")
+        for path in many:
+            path.unlink()
+        run(tmp, check=False)
 
         # 2) idempotent: 直後の check が clean
         check(run(tmp, check=True) == 0, "write 直後の --check が exit 0 (idempotent)")

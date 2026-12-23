@@ -1013,6 +1013,10 @@ sections:
     legacy: "8.99"
     level: 3
     title: "8.99 違反に見えた行為は、 規則の割り当てどおりのことがある — 見張りを締める前に、 その行為をどの文がだれに割り当てているかを引く"
+  - id: reachable-from-every-entry
+    legacy: "8.100"
+    level: 3
+    title: "8.100 正本と参照が揃っていても、 その層の観客の入口から辿れるとは限らない — 書いた人の個人の層を外して試す"
   - id: environment-literal-placement
     legacy: "24"
     level: 2

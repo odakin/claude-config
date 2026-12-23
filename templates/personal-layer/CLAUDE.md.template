@@ -25,6 +25,8 @@
 
 ## 共通規約参照（claude-config、public）
 
+**用事を始める前に、`<base>/claude-config/conventions/INDEX.md` を末尾まで読む**（1 回の Read で入る長さ。`<base>` = この個人層と claude-config が並ぶ dir）。規約 1 本につき 1 行で「いつ読むか」が並んでいるので、用事に合う行があれば、その規約を開いてから始める。リポの作業でない用事（書類・調べもの・機械の設定など）や、進め方を聞かれただけのときも同じ。合う行が無ければそのまま進める。一言で答えの出る質問と雑談では引かない。
+
 - 共通: `<base>/CONVENTIONS.md`（→ `claude-config/CONVENTIONS.md` への symlink）
 - MCP: `<base>/claude-config/conventions/mcp.md`
 - 共有リポ: `<base>/claude-config/conventions/shared-repo.md`

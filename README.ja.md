@@ -172,7 +172,9 @@ ln -s claude-config/CONVENTIONS.md CONVENTIONS.md
 
 ## コンテキスト予算
 
-claude-config 自体の auto-load はほぼ空: デフォルトの `<base>/CLAUDE.md` は約 25 行、`CONVENTIONS.md` は pointer 経由で到達するため Claude が実際に読み込んだ時にしかトークンを消費しない。素の状態では Claude Code のセッション開始 context にほとんど何も追加しない。
+claude-config 自体の auto-load はほぼ空: デフォルトの `<base>/CLAUDE.md` は約 35 行、`CONVENTIONS.md` は pointer 経由で到達する。素の状態では Claude Code のセッション開始 context にほとんど何も追加しない。
+
+トークンを使うのは、最初の用事を頼んだとき。デフォルトの入口は、短い索引 [`conventions/INDEX.md`](conventions/INDEX.md)（規約 1 本につき 1 行、約 1 万トークン）を読ませ、用事に合う行の規約だけを開かせる（一言で答えの出る質問では引かない）。`<base>` そのもので Claude を始めると、リポの中の file を最初に読んだときに、Claude Code は claude-config 自身のずっと大きい `CLAUDE.md` も読み込む。自分の仕事の dir で始めれば読み込まない（実測）。
 
 個人層やサブプロジェクトの `CLAUDE.md` を足すと、**合計 auto-load サイズ**を監視する必要が出てくる — Claude Code は作業ディレクトリから親方向に `CLAUDE.md` を全て auto-load するため、各階層が積み上がる。
 

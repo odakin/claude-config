@@ -13,8 +13,11 @@ directories above this file.
 ## Route before acting
 
 Read the applicable high-level safety and workflow rules in `CONVENTIONS.md`.
-Then use `conventions/README.md` to load only the runbook whose trigger matches
-the task. Do not bulk-load the convention directory.
+Then read `conventions/INDEX.md` to its end (one line per runbook: when to read
+it; it fits in one read) and load only the runbook whose line matches the task.
+When no line matches, search `conventions/README.md`, which lists every trigger
+and a summary, for the task's own words. Do not bulk-load the convention
+directory.
 
 Use the existing reusable scripts from `scripts/` when the selected runbook
 identifies one. Preserve their validation or render-and-inspect steps; a
@@ -51,7 +54,7 @@ than relying on a secondary summary.
   the completion report; it requires explicit dirty/ahead/behind and live
   remote-head verification.
 - **PDF, DOCX, XLSX, PPTX, forms, or print artifacts:** the office and PDF
-  runbooks indexed in `conventions/README.md`, plus Codex's corresponding
+  runbooks indexed in `conventions/INDEX.md`, plus Codex's corresponding
   document, spreadsheet, presentation, or PDF capabilities.
 - **LaTeX, papers, talks, research data, or scientific computing:** route from
   the index to the relevant research runbook and use the established project

@@ -7,6 +7,10 @@ sections:
   - id: toc
     level: 2
     title: "目次"
+  - id: entry-index-for-everyone
+    legacy: "2026-12-23"
+    level: 2
+    title: "2026-12-23: 個人層を持たない人の入口から規約に行き当たる形"
   - id: policy-before-implementation-placement
     legacy: "2026-11-07"
     level: 2

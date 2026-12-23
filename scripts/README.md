@@ -211,6 +211,7 @@
 - **[drive-upload-share.py](drive-upload-share.py)** — ローカル file を Google Drive に upload し、 共有して URL を返す (engine)。
 - **[dropbox-root.sh](dropbox-root.sh)** — Dropbox install root を OS 横断で resolve（dropbox-refs 規約用）
 - **[enhance-scan.py](enhance-scan.py)** — 手書き文書の撮影写真の可読化: 紙の切り出し + 照明ムラ除去 + コントラスト伸張 + タイル出力。
+- **[entry-reach-trial.py](entry-reach-trial.py)** — 個人層も本人の設定も無い一時の環境で headless の Claude に用事を頼み、 layer 1 の正しい規約を開くかを数える
 - **[expand-display-math.py](expand-display-math.py)** — Expand the manuscript's display-math wrapper macros into real environments.
 - **[explain-sensitive-hits.py](explain-sensitive-hits.py)** — 実名 gate (Tier B) の finding を「どの種類の term が・どの行で」 当たったかに分解する (手元で判断する道具)。
 - **[find-openpyxl-writers.py](find-openpyxl-writers.py)** — 「openpyxl で読んで保存する script」 × 「その script が読む雛形が図形・form control・画像を持つ」 を列挙する fleet 検出 (紙から黙って消える経路の棚卸し、 office-automation.md#openpyxl-destroys-drawings)。
@@ -470,6 +471,8 @@
 - **[sync-hook-settings.test.sh](sync-hook-settings.test.sh)** — 層1 hook の配線 (symlink + settings の entry) を揃える script の test
 - **[sync-permission-rules.py](sync-permission-rules.py)** — settings.json の permission rule を spec (JSON) の宣言どおりに揃える (冪等)
 - **[sync-protected-dirs.py](sync-protected-dirs.py)** — 「触る前に確認を出す dir」 の宣言を machine-local の一覧 file に配る (冪等)
+- **[sync-root-entry.sh](sync-root-entry.sh)** — <base>/CLAUDE.md と <base>/AGENTS.md (個人層の無い人の入口) を、 手で直していない時だけ今の雛形に揃える
+- **[sync-root-entry.test.sh](sync-root-entry.test.sh)** — 個人層の無い人の入口が、 git pull だけで新しくなり、 手で直した file は 1 字も変わらないかの test
 - **[test-worker-safety-stop.py](test-worker-safety-stop.py)** — synthetic regression checks for refusal handling and duplicate guidance.
 - **[test_codex_close_one_pass.py](test_codex_close_one_pass.py)** — codex-thread-close.py が、 終わった Codex の窓を 1 回の締めで閉じられるかの試験: 窓の残りでないもの (名が出ただけの依頼・別の窓の差分・親の締めの頼みの直後の時計) を残す理由に数えず、 本物の残りは今までどおり残す。 合成の記録と一時の git だけ。
 - **[test_codex_close_settlement.py](test_codex_close_settlement.py)** — Regression cases for a review handoff, worker reassignment and a delivered shared-file row.

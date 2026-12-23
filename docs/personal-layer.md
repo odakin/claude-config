@@ -239,7 +239,7 @@ Pattern that has worked (instances: an asset ledger since 2026-03, a medical led
 ## <a id="faq"></a>FAQ
 
 **Q. Is the personal layer required?**
-No. claude-config works without one. The default `~/Claude/CLAUDE.md` from `templates/root-CLAUDE.md.default` is installed instead.
+No. claude-config works without one. The default `~/Claude/CLAUDE.md` from `templates/root-CLAUDE.md.default` is installed instead. As long as you have not edited it, `git pull` in claude-config also brings it up to date (`scripts/sync-root-entry.sh`); an edited file is left as it is.
 
 **Q. Should the personal layer be a git repo?**
 Recommended for cross-machine sync, but a local-only directory is fine. Both work with the marker-file detection.

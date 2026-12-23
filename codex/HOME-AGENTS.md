@@ -17,9 +17,10 @@ read that nested root `AGENTS.md` manually. Sources:
 `CONVENTIONS.md#agent-instruction-entrypoints` and
 `codex/PARITY.md#project-instruction-discovery`.
 
+Before any task, match it in `conventions/INDEX.md`.
 Use the `claude-config-conventions` skill for this Codex integration and treat
 `codex/PARITY.md#codex-integration-sot` as its technical source of truth. Use
-`claude-config-operations` for covered runbooks and reusable scripts, and
+`claude-config-operations` for runbooks and reusable scripts, and
 `codex-automation-routing` for reminders, schedules, monitors, and follow-ups.
 
 Before writing math replies, read and apply

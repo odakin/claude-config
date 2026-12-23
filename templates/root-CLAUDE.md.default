@@ -3,6 +3,12 @@
 > このファイルは個人層を持たないユーザー向けのデフォルト `<base>/CLAUDE.md`。
 > claude-config の setup.sh が個人層 (`.claude-personal-layer` マーカーを持つディレクトリ) を見つけられなかった場合に設置される。
 
+## 用事を始める前に: 規約の索引を引く
+
+用事を頼まれたら、答えや作業の前に `<base>/claude-config/conventions/INDEX.md` を末尾まで読む（1 回の Read で入る長さ。`<base>` = この file の在る dir）。規約 1 本につき 1 行で「いつ読むか」が並んでいるので、用事に合う行があれば、その規約を開いてから始める。
+
+リポの作業でない用事（書類・調べもの・機械の設定など）や、進め方を聞かれただけのときも同じ。合う行が無ければそのまま進める。一言で答えの出る質問と雑談では引かない。
+
 ## 共通規約
 
 このマシンで Claude Code を使うときの共通規約は `<base>/CONVENTIONS.md`（`claude-config/CONVENTIONS.md` の symlink）。

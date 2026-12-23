@@ -181,7 +181,9 @@ Everything else (hooks, permissions, mass repo cloning, launchd agents) stays op
 
 ## Context budget
 
-claude-config itself ships a near-empty auto-load: the default `<base>/CLAUDE.md` is ~25 lines and `CONVENTIONS.md` is reached via pointer, costing tokens only when Claude actually reads it. Out of the box, claude-config adds almost nothing to Claude Code's session-start context.
+claude-config itself ships a near-empty auto-load: the default `<base>/CLAUDE.md` is ~35 lines and `CONVENTIONS.md` is reached via pointer. Out of the box, claude-config adds almost nothing to Claude Code's session-start context.
+
+The cost comes with the first real task. The default entry asks Claude to read one short index, [`conventions/INDEX.md`](conventions/INDEX.md) (one line per convention, about 10K tokens), and to open only the conventions whose line matches; one-line questions skip it. If you start Claude in `<base>` itself, the first file it reads inside the repo also makes Claude Code load claude-config's own, much larger `CLAUDE.md`; started in your own project directory, it does not (measured).
 
 Once you add a personal layer or sub-project `CLAUDE.md`s, watch the **combined auto-load size** — Claude Code auto-loads every `CLAUDE.md` from the working directory up the tree, so layers accumulate.
 

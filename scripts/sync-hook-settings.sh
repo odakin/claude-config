@@ -10,6 +10,8 @@
 #   0. skill: claude-config の skills/<name>/ (誰でも使う skill) を ~/.claude/skills/ (と ~/.codex/skills/) に (scripts/install-shared-skills.sh)
 #   0b. snapshot: shell snapshot の PATH 修正係の launchd agent を、 設定フォルダ全部の snapshot を見張る形に (macOS、
 #             既定の settings のときだけ、 --no-link でも。 scripts/install-snapshot-path-fix.sh)
+#   0c. 入口: 個人層の無い人の <base>/CLAUDE.md・AGENTS.md を、 手で直していない時だけ今の雛形に (既定の settings で
+#             --no-link でないとき = post-merge の呼び方のときだけ。 scripts/sync-root-entry.sh)
 #   1. link:  entry が参照する hook file (hooks/<name>) の symlink を張る。 無いもの・壊れた symlink
 #             (= 指す先が消えた。 例: 他の層から本 repo へ移設された hook) だけを張り直し、 生きている
 #             symlink と通常 file (Windows の copy 方式) は触らない。 Windows は copy で置く
@@ -76,6 +78,14 @@ if [ "$SETTINGS" = "$HOME/.claude/settings.json" ] && [ -f "$ROOT/scripts/instal
   else
     bash "$ROOT/scripts/install-snapshot-path-fix.sh" --quiet
   fi
+fi
+
+# ---------- 0c. <base> の入口 (個人層の無い人の CLAUDE.md・AGENTS.md。 jq 不要) ----------
+# --no-link の呼び元 (setup.sh・個人層の session 開始の bootstrap) では走らせない = setup.sh は Step 5a が自分で置き、
+# 1 回だけの知らせを、 読む人のいない裏の呼び出しで使い切らない
+if [ "$SETTINGS" = "$HOME/.claude/settings.json" ] && [ "$LINK" -eq 1 ] && [ "$CHECK" -eq 0 ] \
+    && [ -f "$ROOT/scripts/sync-root-entry.sh" ]; then
+  bash "$ROOT/scripts/sync-root-entry.sh"
 fi
 
 if ! command -v jq >/dev/null 2>&1; then

@@ -4,6 +4,7 @@
 
 ## <a id="toc"></a>目次
 
+- [2026-12-23: 個人層を持たない人の入口から規約に行き当たる形 (短い索引 + pull で届く入口 + 辿れるかの検査)](#entry-index-for-everyone)
 - [2026-11-07: 「方針を先に出してから実装する」 を独立の規約 file に置き、 返信版をそこへ統合する](#policy-before-implementation-placement)
 - [2026-10-31: RC server の中身を beat に載せ、 古い server は機械が起こし直す](#rc-detail-and-unattended-refresh)
 - [2026-09-29: 規則の文書の変更の報告 — 差し戻しの後も照合し、 他の session の分は file ごとに畳み、 書かれていた記録は証拠から照合し直す](#additive-echo-bookkeeping)
@@ -54,6 +55,21 @@
 - [2026-05-18: PDF Read tool fallback hook 設計判断](#pdf-read-fallback-hook)
 
 ---
+
+## <a id="entry-index-for-everyone"></a>2026-12-23: 個人層を持たない人の入口から規約に行き当たる形
+
+**問題** (実測): 全部の規約に「いつ読むか」 が在り、 そこから一覧も 3 つ生成していたのに、 個人層を持たない人の入口 (`templates/root-CLAUDE.md.default` を写した `<base>/CLAUDE.md`) はどれも名指していなかった。 自分の作業 dir で始めた Claude は、 頼まれた用事の規約を 1 度も開かなかった。 一般則 = [`#reachable-from-every-entry`](docs/convention-design-principles.md#reachable-from-every-entry)。
+
+**判断**:
+1. 用事から引く短い索引 [`conventions/INDEX.md`](conventions/INDEX.md) を `scripts/generate-tree.py` の 6 つめの生成物にする。 載せるのは doc-meta の `when` の最初の場面だけ。 上限は byte で決める (Read と `cat` のどちらでも 1 回で末尾まで入る大きさ)。
+2. 入口の file から索引を名指す。 名指しの欠け・索引の漏れ・大きさは `generate-tree.py --check` が止める (CI が前から回している検査の中 = 配線を増やさない)。
+3. 既に setup を済ませた人の入口は `scripts/sync-root-entry.sh` が pull で揃える。 中身が過去に配った雛形のどれかと同じときだけ差し替え、 手で直した file には触らない。 「過去に配った版」 は git の履歴から引く。
+
+**採らなかった案**: `conventions/README.md` を入口にする (要約つきで、 1 回の Read に入らない) / `CONVENTIONS.md` の冒頭の列挙に「いつ読むか」 を足す (その file を開くたびに全部を払う) / 入口を claude-config への symlink にする (手で直せなくなる) / post-merge hook の本文に差し替えを書く (hook の本文は setup.sh を回し直した人にしか届かない = 本文が前から呼んでいる `sync-hook-settings.sh` に足した)。
+
+**残る穴**: その呼び出しを持たない古い post-merge hook の人と、 jq の無い機には、 pull では届かない (`setup.sh` を回せば届く)。 索引に載らない後ろの場面は、 索引の頭の案内どおり `conventions/README.md` を語で引く。
+
+**確かめ方**: `scripts/entry-reach-trial.py` (個人層も本人の設定も無い一時の環境で用事を頼み、 開いた規約を数える)。 入口の文・索引の形を変えたら、 変える前と後で回す。
 
 ## <a id="policy-before-implementation-placement"></a>2026-11-07: 「方針を先に出してから実装する」 を独立の規約 file に置き、 返信版をそこへ統合する
 

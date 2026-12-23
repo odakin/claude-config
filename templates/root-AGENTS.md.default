@@ -5,6 +5,11 @@ This directory is the base directory that holds the repositories, not a reposito
 Read `CLAUDE.md` in this directory before acting; it is the home instruction file (the personal layer's, when one
 is installed). The shared conventions are `CONVENTIONS.md` here (a link into `claude-config`).
 
+**Before starting any task — including one outside a repository, or a question about how to go about something —
+read `claude-config/conventions/INDEX.md` here to its end** (one line per convention: when to read it; it fits in
+one read). If a line matches the task, open that convention before answering or acting. Skip this for a question
+with a one-line answer.
+
 **When the work is in a repository under this directory, read that repository's root `AGENTS.md` first, then its
 `CLAUDE.md` and `SESSION.md`, and follow their task-relevant pointers before acting.** Codex builds its instruction
 chain once per task, so a repository entered after task startup is not added automatically — read its entry point
