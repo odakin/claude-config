@@ -1,7 +1,7 @@
 <!-- doc-meta
 when: 講演・セミナー・発表の準備をするとき + 発表のデッキを仕上げる前 (= 終幕の直前に「まとめ」 の頁があるか、 #summary-slide)
 category: paper
-summary: 講演のしかた (= Robert Geroch "Suggestions For Giving Talks" arXiv:gr-qc/9703019 の own-words ダイジェスト、 主題選択 / 3-4 メッセージ構成 / 導入は全体の 1-5 / 視覚資料は図>言葉>式 / 1h で非自明な式 5 本・スライド 10 枚 / 質問は完全に正直に 等。 セミナー・JC・卒論発表の準備時に読む、 英語本体)
+summary: 講演のしかた (= Robert Geroch "Suggestions For Giving Talks" arXiv:gr-qc/9703019 の own-words ダイジェスト、 主題選択 / 3-4 メッセージ構成 / 導入は全体の 1-5 / 視覚資料は図>言葉>式 / 1h で非自明な式 5 本・スライド 10 枚 / 質問は完全に正直に 等。 現場の追記 = 「まとめ」 の頁 (#summary-slide) / 頁の記号は、 足す前に書き下した形を組み、 残す記号は使う頁で説明する (#slide-symbols)。 セミナー・JC・卒論発表の準備時に読む、 英語本体)
 -->
 # Giving talks — Robert Geroch's suggestions, distilled
 
@@ -127,6 +127,9 @@ the structure of your talk.
 - It is sometimes right to say something technically incomplete, or even slightly wrong, to
   keep a message clear. Clarity and forward motion beat completeness. Cut tangents entirely.
 
+(How to decide which symbols a slide keeps, and where to explain them, is a field note, not from Geroch:
+[Slide symbols](#slide-symbols).)
+
 ## 5. The conclusion
 
 - Summarize the main points in non-technical language, restate the context, and pull the
@@ -160,6 +163,9 @@ the structure of your talk.
   matter — and where possible eliminate an equation entirely via a symbol or a sentence.
 - **Slide count.** Aim for **about ten slides per hour**, each on screen and under discussion
   roughly 70% of the time.
+
+(When one symbol should stand for a whole expression on a slide is a field note, not from Geroch:
+[Slide symbols](#slide-symbols).)
 
 ## 7. Delivery and general suggestions
 
@@ -227,6 +233,30 @@ Lessons from preparing and delivering a 2026 conference talk, kept separate from
   done, check three things: the slide exists, its title is the plain word, and each numbered line matches a
   message title in the body. A deck built page by page from a plan can lose it with no build error and no
   failed check, and a summary box at the end of each message can hide the gap (measured).
+- <a id="slide-symbols"></a>**Slide symbols: write the expression out before adding a shorthand, and leave no symbol
+  unexplained.** This is the one place this rule is written; other documents point here. A reader of a paper can turn
+  back a page. An audience cannot, so every symbol on a slide is one more thing it has to remember.
+  - **Typeset the written-out slide first.** Add the shorthand only if the written-out version does not fit or cannot
+    be read. Do not guess the length: a shorthand also costs a definition on the slide, and the written-out slide can
+    come out shorter (measured). The criterion by number of uses is
+    [writing-discipline.md#symbol-definition-economy](writing-discipline.md#symbol-definition-economy).
+  - **Do not carry shorthands over from your notes, the manuscript, or a check script.** There they save the writer's
+    effort. On a slide they cost the audience's memory.
+  - **Say what a symbol is on every slide that uses it.** A symbol that is not standard in the field gets a short
+    definition there even if an earlier slide defined it: slides are reopened in the middle, and backup slides are shown
+    out of order. If the deck explains a symbol nowhere, add a backup slide with its definition right after the slide
+    where it first appears.
+  - **One letter, one meaning; one quantity, one symbol.** Before using a letter for something new, search the whole
+    deck for it, backup slides included.
+  - **Definition slides and corrections need the closest check.** They are written to remove unexplained symbols, and
+    they easily bring in new ones or reuse a letter that already means something else (measured). Write them with
+    symbols the deck already has, and say what each new parameter and index is.
+  - **When one symbol is questioned, look at all the others in the deck the same way,** not only at that one.
+  - **Before the deck goes out, take each slide alone** and list the symbols that someone who opens only that slide
+    could not read. Make the list again for the corrected version.
+  - **Whoever inserts a slide drafted by someone else returns it before inserting it** if it has an unexplained symbol,
+    two symbols for one quantity, or one letter with two meanings. A remark sent after the insertion leaves the slide
+    in front of the audience as it is (measured).
 - **Label an educational use as a proposal until it has been evaluated.** A classroom activity can invite prediction,
   action, and explanation without claiming a measured learning effect. Say that it is a suggested use when no student
   data or assessment supports an outcome claim.
