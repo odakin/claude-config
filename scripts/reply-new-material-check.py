@@ -30,7 +30,9 @@ referee には読めない (実測)。 批判役は返答書と referee の報�
 見ないもの: 言い換えた主張の新しさ (節・図・式の番号に出ないもの)、 番号を書かずに節の題で引く参照、 原稿の番号が
 返答書の想定と違うとき (今の原稿に無い番号として出るだけ)、 定義の文の中身が正しいか。 式は label で照らすので、
 投稿の後に label だけを足した式は新しいと出る (--current-tex を渡すと、 その式の行が投稿版の tex に字面で在るかも見て
-外し、 relabeled_equations に名を出す。 実測 = 投稿版にある式に後で label を足し、 新しい式と出た)。
+外し、 relabeled_equations に名を出す。 実測 = 投稿版にある式に後で label を足し、 新しい式と出た)。 節も同じ = 投稿の後に題を
+付けた・変えただけの節は、 --current-tex と --submitted-tex を渡すと、 本文 (次の見出しまで) の文の 8 割以上が投稿版に在れば外し、
+retitled_sections に題と割合を出す (実測 2 回 = 題を付けただけの節が「投稿版に無い」 と出て、 問いの推す答えに入った)。
 """
 from __future__ import annotations
 
@@ -64,6 +66,45 @@ def _norm_tex(s: str) -> str:
     return s
 
 
+HEADING = re.compile(r"\\(?:sub)*section\*?\s*(?:\[[^\]]*\])?\{|\\appendix\b|\\begin\{thebibliography\}|\\bibliography\b|\\end\{document\}")
+RETITLED_SHARE = 0.8    # 本文の文 (字数で数える) のうち、 投稿版に在る割合がこれ以上なら「題だけが新しい」
+RETITLED_MIN = 120      # 寄せた本文がこれより短い節は、 割合で決めない (1 文だけの節は偶然に合う)
+
+
+def _key(s: str) -> str:
+    """題の照合の形 = 命令の名を落として、 文字と数字だけにする。"""
+    return re.sub(r"[\W_]+", "", re.sub(r"\\[a-zA-Z]+", "", s)).lower()
+
+
+def _section_body(tex: str, title: str) -> str | None:
+    """今の原稿の tex から、 その題の節の本文 (次の見出しまで) を取り出す。 題が 1 つに決まらなければ None。"""
+    hits = []
+    for m in HEADING.finditer(tex):
+        if not m.group(0).endswith("{"):
+            continue
+        depth, j = 1, m.end()
+        while j < len(tex) and depth:
+            depth += {"{": 1, "}": -1}.get(tex[j], 0)
+            j += 1
+        if _key(tex[m.end():j - 1]) == _key(title):
+            nxt = HEADING.search(tex, j)
+            hits.append(tex[j:nxt.start() if nxt else len(tex)])
+    return hits[0] if len(hits) == 1 else None
+
+
+def _share_in(body: str, sub_norm: str) -> tuple[float, int]:
+    """本文の文のうち、 投稿版 (寄せた形) に在る割合 (字数で) と、 数えた字数。 参照の番号と引用の key の違いは数えない。"""
+    body = re.sub(r"\\(?:eq|c|C|auto|page)?ref\{[^}]*\}|\\cite[a-z]*(?:\[[^\]]*\])*\{[^}]*\}", "\x00", body)
+    total = found = 0
+    for sent in re.split(r"(?<=[.?!])\s+|\n\s*\n", body):
+        for part in sent.split("\x00"):
+            n = _norm_tex(part)
+            if len(n) >= 12:
+                total += len(n)
+                found += len(n) if n in sub_norm else 0
+    return (found / total if total else 0.0), total
+
+
 def analyse(reply: str, current: rl.ManuscriptIndex, submitted: rl.ManuscriptIndex, *, submitted_tex: str | None,
             quote_macro: str, item_macro: str, referee_macro: str, font_macros: set[str],
             conventional: list[str], new_phrases: list[str], current_tex: str | None = None) -> dict:
@@ -71,6 +112,7 @@ def analyse(reply: str, current: rl.ManuscriptIndex, submitted: rl.ManuscriptInd
     sub_norm = _norm_tex(rl.strip_comments(submitted_tex)) if (submitted_tex and current_tex) else None
     cur_clean = rl.strip_comments(current_tex) if current_tex else None
     relabeled: list[str] = []
+    retitled: dict[str, float] = {}
 
     def new_item(it) -> bool:
         if not rl.is_new(it, submitted):
@@ -81,6 +123,13 @@ def analyse(reply: str, current: rl.ManuscriptIndex, submitted: rl.ManuscriptInd
                 if it.label not in relabeled:
                     relabeled.append(it.label)
                 return False
+        if it.kind == "section" and sub_norm is not None:
+            body = _section_body(cur_clean, it.title)
+            if body:
+                share, size = _share_in(body, sub_norm)
+                if size >= RETITLED_MIN and share >= RETITLED_SHARE:
+                    retitled[f"{it.shown} {' '.join(it.title.split())[:60]}"] = round(share, 2)
+                    return False
         return True
     answers = rl.segment_answers(text, quote_macro, item_macro)
     new_re = re.compile("|".join(new_phrases), re.I)
@@ -160,6 +209,7 @@ def analyse(reply: str, current: rl.ManuscriptIndex, submitted: rl.ManuscriptInd
                                "answer": a0.label if a0 else "(答えの外)", "status": status, "defined_line": def_line,
                                "in_submitted": (key in sub_keys) if submitted_tex is not None else None})
     out["relabeled_equations"] = relabeled
+    out["retitled_sections"] = retitled
     out["counts"] = {
         "answers_using_new": len({x["answer"] for x in out["answers"]}),
         "new_not_said": sum(1 for x in out["answers"] if not x["new_said"]),
@@ -188,6 +238,9 @@ def render(res: dict) -> str:
     if res.get("foreign_refs"):
         lines.append(f"  (引いた論文の番号として照らさなかった参照 {len(res['foreign_refs'])} 件: "
                      + ", ".join(f"行 {x['line']} {x['ref']}" for x in res["foreign_refs"][:6]) + ")")
+    if res.get("retitled_sections"):
+        lines.append("  (題だけが投稿の後のもので、 本文は投稿版に在る節 = 新しい節に数えない: "
+                     + ", ".join(f"{k} (本文の {v:.0%})" for k, v in res["retitled_sections"].items()) + ")")
     for x in res["outside_answers"]:
         if x["new"] or not x["resolved"]:
             tag = "投稿版に無い" if x["new"] else ("label の付いた式に無い番号" if "Eq" in x["ref"] else "今の原稿に無い番号")
@@ -273,6 +326,24 @@ def selftest() -> int:
                    conventional=[], new_phrases=DEFAULT_NEW)
     check(not any(x["kind"] == "equation" for x in res3["answers"]) and res3["relabeled_equations"] == ["eq:added"],
           "投稿の後に label だけを足した式は新しいと出さない")
+    # 投稿の後に題を付けただけの節 (本文は投稿版に在る) は新しい節と出さない。 中身も新しい節は出し続ける
+    old_body = ("The detector counts every event above the threshold. The rate is then fitted with one free parameter. "
+                "We repeat the fit for ten values of the threshold, as shown in Fig.~\\ref{fig:a}, and find no change. ")
+    new_body = ("We now compare two detectors with different thresholds. Their rates differ by a constant factor. "
+                "The factor follows from the area of each detector and does not depend on the threshold at all. ")
+    subm = r"\begin{document}\section{Method}" + old_body + r"\section{End} Done. \end{document}"
+    def with_body(body):
+        cur5 = (r"\begin{document}\section{Method} Intro.\subsection{Added part}\label{s:new}" + body.replace("fig:a", "fig:b")
+                + r"\subsection{Old part} x \end{document}")
+        return analyse(SELF_REPLY, cur, sub, submitted_tex=subm, current_tex=cur5, quote_macro="Q", item_macro="A",
+                       referee_macro="R", font_macros=set(), conventional=[], new_phrases=DEFAULT_NEW)
+    r5, r6, r7 = with_body(old_body), with_body(new_body), with_body(old_body[:55] + new_body)
+    is_out = lambda r: any(x["kind"] == "section" and x["answer"] == "A1-1" for x in r["answers"])
+    check(not is_out(r5) and list(r5["retitled_sections"].values()) == [1.0] and "新しい節に数えない" in render(r5),
+          "投稿の後に題を付けただけの節は、 新しい節と出さず、 題と割合を出す")
+    check(is_out(r6) and not r6["retitled_sections"], "中身も新しい節は、 新しい節と出し続ける")
+    check(is_out(r7), "本文の一部だけが投稿版に在る節は、 新しい節と出し続ける")
+    check(is_out(with_body("Short. ")), "短すぎる節は、 割合で決めずに出す")
     # 引いた論文の節・図・式 (所有の語・文献の番号が前にある) は自分の原稿と照らさない。 自分の原稿の参照は出し続ける
     cited = SELF_REPLY.replace(
         "Yes; this is shown in Sec.~II\\,A, where the rate $\\kappa_j$ is used.",
