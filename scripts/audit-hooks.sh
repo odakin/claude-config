@@ -54,12 +54,26 @@ fi
 
 # settings.json から全 hook command path を抽出
 # bash 3.2 compatible: mapfile 不使用、 while read で配列構築
+hook_file_of() {   # $1 = settings の command 1 行 → hook の file の語 (読めなければ空)
+    set -f   # glob を展開しない
+    # shellcheck disable=SC2086
+    set -- $1
+    set +f
+    while [ $# -gt 0 ]; do
+        case "${1##*/}" in env|exec|nice|bash|sh|zsh|python|python3|node) shift; continue ;; esac
+        case "$1" in -*|[A-Za-z_]*=*) shift; continue ;; esac
+        break
+    done
+    printf '%s' "${1:-}"
+}
 registered_files=()
 while IFS= read -r cmd; do
     [ -z "$cmd" ] && continue
-    # command は "path [args...]" 形式がありうる (例: session-commit-nudge.sh track)
-    # → 第 1 token だけを file path として扱う (この repo の hook path は space を含まない前提)
-    cmd="${cmd%% *}"
+    # command は "path [args...]" 形式と、 "python3 path [args...]" のように解釈系・env・VAR=値 が先に立つ形がありうる
+    # → それらと option を飛ばした最初の語を file path として扱う (この repo の hook path は space を含まない前提)。
+    # 1 語目だけを読んでいた間、 python3 で起動する hook が「orphan: python3」 と「not registered」 の 2 行で出た (実測)
+    cmd="$(hook_file_of "$cmd")"
+    [ -z "$cmd" ] && continue
     # ~/... を $HOME に expand
     expanded="${cmd/#\~/$HOME}"
     registered_files+=("$expanded")

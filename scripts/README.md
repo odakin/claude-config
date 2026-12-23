@@ -30,6 +30,7 @@
 - **[audit-codex-integration.sh](audit-codex-integration.sh)** — Codex 導入と指定 repo の root AGENTS.md / Git gate を read-only で確認する
 - **[audit-codex-integration.test.sh](audit-codex-integration.test.sh)** — Codex integration audit の fixture test
 - **[audit-hooks.sh](audit-hooks.sh)** — 4 軸 hook 配信 audit (= silent malfunction の構造的検出、 (d) は自動部分のみ)
+- **[audit-hooks.test.sh](audit-hooks.test.sh)** — audit-hooks.sh の、 settings の command から hook の file を取り出す読み方の試験 (偽の HOME で回す)
 - **[audit-public-repos.sh](audit-public-repos.sh)** — 全 public repo の leak 定期監査（週次 scheduled-task 対象）
 - **[audit-push-provenance.py](audit-push-provenance.py)** — ある session の commit を載せた push が、 他 session の (または trailer の無い) commit も一緒に公開していないかを、 各 repo の remote-tracking ref の reflog (`update by push`) と commit の `Agent-Session` trailer から事後に監査する。--selftest 内蔵。
 - **[board-photo-merge.py](board-photo-merge.py)** — 板書を直した後に撮った寄りの写真から、 直した所だけを広い写真の同じ位置に重ねる。 --selftest 内蔵。

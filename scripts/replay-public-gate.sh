@@ -48,11 +48,16 @@ INCLUDE_BOTS=0
 
 replay_one() {
   # $1 = repo, $2 = commit。 stdout = runner の出力。 return = runner の rc
-  local repo="$1" c="$2" tmp rc
+  local repo="$1" c="$2" tmp work rc url
   tmp="$(mktemp -d)" || return 3
+  # 公開の検査には、 repo の dir の名と origin で引く一覧がある (本人が載せると決めた語・承知済みの行)。 一時 repo も
+  # 同じ dir の名と origin にする = commit の時と同じ判定になる
+  work="$tmp/$(basename "$(git -C "$repo" rev-parse --show-toplevel)")"
+  url="$(git -C "$repo" remote get-url origin 2>/dev/null)"
   (
-    cd "$tmp" || exit 3
+    mkdir "$work" && cd "$work" || exit 3
     git init -q
+    git remote add origin "${url:-$work}" && git remote set-url --push origin "$work"
     git config user.email "replay@example.com"
     git config user.name "replay"
     mkdir -p .claude
@@ -120,7 +125,7 @@ selftest() {
       && git commit -qm two --author="ci[bot] <ci@example.com>"
   )
   out="$(bash "$0" --repo "$td/b" --last 5 2>&1)"; rc=$?
-  if [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'bot の commit 1 本'; then echo "PASS bot-authored commit is skipped by default (counted)"; else echo "FAIL bot skip rc=$rc: $out"; fails=$((fails+1)); fi
+  if [ "$rc" -eq 0 ] && grep -q 'bot の commit 1 本' <<< "$out"; then echo "PASS bot-authored commit is skipped by default (counted)"; else echo "FAIL bot skip rc=$rc: $out"; fails=$((fails+1)); fi
   out="$(bash "$0" --repo "$td/b" --last 5 --include-bots 2>&1)"; rc=$?
   if [ "$rc" -eq 1 ]; then echo "PASS --include-bots replays the bot commit (blocked)"; else echo "FAIL include-bots rc=$rc"; fails=$((fails+1)); fi
   rm -rf "$td"

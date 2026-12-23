@@ -394,8 +394,10 @@ leak_tiers_d_to_g() {
     fi
     # Tier E (2026-09-14): owner の非公開の活動の事実 (何に・いつ・何件応募したか、 事務の指摘、 推薦、 固有名)。
     # 識別子でも文書の文でもないので A-D は見ない。 engine = check-activity-facts.py: 個人層 activity-fact-terms.txt の
-    # 固有語 (プログラム名・領域番号・提出物 file 名の語幹) → BLOCK / 出来事の語 × 日付・件数の共起 → 警告だけ。
-    # 較正 = 公開 2 repo の直近 927 commit に replay して、 警告は 80 commit、 固有語の BLOCK は 14 commit (全件が実際の漏洩)。
+    # 固有語 (プログラム名・領域番号・提出物 file 名の語幹) → BLOCK / 出来事の語 × 日付・件数の共起 → 個人層に承知済みの
+    # 一覧 (activity-facts-ack.txt) があり、 commit 済みの一覧に無い行なら BLOCK (棚卸しと同じ述語 = 後から owner の CI が
+    # 赤くなるのを、 書いた窓で止める。 承知する command は engine の出力に出る)、 一覧が無ければ警告だけ。
+    # 較正 = 公開 2 repo の直近 927 commit に replay して、 共起は 80 commit、 固有語の BLOCK は 14 commit (全件が実際の漏洩)。
     # 止めるのは「exit 1 かつ engine の見出し」 のときだけ。 escape hatch: CLAUDE_ACTIVITY_FACTS_GUARD=0。
     # 規律 = CLAUDE.md#owner-activity-facts
     AF_ENGINE="$(dirname "$0")/check-activity-facts.py"
@@ -521,6 +523,41 @@ if [ -f "$TGK_ENGINE" ] && command -v python3 >/dev/null 2>&1; then
   fi
 fi
 
+# 壊した版の試験の宣言 (*.mutants.json) の目印のずれ: この commit で直した script の行が、 宣言の old と 1 回だけ一致しなく
+# なったら止める (その script の歯の検査が丸ごと回らなくなり、 CI が後から赤くなるか、 CI に無い dir ではだれも気づかない)。
+# 試験は回さず、 staged の file に関わる宣言だけを照らす。 述語の SoT = check-foil-teeth.py の --staged。
+# 止めるのは「exit 2 かつ engine の [ANCHOR] の行」 のときだけ。 escape hatch: CLAUDE_FOIL_ANCHORS_GUARD=0。
+FT_ENGINE="$(dirname "$0")/check-foil-teeth.py"
+if [ "${CLAUDE_FOIL_ANCHORS_GUARD:-1}" != "0" ] && [ -f "$FT_ENGINE" ] && command -v python3 >/dev/null 2>&1; then
+  ft_rc=0
+  ft_out="$(python3 "$FT_ENGINE" --staged 2>&1)" || ft_rc=$?
+  [ -n "$ft_out" ] && printf '%s\n' "$ft_out" >&2
+  if [ "$ft_rc" -eq 2 ] && grep -q '^\[ANCHOR\] ' <<< "$ft_out"; then
+    echo "[public-precommit-runner] commit rejected: a *.mutants.json pair no longer matches its script exactly once — update the spec's old/new in the same commit. bypass once: CLAUDE_FOIL_ANCHORS_GUARD=0" >&2
+    exit 1
+  fi
+  if [ "$ft_rc" -ne 0 ] && ! grep -q '^\[ANCHOR\] ' <<< "$ft_out"; then
+    echo "⚠️ pre-commit: 壊した版の試験の目印の検査が異常終了した (rc=${ft_rc}) — この commit では走っていない (commit は止めない)。 確認: python3 ${FT_ENGINE} --selftest" >&2
+  fi
+fi
+
+# .py に無効な escape ("\d" など) を新しく足す commit: 手元の古い Python は黙り、 CI の新しい Python は警告を出して、 出力の無いことを
+# 見る試験が CI でだけ落ちる (実測)。 前から在る分では止めない。 述語の SoT = check-py-escapes.py の --staged。
+# 止めるのは「exit 1 かつ engine の見出し」 のときだけ。 escape hatch: CLAUDE_PY_ESCAPE_GUARD=0。
+PE_ENGINE="$(dirname "$0")/check-py-escapes.py"
+if [ -f "$PE_ENGINE" ] && command -v python3 >/dev/null 2>&1; then
+  pe_rc=0
+  pe_out="$(python3 "$PE_ENGINE" --staged 2>&1)" || pe_rc=$?
+  [ -n "$pe_out" ] && printf '%s\n' "$pe_out" >&2
+  if [ "$pe_rc" -eq 1 ] && grep -q '❌ \[py-escapes\] ' <<< "$pe_out"; then
+    echo "[public-precommit-runner] commit rejected: an invalid escape in a Python string (fix above; bypass once: CLAUDE_PY_ESCAPE_GUARD=0)" >&2
+    exit 1
+  fi
+  if [ "$pe_rc" -ne 0 ] && ! grep -q '❌ \[py-escapes\] ' <<< "$pe_out"; then
+    echo "⚠️ pre-commit: 無効な escape の検査が異常終了した (rc=${pe_rc}) — この commit では走っていない (commit は止めない)。 確認: python3 ${PE_ENGINE} --selftest" >&2
+  fi
+fi
+
 # SESSION.md の形の gate (= 案件ごとの現在地 + 正本への link。 日付を見出しにした節・commit hash・messageId・経緯を詰めた
 # 1 行・200 行を超えて育つ commit を止める。 README の自称正本 = 公開 repo では warn / CLAUDE.md の「SESSION・README に書け」 = warn)。
 # 述語・閾値・escape hatch (CLAUDE_SESSION_SHAPE_GUARD=0) の SoT = check-session-shape.py docstring、 規約 = CONVENTIONS.md#session-no-durable-record。
@@ -586,6 +623,22 @@ fi
     if [ "$mdl_rc" -eq 1 ] && grep -q 'point nowhere at their' <<< "$mdl_out"; then
       echo "[public-precommit-runner] commit rejected by the markdown link guard (run the fix above; bypass: CLAUDE_MD_LINKS_GUARD=0)" >&2
       exit 1
+    fi
+  fi
+  # markdown の `#anchor` 付き link: この commit で新しく切れる link だけを止める (staged の .md が指す節が着地先に無い /
+  # 消した節を同じ repo の別の .md が指している)。 CI だけが見ていた間、 書いた窓は気づかず後の窓の push が赤くなった (実測)。
+  # engine = check-md-anchors.py --staged。 止めるのは「exit 1 かつ engine の見出し」 のときだけ。 逃げ道 = CLAUDE_MD_ANCHORS_GUARD=0
+  MDA_ENGINE="$(dirname "$0")/check-md-anchors.py"
+  if [ -f "$MDA_ENGINE" ] && command -v python3 >/dev/null 2>&1; then
+    mda_rc=0
+    mda_out="$(python3 "$MDA_ENGINE" --staged 2>&1)" || mda_rc=$?
+    [ -n "$mda_out" ] && printf '%s\n' "$mda_out" >&2
+    if [ "$mda_rc" -eq 1 ] && grep -q '^\[check-md-anchors\] ' <<< "$mda_out"; then
+      echo "[public-precommit-runner] commit rejected by the markdown anchor guard (fix the links above; bypass: CLAUDE_MD_ANCHORS_GUARD=0)" >&2
+      exit 1
+    fi
+    if [ "$mda_rc" -ne 0 ] && ! grep -q '^\[check-md-anchors\] ' <<< "$mda_out"; then
+      echo "⚠️ pre-commit: 節への link の検査が異常終了した (rc=${mda_rc}) — この commit では走っていない (commit は止めない)。 確認: python3 ${MDA_ENGINE} --selftest" >&2
     fi
   fi
   # Tier A/B leak gate を pass。

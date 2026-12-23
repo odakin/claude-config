@@ -1,13 +1,14 @@
 #!/bin/bash
-# .claude/pre-commit-extra.sh — claude-config 固有の pre-commit 規律 (検査 1-3・5・6 = 警告のみ / 検査 4 legacy gate = BLOCK)
+# .claude/pre-commit-extra.sh — claude-config 固有の pre-commit 規律 (検査 1 生成 doc・検査 4 legacy gate = BLOCK / 検査 2・3・5・6 = 警告のみ)
 #
 # public-precommit-runner.sh が leak gate を pass 後に chain で呼ぶ (= 既存 channel への
 # 相乗り。 新規 standalone 検出器 / dashboard 項目を増やさない)。 exit code は親に透過するが、
-# 本 hook は **warning のみで常に exit 0** にして commit を止めない (= drift は annoyance 級で、
+# 本 hook は検査 1 と 4 の外は **warning のみで exit 0** (= drift は annoyance 級で、
 # convention-design-principles.md §9.1 〔= #blast-radius-triage〕 の triage に従い catastrophic 級の block を当てない)。
+# 検査 1 は警告だった間、 直近の赤い CI の回の半分を占め、 赤が続いてほかの検査の失敗を隠した (実測) = ずれを作る commit だけを止める。
 #
 # 検査: (1) 生成 doc、(2) 自動生成 index、(3) Codex integration contract、(5) SESSION.md の行数、 (6) 雛形の写しの古さを
-#       その commit の瞬間・その本人へ warning で surface する。CI は (1)-(3) を BLOCK として実行する
+#       その commit の瞬間・その本人へ surface する。CI は (1)-(3) を BLOCK として実行する
 #       (= doc 記載の recall 依存 trigger を機械発火に格上げ)。(5)(6) は CI に無い (= 行数・他の repo の写しで red にしない)。
 #
 # 由来: DESIGN.md 2026-06-13「CONVENTIONS.md 冒頭の conventions/ 列挙」 の格上げ trigger の実体
@@ -21,16 +22,21 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 warned=0
 
-# --- 検査 1+2: 生成 doc の同期 (CLAUDE.md tree / CONVENTIONS.md 列挙 / conventions/README.md) ---
+# --- 検査 1: 生成 doc の同期 (CLAUDE.md tree / CONVENTIONS.md 列挙 / conventions・hooks・scripts の README・索引) = BLOCK ---
 # 旧実装 (2026-06-13): 本 hook 内の comm ベース列挙照合 (存在のみ、 説明文 drift は検出外)。
 # 2026-07-10 に scripts/generate-tree.py --check へ置換 (= 検出 logic の二重実装を解消 + 説明文
 # レベルの drift も検出。 源 = conventions/*.md 冒頭 doc-meta + scripts/hooks の header 1 行目)。
+# 2026-12-23 に --check-staged へ置換: 作業ツリーでなくこれから入る中身 (index) で比べる = 並列の窓の未 commit の file で鳴らず、
+# CI と同じ答えになる。 この commit がずれを作るときだけ exit 1 (HEAD から在るずれは 1 行の警告)。 3 = 検査が走らなかった。
 GEN="$REPO_ROOT/scripts/generate-tree.py"
 if [ -f "$GEN" ] && command -v python3 >/dev/null 2>&1; then
-  if ! python3 "$GEN" --check >/dev/null 2>&1; then
-    echo "⚠️  [claude-config] 生成 doc (CLAUDE.md tree / CONVENTIONS.md 列挙 / conventions/README.md) が源と drift:" >&2
-    python3 "$GEN" --check 2>&1 | grep -v "in sync" | head -20 | sed 's/^/    /' >&2
-    echo "    → python3 scripts/generate-tree.py --write で再生成 (警告のみ・commit は継続)" >&2
+  gen_rc=0
+  gen_out="$(python3 "$GEN" --check-staged 2>&1)" || gen_rc=$?
+  [ -n "$gen_out" ] && printf '%s\n' "$gen_out" | sed 's/^/  /' >&2
+  if [ "$gen_rc" -eq 1 ] && grep -q 'GENERATED-DOCS' <<< "$gen_out"; then
+    exit 1
+  elif [ "$gen_rc" -ne 0 ]; then
+    echo "  ⚠️ [pre-commit-extra] 生成 doc の検査が異常終了 (rc=$gen_rc) — この commit では走っていない" >&2
     warned=1
   fi
 fi
@@ -115,7 +121,7 @@ if [ "$warned" -eq 1 ]; then
   echo "    (警告のみ・commit は継続)" >&2
 fi
 
-# --- 検査 4: legacy append-only (= 上の warn-only 群と違い BLOCK する例外) ---
+# --- 検査 4: legacy append-only (= 検査 1 と並ぶ BLOCK) ---
 # catastrophic 級: published §-number の転送先 (slug index の legacy 値) を黙って落とすと、
 # 下層 repo / 他ユーザ / 過去メモの §-ref が永久に解決不能になる (= 回収不可)。 §9.1 triage で
 # block。 staged の *.index.yaml を HEAD と比較し、 legacy が縮んでいたら commit を止める。 意図的な

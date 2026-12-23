@@ -49,7 +49,9 @@ $CLAUDE_UNPUBLISHED_SOURCES, or ~/.claude/unpublished-sources.txt). One directiv
                                           unless it is one of the sources, and ignored inside a public repo (a live public
                                           file would hide its own future content). The real path is checked (a symlink
                                           does not get round either rule)
-No config, or no readable source = not armed = exit 0 (fail-open). `--check-wiring` says which, via canaries.
+No config, or no readable source = not armed = exit 0 (fail-open). `--check-wiring` says which, via canaries. Run
+without a config (by hand: the hooks pass one or do not call), it says on stderr that nothing was compared: a silent 0
+read as "no match" (measured).
 The index is cached per source file under ~/.cache/claude-unpublished-index (hashes only, never text). Every cache
 file is written to a temp name and renamed into place and carries its payload's length + digest, so gates running at
 the same time (parallel commits, the tree inventory, a check runner replaying several repos) never read a half-written
@@ -69,6 +71,7 @@ Usage:
                                         public repo (the hooks use the personal layer the runners resolve)
   check-unpublished-quote.py --scan-tree REPO [--config PATH]   audit every tracked text file of a repo as it is now
                                         (the gate itself only sees added lines; this is the inventory of older text)
+  check-unpublished-quote.py --explain PATH:LINE [--config PATH]   print which words of that one line a source holds
   check-unpublished-quote.py --replay REPO [--max-commits N] [--prose-k K] [--quote-min N] [--config PATH]
   check-unpublished-quote.py --selftest
 """
@@ -252,6 +255,10 @@ def read_config(path):
         if key in cfg and val:
             cfg[key].append(val)
     return cfg
+
+
+NOT_ARMED = ("⚠️ [unpublished-quote] no sources file: nothing was compared, this is not \"0 findings\". "
+             "Pass --config <personal layer>/unpublished-sources.txt (or $CLAUDE_UNPUBLISHED_SOURCES)")
 
 
 def resolve_config(arg=None, env=None):
@@ -707,9 +714,9 @@ def report(findings, index: Index, what: str) -> None:
         src = ", ".join(index.sources_of(family, h)) or "?"
         span = f"{a}" if a == b else f"{a}-{b}"
         print(f"  {path}:{span}  {kind}  <- {src}", file=sys.stderr)
-    print("  The matched text is not printed. Rewrite the example in general form: keep the lesson, drop the\n"
-          "  instance (claude-config CLAUDE.md#non-identifier-content-leak). If the source is already published,\n"
-          "  bypass this commit once with CLAUDE_UNPUBLISHED_GUARD=0, or exclude that source in the config.",
+    print("  The matched text is not printed (which words of a line: --explain PATH:LINE). Rewrite the example in\n"
+          "  general form: keep the lesson, drop the instance (claude-config CLAUDE.md#non-identifier-content-leak). If the\n"
+          "  source is already published, bypass this commit once with CLAUDE_UNPUBLISHED_GUARD=0, or exclude that source in the config.",
           file=sys.stderr)
 
 
@@ -891,6 +898,39 @@ def scan_tree(cfg, repo, index=None, out=print) -> int:
     note = "" if (repo / MARKER).is_file() else " (not marked public: its own sources may match)"
     out(f"scan-tree [unpublished-quote]: {n} text file(s) in {repo.name}{note}; {len(findings)} finding(s)")
     return 1 if findings else 0
+
+
+def explain(cfg, target, index=None, out=print) -> int:
+    """--explain PATH:LINE = the words of that line that a source holds (the reader's own text, not the source's). The gate
+    and the inventory name the line only, and in a long table row nobody can tell which words to rewrite (measured)."""
+    path, _, num = target.rpartition(":")
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace").split("\n")[int(num) - 1]
+    except (OSError, ValueError, IndexError):
+        out(f"✗ [unpublished-quote] --explain needs PATH:LINE of a readable file, got {target!r}")
+        return 2
+    index = index or Index(cfg).build()
+    if not index.armed():
+        out("NOT ARMED [unpublished-quote]: no source text")
+        return 3
+    hits = []
+    ja = ja_text(LEAD_MARK_RE.sub("", text))
+    words = tokens(text, family="prose")
+    for family, units, k, found in (
+            ("ja", ja, JA_K, [i for i, h in ja_shingles(ja) if index.contains("ja", h)]),
+            ("prose", words, index.k["prose"], [s for s, h in shingles(words, index.k["prose"], "prose") if index.contains("prose", h)])):
+        runs = []
+        for i in found:
+            if runs and i <= runs[-1][1]:
+                runs[-1][1] = i + k
+            else:
+                runs.append([i, i + k])
+        hits += [(family, "".join(units[a:b]) if family == "ja" else " ".join(units[a:b])) for a, b in runs]
+    hits += [("quote", span) for span in quoted_spans(text) if quoted_hits([(1, f"`{span}`")], index)]
+    for family, t in hits:
+        out(f"{path}:{num}  {family}: {t}")
+    out(f"explain [unpublished-quote]: {len(hits)} matched run(s) on this line alone (a run across lines shows only when one line holds it)")
+    return 1 if hits else 0
 
 
 # ----------------------------------------------------------------------------- calibration replay
@@ -1140,6 +1180,13 @@ Then those numbers come from one careful toy run.
                [(f[1], f[2]) for f in scan_lines("x.md", jl("> " + kansou[:half], "> " + kansou[half:]), idx, "")] == [(1, 2)]
                and [(f[1], f[2]) for f in scan_lines("x.md", jl("- " + kansou[:half], "  " + kansou[half:]), idx, "")] == [(1, 2)])
         expect("ja: 々 counts as a kanji", _is_ja("々") and not _is_ja("、"))
+        shown = []
+        row = Path(td) / "row.md"
+        row.write_text("| 前の列 | " + kansou + " | 後の列 |\n" + "雨の日の図書館の窓から見える時計塔。\n", encoding="utf-8")
+        expect("--explain prints the matched words of the named line, and only them",
+               explain(None, f"{row}:1", idx, shown.append) == 1 and kansou[:JA_K] in shown[0] and "前の列" not in shown[0])
+        expect("... a line without a match = 0, a line out of range = 2",
+               explain(None, f"{row}:2", idx, shown.append) == 0 and explain(None, f"{row}:9", idx, shown.append) == 2)
         expect("ja: an unrelated Japanese sentence passes", ja_runs([(1, "雨の日には図書館の窓から見える古い時計塔の針がいつも少しだけ遅れて見える。")], idx) == [])
         code_tex = (r"\begin{document}Setup: {\small\ttfamily toolctl mkenv .sandbox; .sandbox/run/fetch add --quiet frobnicate}"
                     r" \texttt{make check all targets quickly} \verb|run every single selftest now| finish."
@@ -1186,6 +1233,11 @@ Then those numbers come from one careful toy run.
         expect("ja: a commit message with the Japanese sentence blocks", quiet(scan_message, cfg, jmsg, cwd=pub, index=idx) == 1)
         empty = Index({"discover": [], "include": [], "exclude": []}, cache_dir=base / "c0").build()
         expect("no source = not armed = exit 0", scan_staged(None, cwd=pub, index=empty) == 0)
+        bare = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_UNPUBLISHED_SOURCES", "CLAUDE_UNPUBLISHED_GUARD")}
+        r = subprocess.run([sys.executable, str(Path(__file__).resolve())], cwd=pub, env={**bare, "HOME": str(td)},
+                           capture_output=True, encoding="utf-8")
+        expect("by hand without a sources file: exit 0, and says that nothing was compared",
+               r.returncode == 0 and "nothing was compared" in r.stderr and r.stdout == "")
         with open(os.devnull, "w") as devnull:
             old_out, sys.stdout = sys.stdout, devnull
             try:
@@ -1228,6 +1280,7 @@ def main() -> int:
     ap.add_argument("--check-wiring", action="store_true")
     ap.add_argument("--through-hooks", action="store_true")
     ap.add_argument("--scan-tree")
+    ap.add_argument("--explain", metavar="PATH:LINE", help="print which words of this line a source holds")
     ap.add_argument("--replay")
     ap.add_argument("--max-commits", type=int, default=300)
     ap.add_argument("--prose-k", type=int, default=PROSE_K)
@@ -1240,9 +1293,12 @@ def main() -> int:
     if a.check_wiring:
         return check_wiring(cfg, cfg_path, a.through_hooks)
     if cfg is None:
+        print(NOT_ARMED, file=sys.stderr)
         return 0
     if a.scan_tree:
         return scan_tree(cfg, a.scan_tree)
+    if a.explain:
+        return explain(cfg, a.explain)
     if a.replay:
         return replay(cfg, a.replay, a.max_commits, a.prose_k, a.quote_min)
     if a.message_file:

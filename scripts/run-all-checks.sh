@@ -34,6 +34,9 @@
 #
 # bash 3.2 compatible。 exit 1 = いずれかの検査が fail / 2 = CHECKS_SHARD が読めない / 3 = 回していない (CHECKS_LIST)。
 set -u
+# git の既定の枝を CI (ubuntu = master) と同じにして回す: 枝の名を書かない `git init` の試験は、 手元の Mac (main) では通り CI でだけ
+# 落ちる (実測 2 回)。 `-b <名>` と今ある repo は変わらない。 呼び出し側が GIT_CONFIG_COUNT を渡していれば触らない
+[ -n "${GIT_CONFIG_COUNT:-}" ] || export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=init.defaultBranch GIT_CONFIG_VALUE_0=master
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
