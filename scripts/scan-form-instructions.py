@@ -4,6 +4,10 @@ Scan a 様式 xlsx for embedded instructions in label cells.
 
 Usage:
     scan-form-instructions.py <form.xlsx>
+    scan-form-instructions.py --selftest
+
+図形 (テキストボックス) の中の注も読む: 「作成上の注意」 (提出の時期・刷る面・原本か写しか) を図形に書く様式があり、
+cell だけを読むと 1 行も出ない (openpyxl は図形の字を返さない)。 図形の文は、 語に当たらなくても全部並べる。
 
 行政・学術 様式 xlsx の label 行 (= 「研究業績等」 「研究目的」 等) には、
 入力フォーマットの要件が **embedded instruction** として書かれていることが多い。
@@ -25,7 +29,12 @@ Why script (not regex in convention doc):
 Exit code 0 (= always informational、 critical/non-critical の判定はしない)。
 """
 
+import posixpath
+import re
 import sys
+import zipfile
+from html import unescape
+
 from openpyxl import load_workbook
 
 # Instruction keywords with category labels.
@@ -62,7 +71,45 @@ INSTRUCTION_PATTERNS = [
     ("電子署名", "auth", "電子署名 (= 手書き scan 画像 or 認証付き電子署名)"),
     ("印鑑", "auth", "印鑑 (= 認印画像 or 朱印) 挿入"),
     ("認印", "auth", "認印 (= 朱印画像で代替可) 挿入"),
+
+    # === 出し方 (submission) ===
+    ("片面", "submit", "片面で刷る (= 両面の既定を外す)"),
+    ("両面", "submit", "両面で刷る"),
+    ("原本", "submit", "原本 (押印した紙) を出す = 写し・メールだけでは出したことにならない"),
+    ("までに", "submit", "提出・連絡の時期 = 暦の日に直して期限にする"),
 ]
+
+
+def shape_texts(xlsx_path):
+    """[(sheet 名, 図形の段落の文)]。 図形 = sheet の rels が指す drawing の a:p。 同じ sheet の同じ文は 1 回だけ。"""
+    out = []
+    with zipfile.ZipFile(xlsx_path) as z:
+        names = set(z.namelist())
+
+        def pick(tag, attr):
+            m = re.search(r'\b%s="([^"]*)"' % attr, tag)
+            return unescape(m[1]) if m else ""
+
+        def rels(part):
+            """{rId: 指す member の名}。 Target は part からの相対か、 / で始まる絶対。"""
+            q = posixpath.join(posixpath.dirname(part), "_rels", posixpath.basename(part) + ".rels")
+            if q not in names:
+                return {}
+            tags = re.findall(r"<(?:\w+:)?Relationship\b[^>]*>", z.read(q).decode("utf-8", "replace"))
+            return {pick(t, "Id"): posixpath.normpath(posixpath.join("/", posixpath.dirname(part), pick(t, "Target"))).lstrip("/") for t in tags}
+
+        wb = rels("xl/workbook.xml")
+        for tag in re.findall(r"<(?:\w+:)?sheet\b[^>]*>", z.read("xl/workbook.xml").decode("utf-8", "replace")):
+            part, seen = wb.get(pick(tag, "r:id"), ""), []
+            for target in rels(part).values() if part in names else ():
+                if not re.fullmatch(r"xl/drawings/[^/]+\.xml", target) or target not in names:
+                    continue
+                for para in re.findall(r"<a:p(?:>| [^>]*[^/]>).*?</a:p>", z.read(target).decode("utf-8", "replace"), re.S):
+                    text = unescape("".join(re.findall(r"<a:t(?: [^>]*)?>([^<]*)</a:t>", para))).strip()
+                    if text and text not in seen:
+                        seen.append(text)
+            out += [(pick(tag, "name"), s) for s in seen]
+    return out
 
 
 def scan(xlsx_path):
@@ -81,7 +128,37 @@ def scan(xlsx_path):
                         findings.setdefault((keyword, category, hint), []).append(
                             (sname, cell.coordinate, v)
                         )
+    for sname, text in shape_texts(xlsx_path):
+        for keyword, category, hint in INSTRUCTION_PATTERNS:
+            if keyword in text:
+                findings.setdefault((keyword, category, hint), []).append((sname, "図形", text))
     return findings
+
+
+def _selftest():
+    import os
+    import tempfile
+    from openpyxl import Workbook
+    with tempfile.TemporaryDirectory() as d:
+        a, b = os.path.join(d, "a.xlsx"), os.path.join(d, "b.xlsx")
+        wb = Workbook()
+        wb.active.title = "様式 & 注"
+        wb.active["A1"] = "※半角数字で記入"
+        wb.create_sheet("空")
+        wb.save(a)
+        assert shape_texts(a) == []
+        with zipfile.ZipFile(a) as i, zipfile.ZipFile(b, "w") as o:   # 1 枚目にだけ図形を足す
+            for n in i.namelist():
+                o.writestr(n, i.read(n))
+            o.writestr("xl/worksheets/_rels/sheet1.xml.rels",
+                       '<Relationships><Relationship Id="rId1" Type="t" Target="../drawings/drawing1.xml"/></Relationships>')
+            o.writestr("xl/drawings/drawing1.xml",
+                       "<xdr:wsDr><a:p><a:r><a:t>印刷は</a:t></a:r><a:r><a:t>片面印刷とし、原本を出す</a:t></a:r></a:p><a:p/>"
+                       + "<a:p><a:r><a:t>様式 A&amp;B</a:t></a:r></a:p>" * 2 + "</xdr:wsDr>")
+        assert shape_texts(b) == [("様式 & 注", "印刷は片面印刷とし、原本を出す"), ("様式 & 注", "様式 A&B")], shape_texts(b)
+        hit = {k[0]: v for k, v in scan(b).items()}
+        assert hit["片面"][0][:2] == ("様式 & 注", "図形") and "原本" in hit and hit["半角数字"][0][1] == "A1" and "両面" not in hit
+    print("scan-form-instructions selftest: 3/3 PASS")
 
 
 def _shorten(text, length=140):
@@ -90,10 +167,18 @@ def _shorten(text, length=140):
 
 
 def main():
+    if sys.argv[1:] == ["--selftest"]:
+        return _selftest()
     if len(sys.argv) != 2:
         print(__doc__, file=sys.stderr)
         sys.exit(2)
 
+    shapes = shape_texts(sys.argv[1])
+    if shapes:
+        print(f"### 図形の中の文 {len(shapes)} 個 (cell を読む道具には出ない。 提出の時期・刷る面・原本か写しかの注を読む)")
+        for sname, text in shapes:
+            print(f"  {sname}: {_shorten(text)}")
+        print()
     findings = scan(sys.argv[1])
     if not findings:
         print("ℹ No instruction keywords matched. Form may be simple or keywords not yet listed.")
@@ -105,7 +190,7 @@ def main():
         by_category.setdefault(cat, []).append((kw, hint, occurrences))
 
     print(f"Found instruction keywords in {sum(len(occ) for v in by_category.values() for _,_,occ in v)} cell(s):\n")
-    for cat in ("format", "charset", "limit", "structure", "attachment", "auth"):
+    for cat in ("format", "charset", "limit", "structure", "attachment", "auth", "submit"):
         if cat not in by_category:
             continue
         items = by_category[cat]

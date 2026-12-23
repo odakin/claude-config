@@ -82,7 +82,7 @@ summary: Office ファイル (Excel/Word/PDF/PowerPoint) ハンドリング**入
 | [`diff-form-xlsx.py`](../scripts/diff-form-xlsx.py) | 様式 xlsx の label 上書き (= 様式改変) を雛形 diff で検出 (`LABEL_OVERWRITE=exit1`)。 fill 後必ず実行 → [`#diff-form-xlsx-detection`](office-automation.md#diff-form-xlsx-detection) |
 | [`diff-form-docx.py`](../scripts/diff-form-docx.py) | 様式 docx の記入ミスを blank diff で検出 (ラベル欄上書き / 見出し消失 = HARD、 空の箇条書き / 全空 labeled 列 = surface)。 `--selftest` 内蔵 → [`#diff-form-docx-detection`](office-automation.md#diff-form-docx-detection)。 段落の増加 (自己終了の空段落を数える)・足した run の欧文の font・Word で描いた頁数と様式の字のずれ・紙の新しい font も HARD、 描けなければ exit 3 (= 見た目は未確認)、 描画つきで通った file を記録し `--receipt-status` が答える |
 | [`lib/docx_paragraphs.py`](../scripts/lib/docx_paragraphs.py) | docx の XML を段落に切る共有の部品 (自己終了の空段落を 1 段落と数え、 textbox の中の段落と重ねない。 `top_level` / `replace` / `counts` / CLI `dump`) → [`#docx-paragraph-split`](office-automation.md#docx-paragraph-split) |
-| [`scan-form-instructions.py`](../scripts/scan-form-instructions.py) | label 内 embedded instruction を category 別抽出 → [`#embedded-instruction-in-label`](office-automation.md#embedded-instruction-in-label) |
+| [`scan-form-instructions.py`](../scripts/scan-form-instructions.py) | label 内 embedded instruction を category 別抽出 + 図形 (テキストボックス) の中の注を全部並べる (cell を読む道具には出ない) → [`#embedded-instruction-in-label`](office-automation.md#embedded-instruction-in-label) |
 | [`xlsx-to-pdf.sh`](../scripts/xlsx-to-pdf.sh) | xlsx → PDF (soffice → Excel fallback、 Excel 経路は staging 経由) |
 | [`docx-to-pdf.sh`](../scripts/docx-to-pdf.sh) | docx → PDF (macOS Word 忠実版 default、 `--pages` で Pages、 非 mac LibreOffice、 Word 経路は staging 経由) |
 | [`pptx-to-pdf.sh`](../scripts/pptx-to-pdf.sh) | pptx → PDF (PowerPoint native 優先、 LibreOffice fallback、 PowerPoint 経路は staging 経由) |
@@ -96,7 +96,7 @@ summary: Office ファイル (Excel/Word/PDF/PowerPoint) ハンドリング**入
 | [`find-openpyxl-writers.py`](../scripts/find-openpyxl-writers.py) | 「openpyxl で読んで保存する script」 × 「その雛形が図形・form control・画像を持つ」 を repo を跨いで列挙する fleet 検出 (紙から黙って消える経路の棚卸し、 走査する repo は呼び元が渡す) → [`#cross-repo-sweep`](office-automation.md#cross-repo-sweep) |
 | [`pdf_form_fill.py`](../scripts/pdf_form_fill.py) | 雛形 PDF への直接印字 engine (= anchor 印字 / NFKC 照合 / 600dpi ラスタ化 / 内蔵検証)、 紙単票向け → [`#pdf-prefill-direct`](office-automation.md#pdf-prefill-direct) |
 | [`check-docx-integrity.py`](../scripts/check-docx-integrity.py) | docx の Word「破損」 判定 (Word 不要・決定論) → [`#docx-checkbox-content-control`](office-automation.md#docx-checkbox-content-control) |
-| [`xlsx-zip-set-cells.py`](../scripts/xlsx-zip-set-cells.py) | xlsx / xlsm の値セルだけを zip 直編集 (Excel も openpyxl も使わない、 他 member は byte 同一、 読み戻し + integrity gate 内蔵、 [`#xlsx-cell-value-zip-surgery`](office-automation.md#xlsx-cell-value-zip-surgery)) |
+| [`xlsx-zip-set-cells.py`](../scripts/xlsx-zip-set-cells.py) | xlsx / xlsm の値セルだけを zip 直編集 (要ればその cell の字の大きさ・折り返し・checkbox の印も。 Excel も openpyxl も使わない、 他 member は byte 同一、 読み戻し + integrity gate 内蔵、 [`#xlsx-cell-value-zip-surgery`](office-automation.md#xlsx-cell-value-zip-surgery)) |
 | [`check-xlsx-integrity.py`](../scripts/check-xlsx-integrity.py) | xlsx の Excel「破損」 判定 (Excel 不要・決定論)、 zip 直編集 xlsx の納品前 gate |
 | [`normalize-docx-decl.py`](../scripts/normalize-docx-decl.py) / [`docx_decl_patch.py`](../scripts/docx_decl_patch.py) | docx XML 宣言を Word 形式へ正規化 (= 厳格 Word の「破損」 回避) |
 | [`check-office-automation-index.py`](../scripts/check-office-automation-index.py) | `office-automation.md` の slug ↔ `index.yaml` の dangling/orphan 検証 |

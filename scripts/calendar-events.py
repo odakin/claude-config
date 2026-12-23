@@ -44,6 +44,7 @@ env:
   calendar-events.py add    --spec talks.yaml [--apply]
   calendar-events.py patch  --id <event id> [--start/--end 2030-01-10T13:00] \
                             [--summary '…'] [--append-description '…'] \
+                            [--replace '説明の中の古い文=>新しい文' (繰り返し可)] \
                             [--reminders 0,15,60] [--apply]
   calendar-events.py delete --from 2030-01-10T14:45 --to 2030-01-11 \
                             --match '学会' --protect '打合せ|会期' [--apply]
@@ -333,11 +334,12 @@ def check_range(frm: str, to: str) -> None:
 
 def build_patch_body(current: dict, tz: str, start: str | None = None, end: str | None = None,
                      summary: str | None = None, append_description: str | None = None,
-                     reminders: list[int] | None = None) -> dict:
+                     reminders: list[int] | None = None, replace: list | None = None) -> dict:
     """既存 event (API の dict) と変更の指定 → events.patch の body。
 
     指定した欄だけを入れる。 時刻は 'YYYY-MM-DDTHH:MM'。 変更後の end <= start は ValueError。
-    説明は**置き換えず末尾に足す** (= 前の記録を消さない)。 指定が 1 つも無ければ ValueError。
+    append_description は**置き換えず末尾に足す** (= 前の記録を消さない)。 replace = [(古い文, 新しい文)] は、 説明の中に
+    1 か所だけ在る文を差し替える (0 か所・2 か所以上は ValueError = 別の所を黙って変えない)。 指定が 1 つも無ければ ValueError。
     """
     body: dict = {}
     if start:
@@ -350,8 +352,13 @@ def build_patch_body(current: dict, tz: str, start: str | None = None, end: str 
         raise ValueError(f"変更後の end <= start: {new_s} .. {new_e}")
     if summary:
         body["summary"] = summary
+    for old, new in replace or []:
+        cur = body.get("description", current.get("description") or "")
+        if not old or cur.count(old) != 1:
+            raise ValueError(f"説明の中に、 差し替える文が {cur.count(old) if old else 0} か所 (1 か所だけのとき差し替える): {old[:40]!r}")
+        body["description"] = cur.replace(old, new)
     if append_description:
-        cur = (current.get("description") or "").rstrip()
+        cur = (body.get("description", current.get("description")) or "").rstrip()
         body["description"] = f"{cur}\n\n{append_description}" if cur else append_description
     if reminders is not None:
         body["reminders"] = {"useDefault": False,
@@ -539,8 +546,11 @@ def cmd_patch(a) -> int:
     tz = os.environ.get("CLAUDE_CALENDAR_TZ", "Asia/Tokyo")
     cur = svc.events().get(calendarId=cal, eventId=a.id, timeZone=tz).execute()   # 読む時刻を書く時刻の timeZone に揃える
     rem = [int(x) for x in a.reminders.split(",")] if a.reminders else None
+    if any("=>" not in x for x in a.replace):
+        sys.exit("--replace は '古い文=>新しい文' の形で書く")
     body = build_patch_body(cur, tz, start=a.start, end=a.end, summary=a.summary,
-                            append_description=a.append_description, reminders=rem)
+                            append_description=a.append_description, reminders=rem,
+                            replace=[tuple(x.split("=>", 1)) for x in a.replace])
     s0 = cur["start"].get("dateTime", cur["start"].get("date", ""))
     e0 = cur["end"].get("dateTime", cur["end"].get("date", ""))
     rng = f"{s0[:16]}-{e0[11:16]}" if last_day(s0, e0) == s0[:10] else format_when(s0, e0)
@@ -551,13 +561,19 @@ def cmd_patch(a) -> int:
         elif k == "reminders":
             print(f"  reminders → {[o['minutes'] for o in v['overrides']]}")
         elif k == "description":
-            print(f"  description の末尾に追記: {a.append_description!r}")
+            for x in a.replace:
+                print(f"  description を差し替え: {x}")
+            if a.append_description:
+                print(f"  description の末尾に追記: {a.append_description!r}")
         else:
             print(f"  {k}: {cur.get(k, '')!r} → {v!r}")
     if not a.apply:
         print("\n(dry-run。 --apply で実行)")
         return 0
     ev = svc.events().patch(calendarId=cal, eventId=a.id, body=body).execute()
+    if "description" in body and (ev.get("description") or "").rstrip() != body["description"].rstrip():
+        print("  ⚠️ 書いた後の説明が、 送った文と違う = 予定を開いて確かめる", file=sys.stderr)
+        return 1
     print(f"  ✅ patched {ev['id']}")
     return 0
 
@@ -669,6 +685,14 @@ def selftest() -> int:
     check(pb["end"]["dateTime"].startswith("2030-01-10T13:00") and "start" not in pb,
           "T22: patch は指定した欄だけ入れる")
     check(pb["description"] == "前の記録\n\n追記", "T23: 説明は置き換えず末尾に足す")
+    pb = build_patch_body(cur, "Asia/Tokyo", replace=[("前の", "今の"), ("今の記", "次の記")], append_description="追記")
+    check(pb["description"] == "次の記録\n\n追記", "T23b: 説明の中の 1 か所の文を順に差し替え、 追記はその後に付く")
+    for bad, desc in (("無い文", "前の記録"), ("", "前の記録"), ("同じ", "同じ。同じ。")):
+        try:
+            build_patch_body(dict(cur, description=desc), "Asia/Tokyo", replace=[(bad, "x")])
+            check(False, f"T23c: {bad!r} の差し替え (0 か所か 2 か所) は ValueError")
+        except ValueError:
+            check(True, f"T23c: {bad!r} の差し替え (0 か所か 2 か所) は ValueError")
     try:
         build_patch_body(cur, "Asia/Tokyo", end="2030-01-10T12:00")
         check(False, "T24: 変更後の end <= start は ValueError")
@@ -814,6 +838,7 @@ def main() -> int:
     q.add_argument("--id", required=True)
     q.add_argument("--start"); q.add_argument("--end"); q.add_argument("--summary")
     q.add_argument("--append-description", dest="append_description")
+    q.add_argument("--replace", action="append", default=[], metavar="古い文=>新しい文", help="説明の中に 1 か所だけ在る文を差し替える")
     q.add_argument("--reminders", help="分の list (例 0,15,60,120,1440)")
     q.add_argument("--apply", action="store_true")
     q = sub.add_parser("delete"); common(q)

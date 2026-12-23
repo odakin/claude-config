@@ -80,6 +80,7 @@ summary: CampusSquare は学内 SSO の奥だが browser の session cookie 再�
 - 旧課程と新課程で時間割番号が 2 つある授業は、 同じ「N限:科目名@教室」 が 2 行出る (別の科目名で出ることもある) = 日付ごとに重複を落として数える
 - 研究室で行うコマは、 教室の欄が「研究室」 などの語で来る
 - 同じ情報は「休講補講教室変更登録」 (flow `KHW0001000-flow`) の週の一覧にも時間割番号つきで出るが、 そちらは書き込みの画面 = 読むだけなら月表示を使う
+- **全学の休講・補講・教室変更の一覧 (読むだけの画面) = flow `KHW0001100-flow`** (実測)。 自分の届けが学生に見える形で載ったかと、 ある日にどの授業が動くかを見られる。 最初の画面の form `searchForm` を、 `dispType=list`・`dispData=chg`・期間 (`startDay` / `endDay` は `YYYY/MM/DD`、 同じ日付を `_year` `_month` `_day` の 3 欄にも)・`_eventId_search` で POST すると、 「日付 時限 時間割番号 科目 教員名 教室 受講者数」 の表が返る (client の `open_flow` → `form_fields` → `post_flow` で読めた、 専用の subcommand はまだ無い)
 - 既定の表示が週単位に設定されている場合の形は未実測 (月の見出しが見つからなければ client は止まる)
 
 ## <a id="plan-table-xlsx"></a>授業計画表 (xlsx 出力) で自分の登録を照合する

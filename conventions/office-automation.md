@@ -2872,7 +2872,7 @@ label cell には input cell に対する **embedded instruction** が書かれ�
 
 これらは label 全文を読まないと拾えない (= 多くは ※ marker 以降の長い注記内)、 短い label 部分だけで input cell を fill すると見落とす。
 
-**機械的検出**: `claude-config/scripts/scan-form-instructions.py <xlsx>` で xlsx 全 cell から instruction keyword を抽出し category 別 (= format / charset / limit / structure / attachment / auth) に group 表示:
+**機械的検出**: `claude-config/scripts/scan-form-instructions.py <xlsx>` で xlsx 全 cell から instruction keyword を抽出し category 別 (= format / charset / limit / structure / attachment / auth / submit) に group 表示:
 
 ```bash
 python3 ~/Claude/claude-config/scripts/scan-form-instructions.py /path/to/form.xlsx
@@ -2885,6 +2885,14 @@ python3 ~/Claude/claude-config/scripts/scan-form-instructions.py /path/to/form.x
 - structure: 「改行」 / 「箇条書き」 → 構造化
 - attachment: 「別紙」 / 「別添」 → 別ファイル提出
 - auth: 「署名」 / 「電子署名」 / 「印鑑」 / 「認印」 → 認証要素
+- submit: 「片面」 / 「両面」 / 「原本」 / 「までに」 → 刷り方・出し方・時期
+
+<a id="instruction-in-shapes"></a>⚠️ **注は図形 (テキストボックス) の中にもある**: 「作成上の注意」 (いつまでに・片面か両面か・原本か写しか・支払いの条件) を図形に書く様式では、 cell を読む道具 (openpyxl を含む) には 1 行も出ない (実測 = 注を読まずに、 様式が片面と書いている紙を両面で刷る段取りを組んだ)。 script は図形の中の文を先に全部並べるので、 **欄を割り当てる前に 1 回読む**。
+
+**欄を割り当てる前に、 雛形をそのまま刷った紙 (素刷り) を 1 枚見る** (cell の番地だけでは分からないこと):
+- 記入欄に見える表が、 **受け取る側が後で付ける確認欄**のことがある (書く必要の無い値を人に聞いてしまう)。 節の見出しと注で、 誰が書く欄かを決めてから値を集める
+- **雛形自身の数式が壊れている**ことがある (別のシートを消した跡の `#REF!`)。 そのまま刷ると字が出る = その cell には値を直に書く
+- 日付の欄が `=TODAY()` のことがある (開くたびに変わる) = 出す日を直に書く
 
 **運用**: 提出前に scan を回し、 各 instruction が input cell に反映されているかを user/Claude が手動 verify。 keyword 検出は informational (= critical/non-critical 判定なし、 exit 0)。
 
@@ -3670,7 +3678,7 @@ print('value 変更:', [k for k in tpl_inkan & edit_inkan if values[k]['TPL'] !=
 
 [`openpyxl-destroys-drawings`](#openpyxl-destroys-drawings) 回避のもう 1 つの経路: **worksheet XML の `<c>` 要素だけを regex で書き換え、 他の zip member を byte 同一で書き戻す**。 Excel automation が使えない/不安定な環境 (= CI・throttled マシン・[`excel-osascript-cell-write`](#excel-osascript-cell-write) が flaky な時) で、 drawings / VBA (`vbaProject.bin`) / form control を一切触らずに値だけ直せる。
 
-⚡ **まず [`scripts/xlsx-zip-set-cells.py`](../scripts/xlsx-zip-set-cells.py) を使う (hand-roll しない)**: `xlsx-zip-set-cells.py BOOK --sheet <sheet 名> --set C12=文字列 --set D12=#45672 --out OUT` (上書きは `--in-place` を明示、 `--spec cells.json` で一括)。 下の勘所 1-6 (件数照合 / `s=` 保持と `t=` 付け直し / inlineStr / cell・行の欠落は列順・行順に挿入して style を同じ列から借りる / 数式 cell は既定で拒否・消したら calcChain を外す / 書いた後の読み戻し + 他 member の CRC 一致 + `check-xlsx-integrity.py`) を全部内蔵。 マクロ入り様式 (xlsm) の実物で「変わる member は worksheet 1 つだけ・VBA 保持・integrity PASS」 を確認済み。 下の code は script が中でやっていることの説明。
+⚡ **まず [`scripts/xlsx-zip-set-cells.py`](../scripts/xlsx-zip-set-cells.py) を使う (hand-roll しない)**: `xlsx-zip-set-cells.py BOOK --sheet <sheet 名> --set C12=文字列 --set D12=#45672 --out OUT` (上書きは `--in-place` を明示、 `--spec cells.json` で一括)。 下の勘所 1-6 (件数照合 / `s=` 保持と `t=` 付け直し / inlineStr / cell・行の欠落は列順・行順に挿入して style を同じ列から借りる / 数式 cell は既定で拒否・消したら calcChain を外す / 書いた後の読み戻し + 他 member の CRC 一致 + `check-xlsx-integrity.py`) を全部内蔵。 マクロ入り様式 (xlsm) の実物で「変わる member は worksheet 1 つだけ・VBA 保持・integrity PASS」 を確認済み。 書く cell だけの字の大きさ・折り返しと、 form control の checkbox の印も同じ 1 回で足せる (`--font-size C12=10` / `--wrap C12` / `--check 'Check Box 9'`、 spec では `styles` と `checks`。 同じ書式を使う他の cell は変わらない)。 下の code は script が中でやっていることの説明。
 
 ```python
 import zipfile, re, shutil

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""xlsx-zip-set-cells.py — xlsx / xlsm の値セルだけを zip 直編集で書き換える (Excel も openpyxl も使わない。 他の zip member は byte 同一、 VBA・drawings・form control は無傷。 office-automation.md#xlsx-cell-value-zip-surgery の実装)
+"""xlsx-zip-set-cells.py — xlsx / xlsm の値セルだけを (要れば字の大きさ・折り返し・checkbox の印も) zip 直編集で書き換える (Excel も openpyxl も使わない。 他の zip member は byte 同一、 VBA・drawings・form control は無傷。 office-automation.md#xlsx-cell-value-zip-surgery の実装)
 
 なぜ: openpyxl の save は drawings / form control / 一部の書式を落とし (#openpyxl-destroys-drawings)、
 Excel の AppleScript は遅いマシンで cold-start 90-120 秒・マクロ付き様式で crash する (#xlsm-macro-export-trap)。
@@ -8,7 +8,9 @@ Excel の AppleScript は遅いマシンで cold-start 90-120 秒・マクロ付
 使い方:
   xlsx-zip-set-cells.py BOOK --sheet NAME --set C12=文字列 [--set D12=#45672] (--out OUT | --in-place)
   xlsx-zip-set-cells.py BOOK --spec cells.json (--out OUT | --in-place)
-      cells.json = {"sheet": "NAME", "cells": {"C12": "文字列", "D12": 45672, "E12": null}}
+      cells.json = {"sheet": "NAME", "cells": {"C12": "文字列", "D12": 45672, "E12": null},
+                    "styles": {"C12": {"size": 10, "wrap": true}}, "checks": ["Check Box 9"]}
+  見た目と箱 (書く cell と一緒に):  --font-size C12=10  --wrap C12  --check 'Check Box 9'
   xlsx-zip-set-cells.py --selftest
 
 値の書き方 (--set):  文字列 → inline string (t="inlineStr"、 sharedStrings を触らない)
@@ -22,6 +24,10 @@ Excel の AppleScript は遅いマシンで cold-start 90-120 秒・マクロ付
   - 書いた後に読み戻して全 cell の値を照合 + 他 member の CRC 一致 + check-xlsx-integrity.py を回す。
     どれか落ちたら出力を消して exit 1
   - 既定は --out 必須 (上書きは --in-place を明示)。 git 管理下なら元に戻せるので --in-place でよい
+  - --font-size / --wrap: その cell だけの書式を足す (元の書式を写し、 字の大きさか折り返しだけを変えた書式を styles.xml の
+    末尾に足して指す = 同じ書式を使う他の cell は変わらない)。 値に改行を入れても、 折り返しの無い cell では 1 行に描かれる
+  - --check: form control の checkbox を、 名前 (Excel の「名前ボックス」 に出る名) で印ありにする (ctrlProps の checked だけを変える)。
+    紙では印が薄い = PDF にした後に check-form-static-text.py --mark-checked (office-automation.md#excel-form-control-render)
   - --recalc-on-load: 書いた cell を参照する数式の計算結果 (<v>) は Excel が再計算するまで古いまま = 送り先の
     Excel が開いたときに全数式を再計算させる印 (workbook.xml の <calcPr fullCalcOnLoad="1"/>) を付ける
     (calcPr が無ければ schema の順の位置に足す。 先方が保存すると Excel が外す。 #xlsx-zip-stale-formula-cache)
@@ -200,6 +206,80 @@ def read_cell(xml: str, ref: str):
     return None
 
 
+def restyle(styles_xml: str, sheet_xml: str, styles: dict):
+    """styles = {REF: {"size": 数, "wrap": bool}} を当てた (styles.xml, sheet xml)。 元の xf・font は残し、 変えた写しを末尾に足す。"""
+    fonts = re.search(r"<fonts\b[^>]*>(.*?)</fonts>", styles_xml, re.S)
+    xfs = re.search(r"<cellXfs\b[^>]*>(.*?)</cellXfs>", styles_xml, re.S)
+    if not fonts or not xfs:
+        raise Refused("styles.xml に fonts か cellXfs が無い")
+    fl = re.findall(r"<font\b[^>]*/>|<font\b[^>]*>.*?</font>", fonts.group(1), re.S)
+    xl = re.findall(r"<xf\b[^>]*/>|<xf\b[^>]*[^/]>.*?</xf>", xfs.group(1), re.S)
+    made = {}
+    for ref, want in styles.items():
+        bad = set(want) - {"size", "wrap"}
+        if bad:
+            raise Refused(f"{ref}: styles に書けるのは size と wrap だけ ({sorted(bad)})")
+        m = re.search(r'<c\b[^>]*\br="%s"[^>]*>' % ref, sheet_xml)
+        if not m:
+            raise Refused(f"{ref}: cell が無い (書式を変えるなら、 値も一緒に書く)")
+        s = int(_attr(m.group(0), "s") or 0)
+        key = (s, want.get("size"), bool(want.get("wrap")))
+        if key not in made:
+            xf = xl[s]
+            if want.get("size") is not None:
+                f = fl[int(_attr(xf, "fontId") or 0)]
+                sz = '<sz val="%g"/>' % float(want["size"])
+                if re.search(r"<sz\b[^>]*/>", f):
+                    f = re.sub(r"<sz\b[^>]*/>", sz, f, count=1)
+                else:
+                    raise Refused(f"{ref}: 字の大きさの無い font (sz) = 変え方を決められない")
+                fl.append(f)
+                xf = re.sub(r'\bfontId="\d+"', f'fontId="{len(fl) - 1}"', xf, count=1)
+                if _attr(xf, "applyFont") is None:
+                    xf = re.sub(r"^<xf\b", '<xf applyFont="1"', xf, count=1)
+            if want.get("wrap"):
+                if "<alignment" in xf:
+                    xf = re.sub(r'(<alignment\b[^>]*?) wrapText="[^"]*"', r"\1", xf, count=1)
+                    xf = re.sub(r"<alignment\b", '<alignment wrapText="1"', xf, count=1)
+                elif xf.endswith("/>"):
+                    xf = xf[:-2] + '><alignment wrapText="1"/></xf>'
+                else:
+                    xf = re.sub(r"^(<xf\b[^>]*>)", r'\1<alignment wrapText="1"/>', xf, count=1)
+                if _attr(xf[:xf.index(">") + 1], "applyAlignment") is None:
+                    xf = re.sub(r"^<xf\b", '<xf applyAlignment="1"', xf, count=1)
+            xl.append(xf)
+            made[key] = len(xl) - 1
+        tag = m.group(0)
+        new = re.sub(r'\bs="\d+"', f's="{made[key]}"', tag, count=1) if _attr(tag, "s") is not None else tag.replace("<c ", f'<c s="{made[key]}" ', 1)
+        sheet_xml = sheet_xml[:m.start()] + new + sheet_xml[m.end():]
+
+    def put(src, m, items, name):
+        head = re.sub(r'\bcount="\d+"', f'count="{len(items)}"', src[m.start():m.start(1)], count=1)
+        return src[:m.start()] + head + "".join(items) + f"</{name}>" + src[m.end():]
+    first, second = ((fonts, fl, "fonts"), (xfs, xl, "cellXfs"))   # 後ろから差し替える (位置がずれない)
+    for m, items, name in sorted((first, second), key=lambda x: -x[0].start()):
+        styles_xml = put(styles_xml, m, items, name)
+    return styles_xml, sheet_xml
+
+
+def tick_controls(sheet_xml: str, rels_xml: str, names, sheet_dir: str, read) -> dict:
+    """checkbox の名前 → 印を入れた ctrlProp の {path: xml}。 read(path) = その member の文字列。"""
+    have = {}
+    for m in re.finditer(r"<control\b[^>]*>", sheet_xml):
+        have[unescape(_attr(m.group(0), "name") or "")] = re.search(r'\br:id="([^"]+)"', m.group(0)).group(1)
+    out = {}
+    for nm in names:
+        if nm not in have:
+            raise Refused(f"checkbox「{nm}」 が無い (在るのは {sorted(have)})")
+        rel = re.search(r'<Relationship\b[^>]*\bId="%s"[^>]*/?>' % re.escape(have[nm]), rels_xml).group(0)
+        path = os.path.normpath(os.path.join(sheet_dir, _attr(rel, "Target"))).replace(os.sep, "/")
+        x = out.get(path) or read(path)
+        if 'objectType="CheckBox"' not in x:
+            raise Refused(f"「{nm}」 は checkbox でない ({path})")
+        out[path] = re.sub(r'\s+checked="[^"]*"', "", x, count=1).replace('objectType="CheckBox"', 'objectType="CheckBox" checked="Checked"', 1)
+    return out
+
+
 # CT_Workbook で calcPr より後に来る要素 (= 挿入位置はこのどれかの直前、 無ければ </workbook> の直前)
 _AFTER_CALCPR = ("oleSize", "customWorkbookViews", "pivotCaches", "smartTagPr", "smartTagTypes",
                  "webPublishing", "fileRecoveryPr", "webPublishObjects", "extLst")
@@ -225,7 +305,7 @@ def recalc_on_load(wb_xml: str) -> str:
     return wb_xml[:m.start()] + '<calcPr fullCalcOnLoad="1"/>' + wb_xml[m.start():]
 
 
-def set_cells(book, sheet: str, cells: dict, out, allow_formula=False, integrity=True, recalc=False) -> list:
+def set_cells(book, sheet: str, cells: dict, out, allow_formula=False, integrity=True, recalc=False, styles=None, checks=None) -> list:
     book, out = str(book), str(out)
     with zipfile.ZipFile(book) as zin:
         part, _sid = sheet_part(zin, sheet)
@@ -239,6 +319,14 @@ def set_cells(book, sheet: str, cells: dict, out, allow_formula=False, integrity
         xml = _widen_dimension(xml, cells)
         drop = set()
         extra = {}
+        if styles:
+            st, xml = restyle(zin.read("xl/styles.xml").decode("utf-8"), xml, styles)
+            extra["xl/styles.xml"] = st.encode("utf-8")
+        if checks:
+            rels_path = os.path.join(os.path.dirname(part), "_rels", os.path.basename(part) + ".rels").replace(os.sep, "/")
+            ticked = tick_controls(xml, zin.read(rels_path).decode("utf-8") if rels_path in zin.namelist() else "", checks,
+                                   os.path.dirname(part), lambda q: zin.read(q).decode("utf-8"))
+            extra.update({q: x.encode("utf-8") for q, x in ticked.items()})
         if dropped and "xl/calcChain.xml" in zin.namelist():
             drop.add("xl/calcChain.xml")
             rels = zin.read("xl/_rels/workbook.xml.rels").decode("utf-8")
@@ -285,6 +373,8 @@ def set_cells(book, sheet: str, cells: dict, out, allow_formula=False, integrity
         raise Refused("; ".join(problems))
     os.replace(tmp, out)
     notes = [f"{ref} = {val!r}" for ref, val in cells.items()]
+    notes += [f"{ref}: 書式を足した {want}" for ref, want in (styles or {}).items()]
+    notes += [f"checkbox「{nm}」 に印" for nm in (checks or [])]
     if drop:
         notes.append("数式を消したので calcChain.xml を外した (Excel が作り直す)")
     if recalc:
@@ -381,7 +471,43 @@ def _selftest():
     assert recalc_on_load("<workbook><sheets/><extLst/></workbook>") == '<workbook><sheets/><calcPr fullCalcOnLoad="1"/><extLst/></workbook>'
     assert recalc_on_load(recalc_on_load(w0)) == recalc_on_load(w0)  # 2 回目は変えない
     n_ok += 1
-    print(f"xlsx-zip-set-cells selftest: {n_ok}/9 PASS")
+    # 書式: 指した cell だけが変わり、 同じ書式の隣は変わらない / 書式の付いていない cell / 値に改行
+    src3 = os.path.join(d, "style.xlsx")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "S"
+    for ref in ("A1", "B1"):
+        ws[ref] = "x"
+        ws[ref].font = openpyxl.styles.Font(name="Arial", size=16, bold=True)
+        ws[ref].alignment = openpyxl.styles.Alignment(horizontal="center")
+    ws["C1"] = "素"
+    wb.save(src3)
+    out3 = os.path.join(d, "style-out.xlsx")
+    set_cells(src3, "S", {"A1": "1 行目\n2 行目", "C1": "y"}, out3, styles={"A1": {"size": 9.5, "wrap": True}, "C1": {"wrap": True}})
+    ws4 = openpyxl.load_workbook(out3)["S"]
+    assert (ws4["A1"].font.sz, ws4["A1"].font.b, ws4["A1"].font.name, ws4["A1"].alignment.wrap_text, ws4["A1"].alignment.horizontal) == (9.5, True, "Arial", True, "center")
+    assert (ws4["B1"].font.sz, bool(ws4["B1"].alignment.wrap_text)) == (16, False) and ws4["C1"].alignment.wrap_text is True
+    assert ws4["A1"].value == "1 行目\n2 行目"
+    n_ok += 1
+    try:
+        set_cells(src3, "S", {"A1": "x"}, out3, styles={"A1": {"color": "red"}})
+        raise AssertionError("書けない書式の名を黙って通した")
+    except Refused:
+        n_ok += 1
+    # checkbox: 名前で引いた 1 つだけに印、 もう付いているものは重ねない、 無い名前は止まる
+    sx = '<worksheet><control shapeId="1" r:id="rId4" name="Check Box 9"/><control shapeId="2" r:id="rId5" name="Check Box 10"/></worksheet>'
+    rx = '<Relationships><Relationship Id="rId4" Type="t" Target="../ctrlProps/ctrlProp1.xml"/><Relationship Id="rId5" Type="t" Target="../ctrlProps/ctrlProp2.xml"/></Relationships>'
+    box = {"xl/ctrlProps/ctrlProp1.xml": '<formControlPr objectType="CheckBox" lockText="1"/>',
+           "xl/ctrlProps/ctrlProp2.xml": '<formControlPr objectType="CheckBox" checked="Checked" lockText="1"/>'}
+    got = tick_controls(sx, rx, ["Check Box 9", "Check Box 10"], "xl/worksheets", box.__getitem__)
+    assert {k: v.count('checked="Checked"') for k, v in got.items()} == {k: 1 for k in box}, got
+    assert list(tick_controls(sx, rx, ["Check Box 9"], "xl/worksheets", box.__getitem__)) == ["xl/ctrlProps/ctrlProp1.xml"]
+    try:
+        tick_controls(sx, rx, ["Check Box 99"], "xl/worksheets", box.__getitem__)
+        raise AssertionError("無い checkbox を黙って通した")
+    except Refused:
+        n_ok += 1
+    print(f"xlsx-zip-set-cells selftest: {n_ok}/12 PASS")
 
 
 def main():
@@ -389,7 +515,10 @@ def main():
     ap.add_argument("book", nargs="?")
     ap.add_argument("--sheet")
     ap.add_argument("--set", action="append", default=[], metavar="REF=値")
-    ap.add_argument("--spec", help='JSON {"sheet": ..., "cells": {...}}')
+    ap.add_argument("--spec", help='JSON {"sheet": ..., "cells": {...}, "styles": {...}, "checks": [...]}')
+    ap.add_argument("--font-size", action="append", default=[], metavar="REF=大きさ", help="その cell だけの字の大きさ (pt)")
+    ap.add_argument("--wrap", action="append", default=[], metavar="REF", help="その cell だけ折り返す")
+    ap.add_argument("--check", action="append", default=[], metavar="名前", help="form control の checkbox に印 (例 'Check Box 9')")
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--out")
     g.add_argument("--in-place", action="store_true")
@@ -406,15 +535,23 @@ def main():
         ap.error("BOOK が無い")
     if not (a.out or a.in_place):
         ap.error("--out か --in-place を指定 (上書きは明示)")
-    sheet, cells = a.sheet, _parse_set(a.set)
+    sheet, cells, styles, checks = a.sheet, _parse_set(a.set), {}, list(a.check)
+    for it in a.font_size:
+        ref, _, sz = it.partition("=")
+        styles.setdefault(ref, {})["size"] = float(sz)
+    for ref in a.wrap:
+        styles.setdefault(ref, {})["wrap"] = True
     if a.spec:
         spec = json.load(open(a.spec, encoding="utf-8"))
         sheet = spec.get("sheet", sheet)
         cells.update(spec["cells"])
+        for ref, want in spec.get("styles", {}).items():
+            styles.setdefault(ref, {}).update(want)
+        checks += spec.get("checks", [])
     if not sheet or not cells:
         ap.error("--sheet と書く cell (--set / --spec) が要る")
     try:
-        notes = set_cells(a.book, sheet, cells, a.out or a.book, a.allow_formula, not a.no_integrity, a.recalc_on_load)
+        notes = set_cells(a.book, sheet, cells, a.out or a.book, a.allow_formula, not a.no_integrity, a.recalc_on_load, styles, checks)
     except Refused as e:
         print(f"xlsx-zip-set-cells: ✗ {e}", file=sys.stderr)
         return 1

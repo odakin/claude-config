@@ -60,6 +60,7 @@ case "${1:-}" in --no-stage) NO_STAGE=1; shift ;; esac
 
 SRC="${1:?usage: xlsx-to-pdf.sh [--no-stage] <input.xlsx> [sheet] [output.pdf]}"
 SHEET="${2:-}"
+case "$SHEET" in --*) echo "❌ sheet は 2 つ目の引数に名前だけを書く (「${SHEET}」 という option は無い): xlsx-to-pdf.sh <input.xlsx> [sheet] [output.pdf]" >&2; exit 2 ;; esac
 SRC="$(cd "$(dirname "$SRC")" && pwd)/$(basename "$SRC")"
 [ -f "$SRC" ] || { echo "❌ not found: $SRC" >&2; exit 1; }
 PDF="${3:-${SRC%.*}.pdf}"
