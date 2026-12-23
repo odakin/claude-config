@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check-activity-facts.py — Keep the owner's non-public activity facts (what was applied for, when, how many, what the office said, which deadline passed) out of public repos: pre-commit / commit-msg check on added lines, --scan-tree inventory with an ack list, --replay calibration, --selftest.
+"""check-activity-facts.py — Keep the owner's non-public activity facts (what was applied for, when, how many, what the office said, which deadline passed) out of public repos: pre-commit / commit-msg check on added lines, --scan-tree inventory with an ack list, --ack-line to acknowledge one line, --replay calibration, --selftest.
 
 Why (2026-09-14): public convention docs and script fixtures carried which grants the owner applied for,
 when, how many, the program names, the office's corrections and the real staging file names — added a
@@ -12,9 +12,16 @@ Two kinds of finding:
          stems) on an added line or in the message -> BLOCK (exit 1). The literal is never printed.
   FACT   an event word (応募 / 差し戻し / 採択 / 評点 / 種目 / 推薦書 / 出張 / 謝金 / 受診 ...) on the same line
          as a date (YYYY-MM[-DD], YYYY 年[度], or a relative time such as 3 週後 / 翌月) or a count (N 種目 / 本 /
-         件 / 回 / 箇所) -> WARN (exit 0) in the commit hooks. General procedure text has neither, so the
-         co-occurrence is the signal; a rule's own creation date next to a review word also fires, which is why
-         this kind only warns. A provenance marker (origin: / 起源 / 実測 / 実例 / 初出) directly followed by a
+         件 / 回 / 箇所). General procedure text has neither, so the co-occurrence is the signal. On a staged
+         added line -> BLOCK (exit 1) when the personal layer keeps an ack list (activity-facts-ack.txt) and the
+         line is not on it: the inventory reads the same list, so a line that only warned at commit time turned
+         the owner's CI red later, in a window that had not written it. The writer decides at the commit: general
+         form, or --ack-line with a reason when the line is no fact (a rule's own creation date next to a review
+         word also fires). The list counts as committed (HEAD), not as written: an acknowledgement that never
+         reaches the CI does not pass. Still WARN (exit 0): without an ack list, in the commit message, on a path
+         the inventory does not read (suffix, generated: declaration), in a merge commit (the other side's lines),
+         and under scan-public-tree.sh (a whole tree, which --scan-public reads with the list).
+         A provenance marker (origin: / 起源 / 実測 / 実例 / 初出 / measured / observed) directly followed by a
          date is a FACT even without an event word (2026-09-14: the house style put "when / which form / how
          many prints" right there), unless the date is the rule's own (追記 / 新設 / 版 next to it).
   CALIB  a count measured over the owner's conversation records (a calibration's population or hits:
@@ -25,6 +32,8 @@ Two kinds of finding:
          --scan-tree / --replay (the existing inventory stays as acked). Why: the same form kept reaching public
          commit messages after the rule was written in conventions/hook-authoring.md#new-hook-protected-bundle (2),
          and neither the FACT words nor the TERM list saw it.
+  CALIB-WORD  in the commit message only: 校正 / 較正 and a count on one line that CALIB does not take (no scope
+         word, another unit) -> WARN.
 The inventory (--scan-tree) reports FACT lines that are not in the ack list (hash of path + normalized line)
 and exits 1 if any are new, so an accepted line is decided once. The list is only consulted when you pass
 --ack: without it every acknowledged line counts as new, so a hand-run total says nothing about what is
@@ -36,6 +45,8 @@ Usage:
   check-activity-facts.py --message-file FILE     commit message
   check-activity-facts.py --scan-tree REPO [--ack FILE] [--write-ack]   inventory of tracked text files
   check-activity-facts.py --scan-public [ROOT] [--ack FILE]             the same for every public clone under ROOT
+  check-activity-facts.py --ack-line PATH:LINE [PATH:LINE ...] --reason TEXT [--repo DIR] [--ack FILE]
+                                                  acknowledge exactly these lines of the working tree (read them first)
   check-activity-facts.py --replay REPO [--max-commits N]              per-commit counts over history
   check-activity-facts.py --lines FILE            classify each line of FILE (calibration on removed lines)
   check-activity-facts.py --selftest
@@ -46,6 +57,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -89,6 +101,15 @@ REL_TIME_RE = re.compile(r"(?<![0-9.])[0-9]+(\.[0-9]+)?\s?(日|週間?|か月|�
 # ~280 technical provenance lines such as "実測 YYYY-MM-DD: the relay has no locking"). A rule's own date
 # ("追記" / "新設" / "版" right after it) is not an event.
 PROVENANCE_RE = re.compile(r"(origin|起源|実例|初出|実測)\s*[:：=]?\s*[(（]?\s*20[0-9]{2}|[(（]\s*20[0-9]{2}(-[0-9]{2}){0,2}\s*(実測|実例)")
+# the same marker in English prose ("(measured YYYY-MM-DD on a travel form)"): the Japanese event words never occur
+# there, so it has its own. "form" / "mail" / "print" alone are left out (code comments are full of them).
+PROVENANCE_EN_RE = re.compile(
+    r"(?<![A-Za-z])(origin|measured|observed)\s*[:=]?\s*\(?\s*20[0-9]{2}-[01][0-9]"
+    r"|\(\s*20[0-9]{2}(-[0-9]{2}){1,2}\s*,?\s*(measured|observed)", re.I)
+PROVENANCE_EN_EVENT_RE = re.compile(
+    r"(?<![A-Za-z-])((travel|expense|application|office|claim|request|report)\s(forms?|templates?|sheets?)|trips?"
+    r"|honorari(um|a)|invitations?|referee|grading|deadlines?|submissions?|students?|lecture[a-z]*|meetings?|visits?)"
+    r"(?![A-Za-z])", re.I)
 PROVENANCE_EVENT_RE = re.compile(r"様式|出張|旅費|謝金|招待|勧誘|依頼|成績|講義|受診|診断書|家計|口座|委員|会議|窓口|事務|申請|提出|印刷|刷り|〆|締切|審査|査読|推薦|応募|学生")
 RULE_DATE_RE = re.compile(r"追記|新設|制定|版|hoist|昇格|移動|改訂|split|renumber")
 COUNT_RE = re.compile(r"(?<![0-9.])[0-9]+\s?(種目|本|件|回|箇所|度)")
@@ -109,6 +130,10 @@ CALIB_EN_NOT_COUNT = re.compile(
 CALIB_EXEMPT_PREFIX_RE = re.compile(
     r"(誤検出|false[ -]positives?|selftests?|self-tests?|tests?|試験)\s*(は|=|:|：|が|に)?\s*(約\s?)?$", re.I)
 CALIB_EXEMPT_SUFFIX_RE = re.compile(r"\s*(PASS|FAIL)", re.I)
+# CALIB-WORD: the word alone, any counter. Warn only (the word also names a tool calibrated on made-up input).
+CALIB_WORD_RE = re.compile(r"校正|較正")
+CALIB_WORD_COUNT_RE = re.compile(
+    r"(?<![0-9.,])([0-9][0-9,]*)\s?(万|千)?\s?(件|回|本|行|通|箇所|か所|窓|turns?|sessions?|出力|発火)(?![A-Za-z])")
 TEXT_SUFFIXES = (".md", ".markdown", ".py", ".sh", ".txt", ".yaml", ".yml", ".json", ".toml", ".tex", ".html", ".js", ".ts")
 
 
@@ -165,6 +190,8 @@ def classify(line, terms):
         prov = PROVENANCE_RE.search(line)
         if prov and PROVENANCE_EVENT_RE.search(line) and not RULE_DATE_RE.search(line[prov.end():prov.end() + 30]):
             kinds.append("FACT:来歴+date")
+        elif PROVENANCE_EN_RE.search(line) and PROVENANCE_EN_EVENT_RE.search(line):
+            kinds.append("FACT:来歴+date")
     return kinds
 
 
@@ -197,6 +224,20 @@ def calib_counts(line):
     return out
 
 
+def calib_word_counts(line):
+    """Counts next to 校正 / 較正 that CALIB does not take (commit message only, warn). [] = none."""
+    if not CALIB_WORD_RE.search(line):
+        return []
+    out = []
+    for m in CALIB_WORD_COUNT_RE.finditer(line):
+        if CALIB_EXEMPT_PREFIX_RE.search(line[max(0, m.start() - 14):m.start()]) or CALIB_EXEMPT_SUFFIX_RE.match(line, m.end()):
+            continue
+        if not m.group(2) and int(m.group(1).replace(",", "")) <= 1:
+            continue
+        out.append(m.group(0).strip())
+    return out
+
+
 def added_lines(diff_text):
     path, lineno, out = None, 0, []
     for raw in diff_text.splitlines():
@@ -221,8 +262,42 @@ def line_key(path, text):
     return hashlib.sha256((path + "\0" + " ".join(text.split())).encode("utf-8")).hexdigest()[:20]
 
 
-def report(findings, where, out=print, block_calib=False):
-    """findings = [(path, lineno, kinds)]; never prints the line text (it may hold the fact)."""
+def repo_name(repo):
+    """The clone's directory name, also from a linked worktree (its own directory has another name): the ack key is
+    hashed over "<clone>/<path>"."""
+    rc, out = _git(["rev-parse", "--git-common-dir"], cwd=repo)
+    if rc == 0 and out.strip():
+        common = (Path(repo) / out.strip()).resolve()
+        if common.name == ".git":
+            return common.parent.name
+    return Path(repo).resolve().name
+
+
+def report_unacked(unacked, where, out):
+    """The FACT lines the committed ack list does not have: what to do with them, with the command to type."""
+    # "the staged change contains a literal" is the phrase the pre-commit runner blocks on
+    out(f"🚫 [activity-facts] {where} contains a literal activity line that is not on the acknowledged list "
+        f"({len(unacked)} line(s): an activity word next to a date or a count). The periodic inventory reads the same "
+        f"list and would turn the CI red later. Read each line:")
+    out("  - it tells when / what / how many for the owner or a third party -> write it in general form "
+        "(CLAUDE.md#owner-activity-facts)")
+    new = [f"{p}:{n}" for p, n, written in unacked if not written]
+    if new:
+        out("  - it does not (a rule's own date, a counter of a tool) -> acknowledge exactly these lines, commit and "
+            "push the list, then run the commit again:")
+        out(f"      python3 {Path(__file__).resolve()} --ack-line {' '.join(shlex.quote(t) for t in new)} "
+            f"--reason '<why it is not a fact>'")
+    held = [f"{p}:{n}" for p, n, written in unacked if written]
+    if held:
+        out(f"  - already on the list, but the list is not committed ({', '.join(held)}): commit and push {ACK_FILE} "
+            f"in the personal layer, then run the commit again")
+    out("  Bypass only for a false match: CLAUDE_ACTIVITY_FACTS_GUARD=0")
+
+
+def report(findings, where, out=print, block_calib=False, unacked=()):
+    """findings = [(path, lineno, kinds)]; never prints the line text (it may hold the fact).
+    unacked = [(path, lineno, written)]: FACT lines the personal layer's committed ack list does not have
+    (written = the list has the line, but that version is not committed)."""
     blocked = any("TERM" in k for _, _, ks in findings for k in ks)
     calib = any(k == "CALIB" for _, _, ks in findings for k in ks)
     for path, lineno, kinds in findings:
@@ -243,20 +318,55 @@ def report(findings, where, out=print, block_calib=False):
     if blocked:
         out(f"🚫 [activity-facts] {where} contains a literal from {TERMS_FILE} (program name / code / file-name stem). "
             f"Rewrite it in general form. Bypass only for a false match: CLAUDE_ACTIVITY_FACTS_GUARD=0")
-    elif findings:
-        out(f"⚠️ [activity-facts] {where}: an activity word next to a date or a count on {len(findings)} line(s). "
+    if unacked:
+        report_unacked(unacked, where, out)
+    if blocked or unacked:
+        return 1
+    if any("CALIB-WORD" in ks for _, _, ks in findings):
+        out(f"⚠️ [activity-facts] {where}: 校正 / 較正 next to a count (CALIB-WORD). If it was counted over the owner's "
+            f"conversation records, keep the count in the private record and write the shape "
+            f"(conventions/hook-authoring.md#new-hook-protected-bundle 2). Not blocked.")
+    facts = sum(any(k.startswith("FACT") for k in ks) for _, _, ks in findings)
+    if facts:
+        out(f"⚠️ [activity-facts] {where}: an activity word next to a date or a count on {facts} line(s). "
             f"If the line tells when / what / how many for the owner, write it in general form "
             f"(CLAUDE.md#owner-activity-facts). Not blocked.")
-    return 1 if blocked else 0
+    return 0
 
 
-def scan_staged(repo, terms, out=print):
+def parse_ack(text):
+    return {l.split()[0] for l in text.splitlines() if l.strip() and not l.startswith("#")}
+
+
+def load_ack(layer):
+    """(committed, written) key sets of the personal layer's ack list; None = no list (then FACT only warns).
+    Outside git, committed = written."""
+    if layer is None or not (Path(layer) / ACK_FILE).is_file():
+        return None
+    written = read_ack(Path(layer) / ACK_FILE)
+    # a hook runs with GIT_DIR / GIT_INDEX_FILE of the committing repo: they would answer for the wrong repo
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def layer_git(*args):
+        return subprocess.run(["git", *args], cwd=layer, env=env, capture_output=True, encoding="utf-8", errors="replace")
+
+    if layer_git("rev-parse", "--show-toplevel").returncode != 0:
+        return written, written
+    head = layer_git("cat-file", "--filters", f"HEAD:./{ACK_FILE}")
+    return (parse_ack(head.stdout) if head.returncode == 0 else set()), written
+
+
+def scan_staged(repo, terms, out=print, ack=None):
+    """ack = load_ack()'s pair; None keeps FACT a warning."""
     if not is_public_repo(repo):
         return 0
     rc, diff = _git(["diff", "--cached", "--unified=0", "--no-color"], cwd=repo)
     if rc != 0:
         return 3
-    findings, published = [], {}
+    findings, published, unacked = [], {}, []
+    if ack is not None and _git(["rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=repo)[0] == 0:
+        ack = None  # a merge stages the other side's lines too; the inventory still reads them
+    name = generated = None
     for path, lineno, text in added_lines(diff):
         if _published_applies(path):
             if path not in published:
@@ -264,9 +374,18 @@ def scan_staged(repo, terms, out=print):
             if lineno in published[path]:
                 continue
         kinds = classify(text, terms) + (["CALIB"] if calib_counts(text) else [])
+        if ack is not None and path.endswith(TEXT_SUFFIXES) and any(k.startswith("FACT") for k in kinds):
+            if name is None:
+                name, generated = repo_name(repo), _generated_files(repo)[0]
+            if path not in generated:
+                key = line_key(f"{name}/{path}", text)
+                if key in ack[0]:
+                    kinds = [k for k in kinds if not k.startswith("FACT")]
+                elif "TERM" not in kinds:  # a TERM line blocks by itself and is never acknowledged
+                    unacked.append((path, lineno, key in ack[1]))
         if kinds:
             findings.append((path, lineno, kinds))
-    return report(findings, "the staged change", out)
+    return report(findings, "the staged change", out, unacked=unacked)
 
 
 def scan_message(path, terms, out=print):
@@ -274,7 +393,8 @@ def scan_message(path, terms, out=print):
     for i, text in enumerate(Path(path).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
         if text.startswith("#"):
             continue
-        kinds = classify(text, terms) + (["CALIB"] if calib_counts(text) else [])
+        kinds = classify(text, terms) + (["CALIB"] if calib_counts(text)
+                                         else ["CALIB-WORD"] if calib_word_counts(text) else [])
         if kinds:
             findings.append(("<message>", i, kinds))
     return report(findings, "the commit message", out, block_calib=True)
@@ -282,8 +402,63 @@ def scan_message(path, terms, out=print):
 
 def read_ack(path):
     if path and Path(path).is_file():
-        return {l.split()[0] for l in Path(path).read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")}
+        return parse_ack(Path(path).read_text(encoding="utf-8"))
     return set()
+
+
+def ack_lines(targets, reason, ack_path, repo, terms, out=print):
+    """Append exactly the named lines of the working tree to the ack list, with the reason. All or nothing."""
+    if not targets or not (reason or "").strip() or reason.lstrip().startswith("<"):
+        out("✗ [activity-facts] --ack-line needs PATH:LINE (from the repo root) and --reason 'why it is not a fact'")
+        return 2
+    if ack_path is None:
+        out(f"✗ [activity-facts] the personal layer keeps no {ACK_FILE} (pass --ack FILE)")
+        return 2
+    rc, top = _git(["rev-parse", "--show-toplevel"], cwd=repo)
+    if rc != 0:
+        out(f"✗ [activity-facts] not a git repo: {repo}")
+        return 3
+    top, name = Path(top.strip()), repo_name(repo)
+    entries, bad = {}, 0
+    for target in targets:
+        rel, _, num = target.rpartition(":")
+        try:
+            if int(num) < 1:
+                raise IndexError
+            line = (top / rel).read_text(encoding="utf-8").splitlines()[int(num) - 1]
+        except (OSError, UnicodeDecodeError, ValueError, IndexError):
+            out(f"  ✗ {target}: no such line in the working tree")
+            bad += 1
+            continue
+        kinds = classify(line, terms)
+        if "TERM" in kinds:
+            out(f"  ✗ {target}: holds a literal from {TERMS_FILE}: never acknowledged, write it in general form")
+            bad += 1
+        elif not kinds:
+            out(f"  ✗ {target}: nothing found on this line (did the line move? run the check again)")
+            bad += 1
+        else:
+            entries[line_key(f"{name}/{rel}", line)] = f"{name}/{rel}:{num}"
+    if bad:
+        out(f"✗ [activity-facts] nothing written ({bad} of {len(targets)} refused)")
+        return 1
+    with open(ack_path, "a+", encoding="utf-8") as fh:  # parallel windows append to one list
+        try:
+            import fcntl   # not on Windows: one writer there, no lock
+            fcntl.flock(fh, fcntl.LOCK_EX)
+        except ImportError:
+            pass
+        fh.seek(0)
+        text = fh.read()
+        have = parse_ack(text)
+        new = {k: loc for k, loc in entries.items() if k not in have}
+        if new and text and not text.endswith("\n"):
+            fh.write("\n")
+        for key, loc in new.items():
+            fh.write(f"{key}  {loc}  # {' '.join(reason.split())}\n")
+    out(f"acknowledged {len(new)} line(s) into {ack_path} ({len(entries) - len(new)} already there). "
+        f"Commit and push that file, then run the commit again.")
+    return 0
 
 
 def scan_tree(repo, terms, ack_path=None, write_ack=False, out=print):
@@ -292,7 +467,7 @@ def scan_tree(repo, terms, ack_path=None, write_ack=False, out=print):
     if rc != 0:
         out(f"✗ [activity-facts] not a git repo: {repo}")
         return 3
-    ack = read_ack(ack_path)
+    ack, name = read_ack(ack_path), repo_name(repo)
     generated, gen_problems, gen_summary = _generated_files(repo)
     for prob in gen_problems:
         out(f"  ✗ {prob}")
@@ -313,7 +488,7 @@ def scan_tree(repo, terms, ack_path=None, write_ack=False, out=print):
             kinds = classify(line, terms)
             if not kinds:
                 continue
-            key = line_key(f"{repo.name}/{rel}", line)
+            key = line_key(f"{name}/{rel}", line)
             if "TERM" in kinds:
                 terms_hit += 1
                 new.append((rel, i, kinds))
@@ -321,7 +496,7 @@ def scan_tree(repo, terms, ack_path=None, write_ack=False, out=print):
                 acked += 1
             else:
                 new.append((rel, i, kinds))
-                keys.append((key, f"{repo.name}/{rel}:{i}"))
+                keys.append((key, f"{name}/{rel}:{i}"))
     for rel, i, kinds in new:
         out(f"  {rel}:{i}  {', '.join(kinds)}")
     if write_ack and ack_path:
@@ -434,6 +609,91 @@ def selftest():
     lines = []
     rc = report([("x.md", 3, ["CALIB"])], "the staged change", out=lines.append)
     expect("CALIB on a staged line -> warn, exit 0", rc == 0 and "Not blocked" in "\n".join(lines))
+    expect("provenance in English + a dated form -> FACT",
+           classify("it damages two things (meas" + "ured 20" + "31-05-14 on a travel form)", terms) == ["FACT:来歴+date"])
+    expect("provenance in English about a tool -> nothing",
+           classify("the relay has no locking (meas" + "ured 20" + "31-05-14, two processes)", terms) == [])
+    cal = "校" + "正"
+    expect("CALIB-WORD: the word next to a count, without a scope word", calib_word_counts(cal + " = 返事の文で当たり 4 箇所") == ["4 箇所"])
+    expect("CALIB-WORD: selftest counts, 0 and 1, and no word -> nothing",
+           calib_word_counts(cal + " = selftest 24 件、 止める 0 件、 1 回") == [] and calib_word_counts("12 本を直した") == [])
+    with tempfile.TemporaryDirectory() as td:
+        msg = Path(td) / "msg"
+        msg.write_text("hook を直す\n\n" + cal + " = 返事の文で当たり 4 箇所\n", encoding="utf-8")
+        out = []
+        expect("CALIB-WORD in the message -> warn, exit 0",
+               scan_message(msg, terms, out=out.append) == 0 and "CALIB-WORD" in "\n".join(out))
+        # the ack list decides at the commit: layer = a git repo, pub = the public repo
+        layer, repo = Path(td) / "layer", Path(td) / "pub"
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+        for d in (layer, repo / ".claude"):
+            d.mkdir(parents=True)
+        _git(["init", "-q"], cwd=layer)
+        _git(["init", "-q"], cwd=repo)
+        (repo / MARKER).write_text("")
+        (repo / "doc.md").write_text("一般の手順\n")
+        _git(["add", "."], cwd=repo)
+        _git([*who, "commit", "-qm", "base"], cwd=repo)
+        (repo / "doc.md").write_text("一般の手順\n" + dated + "\n")
+        _git(["add", "."], cwd=repo)
+        out = []
+        expect("staged FACT without an ack list -> warn, exit 0",
+               load_ack(layer) is None and scan_staged(repo, terms, out=out.append, ack=None) == 0)
+        ack = layer / ACK_FILE
+        ack.write_text("# list\n")
+        _git(["add", "."], cwd=layer)
+        _git([*who, "commit", "-qm", "list"], cwd=layer)
+        out = []
+        rc = scan_staged(repo, terms, out=out.append, ack=load_ack(layer))
+        text = "\n".join(out)
+        expect("staged FACT that is not on the list -> block, the runner's phrase, the command, no line text",
+               rc == 1 and "[activity-facts] the staged change contains a literal" in text
+               and "--ack-line doc.md:2 --reason" in text and dated not in text)
+        out = []
+        expect("--ack-line without a reason or with the placeholder -> refused",
+               ack_lines(["doc.md:2"], None, ack, repo, terms, out=out.append) == 2
+               and ack_lines(["doc.md:2"], "<why it is not a fact>", ack, repo, terms, out=out.append) == 2)
+        expect("--ack-line on a line without a finding, or out of range -> refused, nothing written",
+               ack_lines(["doc.md:1"], "r", ack, repo, terms, out=out.append) == 1
+               and ack_lines(["doc.md:2", "doc.md:9"], "r", ack, repo, terms, out=out.append) == 1
+               and ack.read_text() == "# list\n")
+        expect("--ack-line writes the key, the place and the reason",
+               ack_lines(["doc.md:2"], "合成の例", ack, repo, terms, out=out.append) == 0
+               and ack.read_text().splitlines()[-1].endswith("  pub/doc.md:2  # 合成の例"))
+        out = []
+        rc = scan_staged(repo, terms, out=out.append, ack=load_ack(layer))
+        expect("on the list, but the list is not committed -> still blocked, and says so",
+               rc == 1 and "the list is not committed (doc.md:2)" in "\n".join(out) and "--ack-line" not in "\n".join(out))
+        _git([*who, "commit", "-qam", "ack"], cwd=layer)
+        out = []
+        env_dir, os.environ["GIT_DIR"] = os.environ.get("GIT_DIR"), str(repo / ".git")
+        try:  # as in a hook: the committing repo's GIT_DIR must not answer for the layer
+            pair = load_ack(layer)
+        finally:
+            os.environ.pop("GIT_DIR") if env_dir is None else os.environ.__setitem__("GIT_DIR", env_dir)
+        expect("on the committed list -> passes silently", scan_staged(repo, terms, out=out.append, ack=pair) == 0 and out == [])
+        expect("the inventory agrees (same list, same key)", scan_tree(repo, terms, ack, out=out.append) == 0)
+        wt = Path(td) / "elsewhere"
+        _git(["worktree", "add", "-q", "--detach", str(wt)], cwd=repo)
+        (wt / "doc.md").write_text("一般の手順\n" + dated + "\n")
+        _git(["add", "."], cwd=wt)
+        out = []
+        expect("a linked worktree uses the clone's name -> passes on the same list",
+               scan_staged(wt, terms, out=out.append, ack=pair) == 0 and out == [])
+        (repo / "doc.md").write_text("一般の手順\n" + dated + "を直した\n")
+        (repo / "fig.svg").write_text(dated + "\n")
+        _git(["add", "."], cwd=repo)
+        out = []
+        rc = scan_staged(repo, terms, out=out.append, ack=pair)
+        expect("rewording an acknowledged line -> blocked again; a suffix the inventory does not read only warns",
+               rc == 1 and "(1 line(s):" in "\n".join(out))
+        (repo / ".git" / "MERGE_HEAD").write_text(_git(["rev-parse", "HEAD"], cwd=repo)[1])
+        out = []
+        expect("a merge commit -> warn only", scan_staged(repo, terms, out=out.append, ack=pair) == 0 and "Not blocked" in "\n".join(out))
+        (repo / ".git" / "MERGE_HEAD").unlink()
+        (repo / "doc.md").write_text("MOCKPROGRAM " + dated + "\n")
+        out = []
+        expect("--ack-line never takes a TERM line", ack_lines(["doc.md:1"], "r", ack, repo, terms, out=out.append) == 1)
     with tempfile.TemporaryDirectory() as td:
         repo = Path(td) / "pub"
         (repo / ".claude").mkdir(parents=True)
@@ -480,6 +740,15 @@ def main():
     def opt(name):
         return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
 
+    if "--ack-line" in args:
+        targets = []
+        for a in args[args.index("--ack-line") + 1:]:
+            if a.startswith("--"):
+                break
+            targets.append(a)
+        layer = personal_layer()
+        listed = layer / ACK_FILE if layer and (layer / ACK_FILE).is_file() else None
+        return ack_lines(targets, opt("--reason"), opt("--ack") or listed, opt("--repo") or os.getcwd(), terms)
     if "--message-file" in args:
         return scan_message(opt("--message-file"), terms)
     if "--scan-tree" in args:
@@ -497,7 +766,10 @@ def main():
             hits += bool(classify(text, terms))
         print(f"lines [activity-facts]: {hits}/{len(lines)} line(s) classified")
         return 0
-    return scan_staged(os.getcwd(), terms)
+    # the tree inventory (scan-public-tree.sh) stages a whole tree in a temp repo of another name: the acknowledged
+    # lines would all read as new there, and --scan-public already reads that tree with the list
+    inventory = os.environ.get("CLAUDE_PUBLIC_GATE_REPORT_LEAK_PASS") == "1"
+    return scan_staged(os.getcwd(), terms, ack=None if inventory else load_ack(personal_layer()))
 
 
 if __name__ == "__main__":

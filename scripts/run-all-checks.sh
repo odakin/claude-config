@@ -34,9 +34,13 @@
 #
 # bash 3.2 compatible。 exit 1 = いずれかの検査が fail / 2 = CHECKS_SHARD が読めない / 3 = 回していない (CHECKS_LIST)。
 set -u
-# git の既定の枝を CI (ubuntu = master) と同じにして回す: 枝の名を書かない `git init` の試験は、 手元の Mac (main) では通り CI でだけ
-# 落ちる (実測 2 回)。 `-b <名>` と今ある repo は変わらない。 呼び出し側が GIT_CONFIG_COUNT を渡していれば触らない
-[ -n "${GIT_CONFIG_COUNT:-}" ] || export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=init.defaultBranch GIT_CONFIG_VALUE_0=master
+# git の既定の枝を CI (ubuntu = master) と同じにして回す: 枝の名を書かない `git init` の試験は、 手元の Mac (Apple の git = main) では
+# 通り CI でだけ落ちる (実測 2 回)。 `-b <名>` と今ある repo は変わらない。 一番弱い system の層で渡す = 試験が自分の global で枝の名を
+# 決めていれば、 そちらが勝つ (GIT_CONFIG_COUNT で渡すと試験の指定まで上書きし、 main で組んだ試験 2 本が落ちた = 実測)
+if [ -z "${GIT_CONFIG_SYSTEM:-}" ] && [ "$(git config init.defaultBranch 2>/dev/null || echo master)" != master ]; then
+    export GIT_CONFIG_SYSTEM="${TMPDIR:-/tmp}/run-all-checks.$(id -u).gitconfig"
+    printf '[init]\n\tdefaultBranch = master\n' > "$GIT_CONFIG_SYSTEM"
+fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"

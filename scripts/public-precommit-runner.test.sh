@@ -432,13 +432,83 @@ if command -v python3 >/dev/null 2>&1 && [ -f "$(dirname "$RUNNER")/check-unpubl
 fi
 
 # Tier E (2026-09-14): activity facts. A literal from the mock layer's activity-fact-terms.txt blocks; an event word
-# next to a date only warns. Fixture strings are split so this file does not trip the engine's own inventory.
+# next to a date only warns while the layer keeps no acknowledged list, and blocks until the line is on it otherwise.
+# Fixture strings are split so this file does not trip the engine's own inventory.
 if command -v python3 >/dev/null 2>&1 && [ -f "$(dirname "$RUNNER")/check-activity-facts.py" ]; then
   printf '%s\n' 'MOCKPROGRAM' > "$MOCK_LAYER/activity-fact-terms.txt"
   expect_block "block-activity-fact-term" 'Uses the MOCKPROGRAM form for the budget table.'
   expect_pass "pass-activity-fact-warn-only" "20""31-04-02 に ""応募"" の様式を直した"
   expect_pass "pass-activity-fact-procedure" '差し戻しは正常フローで、窓は何度でも開く'
-  rm -f "$MOCK_LAYER/activity-fact-terms.txt"
+  # the mock layer is not a git repo: its list counts as written
+  af_line="20""31-04-02 に ""応募"" の様式を直した"
+  echo "# acknowledged" > "$MOCK_LAYER/activity-facts-ack.txt"
+  expect_block "block-activity-fact-not-acknowledged" "$af_line"
+  expect_pass "pass-activity-fact-procedure-with-list" '差し戻しは正常フローで、窓は何度でも開く'
+  CLAUDE_PUBLIC_GATE_REPORT_LEAK_PASS=1 expect_pass "pass-activity-fact-tree-scan" "$af_line"
+  aff="activity-ack-$RANDOM.md"
+  printf '%s\n' "$af_line" > "$MOCK_REPO/$aff"
+  (cd "$MOCK_REPO" && python3 "$(dirname "$RUNNER")/check-activity-facts.py" --ack-line "$aff:1" --reason "made-up line" >/dev/null 2>&1)
+  af_rc="$(cd "$MOCK_REPO" && git add "$aff" && "$RUNNER" >/dev/null 2>&1; echo $?)"
+  (cd "$MOCK_REPO" && git reset -q HEAD "$aff" >/dev/null 2>&1; rm -f "$aff")
+  if [ "$af_rc" = "0" ]; then PASS=$((PASS+1)); else
+    FAIL=$((FAIL+1)); FAILED_CASES="${FAILED_CASES}  [exit=$af_rc want=0] pass-activity-fact-acknowledged
+"; fi
+  rm -f "$MOCK_LAYER/activity-fact-terms.txt" "$MOCK_LAYER/activity-facts-ack.txt"
+fi
+
+# Foil anchors: a staged script whose line a *.mutants.json pair names must still hold that line exactly once; the commit
+# that drops it is rejected, the escape env passes, and the same commit with the spec updated passes.
+if command -v python3 >/dev/null 2>&1 && [ -f "$(dirname "$RUNNER")/check-foil-teeth.py" ]; then
+  mkdir -p "$MOCK_REPO/tools"
+  printf 'x = 1\ny = 2\n' > "$MOCK_REPO/tools/foil.py"
+  foil_spec() {
+    printf '{"target": "foil.py", "run": "python3 {}", "mutants": [{"name": "m", "pairs": [["%s", "z"]], "expect_fail": ["a"]}]}\n' "$1" \
+      > "$MOCK_REPO/tools/foil.mutants.json"
+  }
+  foil_spec 'x = 1'
+  foil_rc() { (cd "$MOCK_REPO" && git add tools && env "$@" "$RUNNER" >/dev/null 2>&1; echo $?); }
+  foil_expect() {
+    if [ "$2" = "$3" ]; then PASS=$((PASS+1)); else
+      FAIL=$((FAIL+1)); FAILED_CASES="${FAILED_CASES}  [exit=$2 want=$3] $1
+"; fi
+  }
+  foil_expect "pass-foil-anchor-once" "$(foil_rc A=1)" 0
+  printf 'x = 3\ny = 2\n' > "$MOCK_REPO/tools/foil.py"
+  foil_expect "block-foil-anchor-gone" "$(foil_rc A=1)" 1
+  foil_expect "pass-foil-anchor-escape-env" "$(foil_rc CLAUDE_FOIL_ANCHORS_GUARD=0)" 0
+  foil_spec 'x = 3'
+  foil_expect "pass-foil-anchor-updated-with-spec" "$(foil_rc A=1)" 0
+  (cd "$MOCK_REPO" && git reset -q HEAD tools >/dev/null 2>&1; rm -rf tools)
+fi
+
+# Invalid escapes in Python strings: a commit that adds one is rejected, the raw string passes
+if command -v python3 >/dev/null 2>&1 && [ -f "$(dirname "$RUNNER")/check-py-escapes.py" ]; then
+  pe_rc() { (cd "$MOCK_REPO" && printf '%s\n' "$1" > esc.py && git add esc.py && env "$2" "$RUNNER" >/dev/null 2>&1; echo $?); }
+  for pe_case in 'block-invalid-escape|x = "\d"|A=1|1' 'pass-raw-string|x = r"\d"|A=1|0' 'pass-invalid-escape-env|x = "\d"|CLAUDE_PY_ESCAPE_GUARD=0|0'; do
+    IFS='|' read -r pe_name pe_src pe_env pe_want <<< "$pe_case"
+    pe_got="$(pe_rc "$pe_src" "$pe_env")"
+    if [ "$pe_got" = "$pe_want" ]; then PASS=$((PASS+1)); else
+      FAIL=$((FAIL+1)); FAILED_CASES="${FAILED_CASES}  [exit=$pe_got want=$pe_want] $pe_name
+"; fi
+  done
+  (cd "$MOCK_REPO" && git reset -q HEAD esc.py >/dev/null 2>&1; rm -f esc.py)
+fi
+
+# Markdown anchors: a staged .md that names a section its landing file does not have is rejected
+if command -v python3 >/dev/null 2>&1 && [ -f "$(dirname "$RUNNER")/check-md-anchors.py" ]; then
+  mda_rc() { (cd "$MOCK_REPO" && printf '%s\n' "$1" > anchors.md && git add anchors.md && env "$2" "$RUNNER" >/dev/null 2>&1; echo $?); }
+  mda_expect() {
+    if [ "$2" = "$3" ]; then PASS=$((PASS+1)); else
+      FAIL=$((FAIL+1)); FAILED_CASES="${FAILED_CASES}  [exit=$2 want=$3] $1
+"; fi
+  }
+  mda_expect "block-md-anchor-missing" "$(mda_rc '## One
+[x](#two)' A=1)" 1
+  mda_expect "pass-md-anchor-missing-escape-env" "$(mda_rc '## One
+[x](#two)' CLAUDE_MD_ANCHORS_GUARD=0)" 0
+  mda_expect "pass-md-anchor-present" "$(mda_rc '## One
+[x](#one)' A=1)" 0
+  (cd "$MOCK_REPO" && git reset -q HEAD anchors.md >/dev/null 2>&1; rm -f anchors.md)
 fi
 
 # Tier F (2026-10-19): a value from the mock layer's value index (a plaintext fixture standing in for the encrypted

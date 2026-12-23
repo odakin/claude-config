@@ -56,7 +56,7 @@
 - **[candidates-remerge.py](candidates-remerge.py)** — 平らな名の全文の候補の束を、 元の版が動いた後の今の版へ 3-way で載せ直し、 新しい dir に置く
 - **[chat_file_refs.mutants.json](chat_file_refs.mutants.json)** — chat_file_refs.py (Stop hook chat-file-ref-enforce.sh の判定の部品) の修正を 1 つずつ外した mutant 25 本で、 hook の test の該当 case が落ち、 隣の case は通り続けることを確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[check-abbreviations.py](check-abbreviations.py)** — Abbreviation hygiene for LaTeX manuscripts: each abbreviation is defined once, at the FIRST body
-- **[check-activity-facts.py](check-activity-facts.py)** — Keep the owner's non-public activity facts (what was applied for, when, how many, what the office said, which deadline passed) out of public repos: pre-commit / commit-msg check on added lines, --scan-tree inventory with an ack list, --replay calibration, --selftest.
+- **[check-activity-facts.py](check-activity-facts.py)** — Keep the owner's non-public activity facts (what was applied for, when, how many, what the office said, which deadline passed) out of public repos: pre-commit / commit-msg check on added lines, --scan-tree inventory with an ack list, --ack-line to acknowledge one line, --replay calibration, --selftest.
 - **[check-american-spelling.py](check-american-spelling.py)** — Reject curated British spellings in live LaTeX prose and figure text.
 - **[check-attributed-quotes.py](check-attributed-quotes.py)** — 共著者・編集者・referee に出す文の下書きで、 他人 (referee・共著者・文献) に帰して鉤括弧・引用符で引いた文が原文の部分文字列かを数え、 違うものを行で出す (空白・改行・引用符は寄せて比べる。 engine = scripts/lib/attributed_quotes.py、 --selftest)。
 - **[check-calendar-app-sync.py](check-calendar-app-sync.py)** — Mac の Calendar.app が各アカウントと同期できているかを **この機械で** 見る。
