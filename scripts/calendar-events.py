@@ -37,7 +37,7 @@ env:
   CLAUDE_CALENDAR_TZ         timeZone (default Asia/Tokyo)。 書く予定の timeZone と、 読む時刻の表し方の両方
 
 使い方:
-  calendar-events.py list   --from 2030-01-10 --to 2030-01-14 [--ids] [--desc]
+  calendar-events.py list   --from 2030-01-10 --to 2030-01-14 [--ids] [--desc] [--show-lines '<正規表現>']
   calendar-events.py gaps   --from 2030-01-10 --to 2030-01-14 \
                             --windows 09:00-12:30,13:30-17:30
   calendar-events.py dups   --from 2030-01-10 --to 2030-01-14
@@ -438,7 +438,21 @@ def desc_lines(e: dict) -> list[str]:
     return out
 
 
+def matched_lines(e: dict, rx) -> list[str]:
+    """list --show-lines が予定の行の下に足す行 = 説明欄のうち正規表現に当たる行だけ (形は --desc と同じ字下げ)。
+
+    題と場所だけの一覧では、 説明欄に書いた当日の事実 (持ち物・接続情報など) が読まれない。 どの行を出すかは呼び側が語で決める。
+    説明欄が HTML (画面で直した予定) なら、 改行の tag を改行に直してから見る。
+    """
+    text = re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>|</(?:p|li|div)>", "\n", e.get("description") or ""))
+    return [f"{'':>17}  | {ln.strip()}" for ln in text.splitlines() if ln.strip() and rx.search(ln)]
+
+
 def cmd_list(a) -> int:
+    try:
+        rx = re.compile(a.show_lines) if a.show_lines else None
+    except re.error as ex:
+        sys.exit(f"--show-lines の正規表現が壊れている: {ex}")
     svc = get_service()
     for e in fetch(svc, _cfg("CLAUDE_CALENDAR_ID"), a.frm, a.to):
         # 持ち主が欠席の予定は題の頭に「(欠席)」 (行の形 = 日時欄・場所・題の並びは変えない)
@@ -447,6 +461,9 @@ def cmd_list(a) -> int:
             print(f"{'':>17}  id={e['id']}")
         if a.desc:
             for ln in desc_lines(e):
+                print(ln)
+        elif rx:
+            for ln in matched_lines(e, rx):
                 print(ln)
     return 0
 
@@ -736,6 +753,10 @@ def selftest() -> int:
           "T40: list --desc は作られた時刻と説明欄の空でない行を、 字下げした続きの行で出す")
     check(desc_lines({"description": "", "created": ""}) == [], "T41: 説明欄も時刻も無ければ行を足さない")
     check(all(ln.startswith(" ") for ln in dl), "T42: --desc の行はどれも字下げで始まる (予定の行の形を読む呼び元が拾わない)")
+    ml = matched_lines({"description": "出所: 甲<br>持ち物: 乙\n\n接続: 丙\n"}, re.compile("持ち物"))
+    check([ln.strip() for ln in ml] == ["| 持ち物: 乙"] and all(ln.startswith(" ") for ln in ml)
+          and matched_lines({"description": ""}, re.compile("持ち物")) == [],
+          "T43: --show-lines は説明欄の当たる行だけを、 字下げした行で出す (HTML の改行も行に切る)")
 
     # 持ち主が欠席 (declined) の予定 (= 招待客の居る予定を持ち主が消した形、 実測)。 4 つの形 = 欠席 / 出席 / attendees 無し /
     # cancelled (cancelled は events.list が既定で返さない = fetch の段で既に無い。 ここでは来ても数えないことだけ見る)
@@ -782,6 +803,8 @@ def main() -> int:
 
     q = sub.add_parser("list"); common(q); q.add_argument("--ids", action="store_true")
     q.add_argument("--desc", action="store_true", help="作られた時刻と説明欄を、 予定の行の下に字下げした行で出す")
+    q.add_argument("--show-lines", dest="show_lines", metavar="REGEX",
+                   help="説明欄のうち当たる行だけを、 予定の行の下に字下げした行で出す (--desc があれば全文が出るので使わない)")
     q = sub.add_parser("gaps"); common(q)
     q.add_argument("--windows", default="09:00-12:30,13:30-17:30")
     q = sub.add_parser("dups"); common(q)
