@@ -7,6 +7,12 @@ summary: → **移設済 (2026-09-06)**: 正本は ai-collaboration/conventions/
 
 **正本 = [`ai-collaboration/conventions/cold-eyes-isolation.md`](../../ai-collaboration/conventions/cold-eyes-isolation.md)** (layer 1、 public、 GitHub `odakin/ai-collaboration`)。 検証サイクルの platform を `claude-config` (Claude Code の harness) から vendor 中立の箱に分離した (判断 = `ai-collaboration/DESIGN.md`)。 git 履歴は移設先に `format-patch` で持ち込み済 (本 file の履歴も残る)。
 
+隣に ai-collaboration の clone が無ければ、 公開の原文を読む (読むだけなら clone は要らない。 頁 = <https://github.com/odakin/ai-collaboration/blob/main/conventions/cold-eyes-isolation.md>)。 長いので、 先に見出しを見て (`| grep -n '^## '`)、 要る節だけを読む (`| sed -n '<始め>,<終わり>p'`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/odakin/ai-collaboration/main/conventions/cold-eyes-isolation.md
+```
+
 旧 anchor は下表で保つ (= 496 件の literal path と `#anchor` link を壊さない)。 新 doc の同名 anchor へ:
 
 | 旧 anchor (この file) | 移設先 |

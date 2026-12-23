@@ -5,8 +5,9 @@ summary: 用事から引く短い索引 (scripts/generate-tree.py の生成物)
 -->
 # 用事から引く規約の索引
 
-規約 160 本を 1 行ずつ、 file 名 — いつ読むか、 で並べる。 用事に合う行があれば、 その規約 (この file と同じ dir) を開いてから始める。
+規約 164 本を 1 行ずつ、 file 名 — いつ読むか、 で並べる。 用事に合う行があれば、 その規約 (この file と同じ dir) を開いてから始める。
 行末の「ほか」 = 読む場面がほかにもある。 合う行が見当たらないときは、 全部の場面と要約を用事の語で引く: `grep -n '<用事の語>' README.md` (この file と同じ dir)。
+規約が別の公開 repo の file (`../../ai-collaboration/<path>`) を指していたら、 隣に clone があればそれを、 無ければ `https://raw.githubusercontent.com/odakin/ai-collaboration/main/<path>` で原文を読む (読むだけなら clone は要らない)。
 この file は `scripts/generate-tree.py --write` が各規約の冒頭の `when` から作る (手で直さない)。
 
 ## Claude Code / harness 運用
@@ -39,6 +40,7 @@ summary: 用事から引く短い索引 (scripts/generate-tree.py の生成物)
 - `requirements-from-source.md` — 人 (窓口・取引の相手・共同研究者・別 session の worker) に頼む文で相手に求める条件を書く前 (ほか)
 - `scheduled-tasks.md` — scheduled task / launchd routine を作成・管理するとき (ほか)
 - `script-layer-placement.md` — personal layer / shared project に script を新設するとき (ほか)
+- `session-board.md` — AI の session どうし (別の窓・別の機械・共同研究者の AI) で、 頼みごと・提出・受け取りを記録に残してやり取りするとき (ほか)
 - `slack-mcp.md` — Slack workspace を MCP で wire するとき
 - `time-context.md` — multi-day session で「今日・明日・今夜」等の時刻 deictic を解釈するとき (ほか)
 - `tool-call-malformed-paste.md` — malformed tool call バグを別 session に説明するとき (貼り付け用短縮版)
@@ -81,6 +83,7 @@ summary: 用事から引く短い索引 (scripts/generate-tree.py の生成物)
 ## 論文・発表・研究文書
 
 - `beamer-slides.md` — Beamer/metropolis または編集可能な PPTX / Keynote で研究スライドを作る・直すとき (ほか)
+- `edit-intent-record.md` — 決めた直しの一覧どおりに、 AI に原稿・ノートを書き直させる依頼を書くとき (どこをなぜ変えたかを後で追えるように) (ほか)
 - `giving-talks.md` — 講演・セミナー・発表の準備をするとき (ほか)
 - `kakenhi-proposal.md` — 科研費の研究計画調書 (基盤・挑戦的研究・若手等) を書く/直す/Web 入力するとき (ほか)
 - `keynote-slide-structure.md` — Keynote のスライドを組む・直すとき、 白い台紙と図や囲みの四角と字を 1 つのグループにするとき (ほか)
@@ -129,10 +132,12 @@ summary: 用事から引く短い索引 (scripts/generate-tree.py の生成物)
 - `cold-eyes-isolation.md` — cold-eyes / 盲検 review を別 session に投げる前 (ほか)
 - `collaborators.md` — 共同研究者 DB (collaborators.yaml) を作成・更新するとき
 - `conference-candidate-search.md` — 「次はどの会議で話すか」 を決めるために候補を洗い出すとき (ほか)
+- `delegated-work-packages.md` — 数か月の解析・調査を、 共同研究者・学生とその AI に実行してもらう形に分けて頼むとき (ほか)
 - `dirac-conventions.md` — Dirac 行列・計量の規約を教科書 (Peskin–Schroeder / Srednicki / Weinberg) の間で読み替えるとき (ほか)
 - `physics-notes.md` — 物理・数理ノートを書くとき (ほか)
 - `physics-verification-cycle.md` — 論文・研究ノートの主張を機械検査で守る体制を組むとき (ほか)
 - `scientific-computing.md` — 数値解析・科学計算 code を書くとき、閉形式の成立範囲や研究スクリプトの正本・索引を整えるとき (ほか)
+- `value-defense.md` — AI か査読者に「既知」「当たり前」「意義が小さい」 と言われて、 仕事の題・序論・主張を変えようとする前 (ほか)
 - `verification-cycle-ops.md` — 検証サイクルを session を越えて回し続ける仕組みを設計・運用・診断するとき
 - `wolfram-scripting.md` — wolframscript を書く・debug するとき (ほか)
 

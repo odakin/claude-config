@@ -214,6 +214,7 @@ commit 前に `git diff --cached` を 1 回読み、 `scripts/check-activity-fac
   gate に止められたときの直し方 = [`memory-file-slimming.md#session-shape-gate`](memory-file-slimming.md#session-shape-gate)。
 - <a id="reachable-from-entries"></a>**新しい正本を足したら、 その層の観客全員の入口から辿れるかを見る** — 自分の個人層の表からでなく、 個人層を持たない人の入口から。
   層1 の規約なら [`INDEX.md`](INDEX.md) の自分の行を読み、 頼む人の用事の語で引けるかを見る (載るのは doc-meta の `when` の最初の場面だけ = そこを用事の語で短く書く)。
+  正本を別の公開 repo (ai-collaboration) に足したら、 本 repo の `conventions/` に案内の file を足す (正本の公開 URL を書く。 形 = [`value-defense.md`](value-defense.md)、 抜けは `scripts/generate-tree.py` が 1 行で知らせる)。
   考え方と試し方 = [`../docs/convention-design-principles.md#reachable-from-every-entry`](../docs/convention-design-principles.md#reachable-from-every-entry)。
 - 節を移した・名前を変えたら、 その節を指す参照を同じ commit で直す。
 - 生成物は手で直さず生成し直す。 手で書く file の一部だけが生成区画 (`AUTO-… BEGIN` と `END` の印で囲まれた区画) のときも同じで、 区画の中に足した文は次の作り直しで消える (実測 = 共有 repo に配る規則を区画に直接足して消えた)。 区画に入れたい規則は生成の元に足して作り直す: 本 repo に file を足した・doc-meta を変えたら `python3 scripts/generate-tree.py --write` (新しい file は `git add` の後) → `--check` が 0。 他の repo の生成索引も、 その repo の生成器で。 本 repo の `scripts/`・`hooks/` に file を足すと CLAUDE.md の生成区画 (file 数の行) も変わり、 索引だけを commit すると CI が落ちる (実測) = 依頼書が CLAUDE.md の変更を禁じている窓は、 file を足す前に、 この行をだれが commit するかを依頼元に聞く。

@@ -52,6 +52,8 @@ dispatch は description だけで決まる。 body がどれだけ良くても 
   description 内に直接埋める (例: 「あのメール返事来てる?」「〜さんの件どうなってた?」)
 - **負の空間も書く**: 「△△する前にまずこれを起動」 (= before grepping / before external
   search)。 model が代替手段に流れる分岐点を名指しで塞ぐ
+- **始まってはいけない頼みも並べる**: 語が重なる別の仕事 (例 = 価値の弁護に対する、 盲検の査読・検算・文献調べ) を
+  「起動しない = …」 と名指す。 書いたら両方の頼みで試す ([§4](#headless-trigger-trial))
 - **禁止形も 1 文**: その skill が防ぎたい結論飛躍があるなら description に書く
   (= 「外部検索 null でも内部未確認のまま不在と結論しない」 等)
 - **body は薄く**: 手順 + 参照 pointer に徹する。 規律の正本・RCA は別 doc に置き、
@@ -90,9 +92,13 @@ hook 配信問題と同型)。
 - stdin が開いた pipe (never-EOF) のとき、 prompt を引数で渡していても **stdin を待つ**。 旧 build (2.1.53) は無期限 hang、 新 build (2.1.177) は 3 秒 grace 後に `Warning: no stdin data received in 3s, proceeding without it...` で進む (= build 依存、 [`hook-authoring.md` build-dependent-docs-drift](hook-authoring.md#build-dependent-docs-drift) と同類。 upstream は最新で緩和済、 docs issue #68118 起票時に確認)。 **いずれの build でも `< /dev/null` を付けるのが綺麗** (待ち時間ゼロ + 警告なし)
 - Claude Code session 内から起動するには `env -u CLAUDECODE` が要る (nested guard)
 - CLI の auth は GUI app と別レイヤー — 未認証 machine では 401 (`claude auth login` は user 操作、 machine ごとに必要)
-- そもそも **trigger 品質は headless で測れない** (prompt に skill 名を入れた時点で汚染)
+- **prompt に skill の名を入れると、 trigger は測れない** (その時点で汚染)
 
-→ **実 session での trace 確認が上位互換** (discovery + trigger を一発で検証できる)。
+<a id="headless-trigger-trial"></a>**名を言わない頼みなら、 trigger は headless で数えられる** (実測): skill を一時の作業 dir の `.claude/skills/` に写し、
+本人の設定を読ませずに (`--setting-sources project`) 頼みだけを渡し、 `Skill` の呼び出しの有無で判定する。
+**始まるべき頼みと、 似ているが始まってはいけない頼みの両方**を並べ、 skill の無い版でも同じ頼みを回して比べる。
+道具 = `scripts/entry-reach-trial.py --group skill` (頼みは同 script の `TASKS` に足す)。
+実 session の trace は、 本人の hook・ほかの skill と並んだときにも始まるかを見るために残す (discovery も一緒に見える)。
 
 ## 関連
 

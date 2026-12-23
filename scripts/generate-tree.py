@@ -46,6 +46,8 @@ stage 前の成功は「新規 file を含めて同期済み」の証拠にな�
   * 入口の file (ENTRY_FILES) が conventions/INDEX.md を名指しているか
 「正本が在る・参照が切れていない」 だけでは、 個人層を持たない人の入口から辿れるかは分からない
 (docs/convention-design-principles.md#reachable-from-every-entry、 実際に辿り着くかの実測 = scripts/entry-reach-trial.py)。
+隣に別の公開 repo ai-collaboration の clone があれば、 その規約のうち索引からの案内 (正本の公開 URL を書いた
+conventions/*.md) が無いものを 1 行で出す (知らせるだけ = 別の repo の file で本 repo の commit を止めない)。
 
 ⚠️ 源は **git-tracked (cached/staged) file のみ** (git 不在時は disk fallback): untracked file
 (= 並列 session の未 commit 作業・一時 file) を tree に載せると、 committed checkout で --check を
@@ -109,6 +111,10 @@ ENTRY_FILES = (
     "codex/skills/claude-config-operations/SKILL.md",
 )
 GENERATED_CONVENTIONS = ("README.md", "INDEX.md")
+# 層1 の規約の一部は別の公開 repo に在る。 索引に載るのは、 本 repo の conventions/ の案内の file (正本の公開 URL を書いたもの)
+SIBLING_REPO = "ai-collaboration"
+SIBLING_URL = f"https://github.com/odakin/{SIBLING_REPO}/blob/main/"
+SIBLING_RAW = f"https://raw.githubusercontent.com/odakin/{SIBLING_REPO}/main/"
 
 
 def _force_utf8_stdio():
@@ -497,6 +503,8 @@ def render_index(entries):
         f"規約 {len(docs)} 本を 1 行ずつ、 file 名 — いつ読むか、 で並べる。 用事に合う行があれば、 その規約 (この file と同じ dir) を開いてから始める。",
         "行末の「ほか」 = 読む場面がほかにもある。 合う行が見当たらないときは、 全部の場面と要約を用事の語で引く: "
         "`grep -n '<用事の語>' README.md` (この file と同じ dir)。",
+        f"規約が別の公開 repo の file (`../../{SIBLING_REPO}/<path>`) を指していたら、 隣に clone があればそれを、 "
+        f"無ければ `{SIBLING_RAW}<path>` で原文を読む (読むだけなら clone は要らない)。",
         "この file は `scripts/generate-tree.py --write` が各規約の冒頭の `when` から作る (手で直さない)。",
         "",
     ]
@@ -535,6 +543,13 @@ def reach_problems(root: Path, entries, index_text: str) -> list:
         elif "conventions/INDEX.md" not in _AUTO_BLOCK.sub("", path.read_text(encoding="utf-8")):
             problems.append(f"{rel}: 入口なのに conventions/INDEX.md を名指していない = ここから来た人は規約に行き当たらない")
     return problems
+
+
+def unguided_sibling_docs(root: Path) -> list:
+    """隣の ai-collaboration の規約のうち、 本 repo の索引からの案内が無いもの (隣に clone が無ければ空)。"""
+    guides = "\n".join(p.read_text(encoding="utf-8") for p in (root / "conventions").glob("*.md"))
+    return [p.name for p in sorted((root.parent / SIBLING_REPO / "conventions").glob("*.md"))
+            if f"{SIBLING_URL}conventions/{p.name}" not in guides]
 
 
 # ---------------------------------------------------------------- splicing
@@ -608,6 +623,10 @@ def run(root: Path, check: bool) -> int:
     if unregistered:
         print("⚠️ git に登録されていない file は生成物に入らない: " + ", ".join(unregistered)
               + " (新しい file なら git add してから --write)")
+    unguided = unguided_sibling_docs(root)
+    if unguided:
+        print(f"⚠️ {SIBLING_REPO} の規約に、 索引からの案内が無い: " + ", ".join(unguided)
+              + " (conventions/ に案内の file を足す。 形 = conventions/value-defense.md)")
     if errors:
         print("❌ generate-tree.py: 源の validation error:")
         for e in errors:
@@ -683,6 +702,17 @@ def selftest() -> int:
         for rel in ENTRY_FILES[1:]:
             (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
             (tmp / rel).write_text("用事の前に <base>/claude-config/conventions/INDEX.md を引く\n", encoding="utf-8")
+
+        # 0) 隣の repo の規約に案内が在るか (隣の clone は root の親の dir に在る)
+        pair = tmp / "pair"
+        for rel, body in (("cc/conventions/a.md", f"正本 = {SIBLING_URL}conventions/a.md"),
+                          (f"{SIBLING_REPO}/conventions/a.md", "x"), (f"{SIBLING_REPO}/conventions/b.md", "x")):
+            (pair / rel).parent.mkdir(parents=True, exist_ok=True)
+            (pair / rel).write_text(body + "\n", encoding="utf-8")
+        check(unguided_sibling_docs(pair / "cc") == ["b.md"], "隣の repo の規約のうち、 案内の無いものだけを出す")
+        shutil.rmtree(pair / SIBLING_REPO)
+        check(unguided_sibling_docs(pair / "cc") == [], "隣に clone が無ければ何も言わない")
+        shutil.rmtree(pair)
 
         # 1) write → 内容検証
         rc = run(tmp, check=False)

@@ -4,7 +4,7 @@
 
 # conventions/ — カテゴリ別 index
 
-layer 1 (public) のドメイン固有規約 160 file をカテゴリ別に列挙する。用事から引く短い索引は [INDEX.md](INDEX.md)、全 file の名前順 1 行列挙は [CONVENTIONS.md](../CONVENTIONS.md) 冒頭、リポ全体の構造 tree は [CLAUDE.md](../CLAUDE.md) を参照。
+layer 1 (public) のドメイン固有規約 164 file をカテゴリ別に列挙する。用事から引く短い索引は [INDEX.md](INDEX.md)、全 file の名前順 1 行列挙は [CONVENTIONS.md](../CONVENTIONS.md) 冒頭、リポ全体の構造 tree は [CLAUDE.md](../CLAUDE.md) を参照。
 
 ## Claude Code / harness 運用 (`harness-core`)
 
@@ -64,6 +64,8 @@ layer 1 (public) のドメイン固有規約 160 file をカテゴリ別に列�
   - Scheduled Tasks 規約（SKILL.md 二重構造・同期ルール・headless context budget = cwd の CLAUDE.md 肥大で "Prompt is too long" 全滅する罠と診断 ladder）
 - **[script-layer-placement.md](script-layer-placement.md)** — personal layer / shared project に script を新設するとき + 同じ役割の script が複数層にあると気づいたとき + generic engine と個別設定を分離するとき
   - script は現在の置き場所でなく audience と依存で配置する。汎用 predicate・変換・selftest は上層 engine、owner/project 固有の値・credential・対象一覧・scheduler wiring は下層 config / shim。下層入口を保つ場合も実装は複製せず exec/import で上層正本を呼ぶ
+- **[session-board.md](session-board.md)** — AI の session どうし (別の窓・別の機械・共同研究者の AI) で、 頼みごと・提出・受け取りを記録に残してやり取りするとき + 共同研究の repo に掲示板を置くとき
+  - 案内だけの file。 正本は別の公開 repo ai-collaboration の board/CONTRACT.md (掲示板の置き方・読む人・依頼と受け取りの流れ・投稿の規則。 道具 = 同じ dir の board.py)
 - **[slack-mcp.md](slack-mcp.md)** — Slack workspace を MCP で wire するとき
   - Slack workspace を user session token (xoxc/xoxd) で wire する規約（= admin 承認不要で一般 member として read+post、korotovsky/slack-mcp-server + wrapper で secret を config 外に逃がす + token 抽出手順〔Console `copy()` で xoxc / Application タブで xoxd cookie〕+ self-XSS「allow pasting」gate + clipboard 上書き/file名取り違え trap + post は SLACK_MCP_ADD_MESSAGE_TOOL=true で有効化・file upload tool は無く画像は user 手動 + reauth ~30日 + registration 介さず wrapper 直接 JSON-RPC invoke で当 session 使用。generic 機構のみ、workspace 固有値は個人層側）
 - **[time-context.md](time-context.md)** — multi-day session で「今日・明日・今夜」等の時刻 deictic を解釈するとき + 見せた下書きを日付が変わってから送るとき (#draft-relative-dates-at-send)
@@ -139,6 +141,8 @@ layer 1 (public) のドメイン固有規約 160 file をカテゴリ別に列�
 
 - **[beamer-slides.md](beamer-slides.md)** — Beamer/metropolis または編集可能な PPTX / Keynote で研究スライドを作る・直すとき + 既存デッキの「同じ感じ」を引き継ぐとき + 「最新のデザインでかっこよく」 と頼まれたとき (#design-from-principles) + 原則から組んだデッキの組版と言葉の罠 (#principled-deck-pitfalls) + 議論や講演で使っている最中のデッキを直して差し替えるとき (#replace-deck-in-use) + 本人が Keynote で直している既存の .key の何枚もの頁に同じ印を足すとき (#keynote-mark-existing-key)
   - 研究スライドの技術規約 (= Beamer の build・font・section・page label / 既存デッキの構成・意匠・素材を分けて継承 / editable PPTX の共通 artifact-tool helper / Keynote 読戻し + PDF 出荷 / 既存の .key に AppleScript で印 (画像) を足して書き出しの前後で確かめる / 全頁 visual QA / QR payload と link 検査。giving-talks.md〔中身/作法〕と相補)
+- **[edit-intent-record.md](edit-intent-record.md)** — 決めた直しの一覧どおりに、 AI に原稿・ノートを書き直させる依頼を書くとき (どこをなぜ変えたかを後で追えるように) + 自分 (AI) がその書き直しを commit する前 + 書き直しの差分を著者が採るか決めるとき
+  - 案内だけの file。 正本は別の公開 repo ai-collaboration の conventions/edit-intent-record.md (書き直し 1 回ごとに、 変更の塊 → 決定・種類 の対応表を残す。 決定に無い変更は裁量として分け、 削除は全文を添える。 検査の道具つき)
 - **[giving-talks.md](giving-talks.md)** — 講演・セミナー・発表の準備をするとき + 発表のデッキを仕上げる前 (= 終幕の直前に「まとめ」 の頁があるか、 #summary-slide) (+ 日本語版: [giving-talks.ja.md](giving-talks.ja.md))
   - 講演のしかた (= Robert Geroch "Suggestions For Giving Talks" arXiv:gr-qc/9703019 の own-words ダイジェスト、 主題選択 / 3-4 メッセージ構成 / 導入は全体の 1-5 / 視覚資料は図>言葉>式 / 1h で非自明な式 5 本・スライド 10 枚 / 質問は完全に正直に 等。 現場の追記 = 「まとめ」 の頁 (#summary-slide) / 頁の記号は、 足す前に書き下した形を組み、 残す記号は使う頁で説明する (#slide-symbols)。 セミナー・JC・卒論発表の準備時に読む、 英語本体)
 - **[kakenhi-proposal.md](kakenhi-proposal.md)** — 科研費の研究計画調書 (基盤・挑戦的研究・若手等) を書く/直す/Web 入力するとき + 当年の様式 docx を入手した直後 (= 起草前に scripts/kakenhi-preflight.py で埋め込み指示を吸い出すとき) + 機関事務から差し戻しを受けたとき + 複数種目を同時期に出すとき
@@ -229,6 +233,8 @@ layer 1 (public) のドメイン固有規約 160 file をカテゴリ別に列�
   - 共同研究者DB規約 (= 連絡先・所属に加え、native 表記は parts ごとの source と確度を持ち、発音は本人録音 / 母語話者録音 / 対象言語 TTS / IPA / 近似を区別。生成音声の一時 URL は正本に保存しない)
 - **[conference-candidate-search.md](conference-candidate-search.md)** — 「次はどの会議で話すか」 を決めるために候補を洗い出すとき + 旅費の補助・出張の承認の〆切が先に来ていて、 まだ日程の出ていない会議に出せるかを判断するとき + 候補を比べた結果を次の年のために残すとき
   - 会議の候補を洗い出して選ぶときの探し方と 2 つの罠 — 去年の開催月は当てにならない (シリーズは月を移す) / 資金と承認の〆は会議の告知より前に来る (予定日で出せるかを窓口に先に聞く)。 比べた結果は「選んだ 1 つ」 だけでなく「落とした候補と理由」 まで台帳に残す (次の年に同じ sweep をやり直さないため)
+- **[delegated-work-packages.md](delegated-work-packages.md)** — 数か月の解析・調査を、 共同研究者・学生とその AI に実行してもらう形に分けて頼むとき + 「やっておいて」 が「できました」 で返ってきて、 中身を検算できない状態を避けたいとき
+  - 案内だけの file。 正本は別の公開 repo ai-collaboration の conventions/delegated-work-packages.md (判断と実行を分け、 作業書 1 本 = 1 セッションにし、 受入基準を依頼側の独立な計算の数値で埋める)
 - **[dirac-conventions.md](dirac-conventions.md)** — Dirac 行列・計量の規約を教科書 (Peskin–Schroeder / Srednicki / Weinberg) の間で読み替えるとき + 規約の違う文献から式を写すとき + 自分の project が「どの教科書の行を使うか」 を repo の記号の規約に宣言するとき + 共同研究者と「我々の (−,+,+,+) は Srednicki か Weinberg か」 を確かめるとき
   - Dirac 規約の対応表 (教科書 3 冊: 計量 / Clifford / (γ⁰)² と Hermite 性 / β / 正振動数 / Dirac 方程式 / 自由ラグランジアン / 伝播関数。 全セルが宣言の式番号つき、 推定は明記) + 変換の辞書 (γ_W = −iγ_S、 γ_P = γ_S で η が反転。 u = Cv^* の C の条件と書き方が行で変わること、 u の双線形を v で書くと運動量の順序が入れ替わること = #charge-conjugation) + 数値検算 script + 「project ごとに使う行を宣言し、 規約の違う文献から式を記号のまま写さない」「成分で書くなら表示を名指す (規約の行は表示も Hermite 性も決めない)」 規則
 - **[physics-notes.md](physics-notes.md)** — 物理・数理ノートを書くとき + 共著者がその話題を特定の原論文・教科書で学んでいて、 ノートを「読めない」 と言われたとき (#write-from-readers-source) + 共同研究者の問いにノートで答えるとき (#answer-only-the-question) + 同じ境目で切り替わる 2 つの性質を「だから」 でつなぎそうになったとき (#same-threshold-not-equivalence) + 検算が通ったノートを提出する前 (#prose-not-covered-by-checks) + 伝播関数の極・零点を文に書くとき (#pole-not-propagator-zero) + 別の論文・別の系の Hamiltonian が「同じ形」 に見えて結果を移そうとしたとき (#same-form-different-mean-field) + 計算を重ねたノートの結論の節を組む・「長い」 と言われて縮めるとき (#result-note-structure) + 共著者のノートの上に計算を足す前 (#undecided-input-first) + 量の名前の由来 (「X と呼ぶのは…だから」) で量の性質を説明しそうになったとき・訳語を書くとき (#name-is-not-the-property) + 別のデータが縮退を破る理由を説明するとき (#degeneracy-breaking-on-the-line)
@@ -237,6 +243,8 @@ layer 1 (public) のドメイン固有規約 160 file をカテゴリ別に列�
   - → **移設済 (2026-09-06)**: 正本は ai-collaboration/conventions/physics-verification-cycle.md (何を検査するか: 4 station / 機械 anchor / foil / tier / 3 状態 / verify-to-learn / 第二の目 / rubric / 止まる規律 / cross-vendor / campaign 運用 A-K)。 本 file は旧 anchor を保つ stub
 - **[scientific-computing.md](scientific-computing.md)** — 数値解析・科学計算 code を書くとき、閉形式の成立範囲や研究スクリプトの正本・索引を整えるとき + 格子で評価した曲線から可視度・コントラストを報告するとき・報告値と独立実装が食い違ったとき (#sampled-extremum-metrics) + 格子の上で峰の数を数えるとき (#plateau-peak-on-even-grid) + 打ち切りを変えて数値の収束を確かめるとき・値が動かなくなったのを収束と書く前・打ち切りに依る量の極限からの補正を書く前 (#truncation-dependence) + 全体と内訳を別の経路で計算して表に並べるとき・有限差分で微分のノルムを取るとき (#table-parts-sum-check) + 格子で時間発展させた波束からモーメントを足すとき (#grid-evolution-moments) + 非摂動の計算と 1 次の式を結合を小さくして比べるとき (#coupling-to-zero-intercept) + 狭い分布に重みをかけた量を展開するとき (#narrow-reweighting-shift) + 出力の数を記録 (note) に写したとき・写した数を出力と突き合わせるとき (#note-numbers-against-outputs) + 関数を表で引く (逆引きも) とき・切る・入れ替わる成分のある関数を表にするとき (#table-corners-as-nodes) + (点の数) × (求積の点) の配列を作るとき・解析が数十秒走ってから 137 で止まったとき (#chunk-wide-broadcasts) + 適応積分の許容を決めるとき・積分の結果が入力の単位で変わるとき (#quadrature-tolerance-units) + 評価機関・総説の表を写して、 公表された平均・χ²・拡大係数を再現するとき (#reproduce-published-table-stats)
   - 数値解析 gotchas (scale-dependent default、複素 null、固定変数、比較精度、基底不変検査の死角、閉形式の関数クラス、研究スクリプト索引等、科学計算リポ共通)
+- **[value-defense.md](value-defense.md)** — AI か査読者に「既知」「当たり前」「意義が小さい」 と言われて、 仕事の題・序論・主張を変えようとする前 + 「弁護役を立てて」 と頼まれたとき + AI として仕事の価値に疑いを述べるとき + 「この仕事に価値はあるのか」 と迷っている人に答えるとき + 「似たものがもうある」 と言われて、 道具・授業・申請書などをやめるか迷っているとき
+  - 案内だけの file。 正本は別の公開 repo ai-collaboration の conventions/value-defense.md (価値の護り方 = 誤りの指摘と価値への疑いを分け、 別の窓の AI に価値を守る側 〔弁護役〕 を受け持たせ、 往復させ、 著者が決める)
 - **[verification-cycle-ops.md](verification-cycle-ops.md)** — 検証サイクルを session を越えて回し続ける仕組みを設計・運用・診断するとき
   - → **移設済 (2026-09-06)**: 正本は ai-collaboration/conventions/verification-cycle-ops.md (6 原則 / 導出 state / 台帳 3 種 + retro / 無人層 / fresh session の手順)。 本 file は旧 anchor を保つ stub
 - **[wolfram-scripting.md](wolfram-scripting.md)** — wolframscript を書く・debug するとき + 対数プロット (LogPlot / LogLogPlot) の目盛・凡例を触るとき + Mathematica / wolframscript を Apple Silicon の Mac に入れ直すとき (#apple-silicon-install) + notebook (.nb) の入力セルを front end 無しで読む・評価するとき (#read-notebook-input-cells)

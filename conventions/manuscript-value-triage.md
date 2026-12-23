@@ -160,7 +160,7 @@ summary: 原稿の価値の読み = 「何が新しくて、 面白くて、 重
 - 新規性の物差しは媒体の型で: [paper-audit.md #novelty-calibrated-to-venue](paper-audit.md#novelty-calibrated-to-venue)
 - 題・副題の検査: [paper-audit.md #title-claim-check](paper-audit.md#title-claim-check)
 - 正しさ側: [peer-review-workflow.md](peer-review-workflow.md) / [physics-verification-cycle.md](physics-verification-cycle.md)
-- 自分の原稿や仕事の価値を AI に疑われたとき (誤りの指摘と分け、 主題を変える前に、 新しい窓の AI に価値を守らせてから著者が決める): [value-defense.md](../../ai-collaboration/conventions/value-defense.md)
+- 自分の原稿や仕事の価値を AI に疑われたとき (誤りの指摘と分け、 主題を変える前に、 新しい窓の AI に価値を守らせてから著者が決める): [value-defense.md](value-defense.md)
 - 主張の所有と裁定の記録: [manuscript-claim-ownership.md](manuscript-claim-ownership.md) /
   [actor-attribution.md](actor-attribution.md)
 - 公開層に上げる境界 (具体の結果は上げない): [../CLAUDE.md #non-identifier-content-leak](../CLAUDE.md#non-identifier-content-leak)

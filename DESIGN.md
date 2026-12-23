@@ -69,7 +69,16 @@
 
 **残る穴**: その呼び出しを持たない古い post-merge hook の人と、 jq の無い機には、 pull では届かない (`setup.sh` を回せば届く)。 索引に載らない後ろの場面は、 索引の頭の案内どおり `conventions/README.md` を語で引く。
 
-**確かめ方**: `scripts/entry-reach-trial.py` (個人層も本人の設定も無い一時の環境で用事を頼み、 開いた規約を数える)。 入口の文・索引の形を変えたら、 変える前と後で回す。
+**別の公開 repo に在る手順への道** (ai-collaboration の盲検・検証・価値の弁護など):
+1. 索引に載せるのは、 本 repo の `conventions/` に置く案内の file (「いつ読むか」 と、 正本の公開 URL だけ)。 索引・一覧・語での検索が、 本 repo の規約と同じ仕組みで効く。
+2. 案内には、 隣の clone への相対 link と、 公開の原文を 1 行で読む command の両方を書く。 相対 link だけの案内では、 clone の無い人の agent の多くがそこで正本を諦めた (実測)。
+3. 隣に clone がある機では、 案内の無い規約を `generate-tree.py` が 1 行で知らせる。 止めない = 別の repo に足した file で、 本 repo の無関係な commit が止まるため。
+
+**一言で始まる入口 (skill)**: 頼みの語がそのまま手順の名になる仕事は、 索引に加えて `skills/` に置く (例 = [`skills/value-defense/`](skills/value-defense/SKILL.md))。 skill は読む場所だけを持ち、 手順は正本を読ませる。 どの dir で始めても見える。
+
+**別の repo の分で採らなかった案**: 索引の生成器に別の repo の一覧を持たせる (「いつ読むか」 の置き場が規約の冒頭と一覧の 2 種類になる) / 正本を本 repo へ写す (2 か所になる) / clone を頼む (読むだけの人には要らない)。
+
+**確かめ方**: `scripts/entry-reach-trial.py` (個人層も本人の設定も無い一時の環境で用事を頼み、 開いた規約と始まった skill を数える。 組 = 本 repo の規約 / 別の repo の手順 / skill)。 入口の文・索引の形・skill の description を変えたら、 変える前と後で回す。
 
 ## <a id="policy-before-implementation-placement"></a>2026-11-07: 「方針を先に出してから実装する」 を独立の規約 file に置き、 返信版をそこへ統合する
 
