@@ -29,6 +29,14 @@ conventions/batch-text-edits.md の先頭の側の罠)。 YAML を load → dump
                       key が無ければ足す (--set と同じ)。 list・mapping・数の key は止める。 書いた後に読み直し、 足した後の値と
                       ほかの key の不変を確かめる (前は `--set` で丸ごと書き直すと block の notes が 1 行の引用文字列に変わった = 実測 2 回。
                       今は --set も改行を含む値を block で書く)
+    --set-keep key=value  「新しい値 / 前の記録: 旧い値」 で書く (決定の欄のように、 前の発言を消さずに新しい発言を先頭に置くとき)。
+                      旧い値か新しい値に改行があれば「 / 」 の代わりに改行でつなぐ。 key が無いか空なら --set と同じ。 旧い値が残るので鍵は要らない
+    --set-file key=path / --append-file key=path  値を file から読む (数千字の値を command に書くと長すぎて止められるとき)。 扱いは
+                      --set / --append と同じ (守る key の鍵も同じ)。 中身が 1 行なら末尾の改行を外し、 2 行以上なら --set-file は残す
+    ⚠️ 同じ key を 2 回渡す: --append (と --append-file) は渡した順に両方を足す。 --set の類は止める (前は最後の 1 つだけが効き、
+                      落ちた値がどこにも出なかった = 実測)
+    ⚠️ 何本もの file を 1 回で書く形は作っていない: 守る key の鍵は「今の値を読んだ」 印なので、 dry-run から機械で拾って渡すと
+                      印の意味が無くなる。 何本も書くなら、 鍵の要らない --append / --set-keep を file ごとに打つ
     --drop key        その key をまとまりごと消す (無ければ何もしない)
     --dry-run         書かずに差分だけ出す (守る key を失う書き方なら「上書きの鍵」 も出す)
     --replaces key=鍵  守る key の今の値を読んだ印 (dry-run が「上書きの鍵」 として見せる 8 桁)。 守る key が 1 つなら `--replaces 鍵` でも可
@@ -370,6 +378,7 @@ def selftest() -> int:
     assert "hint: |-   # c\n  一\n  二\n    字下げ\nafter:" in edit(srcb, {"hint": "一\n二\n  字下げ"}, [], None, {"hint": "c"})
     assert edit('a: "x"\n', {"new": "p\nq"}, [], None, {}) == 'a: "x"\nnew: |-\n  p\n  q\n'  # 無い key を足すときも block
     selftest_read_token()
+    selftest_keep_and_files()
     print("yaml-set-top-keys selftest: ALL PASS (行頭の key だけを置き換え・本文の中の同じ語は触らない・ほかの key は不変を確かめる"
           "・守る key は読んだ印が無いと書かない)")
     return 0
@@ -431,8 +440,86 @@ def selftest_read_token() -> None:
         assert _run([str(q), "--set", "status_context=置き換え"])[0] == 0
 
 
+def selftest_keep_and_files() -> None:
+    """--set-keep / --set-file / --append-file / 同じ key を 2 回渡す形。"""
+    def value(p: Path, key: str):
+        return _yaml_safe_load(p.read_text(encoding="utf-8")).get(key)
+
+    def refused(argv: list[str]) -> bool:
+        try:
+            _run(argv)
+        except SystemExit as exc:
+            return bool(exc.code)
+        return False
+
+    src = 'id: "x"\ndecided: "前の発言"\nnotes: |\n  a\nlist:\n  - 1\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        p, f = Path(tmp) / "x.yaml", Path(tmp) / "v.txt"
+
+        def run(*argv: str, text: str = src) -> tuple[int, str]:
+            p.write_text(text, encoding="utf-8")
+            return _run([str(p), *argv])
+
+        # 旧い値が後ろに残り、 守る key でも鍵が要らない
+        assert run("--set-keep", "decided=新しい発言", "--guard", "decided")[0] == 0
+        assert value(p, "decided") == "新しい発言 / 前の記録: 前の発言", value(p, "decided")
+        assert run("--set-keep", "notes=n")[0] == 0 and value(p, "notes") == "n\n前の記録: a\n", value(p, "notes")
+        assert run("--set-keep", "fresh=初めて")[0] == 0 and value(p, "fresh") == "初めて"
+        p.write_text(src, encoding="utf-8")
+        assert refused([str(p), "--set-keep", "list=x"]) and p.read_text(encoding="utf-8") == src
+        # file から読む (1 行 = 末尾の改行なし、 複数行 = block のまま)
+        f.write_text("一行\n", encoding="utf-8")
+        assert run("--set-file", f"decided={f}")[0] == 0 and value(p, "decided") == "一行"
+        f.write_text("一\n二 \"引用\" # 印\n", encoding="utf-8")
+        assert run("--set-file", f"notes={f}")[0] == 0 and value(p, "notes") == f.read_text(encoding="utf-8")
+        assert run("--append-file", f"notes={f}")[0] == 0 and value(p, "notes") == "a\n一\n二 \"引用\" # 印\n"
+        assert run("--set-file", f"decided={f}", "--guard", "decided")[0] == 1 and value(p, "decided") == "前の発言"
+        p.write_text(src, encoding="utf-8")
+        assert refused([str(p), "--set-file", f"notes={tmp}/none.txt"]) and p.read_text(encoding="utf-8") == src
+        # 同じ key を 2 回 (再現: 前は後の 1 つだけが書かれ、 差分にも落ちた値が出なかった)
+        assert run("--append", "notes=A", "--append", "notes=B")[0] == 0 and value(p, "notes") == "a\nA\nB\n"
+        p.write_text(src, encoding="utf-8")
+        for bad in (["--set", "decided=A", "--set", "decided=B"], ["--set", "decided=A", "--set-keep", "decided=B"],
+                    ["--set", "decided=A", "--set-file", f"decided={f}"], ["--append", "notes=A", "--set-keep", "notes=B"]):
+            assert refused([str(p), *bad]) and p.read_text(encoding="utf-8") == src, bad
+
+
+def keep_old(before: dict, k: str, new: str) -> str:
+    """--set-keep の値 = 新しい値の後ろに旧い値を残す。"""
+    old = before.get(k)
+    if old is None or old == "":
+        return new
+    if not isinstance(old, str):
+        raise SystemExit(f"❌ --set-keep {k}: 今の値が文字列でない ({type(old).__name__})")
+    if "\n" in old or "\n" in new:
+        return new.rstrip("\n") + "\n前の記録: " + old
+    return f"{new} / 前の記録: {old}"
+
+
+def from_files(items: list[str] | None, keep_final_newline: bool) -> list[str]:
+    """key=path → key=<file の中身> (1 行だけの中身は末尾の改行を外す)。"""
+    out = []
+    for k, path in kv(items).items():
+        try:
+            v = Path(path).expanduser().read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise SystemExit(f"❌ {k} の値の file を読めない: {path} ({type(exc).__name__})")
+        body = v[:-1] if v.endswith("\n") else v
+        out.append(f"{k}={v if keep_final_newline and chr(10) in body else body}")
+    return out
+
+
+def joined_appends(items: list[str]) -> dict[str, str]:
+    """--append の並び → key ごとの足す text (同じ key は渡した順に改行でつなぐ)。"""
+    out: dict[str, str] = {}
+    for it in items:
+        for k, v in kv([it]).items():
+            out[k] = out[k] + "\n" + v if k in out else v
+    return out
+
+
 def kv(items: list[str] | None, allow_quoted: bool = True, allow_bool_string: bool = True) -> dict[str, str]:
-    out = {}
+    out: dict[str, str] = {}
     for it in items or []:
         k, sep, v = it.partition("=")
         if not sep or not re.fullmatch(r"[A-Za-z_][\w-]*", k):
@@ -443,6 +530,8 @@ def kv(items: list[str] | None, allow_quoted: bool = True, allow_bool_string: bo
         if not allow_bool_string and v.strip() and _reads_as_bool_or_null(v):
             raise SystemExit(f"❌ {k}={v} は --set だと文字列 \"{v}\" になる (読み手の bool() では \"false\" も真)。 "
                              f"真偽値・null として書くなら --set-literal {k}={v}、 本当に文字列なら --allow-bool-string")
+        if k in out:
+            raise SystemExit(f"❌ {k} を 2 回渡した = どちらを書くか決められない (前は最後の 1 つだけが黙って効いた)")
         out[k] = v
     return out
 
@@ -487,24 +576,33 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--allow-quoted-value", action="store_true")
     ap.add_argument("--allow-bool-string", action="store_true")
     ap.add_argument("--append", action="append", dest="appends")
+    ap.add_argument("--set-keep", action="append", dest="set_keeps")
+    ap.add_argument("--set-file", action="append", dest="set_files")
+    ap.add_argument("--append-file", action="append", dest="append_files")
     ap.add_argument("--replaces", action="append", dest="replaces")
     ap.add_argument("--guard", action="append", default=[])
     a = ap.parse_args(argv)
     p = Path(a.file)
     before = p.read_text(encoding="utf-8")
+    before_data = _yaml_safe_load(before) if before.strip() else {}
+    before_data = before_data if isinstance(before_data, dict) else {}
     sets = kv(a.sets, allow_quoted=a.allow_quoted_value, allow_bool_string=a.allow_bool_string)
+    for flag, more in (("--set-file", kv(from_files(a.set_files, keep_final_newline=True))),
+                       ("--set-keep", {k: keep_old(before_data, k, v) for k, v in
+                                       kv(a.set_keeps, allow_quoted=a.allow_quoted_value).items()})):
+        if set(sets) & set(more):
+            raise SystemExit(f"❌ 同じ key を {flag} とほかの --set の類の両方に渡した: {sorted(set(sets) & set(more))}")
+        sets.update(more)
     lits = literals(a.set_literals)
     if set(sets) & set(lits):
         raise SystemExit(f"❌ 同じ key を --set と --set-literal の両方に渡した: {sorted(set(sets) & set(lits))}")
     sets.update(lits)
-    appends = kv(a.appends)
+    appends = joined_appends((a.appends or []) + from_files(a.append_files, keep_final_newline=False))
     if set(appends) & set(sets):
         raise SystemExit(f"❌ 同じ key を --append と --set の両方に渡した: {sorted(set(appends) & set(sets))}")
     comments = kv(a.comments)
     if set(comments) - set(sets):
         raise SystemExit(f"❌ --comment は --set した行にだけ付く = 黙って捨てない (同じ key の --set も渡す): {sorted(set(comments) - set(sets))}")
-    before_data = _yaml_safe_load(before) if before.strip() else {}
-    before_data = before_data if isinstance(before_data, dict) else {}
     need = read_token_needs(before_data, guarded_keys(p, a.guard), sets, a.drop)
     if not a.dry_run:
         refusals = read_token_refusals(before_data, need, a.replaces)
