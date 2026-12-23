@@ -39,6 +39,8 @@
 #                                           無い通常の分岐は、 手元にだけ在る commit の数・最古の古さと解き方の節
 #                                           (conventions/multi-session-coordination.md#ordinary-divergence-replay) を A 行で出す
 #   behind==0 ∧ ahead>0                  → U 行のみ
+#   behind>0 で、 upstream の暗号化 file を手元の git-crypt の鍵で復号できない → A 行のみ (鍵が付け替えられた。 ff すると
+#                                           復号に失敗し、 作業 tree の file が消えたまま止まる = 動かす前に試しに復号する)
 #   fetch が終わらなかった repo         → A 行 (behind 判定が古い ref 由来で当てにならない)
 #
 # 並列に起動されたときの安全 (規約の正本 = conventions/hook-authoring.md#cross-session-hook-concurrency、
@@ -75,6 +77,8 @@
 #   CLAUDE_SYNC_SWEEP_AUTO_INTERSECT=0  自動の解き方 (intersect-sync.py --auto) を呼ばない = 試走の 1 句と A 行だけに戻す
 #   CLAUDE_SYNC_SWEEP_TEST=1 の時だけ効く (test で並走の窓を決定的に開ける):
 #     CLAUDE_SYNC_SWEEP_TEST_HOLD_PRE / _POST  stash push の直前 / 直後に lock を持ったまま止まる秒数
+#     CLAUDE_SYNC_SWEEP_TEST_HOLD_MARK          止まり始めた時に作る file (test はこれを待つ = stash の有無や秒数で待つと、 本体が
+#                                               自分の stash を読む前に割り込む回がある)
 #     CLAUDE_SYNC_SWEEP_TEST_SKIP_OVERLAP=1     同じ file に当たる検査を外す (pop conflict の経路を test するため)
 
 # fail-open 最優先のため set -e は使わない (= 途中の error で呼び出し側を止めない)。
@@ -315,7 +319,18 @@ _stash_whereabouts() {  # $1 = repo 名, $2 = stash の sha → stash list で�
   fi
 }
 _test_hold() {  # test 専用: 並走の窓を決定的に開ける (CLAUDE_SYNC_SWEEP_TEST=1 の時だけ効く)
-  [ "${CLAUDE_SYNC_SWEEP_TEST:-0}" = "1" ] && [ -n "${1:-}" ] && sleep "$1"
+  [ "${CLAUDE_SYNC_SWEEP_TEST:-0}" = "1" ] && [ -n "${1:-}" ] || return 0
+  [ -n "${CLAUDE_SYNC_SWEEP_TEST_HOLD_MARK:-}" ] && : > "$CLAUDE_SYNC_SWEEP_TEST_HOLD_MARK"
+  sleep "$1"
+  return 0
+}
+
+_crypt_key_bad() {  # stdout = upstream の暗号化 file のうち、 手元の鍵で復号できないもの 1 つ (無い・調べられない時は空)
+  [ -n "$_FOLLOWER" ] && [ -f "$(git rev-parse --git-path git-crypt/keys/default 2>/dev/null)" ] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  local bad rc=0
+  bad="$(_t 15 python3 "$_FOLLOWER" crypt-check --repo "$PWD" 2>/dev/null)" || rc=$?
+  [ "$rc" -eq 1 ] && printf '%s' "$bad"
   return 0
 }
 
@@ -463,6 +478,13 @@ _pull_locked() {
   _st="$(git status --porcelain --untracked-files=no 2>/dev/null)"
   if [ -n "$_st" ]; then tracked_dirty=1; fi
   if printf '%s\n' "$_st" | grep -q '^[^ ?]'; then had_staged=1; fi
+
+  local keybad; keybad="$(_crypt_key_bad)"
+  if [ -n "$keybad" ]; then
+    printf 'A\t%s: behind=%s だが、 新しい暗号化 file (%s) を手元の git-crypt の鍵で復号できない (鍵が付け替えられた) → 触らない (最新化すると作業 tree の file が消えたまま止まる)。 新しい鍵を置いてから: git-crypt lock → git merge --ff-only @{u} → git-crypt unlock <新しい鍵> (docs/git-crypt-guide.ja.md#rotate-key)\n' \
+      "$name" "$behind" "$keybad"
+    return 0
+  fi
 
   if [ "$tracked_dirty" -eq 0 ]; then
     # behind-only & tracked-clean = fast-forward 保証 (incoming commit が untracked と同名 file を

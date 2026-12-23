@@ -31,6 +31,10 @@ usage:
   git-rewrite-follow.py guard-head --repo PATH
       HEAD が、 書き換えで捨てられた履歴の commit の上にあれば exit 1 + 見出し「[rewrite-follow] BLOCK」 (pre-commit の段が
       呼ぶ = 追従前の clone で commit を始めさせない)。 fetch はしない。 exit 3 = 検査が走らなかった。
+  git-rewrite-follow.py crypt-check --repo PATH
+      upstream (@{u}) の暗号化 file を、 この clone の git-crypt の鍵で復号できるか (HEAD と違う分だけ試す)。 できなければその path を
+      出して exit 1 (= 鍵が付け替えられた。 このまま揃えると作業 tree の file が消えたまま止まる)。 できる・鍵を使わない repo = 0、
+      検査が走らなかった = 3。 読むだけ。 履歴を書き換えない付け替えは普通の fast-forward で届くので、 同期の道具が ff の前に呼ぶ。
   git-rewrite-follow.py audit (--repo PATH | --root DIR) [--fetch] [--no-cache]
       manifest のある repo の remote 側を読む: upstream に対応表の旧 sha / forbidden の object が戻っていれば 🔴、 remote の
       他の branch が旧履歴を抱えていれば 🟠。 finding があれば exit 1 (3 = 走らなかった repo がある)。 hook を持たない clone
@@ -198,6 +202,19 @@ def cmd_ensure_prepush(a):
     return 0
 
 
+def cmd_crypt_check(a):
+    try:
+        up = RF.git(a.repo, "rev-parse", "@{u}").strip()
+        bad = RF.crypt_key_mismatch(a.repo, up, "HEAD")
+    except Exception as exc:
+        print(f"[rewrite-follow] 鍵の照合が走らなかった ({type(exc).__name__}: {str(exc)[:160]})", file=sys.stderr)
+        return 3
+    if bad:
+        print(bad)
+        return 1
+    return 0
+
+
 def cmd_status(a):
     st = RF.status(a.repo, a.map)
     if a.json:
@@ -249,6 +266,8 @@ def main(argv=None):
     p = sub.add_parser("guard-head")
     p.add_argument("--repo", required=True)
     common(p)
+    p = sub.add_parser("crypt-check")
+    p.add_argument("--repo", required=True)
     p = sub.add_parser("audit")
     p.add_argument("--repo")
     p.add_argument("--root")
@@ -284,6 +303,8 @@ def main(argv=None):
         return cmd_guard(a)
     if a.cmd == "guard-head":
         return cmd_guard_head(a)
+    if a.cmd == "crypt-check":
+        return cmd_crypt_check(a)
     if a.cmd == "audit":
         if not (a.repo or a.root):
             ap.error("audit needs --repo or --root")

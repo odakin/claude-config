@@ -295,8 +295,9 @@ done
 
 echo "=== T16: stash した変更が途中で別 process に pop された → 「残っている」 と言わず sha と探し方 ==="
 ROOT="$TMP/root16"; mkdir -p "$ROOT"; mk_behind_dirty "$ROOT" n repoN
-bg_run "$TMP/t16.out" CLAUDE_SYNC_SWEEP_TEST_SKIP_OVERLAP=1 CLAUDE_SYNC_SWEEP_TEST_HOLD_POST=2; PA=$!
-wait_for 10 '[ "$(stash_n "$ROOT/repoN")" = 1 ]' || ng "stash されなかった (= test の前提崩れ)"
+bg_run "$TMP/t16.out" CLAUDE_SYNC_SWEEP_TEST_SKIP_OVERLAP=1 CLAUDE_SYNC_SWEEP_TEST_HOLD_POST=2 CLAUDE_SYNC_SWEEP_TEST_HOLD_MARK="$TMP/t16.hold"; PA=$!
+# stash list に現れただけで pop すると、 本体が自分の stash を読む前に割り込み、 別の経路 (何も作らなかった) に落ちる回がある
+wait_for 20 '[ -e "$TMP/t16.hold" ]' && [ "$(stash_n "$ROOT/repoN")" = 1 ] || ng "stash されなかった (= test の前提崩れ)"
 ( cd "$ROOT/repoN" && git stash pop -q )          # sweep 以外の actor が pop する
 wait "$PA"; out="$(cat "$TMP/t16.out")"
 line_of "$out" A repoN | grep -q "stash list に無い" && line_of "$out" A repoN | grep -q "fsck --unreachable --no-reflogs" \
@@ -317,9 +318,8 @@ grep -q local-wip "$ROOT/repoN/g.txt" && ok "変更は worktree に在る" || ng
 
 echo "=== T17: stash push が何も作らなかった (直前に別 process が stash) → 他人の stash を pop せず中止 ==="
 ROOT="$TMP/root17"; mkdir -p "$ROOT"; mk_behind_dirty "$ROOT" o repoO
-bg_run "$TMP/t17.out" CLAUDE_SYNC_SWEEP_TEST_SKIP_OVERLAP=1 CLAUDE_SYNC_SWEEP_TEST_HOLD_PRE=2; PA=$!
-wait_for 10 '[ -d "$(lockdir "$ROOT/repoO")" ]' || ng "lock が取られなかった (= test の前提崩れ)"
-sleep 0.5                                           # 先発が lock 内で状態を読み直し終えるのを待つ
+bg_run "$TMP/t17.out" CLAUDE_SYNC_SWEEP_TEST_SKIP_OVERLAP=1 CLAUDE_SYNC_SWEEP_TEST_HOLD_PRE=2 CLAUDE_SYNC_SWEEP_TEST_HOLD_MARK="$TMP/t17.hold"; PA=$!
+wait_for 20 '[ -e "$TMP/t17.hold" ]' || ng "stash の直前まで進まなかった (= test の前提崩れ)"   # 先発が lock 内で状態を読み直し終えた
 ( cd "$ROOT/repoO" && git_quiet stash push -q -m foreign )   # 別 actor が先に stash する
 wait "$PA"; out="$(cat "$TMP/t17.out")"
 line_of "$out" A repoO | grep -q "何も作らなかった" && ok "自分の stash が作られなかったことを検出して中止" || ng "expected 何も作らなかった (got: $out)"
@@ -523,6 +523,35 @@ rm -f "$STAMP"; mv "$RF" "$RF.away"
 out="$(CLAUDE_SYNC_SWEEP_BG=0 runf 5)"
 [ ! -e "$STAMP" ] && line_of "$out" A repoFR | grep -q . && ok "取れなかった repo には印を付けず、 次の回に取り直す" || ng "失敗で印が付いた (got: $out)"
 mv "$RF.away" "$RF"
+
+echo "=== 鍵を付け替えた repo (履歴は書き換えない) → 古い鍵の clone は ff せず A 行、 新しい鍵なら揃う ==="
+if command -v git-crypt >/dev/null 2>&1; then
+  ROOT="$TMP/rootKEY"; mkdir -p "$ROOT"
+  RK="$TMP/remotes/key.git"; git_quiet init -q --bare "$RK"
+  K1="$TMP/key1"; K2="$TMP/key2"
+  git_quiet clone -q "$RK" "$TMP/seedK1" 2>/dev/null
+  ( cd "$TMP/seedK1" && git-crypt init >/dev/null 2>&1 && git-crypt export-key "$K1" && printf 's.txt filter=git-crypt diff=git-crypt\n' > .gitattributes \
+      && echo one > s.txt && git_quiet add -A && git_quiet commit -qm one && git_quiet push -q origin HEAD:main )
+  for c in repoOLD repoOLDd; do git_quiet clone -q "$RK" "$ROOT/$c" 2>/dev/null; ( cd "$ROOT/$c" && git-crypt unlock "$K1" ) >/dev/null 2>&1; done
+  echo note > "$ROOT/repoOLDd/other.txt"; ( cd "$ROOT/repoOLDd" && git_quiet add other.txt )   # tracked-dirty の経路
+  git_quiet clone -q "$RK" "$TMP/seedK2" 2>/dev/null
+  ( cd "$TMP/seedK2" && git-crypt init >/dev/null 2>&1 && git-crypt export-key "$K2" && echo two > s.txt \
+      && git_quiet add -A && git_quiet commit -qm rotate && git_quiet push -q origin HEAD:main )
+  out="$(run)"
+  for c in repoOLD repoOLDd; do
+    line_of "$out" A "$c" | grep -q "鍵が付け替えられた" && [ "$(cat "$ROOT/$c/s.txt" 2>/dev/null)" = one ] && [ "$(behind_of "$ROOT/$c")" = 1 ] \
+      && ok "$c: 復号できない ff をせず、 file は元のまま" || ng "$c: 期待 = A 行と s.txt=one (got: $out / $(cat "$ROOT/$c/s.txt" 2>&1))"
+  done
+  [ -z "$(cd "$ROOT/repoOLDd" && git stash list)" ] && ok "repoOLDd: 退避もしていない" || ng "repoOLDd に stash が残った"
+  rm -rf "$ROOT/repoOLD" "$ROOT/repoOLDd"
+  git_quiet clone -q "$RK" "$ROOT/repoNEW" 2>/dev/null; ( cd "$ROOT/repoNEW" && git-crypt unlock "$K2" ) >/dev/null 2>&1
+  ( cd "$TMP/seedK2" && echo three > s.txt && git_quiet commit -qam three && git_quiet push -q origin HEAD:main )
+  out="$(run)"
+  line_of "$out" P repoNEW | grep -q . && [ "$(cat "$ROOT/repoNEW/s.txt")" = three ] \
+    && ok "鍵が合う clone は今までどおり最新化する" || ng "expected P repoNEW (got: $out)"
+else
+  echo "  SKIP: git-crypt が無い (鍵の付け替えの試験は回していない)"
+fi
 
 echo
 echo "==== RESULT: PASS=$PASS FAIL=$FAIL ===="
