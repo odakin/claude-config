@@ -14,6 +14,7 @@ Google Drive にローカル file を upload し、 指定 user (email) / ドメ
         [--account-label <表示名>]
     python3 drive-upload-share.py … --file <新しい版> --replace-id <fileId> --expect-old <前の版> \\
         [--changed-pages 1 [2 …]] [--apply]          # 同じ file の中身だけ差し替える (既定は空回し)
+    python3 drive-upload-share.py … --unshare <fileId> [--apply]   # リンクの共有を外す (既定は一覧だけ)
     python3 drive-upload-share.py --selftest
 
     <token.json> = refresh_token と scope を持つ OAuth の token (authorized user の形)。
@@ -35,6 +36,9 @@ Google Drive にローカル file を upload し、 指定 user (email) / ドメ
   違っても PDF なら全頁の絵で比べる (組み直した PDF は中の時刻が変わり、 紙面が同じでも md5 が違う = 実測)。
   `--changed-pages` を渡すと、 前の版と絵の違う頁がその番号と一致しなければ止まる (1 行の直しで頁の境まで動いた版を配る前に拾う)。
   上書きの後に、 Drive の md5 が新しい file と一致するかを見る。 PDF を絵で比べるには PyMuPDF (`fitz`) が要る。
+
+- `--unshare` = file・folder の「リンクを知っている全員」 と「組織の全員」 の共有を外す (人への共有は残す、 file は消さない)。 外した後に
+  読み戻し、 親の folder から継いだ共有が残っていれば止まる (手順と確かめ方 = conventions/google-api-direct-access.md#drive-unshare)。
 
 scope: `drive.file` (= この OAuth client で作った file だけを書ける) + `drive.readonly` (= 同名検索用)。
 出力 (stdout): 完了の見出し・account・file ごとの名前と URL・付けた権限・コピー用 URL。
@@ -268,6 +272,46 @@ def grant_permission(drive, file_id: str, email: str, role: str,
     ).execute()
 
 
+LINK_TYPES = ("anyone", "domain")   # リンクを知っている全員 / 組織の全員。 人 (user / group) への共有は外さない
+
+
+def unshare_links(drive, file_id: str, apply: bool = False) -> bool:
+    """file・folder の「リンクを知っている全員」 と「組織の全員」 の共有を外す (file は消さない = 付け直せば戻る)。
+
+    apply=False は一覧だけ。 返り値 = リンクの共有が残っていない (今外した・初めから無い) か。 読み戻して残っていれば sys.exit。
+    folder の共有は中の file に継がれるので、 folder なら中身を、 file なら親の folder を先に見せる
+    (規約 = conventions/google-api-direct-access.md#drive-unshare)。"""
+    fields = "permissions(id, type, role, emailAddress, domain)"
+    meta = drive.files().get(fileId=file_id, fields="id, name, mimeType, parents").execute()
+    is_folder = meta.get("mimeType") == FOLDER_MIME
+    print(f"Drive: {meta.get('name')} ({file_id}){' = folder' if is_folder else ''}")
+    perms = drive.permissions().list(fileId=file_id, fields=fields).execute().get("permissions", []) or []
+    for p in perms:
+        who = p.get("emailAddress") or p.get("domain") or "リンクを知っている全員"
+        print(f"  {'外す ' if p.get('type') in LINK_TYPES else '残す '} {p.get('type')}: {who} ({p.get('role')})")
+    links = [p for p in perms if p.get("type") in LINK_TYPES]
+    if is_folder:
+        kids = drive.files().list(q=f"'{file_id}' in parents and trashed = false", fields="files(id, name)", pageSize=100).execute()
+        names = [k.get("name") for k in kids.get("files", []) or []]
+        print(f"  ⚠️ 中の {len(names)} 件も一緒に見えなくなる: {', '.join(str(n) for n in names[:10])}{' ほか' if len(names) > 10 else ''}")
+    elif links and meta.get("parents"):
+        print(f"  ⚠️ 親の folder ({', '.join(meta['parents'])}) に付いた共有を継いでいると、 この file だけでは外せない = folder の方に --unshare")
+    if not links:
+        print("  リンクの共有は無い = 何もしない")
+        return True
+    if not apply:
+        print(f"  (空回し = 外していない。 上の {len(links)} 件を外すなら --apply)")
+        return False
+    for p in links:
+        drive.permissions().delete(fileId=file_id, permissionId=p["id"]).execute()
+    left = [p for p in drive.permissions().list(fileId=file_id, fields=fields).execute().get("permissions", []) or []
+            if p.get("type") in LINK_TYPES]
+    if left:
+        sys.exit(f"❌ リンクの共有が {len(left)} 件残っている = 親の folder から継いだ共有。 folder の方で外す")
+    print(f"✅ リンクの共有を {len(links)} 件外した (読み戻しで 0 件)。 頁・文面に貼った link は別に消す")
+    return True
+
+
 def grant_domain_permission(drive, file_id: str, domain: str, role: str) -> dict:
     """指定ドメインに **リンク限定** の role を付与 (= type:domain、 allowFileDiscovery=False)。
     当該ドメインの user が URL を持っていれば閲覧可、 検索 / 一覧には出ない (= 外部・公開ではない)。
@@ -291,8 +335,12 @@ def build_parser(add_account_args=None, description: str | None = None) -> argpa
     渡さなければ engine 自身の --credentials / --client / --account-label を足す。"""
     parser = argparse.ArgumentParser(description=description or __doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--file", required=True, nargs="+",
-                        help="local file path(s) to upload (複数可)")
+    what = parser.add_mutually_exclusive_group(required=True)
+    what.add_argument("--file", nargs="+",
+                      help="local file path(s) to upload (複数可)")
+    what.add_argument("--unshare", metavar="FILE_ID",
+                      help="この file / folder の「リンクを知っている全員」「組織の全員」 の共有を外す "
+                           "(人への共有は残す、 file は消さない)。 既定は一覧だけ = 外すのは --apply")
     parser.add_argument("--make-folder", metavar="NAME",
                         help="Drive にフォルダ NAME を作成 (同名 app-created folder あれば reuse) し、 "
                              "file をその中に upload。 共有 (--share-with / --share-domain) は "
@@ -326,7 +374,7 @@ def build_parser(add_account_args=None, description: str | None = None) -> argpa
                         help="差し替える前の手元の file。 Drive の今の中身がこれと違えば止まる")
     parser.add_argument("--changed-pages", nargs="+", type=int, metavar="N",
                         help="PDF: 前の版と絵が違うはずの頁の番号。 一致しなければ止まる")
-    parser.add_argument("--apply", action="store_true", help="--replace-id で実際に書く")
+    parser.add_argument("--apply", action="store_true", help="--replace-id / --unshare で実際に書く")
     if add_account_args:
         add_account_args(parser)
     else:
@@ -341,6 +389,13 @@ def run(args, drive, account_label: str, media_factory=None) -> None:
     """parse 済みの args で upload + 共有をして結果を出す (drive = Drive v3 service か同じ形の fake)。"""
     if args.make_folder and args.folder_id:
         sys.exit("❌ --make-folder と --folder-id は排他")
+
+    if args.unshare:
+        if any((args.make_folder, args.folder_id, args.share_with, args.share_domain, args.replace_id, args.expect_old)):
+            sys.exit("❌ --unshare は共有を外すだけ = upload・共有・差し替えの指定と一緒に使わない")
+        print(f"account     : {account_label}")
+        unshare_links(drive, args.unshare, args.apply)
+        return
 
     local_paths = [Path(f).expanduser().resolve() for f in args.file]
     missing = [p for p in local_paths if not p.exists()]
@@ -360,7 +415,7 @@ def run(args, drive, account_label: str, media_factory=None) -> None:
         replace_content(drive, args.replace_id, local_paths[0], old, args.changed_pages, args.apply, media_factory)
         return
     if args.expect_old or args.changed_pages or args.apply:
-        sys.exit("❌ --expect-old / --changed-pages / --apply は --replace-id と一緒に使う")
+        sys.exit("❌ --expect-old / --changed-pages / --apply は --replace-id と一緒に使う (--apply は --unshare とも)")
 
     role = ROLE_MAP[args.role]
 
@@ -625,6 +680,60 @@ def _selftest() -> int:
     except SystemExit:
         stopped = True
     check("--replace-id は --expect-old が要る", stopped)
+
+    # 8. 共有を外す: 既定は一覧だけ、 リンクの共有だけを外し、 継いだ共有が残れば止まる
+    class _Shared:
+        def __init__(self, perms, folder=False, sticky=()):
+            self.perms, self.folder, self.sticky, self.deleted = list(perms), folder, set(sticky), []
+
+        def files(self):
+            outer = self
+
+            class F:
+                def get(self, fileId, fields):
+                    return _Req(lambda: {"id": fileId, "name": "x", "parents": ["P"],
+                                         "mimeType": FOLDER_MIME if outer.folder else "application/pdf"})
+
+                def list(self, q, fields, pageSize):
+                    return _Req(lambda: {"files": [{"id": "k", "name": "中の file"}]})
+            return F()
+
+        def permissions(self):
+            outer = self
+
+            class P:
+                def list(self, fileId, fields):
+                    return _Req(lambda: {"permissions": list(outer.perms)})
+
+                def delete(self, fileId, permissionId):
+                    def go():
+                        outer.deleted.append(permissionId)
+                        outer.perms = [p for p in outer.perms if p["id"] != permissionId or permissionId in outer.sticky]
+                    return _Req(go)
+            return P()
+
+    def unshare(st, **k):
+        try:
+            return quiet(unshare_links, st, "F", **k)
+        except SystemExit:
+            return "stop"
+
+    ps = [{"id": "o", "type": "user", "role": "owner"}, {"id": "u", "type": "user", "role": "reader"},
+          {"id": "anyoneWithLink", "type": "anyone", "role": "reader"}, {"id": "d", "type": "domain", "role": "reader"}]
+    st = _Shared(ps)
+    check("共有を外す: 空回しは外さない", unshare(st) is False and st.deleted == [])
+    check("共有を外す: リンクと組織の共有だけを外し、 人への共有は残す",
+          unshare(st, apply=True) is True and st.deleted == ["anyoneWithLink", "d"] and [p["id"] for p in st.perms] == ["o", "u"])
+    check("共有を外す: リンクの共有が無ければ何もしない", unshare(st, apply=True) is True and len(st.deleted) == 2)
+    check("共有を外す: folder から継いだ共有が残れば止まる", unshare(_Shared(ps, sticky=("anyoneWithLink",)), apply=True) == "stop")
+    check("共有を外す: folder も同じ口で外せる", unshare(_Shared(ps, folder=True), apply=True) is True)
+    stopped = False
+    try:
+        quiet(run, build_parser().parse_args(["--unshare", "F", "--share-with", "a@example.com",
+                                              "--credentials", "x", "--client", "y"]), _Shared(ps), "l", media)
+    except SystemExit:
+        stopped = True
+    check("--unshare は共有を付ける指定と一緒に使わない", stopped)
     print(f"drive-upload-share selftest: {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
 
