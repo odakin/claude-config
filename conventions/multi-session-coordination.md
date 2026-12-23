@@ -359,6 +359,7 @@ Claude Code は各 Bash 呼び出しの stdout/stderr を per-session tmp dir (=
 - **掃除**: `find /private/tmp/claude-* -name '*.output' -delete 2>/dev/null` (+ `-name '*.png'`) で旧 session task output を削除して空き回復。 ⚠️ 自 session の current output も消す race があるので、 削除と本命 command を 1 行に併記 + 本命は出力最小化 (`... >/dev/null 2>&1; echo rc=$?`)。
 - **回避**: bash grep の代わりに **Read / Edit / Grep tool を使う** (= ENOSPC の影響小)。 git は `... 2>&1 | tail -1` 等で小出力化。
 - **根治 (harness 側)**: `CLAUDE_CODE_TMPDIR` を空きのある FS に向けると安定 (= session 起動前の環境変数)。
+- <a id="own-output-loop"></a>**`tasks/` のいちばん新しい `*.output` を `cat` しない** — 前景の command の出力も同じ dir の file に書かれるので、 `cat "$(ls -t …/tasks/*.output | head -1)"` は自分の出力を読んでは書き足し、 1 本で GB の大きさに膨らむ (実測。 全 session の共有の空きを食う)。 背景の作業の出力は、 起動のときに返った path を名指して読む。 始まってしまったら `TaskStop` で止めてから、 自分のその file だけを消す。
 
 ### 実例 (2026-06-02)
 
@@ -563,6 +564,12 @@ sender 側は上記 spawn-spec template を書いて chip を投げる。 receiv
    依頼元は引き受けの直後に依頼書の前提や完了の条件を直して push することがあり、 知らせの message は上の 6 のとおり受け手の turn の後に届く。
    `git log --format='%h %ci %s' -- <依頼書>` で引き受けた時刻より後の commit があれば、 差分を読んで提出物を合わせ、 提出に「どの版に合わせたか」 を書く
    (実測: 引き受けの 1 分後に依頼書の前提の訂正が push され、 受け手は最初の版で書き終えて提出し、 訂正の知らせは提出の後に届いた。 提出の後に合わせ直す commit が要った)。
+9. <a id="reread-before-one-way-step"></a>**戻せない段 (伏せた結果を開く・送る・公開する) の直前に、 決めの file の履歴と掲示板の thread を引き直す** —
+   長い turn の間に出た便は turn の後まで届かない (上の 6) ので、 「便が来ていない」 は、 決めが変わっていない印でも、 始める合図でもない。
+   相手の合図を待つ約束があるなら、 その段の前で turn を終える (終えると届く)。
+   同じ clone で働く相手の commit は、 できた時点で手元の HEAD に入っている = `git log HEAD..@{u}` は空のままで何も言わない。 `git log <前に読んだ commit>..HEAD -- <決めの file>` で見る。
+   段を進めた後に届いた求めは、 数や動きを変えない直しでも「段の後に当てた」 と記録に書く
+   (実測: upstream との差だけを見ていて、 決めがもう commit されていることに気づくのが遅れた。 決めを repo で読んで段を進めた後に、 合図の便と、 段の前に入れてほしい直しの便が、 まとめて届いた)。
 
 ### <a id="report-after-result"></a>完了の知らせは、 操作の結果を読んでから送る
 
