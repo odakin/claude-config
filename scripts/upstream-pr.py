@@ -1132,10 +1132,12 @@ def cmd_after(a) -> int:
                     git(repo.root, "branch", "-D", e["branch"], check=False)
                     st["prs"].pop(slug, None)
                     print(f"{repo.name}: PR が merge された: {e['url']} (手元の branch {e['branch']} を消した)")
+                elif info.get("state") == "open" and e.pop("closed_notified", None):
+                    print(f"{repo.name}: 閉じていた PR が開き直された: {e['url']}")
                 elif info.get("state") == "closed" and not e.get("closed_notified"):
                     e["closed_notified"] = now_iso()
                     print(f"{repo.name}: PR が merge されずに閉じた: {e['url']} (変更は branch {e['branch']} と backup の"
-                          f" ref に残る。 要らなければ git branch -D {e['branch']})")
+                          f" ref に残る。 要らなければ {tool_cmd('drop', '--repo', repo.root, '--slug', slug)})")
             repo.save_state(st)
     return rc_all
 
@@ -1148,7 +1150,7 @@ def cmd_drop(a) -> int:
         e = st.get("prs", {}).get(a.slug)
         if not e:
             raise Fail(EXIT_USAGE, f"--slug {a.slug} の PR の記録が無い")
-        if e.get("state") == "sent":
+        if e.get("state") == "sent" and not e.get("closed_notified"):
             raise Fail(EXIT_USAGE, f"{e.get('url')} は出した PR = GitHub で閉じれば after が片付ける")
         tip = repo.rev(f"refs/heads/{e['branch']}")
         ref = ""
@@ -1158,7 +1160,7 @@ def cmd_drop(a) -> int:
             git(repo.root, "branch", "-D", e["branch"])
         st["prs"].pop(a.slug, None)
         repo.save_state(st)
-    print(f"{repo.name}: 準備した PR {e['branch']} を捨てた" + (f" (中身は {ref} に残る)" if ref else ""))
+    print(f"{repo.name}: {'閉じた' if e.get('closed_notified') else '準備した'} PR {e['branch']} を捨てた" + (f" (中身は {ref} に残る)" if ref else ""))
     return EXIT_OK
 
 
@@ -1219,7 +1221,8 @@ def status_one(repo: Repo, cached_only=False, refresh=False):
     commits, merges = ahead_commits(repo)
     st = repo.load_state()
     prs = st.get("prs", {})
-    open_prs = [e for e in prs.values() if e.get("state") == "sent"]
+    # merge されずに閉じた PR (after が 1 回伝えて印を付けた) は「閉じていない」 に数えない。 記録は drop で消す
+    open_prs = [e for e in prs.values() if e.get("state") == "sent" and not e.get("closed_notified")]
     prepared = [e for e in prs.values() if e.get("state") == "prepared"]
     if not paths and not commits and not merges and not prepared and not open_prs:
         return None
@@ -1539,6 +1542,28 @@ def selftest() -> int:
         r1, r2 = tool("after", "--repo", clone), tool("after", "--repo", clone)
         expect("after: closed without merge is told once",
                "merge されずに閉じた" in r1.stdout and "merge されずに閉じた" not in r2.stdout, r1.stdout + r2.stdout)
+        r = run_status()
+        expect("after closed: status no longer lists it as an open PR", "閉じていない PR" not in r.stdout, r.stdout)
+        st["pulls"] = {"7": {"state": "open", "merged": False}}
+        state_file.write_text(json.dumps(st))
+        r, r1 = tool("after", "--repo", clone), run_status()
+        expect("after: a reopened PR is listed again",
+               "開き直された" in r.stdout and "閉じていない PR 1 本" in r1.stdout, r.stdout + r1.stdout)
+        r = tool("drop", "--repo", clone, "--slug", "clarify-readme")
+        expect("drop: an open PR is refused", r.returncode == EXIT_USAGE and "出した PR" in r.stdout + r.stderr,
+               r.stdout + r.stderr)
+        other = tmp / "closed-pr"
+        shutil.copytree(clone, other, symlinks=True)
+        st["pulls"] = {"7": {"state": "closed", "merged": False}}
+        state_file.write_text(json.dumps(st))
+        tool("after", "--repo", other)
+        r = tool("drop", "--repo", other, "--slug", "clarify-readme")
+        left = sh("git", "-C", other, "rev-parse", "-q", "--verify", "upstream-pr/clarify-readme",
+                  check=False).stdout.strip()
+        saved = [x for x in sh("git", "-C", other, "for-each-ref", "--format=%(refname)", BACKUP_PREFIX).stdout.split()
+                 if "dropped-clarify-readme-" in x]
+        expect("drop: a PR closed without merge can be dropped, its content stays in a backup ref",
+               r.returncode == 0 and "閉じた PR" in r.stdout and not left and saved, r.stdout + r.stderr + str(saved))
         st["pulls"] = {"7": {"state": "closed", "merged": True}}
         state_file.write_text(json.dumps(st))
         r = tool("after", "--repo", clone)
