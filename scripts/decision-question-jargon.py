@@ -246,7 +246,8 @@ _MD_LINK = re.compile(r"\[[^\]\n]*\]\([^)\n]*\)")   # 押せる link (行つき�
 #   N〜M 行 (範囲、 量の語が続けば外す) / N・M 行 (2 桁以上の番号の並び) /
 #   単独の N 行 (2 桁以上) は場所の手がかりがある時だけ: 前が章・注・付録・式・図・file の拡張子・英大文字・外した引用の空き
 #   (「第 1 章 488 行」「付録 A 1126 行」「`a.tex` の 490 行」) / 後ろが前半・後半・あたり・にある・で止ま・名詞の「の」
-#   (「494 行の綴り」) / 箇条の頭の「488 行:」。 量の語が続けば外す (「240 行に漏れは」「13 行とも」「481 行のまま」「113 行から 34 行に」)。
+#   (「494 行の綴り」。 ただし同じ文に原稿・file の手がかりがある時だけ = 「29 行の組」「77 行の数」 のような表やデータの行の数を
+#   場所と読んでいた、 実測) / 箇条の頭の「488 行:」。 量の語が続けば外す (「240 行に漏れは」「13 行とも」「481 行のまま」「113 行から 34 行に」)。
 #   見ない形 (校正で量だった) = 「表の 36 行」「節の 29 行」 (表・節の前置き)、 「止まっている 22 行:」 (箇条の頭でないコロン)。
 JA_LINE_ORD = re.compile(r"(?<![0-9.,])\d{1,5}(?:\s*[〜~\-–・、]\s*\d{1,5})*\s*行目")
 JA_LINE_RANGE = re.compile(r"(?<![0-9.,])(\d{1,5})\s*[〜~\-–]\s*(\d{1,5})\s*行(?!目)"
@@ -254,11 +255,19 @@ JA_LINE_RANGE = re.compile(r"(?<![0-9.,])(\d{1,5})\s*[〜~\-–]\s*(\d{1,5})\s*�
 JA_LINE_LIST = re.compile(r"(?<![0-9.,])\d{2,5}(?:\s*[・、]\s*\d{2,5})+\s*行(?!目)")
 JA_LINE_BARE = re.compile(r"(?<![0-9.,A-Za-z])\d{2,5}\s*行(?!目)")
 _JA_BEFORE_LOC = re.compile(r"(?:[章注録式図]|付録\s*[A-Z]?|\.[A-Za-z]{1,5}|[A-Z]|\s{2,})\s*(?:の)?\s*$")
-_JA_AFTER_LOC = re.compile(r"^\s*(?:前半|後半|あたり|付近|辺り|の前後|にあり|にある|で止ま"
-                           r"|の(?!うち|中|全|すべて|追加|差分|変更|削除|分|合計|計|行|範囲|まま|扱い|file|ファイル|script|コード|段落|文書|表))")
+_JA_AFTER_LOC = re.compile(r"^\s*(?:前半|後半|あたり|付近|辺り|の前後|にあり|にある|で止ま)")
+_JA_AFTER_NOUN = re.compile(r"^\s*(?:の(?!うち|中|全|すべて|追加|差分|変更|削除|分|合計|計|行|範囲|まま|扱い|file|ファイル|script|コード|段落|文書|表))")
 _JA_AFTER_QTY = re.compile(r"^\s*(?:とも|ほど|くらい|ぐらい|程度|分|弱|強|以内|以上|未満|超|を|が|増|減|足|消|ずつ|すべて|全部|のうち"
                            r"|に漏れ|で[、。す]|から\s*\d|に縮|出|あり|ある|の(?:行|範囲|まま|扱い))")
+_JA_SENT_LOC = re.compile(r"原稿|本文|論文|[章節]|付録|要旨|序論|[式図](?!形|書)|\.(?:tex|md|py|sh|txt|ya?ml|json|bib|sty)(?![A-Za-z])")
 _JA_ITEM_HEAD = re.compile(r"^\s*(?:[-*]\s*)?(?:\d{1,2}[.)]\s*)?(?:\*\*)?\s*$")
+
+
+def _sentence(body: str, i: int) -> str:
+    """位置 i を含む文 (「。」 か改行の間)。"""
+    start = max(body.rfind("。", 0, i), body.rfind("\n", 0, i)) + 1
+    ends = [j for j in (body.find("。", i), body.find("\n", i)) if j >= 0]
+    return body[start:min(ends) if ends else len(body)]
 
 
 def _ja_line_refs(body: str) -> list:
@@ -280,7 +289,9 @@ def _ja_line_refs(body: str) -> list:
         if _JA_AFTER_QTY.match(after):
             continue
         head = _JA_ITEM_HEAD.match(body[body.rfind("\n", 0, m.start()) + 1:m.start()])
-        if (head and re.match(r"^\s*(?:\*\*)?\s*[:：]", after)) or _JA_BEFORE_LOC.search(before) or _JA_AFTER_LOC.match(after):
+        noun = _JA_AFTER_NOUN.match(after) and _JA_SENT_LOC.search(_sentence(body, m.start()))
+        if ((head and re.match(r"^\s*(?:\*\*)?\s*[:：]", after)) or _JA_BEFORE_LOC.search(before) or _JA_AFTER_LOC.match(after)
+                or noun):
             out.append((m.start(), m.group(0)))
     return out
 
@@ -885,7 +896,7 @@ def selftest() -> int:
     check(line_refs("定義は main.tex の 526 行目にあります。 注の 9〜10 行目も直しました。") == ["526 行目", "9〜10 行目"],
           "行番号: 日本語の N 行目と、 2 桁を含む範囲の行目を拾う")
     check(line_refs("その項目が違います（`notes.tex` の 168 行目あたり）。") == ["168 行目"], "行番号: 引用した file の後の行目")
-    check(line_refs("- 494 行の綴りが違います。\n- 488 行: 条件つきで正しい。\n- 第 1 章 517 行の帯と、 付録 A 1126 行の括弧。")
+    check(line_refs("- 原稿の 494 行の綴りが違います。\n- 488 行: 条件つきで正しい。\n- 第 1 章 517 行の帯と、 付録 A 1126 行の括弧。")
           == ["494 行", "488 行", "517 行", "1126 行"], "行番号: 名詞の「の」・箇条の頭・章と付録の後の単独の N 行")
     check(line_refs("112〜118 行の式と、 (304・306・527 行) を見た。") == ["112〜118 行", "304・306・527 行"], "行番号: 範囲と番号の並び")
     check(line_refs("`tool.py` の 238 行目を直します。") == ["238 行目"], "行番号: code の file でも本文の「の N 行目」 は拾う")
@@ -894,6 +905,14 @@ def selftest() -> int:
           "行番号: 量・1 行目・英字に続く番号は拾わない")
     check(line_refs("ノートの表 36 行と原稿の印。 見た範囲 = 節の 29 行と engine。 - **止まっている 22 行:** 同じ script。") == [],
           "行番号: 表・節の行の数と、 箇条の頭でないコロンは拾わない (校正で量だった形)")
+    check(line_refs("一覧の 29 行の組を数えた。 77 行の数字が合う。 521 行の量の種類を分けた。 14 行の内訳は下のとおり。") == [],
+          "行番号: 原稿や file の手がかりの無い文の「N 行の + 名詞」 は、 行の数と読む")
+    check(line_refs("`a.tex` を直した。 本文では 77 行の括弧が閉じていない。") == ["77 行"], "行番号: 手がかりが同じ文に在れば、 場所と読む")
+    shipped = load_terms(DEFAULT_TERMS)[0]   # 配っている語の一覧そのもの
+    if shipped:   # 壊し試験の写しには、 隣の dir の一覧が無い
+        check(find_jargon("L1071 を直しますか", shipped) == ["L1071"] and find_jargon("l. 119 の式を直しますか", shipped) == ["l. 119"]
+              and find_jargon("a.tex:540 を直しますか", shipped) == [".tex:540"], "問い: 4 桁の行番号と、 英字の行番号の形を拾う")
+        check(find_jargon("容器を 1 L 足しますか。 2.5 L でよいですか", shipped) == [], "問い: 量の L は拾わない")
     check(line_refs("場所は [main.tex の 526 行目](main.tex#L526) と [tool.py:238](tool.py:238)。") == [],
           "行番号: 押せる link の中は見ない")
     ln = line_notice(["L1071"])

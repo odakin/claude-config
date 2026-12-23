@@ -125,6 +125,33 @@
       "expect_fail": [
         "括弧の中に別の印が並ぶ形は説明と数えない"
       ]
+    },
+    {
+      "name": "「N 行の + 名詞」 を、 手がかりが無くても場所と読む (直す前)",
+      "pairs": [
+        [
+          "        noun = _JA_AFTER_NOUN.match(after) and _JA_SENT_LOC.search(_sentence(body, m.start()))\n",
+          "        noun = _JA_AFTER_NOUN.match(after)\n"
+        ]
+      ],
+      "expect_fail": [
+        "手がかりの無い文の「N 行の + 名詞」"
+      ],
+      "expect_pass": [
+        "手がかりが同じ文に在れば、 場所と読む"
+      ]
+    },
+    {
+      "name": "手がかりを、 文でなく本文の全部から探す",
+      "pairs": [
+        [
+          "_JA_SENT_LOC.search(_sentence(body, m.start()))",
+          "_JA_SENT_LOC.search(body + \"原稿\")"
+        ]
+      ],
+      "expect_fail": [
+        "手がかりの無い文の「N 行の + 名詞」"
+      ]
     }
   ]
 }
