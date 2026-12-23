@@ -38,10 +38,26 @@ READABLE / LOCKED / SKIP の 3 状態のどれかを毎回 1 行出す。
 
   空の file は git-crypt が暗号化しないので数えない。 見るのは HEAD の tree だけ (過去の commit に残った平文は見ない)。
 
-使い方: check-gitcrypt-readable.py [--selftest]
+## 3 つめの穴: 暗号化の指定がどこにも無い、 新しい dir
+
+  上の 2 つは `filter=git-crypt` の付いた path しか見ない。 暗号化の dir の中身を新しい dir へ移した・新しい台帳を始めたのに
+  `.gitattributes` に行を足し忘れると、 平文のまま push され、 上の検査はどちらも黙っている (実測: 台帳の古い分を移した
+  新しい dir が平文で、 後で履歴から消すことになった)。
+  → `--staged-new-dirs` (pre-commit) が、 暗号化を使う repo で、 この commit が初めて作る dir のうち、 平文で、 暗号化も平文も
+    宣言されていないものを止める。 見るのは 2 つだけ = repo の根の新しい dir (`.` で始まる道具の dir は除く) と、 中身が全部
+    暗号化の dir の隣にできた dir。 既に平文の dir の下にできた dir は、 親の扱いのままと読んで見ない。
+  宣言 = `.gitattributes` に 1 行。 暗号化なら `<dir>/** filter=git-crypt diff=git-crypt`、 平文でよいなら `<dir>/** -filter`
+  (`-filter` = 「filter を付けない」 の明示。 `!filter` は「宣言なし」 に戻す書き方なので、 この検査には宣言に見えない)。
+
+    該当なし・暗号化を使わない repo          → 無出力で exit 0
+    宣言の無い新しい平文の dir が在る        → NEW-PLAINTEXT-DIR (exit 1)
+    git が読めない                           → exit 3 (呼び元は commit を止めない)
+
+使い方: check-gitcrypt-readable.py [--fleet | --staged-new-dirs | --selftest]
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -178,6 +194,75 @@ def check(root: Path, key: Path = PERSONAL_KEY):
     return rc_commit
 
 
+def _paths(root: Path, *args):
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"git {args[0]}: {r.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    return [n.decode("utf-8", "surrogateescape") for n in r.stdout.split(b"\x00") if n]
+
+
+def _filters(root: Path, paths):
+    """{path: filter の属性} (index の .gitattributes で読む = 宣言も同じ commit に入っていること)。"""
+    if not paths:
+        return {}
+    r = subprocess.run(["git", "-C", str(root), "check-attr", "--cached", "-z", "--stdin", "filter"],
+                       input="\0".join(paths).encode("utf-8", "surrogateescape"), capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"git check-attr: {r.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    t = [x.decode("utf-8", "surrogateescape") for x in r.stdout.split(b"\x00")]
+    return {t[i]: t[i + 2] for i in range(0, len(t) - 2, 3)}
+
+
+def new_plaintext_dirs(root: Path):
+    """この commit が初めて作る dir のうち、 平文で、 宣言の無いもの [(dir, 例の file, 理由)]。"""
+    if subprocess.run(["git", "-C", str(root), "rev-parse", "-q", "--verify", "HEAD"], capture_output=True).returncode != 0:
+        return []  # 最初の commit = repo を作る所。 .gitattributes もここで書く
+    if not encrypted_patterns(root):
+        return []
+    added = [p for p in _paths(root, "diff", "--cached", "--no-renames", "--diff-filter=A", "--name-only", "-z") if "/" in p]
+    known, out = {}, {}
+    for p in [f for f, a in _filters(root, added).items() if a == "unspecified"]:
+        parts = p.split("/")
+        for d in ("/".join(parts[:i]) for i in range(1, len(parts))):
+            if d not in known:
+                known[d] = bool(_paths(root, "ls-tree", "-z", "--name-only", "HEAD", "--", d))
+            if known[d]:
+                continue
+            parent = d.rpartition("/")[0]
+            if not parent:
+                if not d.startswith("."):
+                    out.setdefault(d, (p, "repo の根の新しい dir"))
+            elif d not in out:
+                kids = {}
+                here = _paths(root, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", parent + "/")
+                for f, a in _filters(root, here).items():
+                    rest = f[len(parent) + 1:]
+                    if "/" in rest:
+                        kids.setdefault(rest.split("/")[0], set()).add(a)
+                enc = sorted(k for k, a in kids.items() if a == {"git-crypt"})
+                if enc:
+                    out[d] = (p, f"隣の {parent}/{enc[0]}/ は中身が全部暗号化")
+            break
+    return [(d, *v) for d, v in sorted(out.items())]
+
+
+def report_new_dirs(root: Path) -> int:
+    if os.environ.get("CLAUDE_GITCRYPT_NEWDIR_GUARD") == "0":
+        return 0
+    found = new_plaintext_dirs(root)
+    if not found:
+        return 0
+    print(f"🔴 NEW-PLAINTEXT-DIR: 暗号化 (git-crypt) を使う repo に、 暗号化とも平文とも宣言していない新しい dir が {len(found)} 個:")
+    for d, example, why in found:
+        print(f"   {d}/  ({why}。 例 = {example})")
+    print("   → どちらかを .gitattributes に 1 行書き、 同じ commit に入れる:")
+    print(f"     暗号化する (人の名前・個人の記録・未公開の文が入る)  {found[0][0]}/** filter=git-crypt diff=git-crypt")
+    print(f"       その後 git add .gitattributes && git add --renormalize {found[0][0]}")
+    print(f"     平文でよい (code・設定・個人の記録の無い文)          {found[0][0]}/** -filter")
+    print("     迷ったら暗号化する (平文で push した中身は、 後で消しても履歴に残る)。 今回だけ通す = CLAUDE_GITCRYPT_NEWDIR_GUARD=0")
+    return 1
+
+
 def selftest():
     import tempfile
 
@@ -257,12 +342,47 @@ def selftest():
         subprocess.run(git + ["commit", "-q", "-m", "c3"], capture_output=True)
         step("平文が無くなれば終了値 0 (commit 済みの版 = すべて暗号文)", check(root, key=nokey) == 0)
 
+    # ---- 暗号化の指定の無い新しい dir
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        git = ["git", "-C", str(root), "-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "core.hooksPath=/dev/null"]
+        subprocess.run(["git", "init", "-q", "-b", "main", str(root)], capture_output=True)
+
+        def put(rel, text="x\n"):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text, encoding="utf-8")
+
+        def stage(*rels):
+            subprocess.run(git + ["reset", "-q"], capture_output=True)
+            subprocess.run(git + ["add", "--", *rels], capture_output=True)
+            return [d for d, _, _ in new_plaintext_dirs(root)]
+
+        attrs = "ledger/** filter=git-crypt diff=git-crypt\ndocs/people/** filter=git-crypt diff=git-crypt\n"
+        put(".gitattributes", attrs)
+        for rel in ("ledger/a.yaml", "docs/people/a.md", "docs/readme.md", "scripts/x.py"):
+            put(rel)
+        subprocess.run(git + ["add", "-A"], capture_output=True)
+        step("最初の commit では見ない", new_plaintext_dirs(root) == [])
+        subprocess.run(git + ["commit", "-q", "-m", "c1"], capture_output=True)
+        put("archive/2031.md"), put("docs/students/b.md"), put("scripts/sub/y.py"), put(".tool/z"), put("ledger/b.yaml"), put("日本/c.md")
+        step("根の新しい平文の dir を拾う (非 ASCII も)", stage("archive/2031.md", "日本/c.md") == ["archive", "日本"])
+        step("中身が全部暗号化の dir の隣の新しい dir を拾う", stage("docs/students/b.md") == ["docs/students"])
+        step("平文の dir の下・道具の dir・暗号化の dir は拾わない", stage("scripts/sub/y.py", ".tool/z", "ledger/b.yaml") == [])
+        put(".gitattributes", attrs + "archive/** -filter\n")
+        step("宣言が同じ commit に入っていなければ、 まだ止める", stage("archive/2031.md") == ["archive"])
+        step("平文の宣言 (-filter) を一緒に入れれば通る", stage("archive/2031.md", ".gitattributes") == [])
+        put(".gitattributes", attrs + "archive/** filter=git-crypt diff=git-crypt\n")
+        step("暗号化の宣言を一緒に入れれば通る", stage("archive/2031.md", ".gitattributes") == [])
+        put(".gitattributes", "# none\n")
+        subprocess.run(git + ["commit", "-q", "-m", "c2", "--", ".gitattributes"], capture_output=True)
+        step("暗号化を使わない repo では見ない", stage("archive/2031.md") == [])
+
     if fails:
         print("SELFTEST FAIL:", file=sys.stderr)
         for f in fails:
             print("  -", f, file=sys.stderr)
         return 1
-    print("SELFTEST PASS (11 checks)")
+    print("SELFTEST PASS (19 checks)")
     return 0
 
 
@@ -293,4 +413,11 @@ if __name__ == "__main__":
         sys.exit(check_fleet())
     r = subprocess.run(["git", "rev-parse", "--show-toplevel"],
                        capture_output=True, encoding="utf-8", errors="replace")
-    sys.exit(check(Path(r.stdout.strip() or ".")))
+    top = Path(r.stdout.strip() or ".")
+    if "--staged-new-dirs" in sys.argv:
+        try:
+            sys.exit(report_new_dirs(top))
+        except (RuntimeError, OSError) as e:  # 検査の故障を「見つけた」 (1) と同じ値にしない
+            print(f"check-gitcrypt-readable: 新しい dir の検査が走らなかった ({e})", file=sys.stderr)
+            sys.exit(3)
+    sys.exit(check(top))
