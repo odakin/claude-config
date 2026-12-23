@@ -229,6 +229,7 @@ file としての `.key` は直せないが、 Keynote に開かせて AppleScri
 - <a id="keynote-fonts-installed-after-launch"></a>**Keynote を起動した後に入れた書体は、 その Keynote から見えない** — `~/Library/Fonts/` に写し、 システムには見えている (`atsutil fonts -list`)。
   それでも起動中の Keynote は、 どの名前で書いても「見つからないフォント」 として Helvetica に置き換えた (family 名・別名・PostScript 名を並べた 1 枚の試しの pptx で確かめた)。
   確かめる前に、 Keynote の起動時刻 (`ps -o lstart -p "$(pgrep -x Keynote)"`) を書体を入れた時刻と比べる。 古ければ本人に起動し直してもらう (worker から終了しない)。 渡す pptx の注にも「書体を入れた後に起動した Keynote で開く」 と書く。
+- <a id="fonts-only-on-this-mac"></a>**`~/Library/Fonts/` に入れた書体があるのは、 その Mac だけ** — 同じ .key・.pptx を別の Mac (会場の Mac・共著者の Mac) で開くと、 別の書体に置き換わって行の折れと位置が動く。 渡す・持って行くデッキは、 開く機械にも書体を入れるか、 書体を埋め込んだ PDF を一緒に持つ。
 - <a id="keynote-latin-modern-inline-math"></a>**文中の式を Latin Modern (Computer Modern) で書くとき** — LM Roman 10 にはギリシャ小文字が無く、 太字は別の file になる。
   ギリシャ小文字は Latin Modern Math の数式用の斜体の番地 (U+1D6FC〜) に写す (TeX と同じ斜体になる)。 太字の式は数式用の太字に写し、 太字の印は付けない (斜体 U+1D482〜・立体 U+1D41A〜・数字 U+1D7CE〜・ギリシャ U+1D736〜)。
   割り算の斜線 U+2215 は、 Latin Modern では前後の字に重なる (「1∕15」 が「115」 に読めた) = 普通の「/」 を書く。
