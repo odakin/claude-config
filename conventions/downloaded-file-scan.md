@@ -46,7 +46,7 @@ browser・メール・curl で手元に来た file を repo や作業 dir に入
 道具の「記録」 の行をそのまま写す。 例 (合成):
 
 ```
-安全検査 (YYYY-MM-DD、 downloaded-file-scan.py): example.pdf (sha256 0123456789ab) / PDF / 来歴 = Brave (quarantine あり・ダウンロードの印あり) / 能動要素 0 (JavaScript・JS・Launch・AA・EmbeddedFile・RichMedia・XFA・SubmitForm・ImportData・GoToR・GoToE) / 埋め込み 0 / link 0 / OpenAction = 頁を開くだけ (/S /GoTo) / 署名 scan 未実施 (ClamAV なし) / 判定 = 要確認なし
+安全検査 (YYYY-MM-DD、 downloaded-file-scan.py): example.pdf (sha256 0123456789ab) / PDF / 来歴 = <落としたアプリと、 付いていた印> / 能動要素 0 (<道具が数えた種類の一覧>) / 埋め込み 0 / link 0 / <頁を開くときの動き> / 署名 scan = <した か、 していない理由> / 判定 = 要確認なし
 ```
 
 - sha256 の先頭 12 桁で、 記録と取り込んだ file を結びつける。 取得元の host は記録の行に入れない (画面の表示だけ。 公開の repo に取り込む file でも記録の行が行き先を漏らさないため)。
