@@ -29,6 +29,12 @@ projects-dir の既定 = この機械の全部の設定 dir の projects/ (lib/c
   subagent-reports.py <session id か先頭の数文字>       # 既定は環境変数 CLAUDE_CODE_SESSION_ID
   subagent-reports.py abcd1234 --max-chars 2000
   subagent-reports.py abcd1234 --json
+  subagent-reports.py abcd1234 --opened --term results.md --term '<その仕事だけの語>'
+      # 報告の代わりに、 agent が実際に開いたものを並べる (盲検・札付けを頼んだ agent の受け取りの点検):
+      # 道具の回数 / file の道具で触った path / 命令に出た手元の path と URL / 検索の語 /
+      # --term・--terms-file の語が、 道具への入力・道具の出力・自動で入った文に出た回数。
+      # ⚠️ 命令の中の path と URL は文字として拾う = 命令が呼んだ script の中で開いた物は出ない。 0 件の語も 0 と出す
+      # (「出なかった」 は、 渡した語の範囲でだけ言える)。 here-document の本文は path・URL を拾わず、 語だけを数える。
 
 OS: macOS / Linux / Windows (Git Bash・PowerShell) で同じに動く (標準 library だけ、 Python 3.8+、 path は pathlib、
 出力は UTF-8 に固定 = Windows の cp932 console で絵文字が UnicodeEncodeError にならない)。
@@ -37,7 +43,9 @@ import argparse
 import glob
 import json
 import os
+import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 try:
@@ -155,6 +163,75 @@ def read_report(path):
     return meta, ([last_text] if last_text else []), last_ts, files
 
 
+HEREDOC_RE = re.compile(r"<<-?\s*(['\"]?)(\w+)\1.*?^\s*\2\b", re.S | re.M)
+URL_RE = re.compile(r"https?://[^\s\"'\\)>|;]+")
+LOCAL_RE = re.compile(r"(?<![\w:/.])(?:~|/[\w.@+-]+)(?:/[\w.@+%-]+)+")
+
+
+def read_opened(path, terms=()):
+    """agent が道具で実際に開いたもの (内容は出さない = path・URL・検索の語と、 渡した語の回数だけ)。"""
+    tools, files, urls, local, searches = Counter(), [], [], Counter(), []
+    hits = {t: {"input": 0, "output": 0, "injected": 0} for t in terms}
+
+    def count(where, text):
+        for t in terms:
+            hits[t][where] += text.count(t)
+
+    def keep(seq, x):
+        if x and x not in seq:
+            seq.append(x)
+
+    with path.open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            if rec.get("attachment") is not None:
+                count("injected", json.dumps(rec["attachment"], ensure_ascii=False))
+            content = (rec.get("message") or {}).get("content")
+            for x in content if isinstance(content, list) else []:
+                if not isinstance(x, dict):
+                    continue
+                if x.get("type") == "tool_result":
+                    count("output", json.dumps(x.get("content"), ensure_ascii=False))
+                if x.get("type") != "tool_use":
+                    continue
+                name, inp = x.get("name") or "?", x.get("input") or {}
+                tools[name] += 1
+                if name == "SubagentHandback":      # 自分の報告 = 開いたものではない
+                    continue
+                count("input", json.dumps(inp, ensure_ascii=False))
+                for k in ("file_path", "notebook_path", "path"):
+                    if isinstance(inp.get(k), str):
+                        keep(files, "{}: {}".format(name, inp[k]))
+                if isinstance(inp.get("url"), str):
+                    keep(urls, inp["url"])
+                if isinstance(inp.get("query"), str):
+                    keep(searches, "{}: {}".format(name, inp["query"]))
+                if isinstance(inp.get("command"), str):
+                    cmd = HEREDOC_RE.sub(" ", inp["command"])
+                    for u in URL_RE.findall(cmd):
+                        keep(urls, u.rstrip(".,"))
+                    local.update(LOCAL_RE.findall(URL_RE.sub(" ", cmd)))
+    return {"tools": dict(tools.most_common()), "files": files, "command_paths": dict(local.most_common()),
+            "urls": urls, "searches": searches, "terms": hits}
+
+
+def print_opened(op):
+    print("  道具: " + (", ".join("{} {}".format(k, v) for k, v in op["tools"].items()) or "無し"))
+    for title, seq in (("file の道具で触った path", op["files"]),
+                       ("命令に出た手元の path", ["{} ({})".format(k, v) for k, v in op["command_paths"].items()]),
+                       ("URL", op["urls"]), ("検索の語", op["searches"])):
+        print("  {} ({}):".format(title, len(seq)))
+        for x in seq:
+            print("    " + x)
+    for t, h in op["terms"].items():
+        print("  語「{}」: 入力 {} / 出力 {} / 自動で入った文 {}".format(t, h["input"], h["output"], h["injected"]))
+
+
 def main(argv=None):
     _utf8_stdout()
     ap = argparse.ArgumentParser(description="session が使った agent の最終報告を読み出す")
@@ -163,12 +240,20 @@ def main(argv=None):
     ap.add_argument("--projects-dir", default="")
     ap.add_argument("--max-chars", type=int, default=4000, help="1 報告の表示上限 (0 = 全文)")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--opened", action="store_true", help="報告の代わりに、 agent が実際に開いたものを並べる")
+    ap.add_argument("--term", action="append", default=[], help="--opened: 回数を数える語 (繰り返せる)")
+    ap.add_argument("--terms-file", action="append", default=[], help="--opened: 語の一覧の file (1 行 1 語、 # は注記)")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args(argv)
     if args.selftest:
         return selftest()
     if not args.session:
         ap.error("session id を渡す (または CLAUDE_CODE_SESSION_ID を設定)")
+    terms = list(args.term)
+    for tf in args.terms_file:
+        terms += [t for t in (ln.split("#", 1)[0].strip() for ln in Path(tf).read_text(encoding="utf-8").splitlines()) if t]
+    if terms and not args.opened:
+        ap.error("--term / --terms-file は --opened と一緒に使う")
     pdirs = candidate_projects_dirs(args.projects_dir or None)
     files = find_agent_files(pdirs, args.session)
     rows = []
@@ -177,6 +262,8 @@ def main(argv=None):
         rows.append({"file": str(f), "agentType": meta.get("agentType", ""),
                      "description": meta.get("description", ""), "timestamp": ts,
                      "reports": reports, "report": "\n\n".join(reports), "files_written": written})
+        if args.opened:
+            rows[-1]["opened"] = read_opened(f, terms)
     if args.json:
         print(json.dumps(rows, ensure_ascii=False, indent=1))
         return 0
@@ -185,6 +272,9 @@ def main(argv=None):
     for i, r in enumerate(rows, 1):
         print("\n--- [{}] {} {} {}".format(i, r["agentType"], r["description"], r["timestamp"]).rstrip())
         print("    " + r["file"])
+        if args.opened:
+            print_opened(r["opened"])
+            continue
         if not r["reports"]:
             print("(報告なし)")
         for k, body in enumerate(r["reports"], 1):
@@ -271,6 +361,42 @@ def selftest():
         with redirect_stdout(out):
             main(["abcd", "--projects-dir", str(root), "--max-chars", "3"])
         check("--max-chars で切る", "最終報\n… (以下略" in out.getvalue(), out.getvalue())
+        opened = [
+            {"type": "user", "attachment": {"type": "instructions", "text": "案件一覧 秘密の語"}},
+            {"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "name": "Read", "input": {"file_path": "/w/packet.md"}},
+                {"type": "tool_use", "name": "WebSearch", "input": {"query": "omega spectrometer"}},
+                {"type": "tool_use", "name": "WebFetch", "input": {"url": "https://example.org/a", "prompt": "p"}},
+                {"type": "tool_use", "name": "Bash", "input": {"command":
+                    "python3 /r/tool.py https://example.org/b.pdf --grep x; cat ~/w/n.txt\ncat > /w/o.py <<'E'\n/body/only/path 秘密の語\nE\n"}}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "content": "results.md と results.md"}]}},
+            {"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "name": "SubagentHandback", "input": {"message": "results.md は開いていない /z/z"}}]}},
+        ]
+        op_dir = root / "-proj" / "0pen0000" / "subagents"
+        op_dir.mkdir(parents=True)
+        (op_dir / "agent-o.jsonl").write_text(
+            "\n".join(json.dumps(r, ensure_ascii=False) for r in opened) + "\n{broken\n", encoding="utf-8")
+        tf = Path(td) / "terms.txt"
+        tf.write_text("# 注記\n秘密の語  # この仕事だけの語\n\n", encoding="utf-8")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            main(["0pen", "--projects-dir", str(root), "--opened", "--term", "results.md", "--terms-file", str(tf), "--json"])
+        op = json.loads(out.getvalue())[0]["opened"]
+        check("--opened: file の道具・URL・検索の語を並べる",
+              op["files"] == ["Read: /w/packet.md"] and op["urls"] == ["https://example.org/a", "https://example.org/b.pdf"]
+              and op["searches"] == ["WebSearch: omega spectrometer"], out.getvalue())
+        check("--opened: 命令の中の手元の path を拾い、 URL の中と here-document の本文は拾わない",
+              sorted(op["command_paths"]) == ["/r/tool.py", "/w/o.py", "~/w/n.txt"], out.getvalue())
+        check("--opened: 語を入力・出力・自動で入った文に分けて数え、 自分の報告は数えない",
+              op["terms"] == {"results.md": {"input": 0, "output": 2, "injected": 0},
+                              "秘密の語": {"input": 1, "output": 0, "injected": 1}}, out.getvalue())
+        out = io.StringIO()
+        with redirect_stdout(out):
+            main(["0pen", "--projects-dir", str(root), "--opened", "--term", "出ない語"])
+        check("--opened: 0 件の語も 0 と出し、 報告の本文は出さない",
+              "語「出ない語」: 入力 0 / 出力 0 / 自動で入った文 0" in out.getvalue() and "開いていない" not in out.getvalue(),
+              out.getvalue())
         if _ccd is not None:  # 既定 = 全部の設定 dir (偽の HOME に既定とアカウント固定の 2 つ)
             home = Path(td) / "home"
             for cfg, sid in ((".claude", "abcd1234-0000"), (".claude-alt", "abcd5678-0000")):
