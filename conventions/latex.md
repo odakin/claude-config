@@ -798,7 +798,7 @@ display math・図は行数でなく rendered での専有量で別途見積も�
 
 ## <a id="source-comment-scope"></a>source の comment に査読の記録を書かない — 置き場は results note
 
-**ルール:** source の comment に書くのは、 版ごとの変更の要点・組版の注・コメントアウトした旧文 (盲検に出すときは写しで剥がす) まで。 **査読の verdict・finding の一覧・記録の置き場 (results・plans・notes・SESSION・DESIGN) への path・依頼の token (掲示板の request id を含む)・依頼者の発言の引用は書かない**。 置き場は results note と commit message の本文 (件名に結論を書くと、 盲検の受け手が repo の log から読む)。 path の先が査読の記録でない材料の note でも、 置き場への path なら検査は警告する = 材料の所在は repo の索引 (notes の README など) に書く (実測)。 候補を新しい file として置くと、 基準の版から引き継いだ注釈の行も足した行として検査される = 引き継いだ行にある査読の語・記録への path も、 置く turn で直す (実測)。
+**ルール:** source の comment に書くのは、 版ごとの変更の要点・組版の注・コメントアウトした旧文 (盲検に出すときは写しで剥がす) まで。 **査読の verdict・finding の一覧・記録の置き場 (results・plans・notes・SESSION・DESIGN) への path・依頼の token (掲示板の request id を含む)・依頼者の発言の引用は書かない**。 置き場は results note と commit message の本文 (件名に結論を書くと、 盲検の受け手が repo の log から読む)。 path の先が査読の記録でない材料の note でも、 置き場への path なら検査は警告する = 材料の所在は repo の索引 (notes の README など) に書く (実測)。 表や数を出した script の所在だけは `% machine: <path>` の 1 行で書く (検査はその行の path を記録への path と数えない。 査読の語はその行でも数える)。 候補を新しい file として置くと、 基準の版から引き継いだ注釈の行も足した行として検査される = 引き継いだ行にある査読の語・記録への path も、 置く turn で直す (実測)。
 
 **Why:** comment は剥がす段のある経路 (封じた sandbox の referee copy) では消えるが、 剥がす段の無い経路 (repo を直読する受け手) では対象と一緒に届く。 受領のたびに記録を source に書き戻すと、 次の round の盲検の対象に前回の結論が入る (実測: 掲示板経由の受け手が、 対象の先頭 comment に前回の verdict と訂正の一覧を読んだと申告した)。 汚染経路の分類 = [`cold-eyes-isolation.md`](../../ai-collaboration/conventions/cold-eyes-isolation.md#contamination-channels) (d)。
 
