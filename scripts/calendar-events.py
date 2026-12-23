@@ -45,7 +45,8 @@ env:
   calendar-events.py patch  --id <event id> [--start/--end 2030-01-10T13:00] \
                             [--summary '…'] [--append-description '…'] \
                             [--replace '説明の中の古い文=>新しい文' (繰り返し可)] \
-                            [--reminders 0,15,60] [--apply]
+                            [--reminders 0,15,60] \
+                            [--recurrence 'RRULE:…' --recurrence 'EXDATE;TZID=…:…'] [--apply]
   calendar-events.py delete --from 2030-01-10T14:45 --to 2030-01-11 \
                             --match '学会' --protect '打合せ|会期' [--apply]
   calendar-events.py --selftest
@@ -53,6 +54,14 @@ env:
 add / patch / delete は **既定 dry-run**。 実行は --apply。
 --to は**排他** (日付だけなら その日の 0:00)。 1 日分を見るなら --to に翌日を渡す。
 event id は `list --ids` で引く。 patch の説明は置き換えず末尾に足す。
+
+繰り返しの予定: add の spec に recurrence (RRULE / EXDATE / RDATE の行の list) を書く。
+  recurrence:
+    - "RRULE:FREQ=WEEKLY;BYDAY=WE;UNTIL=20300327T145959Z"        # UNTIL は UTC (Z つき)
+    - "EXDATE;TZID=Asia/Tokyo:20300116T160000,20300213T160000"   # 時刻は予定の開始時刻と同じ
+EXDATE の時刻が開始時刻と違うと、 休みにした日が黙って残る = 送る前に止める。 patch で開始時刻だけを変えると、 EXDATE・RDATE の時刻と
+UNTIL の終わりの日も合わせて書き直す (変える行は dry-run に出る)。 日付をずらすときは --recurrence で行を全部書く (今の行を置き換える)。
+繰り返しの 1 回だけの id には使えない (= 親の予定の id に当てる)。
 list の行の形 (日時欄・場所・要約の並び) は、 他の repo の道具が正規表現で読んでいる。 形を変えたら、 呼び元を
 `calendar-events` で grep し、 直す前と後の出力を比べる (実測: 複数日の行を足したとき、 読む側の正規表現に合わない行ができた)。
 """
@@ -66,6 +75,7 @@ import re
 import sys
 import warnings
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 from calendar_attendance import counts_as_live, mark_title  # noqa: E402  (自分が欠席の予定の判定 = 1 か所)
@@ -294,11 +304,99 @@ def select_for_delete(items: list[dict], match: str | None, protect: str | None,
     return kill, keep
 
 
+RECUR_LINE = re.compile(r"^(RRULE|EXDATE|RDATE)((?:;[^:]+)?):(.+)$")
+WEEKDAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
+
+
+def _recur_dates(params: str, value: str, tz: str) -> list[datetime.datetime]:
+    """EXDATE / RDATE の値を、 予定の timeZone の時刻の list にする (日付だけの値は ValueError)。"""
+    m = re.search(r"TZID=([^;]+)", params)
+    src = ZoneInfo(m.group(1)) if m else ZoneInfo(tz)
+    out = []
+    for x in value.split(","):
+        x = x.strip()
+        if not re.fullmatch(r"\d{8}T\d{6}Z?", x):
+            raise ValueError(f"時刻つきの予定の除外日は YYYYMMDDTHHMMSS で書く: {x!r}")
+        d = datetime.datetime.strptime(x[:15], "%Y%m%dT%H%M%S")
+        d = d.replace(tzinfo=datetime.timezone.utc if x.endswith("Z") else src)
+        out.append(d.astimezone(ZoneInfo(tz)).replace(tzinfo=None))
+    return out
+
+
+def check_recurrence(lines, start: str, tz: str) -> list[str]:
+    """繰り返しの行を確かめて返す。 start = 'YYYY-MM-DDTHH:MM'。 API に送る前に止めるのは、 送ると黙って違う予定になる形 3 つ:
+
+    - EXDATE の時刻が開始時刻と違う (= 除外が効かず、 休みの日に予定が残る)
+    - UNTIL が UTC (Z つき) でない (= 終わりの日の解釈が揺れる)
+    - 毎週の BYDAY に開始日の曜日が無い (= 1 回目だけ別の曜日に入る)
+    """
+    lines = [lines] if isinstance(lines, str) else list(lines or [])
+    st = datetime.datetime.strptime(start[:16], "%Y-%m-%dT%H:%M")
+    if not any(str(x).startswith("RRULE") for x in lines):
+        raise ValueError("recurrence に RRULE の行が無い")
+    for x in lines:
+        m = RECUR_LINE.match(str(x))
+        if not m:
+            raise ValueError(f"recurrence の行は RRULE: / EXDATE…: / RDATE…: で始める: {x!r}")
+        kind, params, value = m.groups()
+        if kind == "RRULE":
+            f = dict(kv.split("=", 1) for kv in value.split(";") if "=" in kv)
+            if "FREQ" not in f:
+                raise ValueError(f"RRULE に FREQ が無い: {x!r}")
+            if "UNTIL" in f and not re.fullmatch(r"\d{8}T\d{6}Z", f["UNTIL"]):
+                raise ValueError(f"UNTIL は UTC の時刻 (YYYYMMDDTHHMMSSZ) で書く: {f['UNTIL']!r}")
+            days = f["BYDAY"].split(",") if f.get("BYDAY") else []
+            if f["FREQ"] == "WEEKLY" and days and WEEKDAYS[st.weekday()] not in days:
+                raise ValueError(f"開始日 {start[:10]} の曜日 ({WEEKDAYS[st.weekday()]}) が BYDAY={f['BYDAY']} に無い "
+                                 "(1 回目だけ別の曜日に入る)")
+        elif kind == "EXDATE":
+            bad = [d for d in _recur_dates(params, value, tz) if (d.hour, d.minute) != (st.hour, st.minute)]
+            if bad:
+                raise ValueError(f"EXDATE の時刻 {bad[0]:%Y-%m-%d %H:%M} が開始時刻 {start[11:16]} と違う (除外が効かない)")
+        else:
+            _recur_dates(params, value, tz)
+    return [str(x) for x in lines]
+
+
+def retime_recurrence(lines: list[str], old: str, new: str, tz: str) -> list[str]:
+    """開始時刻だけを old → new に変えたときの繰り返しの行。 除外日・追加日の時刻と、 UNTIL の終わりの日を保つ。
+
+    日付が変わるときは ValueError (= 曜日の指定と除外日を、 どうずらすかは書く人が決める)。
+    """
+    if old[:10] != new[:10]:
+        raise ValueError("繰り返しの予定の日付をずらすときは、 --recurrence で行を全部書く (曜日と除外日もずれる)")
+    if old[11:16] == new[11:16]:
+        return list(lines)
+    zone = ZoneInfo(tz)
+    t0, t1 = (datetime.datetime.strptime(x[11:16], "%H:%M").time() for x in (old, new))
+    out = []
+    for x in lines:
+        m = RECUR_LINE.match(x)
+        if not m:
+            out.append(x)
+            continue
+        kind, params, value = m.groups()
+        if kind == "RRULE":
+            u = re.search(r"UNTIL=(\d{8}T\d{6})Z", value)
+            if u:
+                loc = datetime.datetime.strptime(u.group(1), "%Y%m%dT%H%M%S").replace(tzinfo=datetime.timezone.utc).astimezone(zone)
+                if (loc.time() >= t0) != (loc.time() >= t1):   # 終わりの日の 1 回が、 時刻の変更で消える / 増える
+                    day = loc.date() if loc.time() >= t0 else loc.date() - datetime.timedelta(days=1)
+                    end = datetime.datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=zone).astimezone(datetime.timezone.utc)
+                    value = value.replace(u.group(0), f"UNTIL={end:%Y%m%dT%H%M%S}Z")
+            out.append(f"RRULE{params}:{value}")
+        else:
+            ds = [d.replace(hour=t1.hour, minute=t1.minute) if d.time() == t0 else d
+                  for d in _recur_dates(params, value, tz)]
+            out.append(f"{kind};TZID={tz}:" + ",".join(f"{d:%Y%m%dT%H%M%S}" for d in ds))
+    return out
+
+
 def build_event_body(spec: dict, tz: str, default_reminders=None) -> dict:
     """spec (dict) → Calendar API の event body。 必須欄が無ければ ValueError。
 
     spec: summary / start / end (ISO 'YYYY-MM-DDTHH:MM') は必須。
-          location / description / reminders (分の list) は任意。
+          location / description / reminders (分の list) / recurrence (RRULE などの行の list) は任意。
     """
     for k in ("summary", "start", "end"):
         if not spec.get(k):
@@ -317,6 +415,8 @@ def build_event_body(spec: dict, tz: str, default_reminders=None) -> dict:
         body["location"] = spec["location"]
     if spec.get("description"):
         body["description"] = spec["description"]
+    if spec.get("recurrence"):
+        body["recurrence"] = check_recurrence(spec["recurrence"], str(spec["start"]), tz)
     return body
 
 
@@ -334,7 +434,8 @@ def check_range(frm: str, to: str) -> None:
 
 def build_patch_body(current: dict, tz: str, start: str | None = None, end: str | None = None,
                      summary: str | None = None, append_description: str | None = None,
-                     reminders: list[int] | None = None, replace: list | None = None) -> dict:
+                     reminders: list[int] | None = None, replace: list | None = None,
+                     recurrence: list[str] | None = None) -> dict:
     """既存 event (API の dict) と変更の指定 → events.patch の body。
 
     指定した欄だけを入れる。 時刻は 'YYYY-MM-DDTHH:MM'。 変更後の end <= start は ValueError。
@@ -363,6 +464,15 @@ def build_patch_body(current: dict, tz: str, start: str | None = None, end: str 
     if reminders is not None:
         body["reminders"] = {"useDefault": False,
                              "overrides": [{"method": "popup", "minutes": m} for m in reminders]}
+    if recurrence:
+        if current.get("recurringEventId"):
+            raise ValueError(f"これは繰り返しの 1 回だけの id = 親の予定 {current['recurringEventId']} に当てる")
+        body["recurrence"] = check_recurrence(recurrence, new_s, tz)
+    elif start and current.get("recurrence"):
+        old = current.get("start", {}).get("dateTime", "")[:16]
+        moved = retime_recurrence(current["recurrence"], old, start, tz)
+        if moved != current["recurrence"]:
+            body["recurrence"] = moved
     if not body:
         raise ValueError("変更する欄が指定されていない")
     return body
@@ -527,9 +637,13 @@ def cmd_add(a) -> int:
         s, e = b["start"]["dateTime"], b["end"]["dateTime"]
         return s[:16] if last_day(s, e) == s[:10] else f"{s[:16]}〜{_md(e, s)} {e[11:16]}"
 
+    if any(b.get("recurrence") for b in bodies):
+        print("  ⚪ 繰り返しの予定の 2 回目より後は、 同じ日の既存の予定と比べていない")
     if not a.apply:
         for b in bodies:
             print(f"  + {when(b)} {b['summary'][:66]}")
+            for x in b.get("recurrence", []):
+                print(f"      {x}")
         print(f"\n(dry-run: {len(bodies)} 件。 --apply で実行)")
         return 0
     svc = get_service()
@@ -550,7 +664,7 @@ def cmd_patch(a) -> int:
         sys.exit("--replace は '古い文=>新しい文' の形で書く")
     body = build_patch_body(cur, tz, start=a.start, end=a.end, summary=a.summary,
                             append_description=a.append_description, reminders=rem,
-                            replace=[tuple(x.split("=>", 1)) for x in a.replace])
+                            replace=[tuple(x.split("=>", 1)) for x in a.replace], recurrence=a.recurrence)
     s0 = cur["start"].get("dateTime", cur["start"].get("date", ""))
     e0 = cur["end"].get("dateTime", cur["end"].get("date", ""))
     rng = f"{s0[:16]}-{e0[11:16]}" if last_day(s0, e0) == s0[:10] else format_when(s0, e0)
@@ -560,6 +674,11 @@ def cmd_patch(a) -> int:
             print(f"  {k}: {cur.get(k, {}).get('dateTime', '')[:16]} → {v['dateTime'][:16]}")
         elif k == "reminders":
             print(f"  reminders → {[o['minutes'] for o in v['overrides']]}")
+        elif k == "recurrence":
+            for x in cur.get("recurrence", []):
+                print(f"  recurrence - {x}")
+            for x in v:
+                print(f"  recurrence + {x}")
         elif k == "description":
             for x in a.replace:
                 print(f"  description を差し替え: {x}")
@@ -811,6 +930,46 @@ def selftest() -> int:
     check([mark_title(e["summary"], e) for e in got] == ["(欠席) 収録", "会議", "自分だけ"],
           "T47: list の題は欠席の予定にだけ「(欠席)」 が付く")
 
+    # 繰り返し (実測: EXDATE の時刻が開始時刻と違うと、 除外が黙って効かない)
+    def raises(fn, *x, **k):
+        try:
+            fn(*x, **k)
+        except ValueError:
+            return True
+        return False
+    tz9 = "Asia/Tokyo"
+    rr = "RRULE:FREQ=WEEKLY;BYDAY=WE;UNTIL=20300327T070000Z"
+    ex9 = "EXDATE;TZID=Asia/Tokyo:20300116T160000,20300213T160000"
+    sp = {"summary": "s", "start": "2030-01-09T16:00", "end": "2030-01-09T17:00", "recurrence": [rr, ex9]}
+
+    def bad(*lines):
+        return raises(build_event_body, dict(sp, recurrence=list(lines)), tz9)
+    check(build_event_body(sp, tz9)["recurrence"] == [rr, ex9], "T48: spec の recurrence はそのまま body に入る")
+    check("recurrence" not in build_event_body({k: v for k, v in sp.items() if k != "recurrence"}, tz9),
+          "T49: 無ければ body に入れない")
+    check(not bad(rr, "EXDATE:20300116T070000Z"), "T50: UTC で書いた除外日も、 開始時刻に直して同じなら通る")
+    check(bad(rr, ex9.replace("T1600", "T1635")), "T51: 除外日の時刻が開始時刻と違えば止める")
+    check(bad(ex9), "T52a: RRULE の行が無ければ止める")
+    check(bad(rr, "FREQ=WEEKLY"), "T52b: 行の形が違えば止める")
+    check(bad(rr.replace("T070000Z", "")), "T52c: UTC の時刻でない UNTIL は止める")
+    check(bad(rr.replace("BYDAY=WE", "BYDAY=TH")), "T52d: 開始日の曜日が BYDAY に無ければ止める")
+    check(bad(rr, "EXDATE;VALUE=DATE:20300116"), "T52e: 日付だけの除外日は止める")
+    ser = {"summary": "s", "start": {"dateTime": "2030-01-09T16:00:00+09:00"},
+           "end": {"dateTime": "2030-01-09T17:00:00+09:00"}, "recurrence": [rr, ex9]}
+    pb = build_patch_body(ser, tz9, start="2030-01-09T16:35", end="2030-01-09T17:35")
+    check(pb.get("recurrence") == [rr.replace("T070000Z", "T145959Z"), ex9.replace("T1600", "T1635")]
+          and check_recurrence(pb["recurrence"], "2030-01-09T16:35", tz9) == pb["recurrence"],
+          "T53: 開始時刻だけを変えると、 除外日の時刻も動き、 終わりの日の 1 回は消えない")
+    pb = build_patch_body(dict(ser, recurrence=[rr.replace("T07", "T05")]), tz9, start="2030-01-09T13:00")
+    check(pb.get("recurrence") == ["RRULE:FREQ=WEEKLY;BYDAY=WE;UNTIL=20300326T145959Z"],
+          "T54: 前から入っていない終わりの日は、 早い時刻に変えても増えない")
+    check("recurrence" not in build_patch_body(ser, tz9, end="2030-01-09T17:30"),
+          "T55: 終わりの時刻だけなら繰り返しの行に触らない")
+    check(raises(build_patch_body, ser, tz9, start="2030-01-10T16:00", end="2030-01-10T17:00"),
+          "T56: 日付をずらすのに行の指定が無ければ止める")
+    check(raises(build_patch_body, dict(ser, recurringEventId="p"), tz9, recurrence=[rr]),
+          "T57: 繰り返しの 1 回だけの id に行を書かない")
+
     print(f"\n==== RESULT: PASS={ok} FAIL={fail} ====")
     return 1 if fail else 0
 
@@ -840,6 +999,8 @@ def main() -> int:
     q.add_argument("--append-description", dest="append_description")
     q.add_argument("--replace", action="append", default=[], metavar="古い文=>新しい文", help="説明の中に 1 か所だけ在る文を差し替える")
     q.add_argument("--reminders", help="分の list (例 0,15,60,120,1440)")
+    q.add_argument("--recurrence", action="append", metavar="RRULE:…",
+                   help="繰り返しの行を全部書いて置き換える (RRULE / EXDATE / RDATE、 行ごとに 1 回)")
     q.add_argument("--apply", action="store_true")
     q = sub.add_parser("delete"); common(q)
     q.add_argument("--match"); q.add_argument("--protect")
