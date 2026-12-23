@@ -618,6 +618,10 @@ def selftest() -> int:
                             capture_output=True, text=True)
         check("--files --fix rewrites only that file", st.read_text() == "[s](../DESIGN.md)\n"
               and "CHANGED" in r4.stdout)
+        r5 = subprocess.run([sys.executable, me, "--files", str(st), "no/such/file.md"], cwd=repo,
+                            capture_output=True, text=True)
+        check("--files with a path that does not exist exits 2 and names it (not \"0 missing\")",
+              r5.returncode == 2 and "no/such/file.md" in r5.stderr and r5.stdout == "")
 
     selftest_worktree(check)
     selftest_verify_diff(check)
@@ -767,7 +771,7 @@ def main() -> int:
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--fix", action="store_true")
     ap.add_argument("--strict", action="store_true", help="exit 1 if any depth/renamed link remains")
-    ap.add_argument("--files", nargs="+", type=Path, help="only these working-tree files")
+    ap.add_argument("--files", nargs="+", type=Path, help="only these working-tree files (from the current directory; exit 2 when one does not exist)")
     ap.add_argument("--staged", action="store_true",
                     help="pre-commit: check the index blobs of staged .md in the current repo; "
                          "exit 1 with the fix command if a fixable link is about to be committed")
@@ -820,6 +824,11 @@ def main() -> int:
               f"a line that is an example written for another base: append {IGNORE_MARK}")
         return 1
 
+    missing = [str(f) for f in a.files or [] if not f.is_file()]
+    if missing:   # a path typed for another cwd was skipped and the run said "0 missing" (measured)
+        print(f"[fix-md-links] --files: no such file (paths are read from the current directory, {Path.cwd()}): "
+              f"{', '.join(missing)}", file=sys.stderr)
+        return 2
     git = Git(enabled=(a.renames or not a.files))
     if a.files:
         rows = scan_files(a.files, a.exclude, a.include_verbatim, git)
