@@ -414,6 +414,7 @@ S &= \int d^4x\,\sqrt{-g}\,\biggl[ aR + bR^2
 **何がしたいか**: 「性質~\ref{…}」 の「性質」 を手で打たず、 ラベルの種類から名前を出す。 cleveref を使わない原稿でも組める形。
 
 - **定理の仲間が番号を共有していると種類が区別できない**: amsthm の `\newtheorem{property}[theorem]{性質}` は counter `theorem` を進めるので、 hyperref の anchor は `theorem.1.7` になり、 `\autoref` は全部「定理」 と出す。 aliascnt で種類ごとの counter 名を付ける: `\newaliascnt{property}{theorem}\newtheorem{property}[property]{性質}\aliascntresetthe{property}` (番号の列は同じ)。 名前は `\def\propertyautorefname{性質}` のように種類ごとに、 図・表・付録は class の名前を使う (`\def\figureautorefname{\figurename}` など)
+- <a id="ltjs-appendix-name-in-number"></a>**ltjsarticle は、 付録の番号そのものに「付録」 が入る**: `\appendix` の後の `\thesection` は、 頭に `\appendixname` (「付録」) を付けた形になる。 だから本文に「付録 `\ref{…}`」 と書くと「付録 付録 A」 と印字され、 式の番号に節の番号を付けていると (`\numberwithin{equation}{section}`) 「(付録 A.1)」 になる (実測)。 `\appendix` の直後に `\renewcommand{\appendixname}{}` を書き、 付録の始まりは番号の無い見出し `\section*{付録}` で示すと、 「付録 A」「(A.1)」 になる (実測)
 - **`\autoref` は番号の後ろに空の箱 (`\null`) を置く**: LuaTeX-ja は英数字と和文の間に空き (xkanjiskip) を入れるが、 空の箱が挟まると入らないので「付録Aに」 と詰まる (実測。 手で書いた「付録~\ref{…}に」 は「付録 A に」)。 和文の原稿では、 anchor の種類から名前を引いて「名前~\ref{ラベル}」 と組む命令を作る (`\r@ラベル` の 4 つめの欄が anchor。 preamble の `\makeatletter` から `\makeatother` の間に置く):
 
 ```latex
