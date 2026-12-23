@@ -3138,7 +3138,7 @@ origin: ある様式の自筆署名 overlay 後の検証。 過去 session で�
 5. 出す前に文字層で確かめる: 残す行の語 (店名・額・現地通貨額・換算日) が全部あり、 消した行の店名・額が 1 つも無いこと (上の [`pdf-mutation-verification-schema`](#pdf-mutation-verification-schema) の must-present / must-absent)。 画像でも 1 回見る。
 6. 黒い帯だけの頁 (2 頁目以降) は出す PDF から落とす。 本文で「関係のない行は黒塗り」 と断る。
 
-**同じ時に出すメールの証憑**: メールそのものを証憑にするとき、 本文が文字だけのメールは [`scripts/mail-to-pdf.py`](../scripts/mail-to-pdf.py) (`--redact` で予約の暗証番号などを伏せる)。 この道具は HTML の本文を組まない = 本文が HTML だけのメール (予約サイトの返金・取消のお知らせなど、 実測) は、 HTML の `<img>` を外してから (外部の画像の読み込み = 開封の計測を走らせない)、 見出し (差出人・宛先・日時・件名) の区画を `<body>` の頭に足し、 管理用の値 (予約の暗証番号) を HTML から消して、 [`scripts/html-print-pdf.py`](../scripts/html-print-pdf.py) で PDF にする。 消した値が PDF の文字層に無いことを確かめる。
+**同じ時に出すメールの証憑**: メールそのものを証憑にするとき、 本文が文字だけのメールは [`scripts/mail-to-pdf.py`](../scripts/mail-to-pdf.py) (`--redact` で予約の暗証番号などを伏せる)。 本文が HTML だけのメール (予約サイトの返金・取消のお知らせなど、 実測) は、 同じ道具に `.html` を渡す: 外の画像は読まない (開封の計測を走らせない)、 差出人・日時・件名は HTML の本文に無いので `--header` で区画に足す、 `--redact` はタグで割れた値にも当たる。 伏せた値が PDF の文字層に無いことを確かめる。
 
 ### <a id="image-budget-exhaustion"></a>画像レンダリング検証の "image budget" 枯渇 → text-first 原則
 

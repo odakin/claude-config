@@ -306,6 +306,10 @@ fi
 
 `gh pr merge` は token に `workflow` scope が無くても workflow file (`.github/workflows/*`) を変える PR を merge できる — merge 結果の workflow file が PR の head と同じ内容になる時は。 同じ workflow file を変える PR を続けて merge して base 側も変わると、 GitHub が 3-way で新しい内容を作ることになり `refusing to allow an OAuth App to create or update workflow ... without workflow scope` で止まる。 その PR に `@dependabot rebase` を comment し、 head が base を含んでから merge すれば通る。
 
+### <a id="rate-limit-from-response-header"></a>残りの枠は `gh api rate_limit` でなく、 実際の返事のヘッダで見る
+
+`gh api rate_limit` の残りは、 実際の読み取りの枠と違うことがある (実測: 残り 5000 と出ている間も 403 が続いた)。 使えるかは、 要る読み取りを 1 回だけ `gh api -i <path>` で打ち、 返事のヘッダの `X-RateLimit-Remaining` と `X-RateLimit-Reset` で決める。 403 が続く間に打ち直しを重ねない。
+
 ### `gh search prs --author=app/dependabot` で横断検索
 
 `gh pr list` は単一 repo 専用。 複数 repo 横断で Dependabot PR を集約するなら:

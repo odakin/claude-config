@@ -193,6 +193,7 @@ SessionStart 等で installer / 同期 script を回し、 その出力を `grep
 
 - `uname` = `Darwin` を返すだけ。 `launchctl` = 一時 dir に file を置いて `bootstrap` / `bootout` / `print` を模す (「実行中」 などの状態も file の有無で出し分ける)
 - ⚠️ **本物に触らないことを test の冒頭で確かめる**: `command -v launchctl` が偽物でなければ中止する。 書き先 (plist dir・log dir・state dir) は env の override で一時 dir に向ける
+- <a id="fake-answers-only-its-names"></a>**1 つの job だけを試すために本物の環境の中で `launchctl` を偽にするときは、 見たい名前の分だけを偽で答え、 ほかは本物に渡す** — 全部を偽で答えると、 ほかの段が「登録が無い」 と読んで、 本物の `~/Library/LaunchAgents` に書く (実測)。 上の一時 dir の形にできるなら、 そちらが先
 - 「定常状態では X を起動しない」 は、 X (例: `python3`) を「起動したら印を残して失敗する偽物」 に差し替えて証明する。 時間の計測より確実で、 CI の揺れにも強い
 - engine を `sh` で起動すると CI では dash で回る = POSIX の検査を兼ねる。 ただし bash 3.2 固有の癖 ([置換の中の `case`](#bash32-case-in-command-substitution)) は macOS の `/bin/sh` で回すまで見えないので、 手元でも回す
 - 実機に効く自動移行 (登録済みの物を書き換える等) は、 出荷前に**実機の状態の写し**を一時 dir に置き、 同じ偽物で 1 回再現する。 変わるのが想定した物だけで、 2 回目が無言なことを見る ([`debugging-discipline.md#violation-e2e-on-a-copy`](debugging-discipline.md#violation-e2e-on-a-copy) と同じ「複製で試す」)
