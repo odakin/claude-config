@@ -259,7 +259,38 @@
         ]
       ],
       "expect_fail": [
-        "形に無い断り方 → 聞かせる文が"
+        "箱で聞かせる文は、 どんな言い方の断りでも"
+      ],
+      "expect_pass": [
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
+      ]
+    },
+    {
+      "name": "箱の問いの後の本人の言葉を読ませない",
+      "pairs": [
+        [
+          "    res[\"answer\"] = [ch for ch in waiting if ch[\"answer\"] is not None and ch not in held]\n",
+          "    res[\"answer\"] = []\n"
+        ]
+      ],
+      "expect_fail": [
+        "形に無い言葉 → 言葉を見せて",
+        "2 件のうち 1 件だけを起こした → 残りの 1 件だけを読ませる"
+      ],
+      "expect_pass": [
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
+      ]
+    },
+    {
+      "name": "読ませる仕事を、 同時に箱でも聞かせる",
+      "pairs": [
+        [
+          " and ch not in res[\"answer\"] and not pc.just_refused",
+          " and not pc.just_refused"
+        ]
+      ],
+      "expect_fail": [
+        "形に無い言葉 → 言葉を見せて"
       ],
       "expect_pass": [
         "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"

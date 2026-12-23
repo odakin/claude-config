@@ -133,8 +133,8 @@
       "name": "別件の問いへの「あとで」 も card の答えにする",
       "pairs": [
         [
-          "        return _answer_covers(entries, row, group, names)\n    asks = _box_asks(entries, 0, row)\n",
-          "        return True\n    asks = _box_asks(entries, 0, row)\n"
+          "        return _answer_covers(entries, row, group, names)\n    return bool(DECLINE_WORDS",
+          "        return True\n    return bool(DECLINE_WORDS"
         ]
       ],
       "expect_fail": [
@@ -254,8 +254,8 @@
       "name": "箱が聞いていなくても断りの語を読む",
       "pairs": [
         [
-          "    return bool(asks and asks[-1] and DECLINE_WORDS",
-          "    return bool(DECLINE_WORDS"
+          "_words(entries[row])) and _last_ask(entries, row)\n",
+          "_words(entries[row]))\n"
         ]
       ],
       "expect_fail": [
@@ -308,6 +308,147 @@
       ],
       "expect_pass": [
         "「起こして」 と答えたのに起きていない → 起こさせ"
+      ]
+    },
+    {
+      "name": "読ませた後に聞き直さなくても、 聞き続ける (直す前の形)",
+      "pairs": [
+        [
+          "            st = \"later\" if loose and loose[1] else \"waiting\"\n",
+          "            st = \"waiting\"\n"
+        ]
+      ],
+      "expect_fail": [
+        "読んで、 聞き直さなかった → その turn でも"
+      ],
+      "expect_pass": [
+        "形に無い言葉 → 言葉を見せて",
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
+      ]
+    },
+    {
+      "name": "読ませずに断りと数える (「起こして」 のほかは全部やめる形)",
+      "pairs": [
+        [
+          "            st = \"later\" if loose and loose[1] else \"waiting\"\n",
+          "            st = \"later\" if loose else \"waiting\"\n"
+        ]
+      ],
+      "expect_fail": [
+        "形に無い言葉 → 言葉を見せて",
+        "読ませる前に turn が途切れた"
+      ],
+      "expect_pass": [
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる",
+        "箱の「あとで」 → 黙る"
+      ]
+    },
+    {
+      "name": "聞き直したことを見ない",
+      "pairs": [
+        [
+          "        return None if _asked_again(entries, o + 1, end, name) else (o, bool(told))\n",
+          "        return (o, bool(told))\n"
+        ]
+      ],
+      "expect_fail": [
+        "読んで、 箱で聞き直した → 黙り",
+        "知らせの前に自分で聞き直していた → 読ませない"
+      ],
+      "expect_pass": [
+        "形に無い言葉 → 言葉を見せて",
+        "読んで、 聞き直さなかった → その turn でも"
+      ]
+    },
+    {
+      "name": "1 行で名指したのを聞き直しと数えない",
+      "pairs": [
+        [
+          "                WAITING_MARK in line and name[:12] in line for t",
+          "                False for t"
+        ]
+      ],
+      "expect_fail": [
+        "読んで、 箱は別件・1 行で名指した → 黙り"
+      ],
+      "expect_pass": [
+        "読んで、 箱で聞き直した → 黙り"
+      ]
+    },
+    {
+      "name": "聞くのをやめた後の turn の箱でも、 聞き直したと数える",
+      "pairs": [
+        [
+          "if s > told[0]), len(entries))",
+          "if s > len(entries)), len(entries))"
+        ]
+      ],
+      "expect_fail": [
+        "聞くのをやめた仕事を、 後の turn の箱がまた聞いた → 外させる"
+      ],
+      "expect_pass": [
+        "読んで、 聞き直さなかった → その turn でも",
+        "読んで、 箱で聞き直した → 黙り"
+      ]
+    },
+    {
+      "name": "別件の箱の後の言葉も、 この仕事の答えとして読む",
+      "pairs": [
+        [
+          "        if not _last_ask(entries, o) or not _answer_covers(entries, o, group, names):\n",
+          "        if False:\n"
+        ]
+      ],
+      "expect_fail": [
+        "箱が別件を聞いた後の言葉 → この仕事の答えとして読ませない"
+      ],
+      "expect_pass": [
+        "形に無い言葉 → 言葉を見せて"
+      ]
+    },
+    {
+      "name": "1 行が誘った「起こして」 を読まない (直す前の形)",
+      "pairs": [
+        [
+          " or bool(_line_before(entries, row))\n",
+          "\n"
+        ]
+      ],
+      "expect_fail": [
+        "箱は別件で、 1 行が誘った「起こして」 → その仕事を起こさせ"
+      ],
+      "expect_pass": [
+        "「起こして」 と答えたのに起きていない → 起こさせ"
+      ]
+    },
+    {
+      "name": "1 行が名指していない仕事も起こさせる",
+      "pairs": [
+        [
+          "            and short_name(c[\"title\"])[:12] in _line_before(entries, row))\n",
+          "            and bool(_line_before(entries, row)))\n"
+        ]
+      ],
+      "expect_fail": [
+        "1 行が名指していない仕事 → 起こさせない"
+      ],
+      "expect_pass": [
+        "箱は別件で、 1 行が誘った「起こして」 → その仕事を起こさせ"
+      ]
+    },
+    {
+      "name": "箱への答えの「起こして」 も、 1 行の仕事への答えにする",
+      "pairs": [
+        [
+          " or _words(entries[row]) in labels:\n        return \"\"\n",
+          ":\n        return \"\"\n"
+        ]
+      ],
+      "expect_fail": [
+        "箱の問いも「起こしますか」 か、 ボタンの字と同じ「起こして」"
+      ],
+      "expect_pass": [
+        "箱は別件で、 1 行が誘った「起こして」 → その仕事を起こさせ"
       ]
     }
   ]

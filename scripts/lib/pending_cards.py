@@ -28,7 +28,7 @@
     か env PENDING_CARDS_BOARD_ROOTS (`:` 区切り)。
   - 鎖の状態 = started (どれかの card が押された・同じ依頼を直接起こした・掲示板で引き受け済み) / waiting (流れたので
     取り下げ、 箱の答えを待っている) / withdrawn (わざと取り下げた) / expired (最初の card から 7 日) / later (最初の card の
-    後に本人が断った・先送りした) / pending (それ以外 = 点呼に載せる)。
+    後に本人が断った・先送りした、 箱の問いの後の言葉を agent が読んで聞き直さなかった) / pending (それ以外 = 点呼に載せる)。
   - 流れた card (flow_reason) = 今の turn より前の turn に出した押されていない card のうち、 出してから FLOW_MIN_SECONDS を
     過ぎ、 (1) その後に本人が話した (2) その後の返事の字数が FLOW_CHARS 以上 (3) 出してから FLOW_SECONDS 以上、 のどれか。
     今の turn に出した card と、 出して間もない card は、 後ろにどれだけ積もっても流れたと数えない (出した直後の
@@ -38,9 +38,13 @@
     間に引っ込めない。 変えるなら同じ流し直しで決める。
   - waiting = 点呼の差し戻し (FLOW_HEAD の段) が名指した card を取り下げたか、 取り下げの reason に ASK_MARK を書いたもの。
     reason に SKIP_MARK (`[聞かない]`) が在れば withdrawn (別の窓に頼み直したなど、 わざと取り下げた)。
-  - 本人の「起こして」 (said_start) = 今の turn の本人の発言が START_WORDS の形で、 その前の箱が別件を聞いていないもの。
-    断り・先送り (「あとで」 と、 DECLINE_WORDS の形 = 「いらない」「今はいい」「見送り」「明日やる」 など) も同じく、 直前の箱が
-    別件を聞いていたなら card への答えと数えない。 「あとで」 のほかの形は、 箱がその仕事を聞いた後だけ読む。
+  - 本人の「起こして」 (said_start) = 今の turn の本人の発言が START_WORDS の形で、 その前の箱が別件を聞いていないか、 箱は
+    別件でも、 直前の返事が「🃏 待っている仕事 …「起こして」 の一言で始まります」 と誘っていたもの (箱の問いも「始めますか」 の
+    形なら、 箱への答え)。
+  - 断り・先送り (「あとで」 と、 DECLINE_WORDS の形 = 「いらない」「今はいい」「見送り」「明日やる」 など) = 直前の箱が別件を
+    聞いていたなら card への答えと数えない。 「あとで」 のほかの形は、 箱がその仕事を聞いた後だけ読む。
+  - どちらの形でもない言葉 (loose_answer) = 箱がその仕事を聞いた後の、 ほかの全部。 agent に 1 度だけ読ませ、 その turn の
+    うちに聞き直さなければ、 断りと数える。
   - 箱が card の件を聞いている (asks_about) = 今の turn の最後の `wrap_up` の ask が「始めますか・起こしますか・押しますか」 の
     形で、 「待っている仕事」 か card の語か、 鎖の仕事の名前を含む。
   - 2 人目になる card = 同じ鎖の card が押された後に出た、 まだ押されていない card (取り下げの結果を読む前に出し直し、
@@ -144,6 +148,7 @@ FLOW_HEAD = "⬆️ 返事の上に流れた card を取り下げて、 締め�
 ASK_HEAD = "🗳 待っている仕事を、 締めの箱で聞く"
 DOUBLE_HEAD = "🗳 締めの箱から、 card を起こすかの問いを外す"
 START_HEAD = "▶️ 本人が「起こして」 と答えた仕事を起こす"
+ANSWER_HEAD = "💬 箱の問いの後の本人の言葉を読んで、 待っている仕事をどうするか決める"
 ASK_MARK = "[箱で聞く]"
 SKIP_MARK = "[聞かない]"
 FLOW_CHARS = 1500     # 冒頭の「流れた card」 の線 (押された card の記録から引いた)
@@ -159,8 +164,8 @@ START_WORDS = re.compile(r"(?:(?:card|カード|仕事)を?)?(?:[\d一二三四�
 # 承知の短い答え。 箱が「〜を始めますか？」 と聞いた後だけ「起こして」 と同じに読む
 YES_WORDS = re.compile(r"(?:はい|うん|ええ|ok|おっけー|おけ|了解|いいよ|どうぞ|お願い|頼む|頼みます|よろしく|やって|進めて|始めていい|始めてよい)"
                        r"(?:です|よ|ね|します|ください|下さい|お願い|お願いします)*", re.I)
-# 断り・先送りの短い答え (全体がこの形のときだけ)。 「いい」「いいよ」 は承知の意味になるので入れない。 この形に無い言い方は、
-# hook の文が「聞かないで取り下げ直す」 (SKIP_MARK) 手を agent に渡す
+# 断り・先送りの短い答え (全体がこの形のときだけ)。 「いい」「いいよ」 は承知の意味になるので入れない。 この形に無い言い方は
+# 語を足して追わず、 agent に 1 度だけ読ませる (loose_answer) = この形は、 よくある答えで 1 往復を省くためだけに在る
 DECLINE_WORDS = re.compile(
     r"(?:それは|これは|その件は|いや|もう|今は|いまは|今日は|まだ|とりあえず)*"
     r"(?:(?:あとで|後で)(?:いい|良い|やる|する|押す|考える|見る|お願い|頼む)?|(?:いら|要ら)ない|不要|結構|けっこう"
@@ -192,6 +197,11 @@ def _text_of(e: dict) -> str:
         if isinstance(b, dict) and b.get("type") == "text":
             out.append(b.get("text") or "")
     return "\n".join(out)
+
+
+def _texts(e: dict) -> list[str]:
+    """本人に見える返事の文 (塊ごと)。"""
+    return [b.get("text") or "" for b in _blocks(e) if isinstance(b, dict) and b.get("type") == "text"]
 
 
 def _result_text(b: dict) -> str:
@@ -485,17 +495,21 @@ def cards(entries: list[dict], now: float | None = None, use_app_records: bool =
     return out
 
 
-def _box_asks(entries: list[dict], lo: int, hi: int) -> list[str]:
-    """行 lo から hi の手前までの締めの箱 (wrap_up) の問いを、 出した順に (問いの無い箱は "")。"""
-    out = []
-    for e in entries[max(lo, 0):hi]:
+def _last_box(entries: list[dict], lo: int, hi: int) -> dict:
+    """行 lo から hi の手前までで最後の締めの箱 (wrap_up) の入力 (無ければ {})。"""
+    for i in range(hi - 1, max(lo, 0) - 1, -1):
+        e = entries[i]
         if e.get("type") != "assistant":
             continue
-        for b in _blocks(e):
+        for b in reversed(_blocks(e)):
             if isinstance(b, dict) and b.get("type") == "tool_use" and str(b.get("name") or "").endswith(BOX_TOOLS):
-                inp = b.get("input") if isinstance(b.get("input"), dict) else {}
-                out.append(str(inp.get("ask") or ""))
-    return out
+                return b.get("input") if isinstance(b.get("input"), dict) else {}
+    return {}
+
+
+def _last_ask(entries: list[dict], row: int) -> str:
+    """行 row の前の最後の箱の問い (箱が無い・問いが無いなら "")。"""
+    return str(_last_box(entries, 0, row).get("ask") or "")
 
 
 def asks_about(ask: str, names: list[str], every: bool = False) -> bool:
@@ -509,9 +523,13 @@ def asks_about(ask: str, names: list[str], every: bool = False) -> bool:
     return bool(hit) and (len(hit) == len(names) or not every)
 
 
+def _bare(text: str) -> str:
+    return re.sub(r"[\s「」『』。、，,!！?？.…・〜~]", "", text)
+
+
 def _words(e: dict) -> str:
     """本人の短い答えを、 空白と句読点を除いて。"""
-    return re.sub(r"[\s「」『』。、，,!！?？.…・〜~]", "", _owner_words(e))
+    return _bare(_owner_words(e))
 
 
 def _declined(entries: list[dict], row: int, group: list[dict], names: list[str]) -> bool:
@@ -519,8 +537,7 @@ def _declined(entries: list[dict], row: int, group: list[dict], names: list[str]
     「いらない」 は、 返事の中の別の問いへの答えかもしれない)。 箱がこの仕事を聞いた後なら、 断りの形を全部読む。"""
     if _owner_words(entries[row]) in LATER_WORDS:
         return _answer_covers(entries, row, group, names)
-    asks = _box_asks(entries, 0, row)
-    return bool(asks and asks[-1] and DECLINE_WORDS.fullmatch(_words(entries[row]))
+    return bool(DECLINE_WORDS.fullmatch(_words(entries[row])) and _last_ask(entries, row)
                 and _answer_covers(entries, row, group, names))
 
 
@@ -528,8 +545,7 @@ def _answer_covers(entries: list[dict], row: int, group: list[dict], names: list
     """本人の短い答え (row = 「起こして」「あとで」) が、 この依頼の card に掛かるか。 直前の箱の問いで決める: 問いの無い箱 =
     点呼の行への答えなので全部 / 別件の問い = 掛からない / 仕事の名前を挙げた問い = その仕事だけ / 「待っている仕事」 = その時に
     取り下げてあった仕事だけ (そばに在る card には掛けない) / card の語の問い = 全部。"""
-    asks = _box_asks(entries, 0, row)
-    ask = asks[-1] if asks else ""
+    ask = _last_ask(entries, row)
     if not ask or re.search("全部|ぜんぶ", _owner_words(entries[row])):
         return _box_was_ours(entries, row, names)
     if not asks_about(ask, names):
@@ -551,8 +567,76 @@ def asks_same(ask: str, names: list[str]) -> bool:
 
 def _box_was_ours(entries: list[dict], row: int, names: list[str]) -> bool:
     """本人の発言 (row) の前の最後の箱が、 別件を聞いていなかったか (問いが無いか、 card の件を聞いていた)。"""
-    asks = _box_asks(entries, 0, row)
-    return not asks or not asks[-1] or asks_about(asks[-1], names)
+    ask = _last_ask(entries, row)
+    return not ask or asks_about(ask, names)
+
+
+def _line_before(entries: list[dict], row: int) -> str:
+    """本人の発言 (row) の直前の返事が「🃏 待っている仕事 …「起こして」 の一言で始まります」 と誘っていれば、 その行 (無ければ "")。
+    箱の問いも「始めますか・起こしますか」 の形か、 本人の言葉が箱のボタンの字なら、 箱への答えなので ""。"""
+    box = _last_box(entries, 0, row)
+    labels = [_bare(str(a.get("label") or "")) for a in box.get("actions") or [] if isinstance(a, dict)]
+    if re.search(r"(?:始め|起こし)(?:て|ます)", str(box.get("ask") or "")) or _words(entries[row]) in labels:
+        return ""
+    seen = False
+    for e in reversed(entries[:row]):
+        if e.get("type") == "assistant":
+            for t in _texts(e):
+                seen = True
+                for line in t.splitlines():
+                    if WAITING_MARK in line:
+                        return line
+        elif seen and e.get("type") == "user" and not _is_tool_result_row(e) and not _is_stop_feedback(e):
+            break      # 直前の返事の turn の始まり
+    return ""
+
+
+def start_covers(entries: list[dict], row: int, group: list[dict], names: list[str]) -> bool:
+    """本人の「起こして」 (row) が、 この依頼に掛かるか = 直前の箱がこの仕事を聞いていたか、 箱は別件でも、 直前の返事の
+    「待っている仕事」 の行がこの仕事を名指していた。"""
+    if _answer_covers(entries, row, group, names):
+        return True
+    c = group[-1]
+    return (c.get("withdrawn_row") is not None and c["withdrawn_row"] < row
+            and short_name(c["title"])[:12] in _line_before(entries, row))
+
+
+def _is_start(entries: list[dict], row: int, names: list[str]) -> bool:
+    """本人の発言 (row) が、 card の件を「起こして」 という答えか。 承知の短い答えは、 箱が聞いた後だけ読む。"""
+    words = _words(entries[row])
+    if START_WORDS.fullmatch(words):
+        return _box_was_ours(entries, row, names) or bool(_line_before(entries, row))
+    return bool(YES_WORDS.fullmatch(words) and asks_about(_last_ask(entries, row), names))
+
+
+def _asked_again(entries: list[dict], lo: int, hi: int, name: str) -> bool:
+    """行 lo から hi の手前までに、 この仕事を箱で聞いたか、 「待っている仕事」 の行で名指したか。"""
+    for e in entries[lo:hi]:
+        if e.get("type") == "assistant" and any(
+                WAITING_MARK in line and name[:12] in line for t in _texts(e) for line in t.splitlines()):
+            return True
+    return any(asks_about(str(_last_box(entries, i, i + 1).get("ask") or ""), [name]) for i in range(lo, hi))
+
+
+def loose_answer(entries: list[dict], group: list[dict], names: list[str], spoken: list[int]) -> tuple[int, bool] | None:
+    """箱がこの仕事を聞いた後の本人の言葉のうち、 起こす・断りのどちらの形でもなく、 その後に聞き直されてもいないもの。
+    → (行, もう agent に読ませたか)。 無ければ None。
+    言葉は断りのことも、 別の話・問い返しのこともあり、 機械では分けられない (過去の答えを当てて確かめた)。 だから
+    ANSWER_HEAD の段で 1 度だけ agent に読ませ、 その turn のうちに聞き直さなければ、 断りと数える。 読ませる前に
+    turn が途切れた (本人の中断など) ときは数えず、 次の turn の終わりに読ませる。"""
+    c = group[-1]
+    row, name = c.get("withdrawn_row"), short_name(c["title"])
+    for o in reversed(spoken):
+        if row is None or o <= row:
+            return None
+        if not _last_ask(entries, o) or not _answer_covers(entries, o, group, names):
+            continue        # 別件の問いへの答え
+        if _is_start(entries, o, names):
+            return None
+        told = [r for r in feedback_rows(entries, ANSWER_HEAD, o) if c["task_id"] in _text_of(entries[r])]
+        end = next((s for s in starter_rows(entries) if s > told[0]), len(entries)) if told else len(entries)
+        return None if _asked_again(entries, o + 1, end, name) else (o, bool(told))
+    return None
 
 
 def _asked_withdrawal(entries: list[dict], c: dict, flow_rows: list[int]) -> bool:
@@ -569,7 +653,8 @@ def _asked_withdrawal(entries: list[dict], c: dict, flow_rows: list[int]) -> boo
 def chains(entries: list[dict], now: float | None = None, use_app_records: bool = True,
            app_until: float | None = None, cs: list[dict] | None = None) -> list[dict]:
     """同じ依頼の card を 1 本に結んだ鎖の一覧。 各要素 = {key, name, request_id, cards (出した順), latest,
-    origin_ts, status}。 status = started / withdrawn / waiting / closed / expired / later / edited / pending。"""
+    origin_ts, status, answer}。 status = started / withdrawn / waiting / closed / expired / later / edited / pending。
+    answer = waiting の仕事について、 agent がまだ読んでいない本人の言葉の行 (loose_answer、 無ければ None)。"""
     now = time.time() if now is None else now
     cs = cards(entries, now, use_app_records, app_until) if cs is None else cs
     by: dict[str, list[dict]] = {}
@@ -583,6 +668,7 @@ def chains(entries: list[dict], now: float | None = None, use_app_records: bool 
         group.sort(key=lambda c: c["row"])
         first, latest = group[0], group[-1]
         origin = first["ts"] or 0.0
+        answer = None
         if any(c["status"] == "started" for c in group):
             st = "started"
         elif latest["status"] == "withdrawn" and not _asked_withdrawal(entries, latest, flow_rows):
@@ -594,13 +680,15 @@ def chains(entries: list[dict], now: float | None = None, use_app_records: bool 
         elif any(o > first["row"] and _declined(entries, o, group, names) for o in spoken):
             st = "later"
         elif latest["status"] == "withdrawn":
-            st = "waiting"
+            loose = loose_answer(entries, group, names, spoken)
+            st = "later" if loose and loose[1] else "waiting"
+            answer = loose[0] if loose and st == "waiting" else None
         elif latest["status"] == "edited":
             st = "edited"
         else:
             st = "pending"
         out.append({"key": key, "name": latest["name"], "request_id": latest["request_id"], "cards": group,
-                    "latest": latest, "origin_ts": origin, "status": st})
+                    "latest": latest, "origin_ts": origin, "status": st, "answer": answer})
     out.sort(key=lambda ch: ch["latest"]["row"])
     return out
 
@@ -635,8 +723,7 @@ def flow_reason(entries: list[dict], ch: dict, now: float, owners: list[int]) ->
 
 def chars_after(entries: list[dict], row: int) -> int:
     """行 row より後の、 本人に見える返事の字数。"""
-    return sum(len(b.get("text") or "") for e in entries[row + 1:] if e.get("type") == "assistant"
-               for b in _blocks(e) if isinstance(b, dict) and b.get("type") == "text")
+    return sum(len(t) for e in entries[row + 1:] if e.get("type") == "assistant" for t in _texts(e))
 
 
 def waiting_chains(chs: list[dict]) -> list[dict]:
@@ -680,13 +767,7 @@ def feedback_rows(entries: list[dict], head: str, since: int = -1) -> list[int]:
 def said_start(entries: list[dict], names: list[str], owners: list[int]) -> int | None:
     """今の turn に本人が「起こして」 と答えた行 (card の件への答えと読めるものだけ)。 無ければ None。"""
     start = current_turn_start(entries)
-    for o in reversed([o for o in owners if o >= start]):
-        words = _words(entries[o])
-        asks = _box_asks(entries, 0, o)
-        if (START_WORDS.fullmatch(words) and _box_was_ours(entries, o, names)) or (
-                YES_WORDS.fullmatch(words) and asks and asks_about(asks[-1], names)):
-            return o
-    return None
+    return next((o for o in reversed(owners) if o >= start and _is_start(entries, o, names)), None)
 
 
 def refused_tries(entries: list[dict], ch: dict, since: int) -> int:
@@ -721,8 +802,7 @@ def just_refused(entries: list[dict], ch: dict, now: float) -> bool:
 
 def box_ask(entries: list[dict]) -> str:
     """今の turn の最後の締めの箱の問い (箱が無い・問いが無いなら "")。"""
-    asks = _box_asks(entries, current_turn_start(entries), len(entries))
-    return asks[-1] if asks else ""
+    return str(_last_box(entries, current_turn_start(entries), len(entries)).get("ask") or "")
 
 
 def pending_request_ids(entries: list[dict], now: float | None = None, use_app_records: bool = True) -> set[str]:

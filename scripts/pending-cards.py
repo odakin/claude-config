@@ -10,6 +10,8 @@
                         - 取り下げて答えを待っている仕事があるのに、 今の turn の箱が聞いていない (箱が別件なら、 返事に
                           「🃏 待っている仕事 N 件」 の行が無い)。 知らせで始まった turn でも同じ (同じ turn に 2 回まで)
                         - 本人が「起こして」 と答えた turn なのに、 その仕事が起きていない = 起こす。 断られたら card を出す
+                        - 箱がその仕事を聞いた後の本人の言葉が、 起こす・断りのどちらの形でもなく、 聞き直してもいない = 言葉を
+                          見せて、 起こす・やめる・聞き直すを選ばせる (1 つの言葉に 1 回だけ。 何もしなければ、 断りと数えて以後聞かない)
                         - まだ流れていない card があるのに、 最終発話に点呼の行 (「🃏 押されていない card N 枚」) が無い (最初の Stop だけ)
                         - 同じ依頼の card が、 押された・直接起こした後も残っている (押すと 2 人目の worker になる) = 取り下げる
                         - 待っている仕事が無いのに、 箱が card を起こすかを聞いている = 箱の問いを外す (同じ turn に 1 回)
@@ -120,6 +122,20 @@ def _decline_text(jobs: list[dict]) -> str:
             f"{_card_list([ch['latest'] for ch in jobs])}")
 
 
+def reason_answer(jobs: list[dict], entries: list[dict], copies: dict[str, str] | None = None) -> str:
+    """箱の問いの後の本人の言葉を、 1 度だけ読ませて選ばせる文。 何もしなければ聞くのをやめる側に倒れる。"""
+    said = " / ".join(dict.fromkeys(" ".join(pc._owner_words(entries[ch["answer"]]).split())[:200] for ch in jobs))
+    return "\n".join([
+        f"{pc.ANSWER_HEAD}: 箱が{'・'.join('「' + ch['name'] + '」' for ch in jobs)}を始めるかを聞いた後の、 本人の言葉 =「{said}」。 "
+        "仕事ごとに 1 つ選ぶ (この知らせは 1 回だけ):",
+        "- 断り・先送り・「ここでやって」「それは別の窓の仕事では」 など、 この仕事を今は起こさない意味 = 箱で聞かず、 返事に"
+        "「〈仕事の名前〉は、 もう聞きません」 の 1 行を書く (何もしなければ、 これを選んだと数えて以後聞かない)。",
+        f"- 起こす意味 = {_start_how(jobs, copies)}。 {PRESSED}。",
+        f"- この仕事と関係の無い話か、 問い返し (「何のこと？」) = 話に答えてから、 wrap_up を呼び直して聞く: {_box_spec(jobs)} "
+        "(一部だけを聞くなら、 件数と名前から外す)。",
+        "  " + _busy_box(jobs)])
+
+
 def _near_text(n: int) -> str:
     """card が返事のそばに在る turn に添える文。 起こすかを聞く場所は点呼の行だけ = 箱で聞かせる文を入れない。"""
     return (f"締めの箱を出すなら、 要約の 1 文目を「押されていない card が {n} 枚あります」 にする。 箱の問いは別件に空け、 "
@@ -129,7 +145,7 @@ def _near_text(n: int) -> str:
 
 
 def reason_double() -> str:
-    return (f"{pc.DOUBLE_HEAD}: その仕事は、 card が返事のそばに在るか、 もう始まっているか、 本人が「あとで」 と答えたかです。 "
+    return (f"{pc.DOUBLE_HEAD}: その仕事は、 card が返事のそばに在るか、 もう始まっているか、 本人が断ったか先送りしたかです。 "
             "ここで聞くと、 本人は同じことを 2 回答え、 2 つめの答えは空振りになります。\n"
             "wrap_up を、 この問いとボタンを外して (要約はそのまま) 呼び直す。 別件の問いが在れば、 それを入れてよい。")
 
@@ -205,8 +221,10 @@ def reason_for(r: dict, copies: dict[str, str] | None = None) -> str:
     out = []
     if r["start"]:
         out.append(reason_start(r["start"], copies))
+    if r["answer"]:
+        out.append(reason_answer(r["answer"], r["entries"], copies))
     if r["due"]:
-        out.append(reason_flow(r["due"], r["waiting"]))
+        out.append(reason_flow(r["due"], [ch for ch in r["waiting"] if ch not in r["answer"]]))
     elif r["ask"]:
         out.append(reason_ask(r["ask"], copies))
     if r["second"]:
@@ -230,12 +248,13 @@ def reason_for(r: dict, copies: dict[str, str] | None = None) -> str:
 def evaluate(entries: list[dict], now: float | None = None, app_until: float | None = None,
              stop_hook_active: bool = False) -> dict:
     """turn の終わりの判定。 → {active, fresh (まだ流れていない), due (流れた = 取り下げる、 理由つき), waiting (答えを待っている),
-    ask (箱で聞かせる), start (「起こして」 と答えたのに起きていない、 断られた回数つき), second, need_line, double, block}。"""
+    ask (箱で聞かせる), answer (箱の問いの後の本人の言葉を読ませる), start (「起こして」 と答えたのに起きていない、 断られた
+    回数つき), second, need_line, double, block, entries}。"""
     now = time.time() if now is None else now
     chs = pc.chains(entries, now=now, app_until=app_until)
     active, waiting = pc.active_chains(chs), pc.waiting_chains(chs)
-    res = {"active": active, "fresh": [], "due": [], "waiting": waiting, "ask": [], "start": [], "second": [],
-           "need_line": False, "double": False, "block": False}
+    res = {"active": active, "fresh": [], "due": [], "waiting": waiting, "ask": [], "answer": [], "start": [], "second": [],
+           "need_line": False, "double": False, "block": False, "entries": entries}
     if not chs:
         return res
     names = [ch["name"] for ch in chs]
@@ -249,7 +268,7 @@ def evaluate(entries: list[dict], now: float | None = None, app_until: float | N
     if said is not None:
         held = [ch for ch in active + waiting if ch["status"] != "edited" and ch["cards"][0]["row"] < said
                 and not (ch["status"] == "pending" and ch["latest"]["row"] > said)
-                and pc._answer_covers(entries, said, ch["cards"], names)]
+                and pc.start_covers(entries, said, ch["cards"], names)]
         if told(pc.START_HEAD) < MAX_FEEDBACK:
             tries = [(ch, pc.refused_tries(entries, ch, said)) for ch in held]
             res["start"] = [(ch, n) for ch, n in tries if n < 2]
@@ -258,7 +277,8 @@ def evaluate(entries: list[dict], now: float | None = None, app_until: float | N
     # 取り下げは同じ turn に 1 回だけ求める。 求めた後も残る card (取り下げが通らない) は、 そのまま箱で聞く
     asked_withdraw = told(pc.FLOW_HEAD) > 0
     res["due"] = [] if asked_withdraw else flowed
-    jobs = [ch for ch in waiting if ch not in held and not pc.just_refused(entries, ch, now)]
+    res["answer"] = [ch for ch in waiting if ch["answer"] is not None and ch not in held]
+    jobs = [ch for ch in waiting if ch not in held and ch not in res["answer"] and not pc.just_refused(entries, ch, now)]
     jobs += [ch for ch, _ in flowed] if asked_withdraw else []
     ask, final = pc.box_ask(entries), _final_text(entries)
     if jobs:
@@ -272,7 +292,7 @@ def evaluate(entries: list[dict], now: float | None = None, app_until: float | N
     if not stop_hook_active and final.strip():
         res["second"] = pc.second_worker_cards(chs, now=now)
         res["need_line"] = bool(res["fresh"]) and not pc.has_rollcall(final, len(res["fresh"]))
-    res["block"] = any(res[k] for k in ("due", "ask", "start", "second", "need_line", "double"))
+    res["block"] = any(res[k] for k in ("due", "ask", "answer", "start", "second", "need_line", "double"))
     return res
 
 
@@ -304,7 +324,7 @@ def stop_main() -> int:
         if not r["block"]:
             return 0
         session = payload.get("session_id") or os.path.splitext(os.path.basename(path))[0]
-        keep = [ch for ch, _ in r["due"]] + [ch for ch, _ in r["start"]] + r["ask"]
+        keep = [ch for ch, _ in r["due"]] + [ch for ch, _ in r["start"]] + r["ask"] + r["answer"]
         copies = save_inputs(session, [ch["latest"] for ch in keep])
         reason = reason_for(r, copies)
         print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
@@ -356,7 +376,7 @@ def replay_main(path: str) -> int:
         n["block"] += r["block"]
         ts = (entries[s].get("timestamp") or "")[11:19]
         kind = "本人" if s in owners else "自動"
-        want = [w for k, w in (("due", "取り下げて箱で聞く"), ("ask", "箱で聞く"), ("start", "起こす"), ("need_line", "点呼の行"),
+        want = [w for k, w in (("due", "取り下げて箱で聞く"), ("ask", "箱で聞く"), ("answer", "本人の言葉を読む"), ("start", "起こす"), ("need_line", "点呼の行"),
                                ("double", "箱の問いを外す"), ("second", "2 人目になる card を取り下げる")) if r[k]]
         print(f"{ts}  {kind}    {len(r['fresh'])}  {'・'.join(ch['name'][:12] + ' (' + w + ')' for ch, w in r['due']) or '-'}  "
               f"{'・'.join(ch['name'][:12] for ch in r['waiting']) or '-'}  {'、 '.join(want) or '-'}")
@@ -804,10 +824,115 @@ def selftest() -> int:
             return pc.START_HEAD in r and pc.ASK_HEAD not in r
         bad = [w for w in ("はい", "いいよ", "お願いします", "OK", "進めて", "1 件とも起こして") if not started_by(w)]
         check("箱への承知の答え → 起こさせ、 聞き直させない" + (f" (外れ: {bad})" if bad else ""), not bad)
-        x = answered("それは来月の会議が終わってから考えるわ")
-        x.say("分かりました。")
+
+        # ---- どちらの形でもない言葉 = 1 度だけ読ませ、 聞き直さなければ断りと数える ----
+        other = "それは別の窓の仕事じゃない？"
+
+        def read_once(word: str = other, request: str | None = None):
+            """箱の問いに、 どちらの形でもない言葉で答え、 読ませる知らせが出た会話と、 その文。"""
+            y = asked(request=request)
+            y.box(ask1, yes)
+            y.say("始めますか？")
+            y.human(word)
+            y.say("なるほど。")
+            r = _reason(_run_stop(y.write(d)))
+            y.feedback(r)
+            return y, r
+
+        def next_event(y) -> str:
+            y.event()
+            y.box()
+            y.say("知らせ。")
+            return _reason(_run_stop(y.write(d)))
+        x, rs = read_once()
+        check("形に無い言葉 → 言葉を見せて、 やめる・起こす・聞き直すを選ばせる (箱で聞けとは言わない)",
+              pc.ANSWER_HEAD in rs and other in rs and "task_frs1.json" in rs and "もう聞きません" in rs
+              and f"問い =「{ask1}」" in rs and pc.ASK_HEAD not in rs)
+        x.say("見張りの直しは、 もう聞きません。")
+        check("読んで、 聞き直さなかった → その turn でも、 後の turn でも聞かせない",
+              _run_stop(x.write(d), active=True) == "" and next_event(x) == "" and next_event(x) == "")
+        x.event()
+        x.box(ask1, yes)
+        x.say("始めますか？")
+        check("聞くのをやめた仕事を、 後の turn の箱がまた聞いた → 外させる", pc.DOUBLE_HEAD in _reason(_run_stop(x.write(d))))
+        x, rs = read_once("図の色を先に直して")
+        x.box(ask1, yes)
+        x.say("直しました。 始めますか？")
+        check("読んで、 箱で聞き直した → 黙り、 後の turn でも聞かせ続ける",
+              _run_stop(x.write(d), active=True) == "" and pc.ASK_HEAD in next_event(x))
+        x, rs = read_once("図の色を先に直して")
+        x.box("図 2 の軸はどちらにしますか？", ("左", "右"))
+        x.say("直しました。\n🃏 待っている仕事 1 件: 見張りの直し — 「起こして」 の一言で始まります")
+        check("読んで、 箱は別件・1 行で名指した → 黙り、 後の turn でも聞かせ続ける",
+              _run_stop(x.write(d), active=True) == "" and pc.ASK_HEAD in next_event(x))
+        x = answered("図の色を先に直して")
+        x.box(ask1, yes)
+        x.say("直しました。 始めますか？")
+        check("知らせの前に自分で聞き直していた → 読ませない", _run_stop(x.write(d)) == "" and pc.ASK_HEAD in next_event(x))
+        x = answered(other)
+        rs = next_event(x)
+        check("読ませる前に turn が途切れた → 断りと数えず、 次の turn の終わりに読ませる", pc.ANSWER_HEAD in rs and other in rs)
+        x, rs = read_once()
+        x.human("明日のポスターは刷った？")
+        x.say("刷りました。")
         rs = _reason(_run_stop(x.write(d)))
-        check("形に無い断り方 → 聞かせる文が、 [聞かない] で取り下げ直す手を渡す",
+        check("読ませた turn を本人の次の言葉が切った → 新しい言葉で読ませ直す", pc.ANSWER_HEAD in rs and "ポスター" in rs)
+        x = asked()
+        x.box("図 2 の軸はどちらにしますか？", ("左", "右"))
+        x.say("🃏 待っている仕事 1 件: 見張りの直し — 「起こして」 の一言で始まります")
+        x.human(other)
+        x.say("なるほど。")
+        rs = _reason(_run_stop(x.write(d)))
+        check("箱が別件を聞いた後の言葉 → この仕事の答えとして読ませない", pc.ANSWER_HEAD not in rs and pc.ASK_HEAD in rs)
+        x, rs = read_once(request=R1)
+        x.say("もう聞きません。")
+        check("聞くのをやめた依頼は、 見張りが拾い直せる側に戻る (黙って消えない)", pc.pending_request_ids(pc.load_entries(x.write(d))) == set())
+        x = _T(now - 3600)
+        x.event()
+        x.card("task_two1", "甲の仕事 [opus]", None)
+        x.card("task_two2", "乙の仕事 [opus]", None)
+        x.say("出しました。")
+        for t in ("task_two1", "task_two2"):
+            x.dismiss(t, reason="[箱で聞く]")
+        x.box(ask2, ("2 件とも起こして", "あとで"))
+        x.say("始めますか？")
+        x.human("甲だけ起こして")
+        x.tool("mcp__ccd_session__start_session", dict(_T.card_input("甲の仕事 [opus]"), initiation="user_asked"),
+               'Started session "甲の仕事 [opus]" (session_id: local_7). It runs on its own.')
+        x.say("甲を起こしました。")
+        rs = _reason(_run_stop(x.write(d)))
+        check("2 件のうち 1 件だけを起こした → 残りの 1 件だけを読ませる",
+              pc.ANSWER_HEAD in rs and "「乙の仕事」を始めるか" in rs and "「甲の仕事」" not in rs)
+
+        # ---- 「待っている仕事」 の行への「起こして」 ----
+        def lined(word: str, box=("図 2 の軸はどちらにしますか？", ("左", "右"))) -> str:
+            """箱は別件、 返事の行が誘った後の本人の言葉に、 道具が返す文。"""
+            y = asked()
+            y.box(*box)
+            y.say("図の件です。\n🃏 待っている仕事 1 件: 見張りの直し — 「起こして」 の一言で始まります")
+            y.human(word)
+            y.say("分かりました。")
+            return _reason(_run_stop(y.write(d)))
+        rs = lined("起こして")
+        check("箱は別件で、 1 行が誘った「起こして」 → その仕事を起こさせ、 聞き直させない",
+              pc.START_HEAD in rs and "task_frs1.json" in rs and pc.ASK_HEAD not in rs)
+        bad = [w for w in ("はい", "いらない", "左") if pc.START_HEAD in lined(w) or pc.ASK_HEAD not in lined(w)]
+        check("1 行の後の「はい」「いらない」 → 別件への答えのまま" + (f" (外れ: {bad})" if bad else ""), not bad)
+        check("箱の問いも「起こしますか」 か、 ボタンの字と同じ「起こして」 → 箱への答えで、 1 行の仕事は起こさせない",
+              pc.START_HEAD not in lined("起こして", ("図の窓を起こしますか？", ("はい", "いいえ")))
+              and pc.START_HEAD not in lined("起こして", ("図の窓はどうしますか？", ("起こして", "いいえ"))))
+        x = asked()
+        x.box("図 2 の軸はどちらにしますか？", ("左", "右"))
+        x.say("🃏 待っている仕事 1 件: 別の仕事 — 「起こして」 の一言で始まります")
+        x.human("起こして")
+        x.say("分かりました。")
+        check("1 行が名指していない仕事 → 起こさせない", pc.START_HEAD not in _reason(_run_stop(x.write(d))))
+
+        x = asked()
+        x.box()
+        x.say("知らせ。")
+        rs = _reason(_run_stop(x.write(d), active=True))
+        check("箱で聞かせる文は、 どんな言い方の断りでも [聞かない] で取り下げ直す手を渡す",
               pc.ASK_HEAD in rs and pc.SKIP_MARK in rs and "どんな言い方でも" in rs and "task_frs1" in rs)
         x.feedback(rs)
         x.tool("mcp__ccd_session__dismiss_task", {"task_id": "task_frs1", "reason": "本人が断った [聞かない]"},
