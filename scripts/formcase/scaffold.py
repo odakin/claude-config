@@ -97,7 +97,9 @@ def stub_text(spec, case_label, case_rel, doc, name, only_group: str | None = No
             expanded += [e["pair"]] if isinstance(e.get("pair"), str) else list(e.get("pair") or [])
         note = e.get("summary") or e.get("label") or ""
         if e.get("when"):
-            note += f"  (条件: {e['when']['cell']} == {e['when']['equals']} のとき)"
+            w = e["when"]
+            note += (f"  (条件: {w['cell']} が {w['not_equals']!r} でないとき)" if "not_equals" in w
+                     else f"  (条件: {w['cell']} == {w['equals']} のとき)")
         grp = f" [group {e['group']}]" if e.get("group") else ""
         lines.append(f"    # --- {e.get('label', '')}{grp}: {' '.join(str(note).split())[:150]}")
         for r in expanded:
