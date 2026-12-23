@@ -645,6 +645,7 @@
 - **[lib/recorded_ids.py](lib/recorded_ids.py)** — mail ledger の「記録済み message / thread id」 の書式の契約と harvest (単一 home)。
 - **[lib/relay_check.py](lib/relay_check.py)** — surface した item を「この session で人に伝えたか」 と「同じ案件かもしれない別の item」 を判定する共通部品
 - **[lib/reply_letter.py](lib/reply_letter.py)** — LaTeX で書いた返答書 (referee への point-by-point の返信) を、 答えの単位・文・原稿への参照・記号に分ける engine (CLI = scripts/reply-new-material-check.py と scripts/reply-position-refs.py)。
+- **[lib/repo_path_mentions.py](lib/repo_path_mentions.py)** — 外に出す文 (メール・チャット) の中の「repo の中の path」 を拾い、 送る前に 1 行ずつ知らせる。
 - **[lib/repo_roots.py](lib/repo_roots.py)** — 走査の root を 1 つの repo として見るか、 直下の子の repo を数えるかの共通の判定 (repo を並べた作業ルートを fleet scan する道具が使う)。
 - **[lib/run_log.py](lib/run_log.py)** — 検査 script の出力を「証跡 file」 として残す helper (= 後から「いつ何を出したか」 を再構成できるようにする)。
 - **[lib/same_sender.py](lib/same_sender.py)** — 扱っている便の相手 (差出人・宛先) から届いて、 まだ記録していない受信を並べる (相手の照合の述語と Gmail の検索。 --selftest)
