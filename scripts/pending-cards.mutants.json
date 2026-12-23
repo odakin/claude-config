@@ -1,0 +1,162 @@
+{
+  "_comment": "pending-cards.py の selftest に歯があることを、 card を起こすかを 1 か所だけで聞く判定と文を 1 つずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。 述語の側 = pending_cards.mutants.json",
+  "target": "pending-cards.py",
+  "run": "python3 {} --selftest",
+  "fail_marker": "FAIL ",
+  "pass_marker": "ok   ",
+  "mutants": [
+    {
+      "name": "card がそばに在る turn の文で、 箱で起こすかを聞かせる (直す前の形)",
+      "pairs": [
+        [
+          "    return (f\"締めの箱を出すなら、 要約の 1 文目を「押されていない card が {n} 枚あります」 にする。 箱の問いは別件に空け、 \"\n",
+          "    return (f\"締めの箱を出すなら、 要約の 1 文目を「押されていない card が {n} 枚あります」 にし、 問いを\"\n            f\"「待っている card {n} 枚を起こしますか？」 + ボタン「起こして」「あとで」 にする。 \"\n"
+        ]
+      ],
+      "expect_fail": [
+        "card 1 枚の止める文: 起こす方法は「押す」 だけ",
+        "card 2 枚の止める文: 「押すか「全部起こして」」",
+        "出し直しの指示も、 箱で起こすかを聞かせない"
+      ],
+      "expect_pass": [
+        "流れたまま残る turn (1 枚) → 箱で聞かせ",
+        "起こす文は、 もう押された card を起こし直さず 1 行だけ返させる"
+      ]
+    },
+    {
+      "name": "箱で聞いていても、 箱で聞けと知らせる",
+      "pairs": [
+        [
+          "if stuck and not asks and not",
+          "if stuck and not"
+        ]
+      ],
+      "expect_fail": [
+        "流れたまま残る turn で箱が聞いている → 黙る"
+      ],
+      "expect_pass": [
+        "流れたまま残る turn (1 枚) → 箱で聞かせ"
+      ]
+    },
+    {
+      "name": "箱で聞けの知らせを毎回出す",
+      "pairs": [
+        [
+          "not asks and not pc.feedback_rows(entries, pc.STUCK_HEAD, start)",
+          "not asks"
+        ]
+      ],
+      "expect_fail": [
+        "箱で聞かせる知らせは同じ turn に 1 回だけ"
+      ],
+      "expect_pass": [
+        "流れたまま残る turn (1 枚) → 箱で聞かせ"
+      ]
+    },
+    {
+      "name": "箱の問いを外せの知らせを毎回出す",
+      "pairs": [
+        [
+          " and not pc.feedback_rows(entries, pc.DOUBLE_HEAD, start))",
+          ")"
+        ]
+      ],
+      "expect_fail": [
+        "箱の問いを外す知らせは同じ turn に 1 回だけ"
+      ],
+      "expect_pass": [
+        "出し直した後に箱で起こすかを聞いた → 続きの Stop でも外させる"
+      ]
+    },
+    {
+      "name": "最初の Stop で、 箱でも聞いた形を見ない",
+      "pairs": [
+        [
+          "    res[\"double\"] = bool(active) and asks\n",
+          "    res[\"double\"] = False\n"
+        ]
+      ],
+      "expect_fail": [
+        "card がこの turn に出ていて、 箱でも起こすかを聞いた → 箱の問いを外させる"
+      ],
+      "expect_pass": [
+        "出し直した後に箱で起こすかを聞いた → 続きの Stop でも外させる"
+      ]
+    },
+    {
+      "name": "続きの Stop で、 箱でも聞いた形を見ない",
+      "pairs": [
+        [
+          "res[\"double\"] = bool(asks and active and not stuck and not",
+          "res[\"double\"] = bool(0 and not"
+        ]
+      ],
+      "expect_fail": [
+        "出し直した後に箱で起こすかを聞いた → 続きの Stop でも外させる"
+      ],
+      "expect_pass": [
+        "card がこの turn に出ていて、 箱でも起こすかを聞いた → 箱の問いを外させる"
+      ]
+    },
+    {
+      "name": "一番下に出せなかった card でも、 箱の問いを外させる",
+      "pairs": [
+        [
+          "bool(asks and active and not stuck and",
+          "bool(asks and active and"
+        ]
+      ],
+      "expect_fail": [
+        "流れたまま残る turn で箱が聞いている → 黙る"
+      ],
+      "expect_pass": [
+        "出し直した後に箱で起こすかを聞いた → 続きの Stop でも外させる"
+      ]
+    },
+    {
+      "name": "混じった turn で、 そばの card も一番下に出せなかった側に入れる",
+      "pairs": [
+        [
+          "[ch for ch in r[\"active\"] if ch not in r[\"stuck\"]]",
+          "[]"
+        ]
+      ],
+      "expect_fail": [
+        "そばの card と流れた card が混じる"
+      ],
+      "expect_pass": [
+        "流れたまま残る turn (1 枚) → 箱で聞かせ"
+      ]
+    },
+    {
+      "name": "card の無い依頼にも proposal_id を渡させる",
+      "pairs": [
+        [
+          "if ch[\"status\"] == \"withdrawn\"]",
+          "if ch[\"status\"] == \"none\"]"
+        ]
+      ],
+      "expect_fail": [
+        "出し直しが 2 回断られた"
+      ],
+      "expect_pass": [
+        "流れたまま残る turn (1 枚) → 箱で聞かせ"
+      ]
+    },
+    {
+      "name": "もう押された card を起こし直さない 1 文を落とす",
+      "pairs": [
+        [
+          "PRESSED = \"もう押されて始まっていた card は起こし直さず、",
+          "PRESSED = \"もう押されて始まっていた card も、"
+        ]
+      ],
+      "expect_fail": [
+        "起こす文は、 もう押された card を起こし直さず 1 行だけ返させる"
+      ],
+      "expect_pass": [
+        "card 1 枚の止める文: 起こす方法は「押す」 だけ"
+      ]
+    }
+  ]
+}

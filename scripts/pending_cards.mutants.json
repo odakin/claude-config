@@ -1,0 +1,123 @@
+{
+  "_comment": "lib/pending_cards.py の述語 (一番下に出せなかった card・断られた出し直し・箱の問いの読み分け・点呼の行) を 1 つずつ外した mutant で、 pending-cards.py の selftest が落ちることを確かめる spec (check-foil-teeth.py が読む)。 文と判定の側 = pending-cards.mutants.json",
+  "target": "lib/pending_cards.py",
+  "run": "python3 -c \"import runpy, pending_cards; runpy.run_path('{spec_dir}/pending-cards.py', run_name='__main__')\" --selftest",
+  "fail_marker": "FAIL ",
+  "pass_marker": "ok   ",
+  "mutants": [
+    {
+      "name": "点呼の行を、 押すと箱の言い方が混じる前の形に戻す",
+      "pairs": [
+        [
+          "press = \"押すと始まります\" if len(near) == 1 else \"押すか「全部起こして」 で始まります\"",
+          "press = \"押すか「起こして」 の一言で起こします\""
+        ]
+      ],
+      "expect_fail": [
+        "card 1 枚の止める文: 起こす方法は「押す」 だけ",
+        "card 2 枚の止める文: 「押すか「全部起こして」」",
+        "そばの card と流れた card が混じる"
+      ],
+      "expect_pass": [
+        "card がこの turn に出ていて、 箱でも起こすかを聞いた → 箱の問いを外させる",
+        "「あとで」 と答えた card → 出し直さず、 箱でも聞かせない"
+      ]
+    },
+    {
+      "name": "上に流れたまま残る card を見ない",
+      "pairs": [
+        [
+          "    return reissue_due(entries, chs) + [ch",
+          "    return [ch"
+        ]
+      ],
+      "expect_fail": [
+        "流れたまま残る turn (1 枚) → 箱で聞かせ",
+        "流れたまま残る turn (2 枚)",
+        "出し直しの差し戻しが出ないまま続きの Stop に来た",
+        "そばの card と流れた card が混じる"
+      ],
+      "expect_pass": [
+        "出し直しが 2 回断られた",
+        "card がこの turn に出ていて、 箱でも起こすかを聞いた → 箱の問いを外させる"
+      ]
+    },
+    {
+      "name": "出し直しが断られた card を見ない",
+      "pairs": [
+        [
+          ">= REFUSED_MAX]",
+          ">= 99]"
+        ]
+      ],
+      "expect_fail": [
+        "出し直しが 2 回断られた"
+      ],
+      "expect_pass": [
+        "出し直しが 1 回断られた",
+        "流れたまま残る turn (1 枚) → 箱で聞かせ"
+      ]
+    },
+    {
+      "name": "1 回断られただけで箱に回す",
+      "pairs": [
+        [
+          "REFUSED_MAX = 2 ",
+          "REFUSED_MAX = 1 "
+        ]
+      ],
+      "expect_fail": [
+        "出し直しが 1 回断られた"
+      ],
+      "expect_pass": [
+        "流れたまま残る turn (1 枚) → 箱で聞かせ"
+      ]
+    },
+    {
+      "name": "別件の問いも card の問いと読む",
+      "pairs": [
+        [
+          "(?:card|カード)(?!に).*(?:起こし|押し)(?:て|ます)",
+          "ますか|ですか"
+        ]
+      ],
+      "expect_fail": [
+        "箱の問いが別件 → 外させない",
+        "箱の問いの読み分け"
+      ],
+      "expect_pass": [
+        "card がこの turn に出ていて、 箱でも起こすかを聞いた → 箱の問いを外させる"
+      ]
+    },
+    {
+      "name": "一番下に出せなかった card の行にも「押す」 を書く",
+      "pairs": [
+        [
+          "        tail = box\n",
+          "        tail = press + box\n"
+        ]
+      ],
+      "expect_fail": [
+        "流れたまま残る turn (1 枚) → 箱で聞かせ"
+      ],
+      "expect_pass": [
+        "card 1 枚の止める文: 起こす方法は「押す」 だけ"
+      ]
+    },
+    {
+      "name": "card を経ずに直接起こしたものも断られたと数える",
+      "pairs": [
+        [
+          " and not text.lstrip().startswith(\"Started session\")",
+          ""
+        ]
+      ],
+      "expect_fail": [
+        "取り下げた後に直接起こした → 断られた回数に数えない"
+      ],
+      "expect_pass": [
+        "出し直しが 2 回断られた"
+      ]
+    }
+  ]
+}

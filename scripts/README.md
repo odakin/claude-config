@@ -375,7 +375,9 @@
 - **[pdf-table-rows.py](pdf-table-rows.py)** — PDF の表の頁を、 語の座標から視覚の行に組み直して 1 行ずつ出す — 隣の行の値を取り違えずに表を写すため。--selftest 内蔵。
 - **[pdf-to-text.py](pdf-to-text.py)** — PDF の本文を grep できる plain text にする — 合字・行末ハイフン・柱・頁番号を直し、直した数を報告する。--selftest 内蔵 (network 不要)。
 - **[pdf_form_fill.py](pdf_form_fill.py)** — 雛形 PDF への直接印字エンジン（library。anchor 印字 / NFKC 照合 / #+ redact / font subset / 内蔵検証 / 600dpi ラスタ化、office-automation.md#pdf-prefill-direct の汎用実装。単票向け — 派生 sheet 数式導出付き workbook は excel-osascript 経路）
+- **[pending-cards.mutants.json](pending-cards.mutants.json)** — pending-cards.py の selftest に歯があることを、 card を起こすかを 1 か所だけで聞く判定と文を 1 つずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。
 - **[pending-cards.py](pending-cards.py)** — この session が出した card のうち押されていないものを、 turn の終わりごとに取り下げて一番下に出し直させ、 最新の返事に点呼の 1 行を書かせる (Stop hook の本体)。 見張りが card を出した依頼を拾い直さないための照会と、 過去の会話記録での流し直しも持つ
+- **[pending_cards.mutants.json](pending_cards.mutants.json)** — lib/pending_cards.py の述語 (一番下に出せなかった card・断られた出し直し・箱の問いの読み分け・点呼の行) を 1 つずつ外した mutant で、 pending-cards.py の selftest が落ちることを確かめる spec (check-foil-teeth.py が読む)。
 - **[permission-dialog-audit.py](permission-dialog-audit.py)** — Claude desktop の承認 dialog を app log から集計し、 transcript と突合して main / sub-agent に振り分け、 1 件ごとに原因を切り分ける
 - **[photos_picker.mutants.json](photos_picker.mutants.json)** — lib/photos_picker.py の selftest の foil に歯があることを、 要所を 1 か所ずつ外した mutant 3 本で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[pin-claude-cwd.sh](pin-claude-cwd.sh)** — Claude.app folder picker 起点固定 (= NSNavLastRootDirectory を `$1` に固定、 read-first で drift 時のみ write、 setup.sh Step 2b2 の launchd から 1 秒間隔で呼ばれる、 macOS 限定、 conventions/claude-app-cwd-pin.md)
