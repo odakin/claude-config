@@ -221,6 +221,18 @@
     {"name": "締めを断る文を、 締めの頼みと読む",
      "pairs": [["|し(?:な|ませ)|せず|", "|せず|"], ["r\"|ない|ません|ず|", "r\"|ない|ず|"]],
      "expect_fail": ["close_ask: a refusal to close with another request in the sentence is not a closing request"],
-     "expect_pass": ["close_ask: a closing request that says when or how is still one"]}
+     "expect_pass": ["close_ask: a closing request that says when or how is still one"]},
+    {"name": "締めの後の書き足しも、 締めの後の作業と数える (直す前の判定)",
+     "pairs": [["    ev[\"added\"] = closing_additions(ev, late)\n", "    ev[\"added\"] = {}\n"]],
+     "expect_fail": ["writes after the wrap: SESSION alone, after the parent's notice"],
+     "expect_pass": ["writes after the wrap: SESSION and another file"]},
+    {"name": "親の便の後の同じ file への書き込みも、 締めの書き足しと読む",
+     "pairs": [["(not (asked and asked[:19] < t[:19]) and any(same(f, g) for g in own))", "any(same(f, g) for g in own)"]],
+     "expect_fail": ["writes after the wrap: the same report after a message of the parent"],
+     "expect_pass": ["writes after the wrap: SESSION alone, after the parent's notice"]},
+    {"name": "検収係が受け取る依頼のうち、 作業中のものを数えない (直す前の判定)",
+     "pairs": [["        ahead = [x[\"request\"] for x in mine if x.get(\"state\") != \"submitted\"]\n        if not mine:\n", "        ahead = []\n        if not pending:\n"]],
+     "expect_fail": ["desk first: a request the desk's role receives that is still being worked on is named too"],
+     "expect_pass": ["desk first: the desk child whose role receives a pending submission says so first"]}
 ]
 }

@@ -65,6 +65,9 @@ Why (実測、 正本 = conventions/multi-session-coordination.md#tidy-after-chi
   - 子が掲示板で宣言した file (touch) を手放していない (掲示板の root が --board-root・env CHILD_WRAP_BOARD_ROOTS・個人層の設定のどれかで分かるときだけ読む)、
     子の最後の返事が続きをする形 (CONTINUE_LATER) = 締めの途中かも → 残す (実測: 「…同期待ちで止まっています … 終わったら
     続きを書きます」 の 2 分後に畳まれ、 宣言も未 commit の file も残った)
+  - wrap の turn の後の書き込みでも、 締めの記録の書き足しだけなら「wrap されていない」 と数えない (出力に「締めの後の書き足し」 と
+    file の名を出す): SESSION の file と、 その wrap の turn で書いた file。 後の方は、 wrap の後に親か本人の message が子に届いて
+    いれば数える = 新しい仕事かもしれない (実測: 親の受け取りの後に子が SESSION を書き足すと、 締めた子が「wrap の記録が無い」 と出た)
   - push されていない commit でも、 同じ patch (patch-id) か、 変えた file の中身が upstream にあれば (rebase の前の写し)
     理由にしない (_landed。 実測: 中身が push 済みの写し 3 本を「push されていない」 と出した)
 判定: 動いていない・wrap の記録がある・push されていない commit が無い・本人待ちの問いも話の途中も無い = 畳んでよい。
@@ -633,7 +636,7 @@ def scan_child(path: str, as_of: str = "") -> dict:
     The app's retry line after an API error ("Try again") goes to `retries`, not to the person's prompts."""
     out = {"first": "", "replies": [], "stops": [], "human": [], "said": [], "peers": [], "asks": [], "wraps": [],
            "retries": [], "peer_wraps": [], "peer_unwraps": [], "model_checks": [], "claims": [], "step0_handoff": False,
-           "starts": [], "texts": [], "writes": [], "close_runs": [], "cwd": "", "written": {}, "switch_wait": "",
+           "starts": [], "texts": [], "writes": [], "write_files": [], "close_runs": [], "cwd": "", "written": {}, "switch_wait": "",
            "bare_start": ""}
     closing = []  # the entries from the first wrap mark on, for _srk.wrap_runs (a wrap that only waits for a model switch)
     try:
@@ -708,6 +711,7 @@ def scan_child(path: str, as_of: str = "") -> dict:
                     elif name in WRITE_TOOLS:
                         out["writes"].append(ts)
                         fp = str(inp.get("file_path") or inp.get("notebook_path") or "")
+                        out["write_files"].append((ts, [fp] if fp else None))
                         if fp:
                             frags = out["written"].setdefault(fp, [])
                             if name == "Edit":
@@ -720,6 +724,7 @@ def scan_child(path: str, as_of: str = "") -> dict:
                         cmd = str(inp.get("command") or "")
                         if GIT_WRITE.search(cmd):
                             out["writes"].append(ts)
+                            out["write_files"].append((ts, git_write_files(cmd)))
                         if STEP0_CHECK.search(cmd):
                             out["model_checks"].append(ts)
                         if CLAIM_RUN.search(cmd):
@@ -1096,14 +1101,63 @@ def _drop_called_off(ev: dict, off: str) -> None:
     ev["close_runs"] = [r for r in ev.get("close_runs", []) if r[0] > off]  # tools run for a wrap that was called off
 
 
+SESSION_FILE = re.compile(r"(?:^|/)SESSION(?:-archive)?(?:\.md$|/)")
+
+
+COMMIT_MESSAGE = re.compile(r"""(?<=\s)(?:-m|--message)(?:=|\s*)(?:"(?:\\.|[^"\\])*"|'[^']*')""", re.S)
+GIT_ADD = re.compile(r"\bgit(?:\s+-[Cc]\s+\S+)*\s+add\s+(?:--\s+)?(?=[^-\s])")
+
+
+def git_write_files(cmd: str) -> list[str] | None:
+    """The files a command's git commits name after `--`, or that the `git add` before them named ([] = it only pushes);
+    None = a commit whose files cannot be told."""
+    out, added = [], []
+    names = lambda t: [w.strip("\"'") for w in re.split(r"\s(?:\d?>|<|\|)", " " + t)[0].split()]  # noqa: E731
+    # the message is dropped first: its lines and its `--` are not the command's
+    for seg in re.split(r"&&|\|\||;|\n", COMMIT_MESSAGE.sub("-m X", re.sub(r"\\\n", " ", cmd))):
+        a, m = GIT_ADD.search(seg), GIT_WRITE.search(seg)
+        if a:
+            added += names(seg[a.end():])
+        if not m or m.group(0).endswith("push"):
+            continue
+        _head, sep, rest = seg[m.end():].partition(" -- ")
+        files = names(rest) if sep else added
+        if not files or any("$" in f or f in (".", "..") or "*" in f for f in files):
+            return None
+        out, added = out + files, []
+    return out
+
+
+def closing_additions(ev: dict, times: list[str]) -> dict[str, list[str]]:
+    """Which of these writes only add to the closing's own record (time → files): a SESSION file, or a file that the last
+    wrap's turn itself wrote, while no message of the parent or the person reached the child in between (after one, the
+    same file may carry a new piece of work). A push alone carries nothing new. A write whose files are unknown is not one."""
+    if not times or not ev["wraps"]:
+        return {}
+    last, files = max(ev["wraps"]), ev.get("write_files", [])
+    first = min(times)
+    own = {f for ts, fs in files if last[:19] <= ts[:19] < first[:19] for f in fs or []}
+    asked = min((t for t in [*(ts for ts, _f in ev["peers"]), *ev["human"]] if t and t[:19] > last[:19]), default="")
+    same = lambda f, g: f == g or f.endswith("/" + g) or g.endswith("/" + f)  # noqa: E731  (a commit names it from its repo)
+    out = {}
+    for t in times:
+        here = [fs for ts, fs in files if ts == t]
+        if here and all(fs is not None and all(SESSION_FILE.search(f) or (not (asked and asked[:19] < t[:19]) and any(same(f, g) for g in own))
+                                               for f in fs) for fs in here):
+            out[t] = sorted({f for fs in here for f in fs})
+    return out
+
+
 def late_writes(ev: dict) -> list[str]:
     """Times the child wrote (a file edit or a git commit / push) after the turn of its last wrap ended ([] when it has
-    no wrap, or the wrap's turn has not ended)."""
+    no wrap, or the wrap's turn has not ended), without the additions to the closing's own record (closing_additions)."""
     if not ev["wraps"]:
         return []
     last = max(ev["wraps"])
     end = min((s for s in ev["stops"] if s and s[:19] >= last[:19]), default="")
-    return [w for w in ev.get("writes", []) if end and w[:19] > end[:19]]
+    late = [w for w in ev.get("writes", []) if end and w[:19] > end[:19]]
+    ev["added"] = closing_additions(ev, late)
+    return [w for w in late if w not in ev["added"]]
 
 
 def _wrap_reason(ev: dict, parent: str, earlier_wraps: list[str] | tuple = ()) -> str:
@@ -1335,7 +1389,7 @@ def check_child(target: str, as_of: str = "", need_wrap: bool = True, wrap_since
             "status": c["status"], "archived": c["archived"], "last_wrap": max(ev["wraps"], default=""),
             "last_turn_end": max(ev["stops"], default=""), "commits": commits, "open_ask": ask, "go_wait": gw,
             "background": bg, "unanswered_send": pend, "as_of": as_of, "judge": jd, "close_consent": consent,
-            "talking": bool(talking and not consent)}
+            "talking": bool(talking and not consent), "added": sorted({f for fs in (ev.get("added") or {}).values() for f in fs})}
 
 
 WRAP_MISSING = "wrap の記録が無い"
@@ -1368,6 +1422,8 @@ def render(rows: list[dict]) -> str:
             lines.append("    → 次の一手 = 下の理由が片づいてから、 畳む前に wrap skill を頼む (" + _then(model_step(r.get("local") or ""))
                          + "送る文 = 「" + WRAP_ASK_TEXT + "」)。"
                          " 本人に畳むかを聞くなら、 「wrap の記録が無い」 も並べて、 理由を全部書く")
+        if r.get("added"):
+            lines.append("    · 締めの後の書き足し (締めに入ると数えた): " + ", ".join(os.path.basename(f.rstrip("/")) for f in r["added"][:6]))
         lines.append(f"    動き={r['status']}  最後の turn の終わり={_local_hm(r['last_turn_end']) if r['last_turn_end'] else 'なし'}"
                      f"  wrap={_local_hm(r['last_wrap']) if r['last_wrap'] else 'なし'}"
                      + ("  (archive 済み)" if r["archived"] else ""))
@@ -2442,22 +2498,26 @@ def request_blockers(reqs: list[dict], cli: str) -> list[str]:
 
 
 def desk_first(rows: list[dict], reqs: list[dict]) -> None:
-    """A resident desk child (its standing request open) is folded last: while a submission on another request of this
-    window waits for that desk's role, the child's row says to have it received first and does not offer the standing
-    submit (conventions/closing-sweep.md#wrap-close). Measured: the desk was folded before the window's own requests
-    were settled, and nobody was left who could receive or withdraw them."""
+    """A resident desk child (its standing request open) is folded last: while another request of this window that the
+    desk's role receives is open (a submission waiting for it, or work that will still be submitted), the child's row says
+    to settle it first and does not offer the standing submit (conventions/closing-sweep.md#wrap-close). Measured: the desk
+    was folded before the window's own requests were settled, and nobody was left who could receive or withdraw them; and a
+    request still being worked on was not named."""
     for q in reqs:
         if not q.get("standing"):
             continue
-        pending = [x["request"] for x in reqs if not x.get("standing") and x.get("state") == "submitted"
-                   and x.get("reviewer") and x.get("reviewer") == q.get("to")]
-        if not pending:
+        mine = [x for x in reqs if not x.get("standing") and x.get("reviewer") and x.get("reviewer") == q.get("to")]
+        pending = [x["request"] for x in mine if x.get("state") == "submitted"]
+        ahead = [x["request"] for x in mine if x.get("state") != "submitted"]
+        if not mine:
             continue
         for r in rows:
             if q["request"] in (r.get("open") or []):
-                r["desk_first"] = pending
-                r["reasons"] = [f"この係の役が受け取る提出が残っている ({', '.join(pending)}) = 先に受け取らせ、"
-                                " 常駐の務めの submit と畳むのはその後"] + list(r.get("reasons") or [])
+                r["desk_first"] = pending + ahead
+                r["reasons"] = ([f"この係の役が受け取る提出が残っている ({', '.join(pending)}) = 先に受け取らせ、"
+                                 " 常駐の務めの submit と畳むのはその後"] if pending else []) + (
+                    [f"この係の役が受け取る依頼がまだ提出の前 ({', '.join(ahead)}) = 提出を待って受け取らせるか、 この窓が取り下げてから"]
+                    if ahead else []) + list(r.get("reasons") or [])
 
 
 def own_claims(cli: str, events: list[dict], instance: str) -> list[dict]:
@@ -3462,6 +3522,10 @@ def selftest() -> int:
         ok("desk first: the desk child whose role receives a pending submission says so first; other rows untouched",
            rows_d[0].get("desk_first") == ["w7"] and "先に受け取らせ" in rows_d[0]["reasons"][0]
            and not rows_d[1].get("desk_first"))
+        rows_d = [{"local": "local_desk", "open": ["w3"], "reasons": []}]
+        desk_first(rows_d, [q_std, q_("w9", state="working", reviewer="role-p-desk"), q_("w10", state="working", reviewer="role-other")])
+        ok("desk first: a request the desk's role receives that is still being worked on is named too, another desk's is not",
+           rows_d[0].get("desk_first") == ["w9"] and "まだ提出の前 (w9)" in rows_d[0]["reasons"][0])
         # the wrap-close skill counts as a wrap run (it runs the whole wrap procedure before closing the window)
         wc_c = "6c6c6c6c-aaaa-4000-8000-000000000000"
         transcript(wc_c, [{"type": "assistant", "timestamp": "2026-01-01T01:05:00Z", "message": {"content": [
@@ -4266,6 +4330,28 @@ def selftest() -> int:
             x.startswith(WRAP_MISSING) and "turn が終わった後" in x for x in r_more["reasons"]))
         ok("writes inside the wrap's own turn → no wrap reason", not any(
             x.startswith(WRAP_MISSING) for x in check_child(ml, as_of="2026-01-02T01:22:00")["reasons"]))
+        ok("git_write_files: named after --, a push alone, not named", (
+            git_write_files("cd /r && git add a.md && git commit -q -F - -- a.md SESSION.md <<'E'"), git_write_files("git push -q 2>&1 | tail -1"),
+            git_write_files("git commit -am x"), git_write_files("git commit -m 'y\n\nz -- not a file' -- b.py && git push"),
+            git_write_files("git add d/c.txt && git commit -q -F /tmp/m; git push"), git_write_files("git commit -m y -- $F"))
+           == (["a.md", "SESSION.md"], [], None, ["b.py"], ["d/c.txt"], None))
+        put = lambda ts, *f: {"type": "assistant", "timestamp": ts, "message": {"content": [  # noqa: E731
+            {"type": "tool_use", "id": "p" + x, "name": "Edit", "input": {"file_path": x}} for x in f] + [
+            {"type": "tool_use", "id": "g" + ts, "name": "Bash", "input": {
+                "command": "cd /r && git commit -m x -- " + " ".join(os.path.basename(x) for x in f) + " && git push"}}]}}
+        done = base + [peer("2026-01-02T01:20:05Z", WRAP_ASK_TEXT, bp_l), skill_wrap("2026-01-02T01:20:30Z"),
+                       put("2026-01-02T01:20:50Z", "/r/report.md"), reply("2026-01-02T01:21:00Z"), stop("2026-01-02T01:21:05Z")]
+        tail = [reply("2026-01-02T01:26:00Z"), stop("2026-01-02T01:26:05Z")]
+        thanks = [peer("2026-01-02T01:25:00Z", "提出を受け取りました", bp_l)]
+        for n, (label, more, missing) in enumerate((
+                ("SESSION alone, after the parent's notice", thanks + [put("2026-01-02T01:25:30Z", "/r/SESSION.md")], False),
+                ("the report the wrap's turn wrote, with nothing asked in between", [put("2026-01-02T01:25:30Z", "/r/report.md")], False),
+                ("the same report after a message of the parent", thanks + [put("2026-01-02T01:25:30Z", "/r/report.md")], True),
+                ("SESSION and another file", [put("2026-01-02T01:25:30Z", "/r/SESSION.md", "/r/new.py")], True))):
+            xl, _x = kid(f"c10000a{n}", done + more + tail)
+            got = check_child(xl, as_of="2026-01-02T01:40:00")
+            ok(f"writes after the wrap: {label} → {'wrap missing' if missing else 'part of the closing, and named'}",
+               any(x.startswith(WRAP_MISSING) for x in got["reasons"]) == missing and bool(got["added"]) == (not missing))
         al, ac = kid("c100000e", base + [peer("2026-01-02T01:20:05Z", WRAP_ASK_TEXT, bp_l), skill_wrap("2026-01-02T01:20:30Z"),
                                          edit("2026-01-02T01:20:50Z"), reply("2026-01-02T01:21:00Z"), stop("2026-01-02T01:21:05Z"),
                                          peer("2026-01-02T01:25:00Z", "提出を受け取りました。 ありがとうございました", bp_l),
