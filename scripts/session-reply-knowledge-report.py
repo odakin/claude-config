@@ -541,7 +541,7 @@ def _is_prompt(entry):
 def _closing_after_wait(entries, ask_at, wait_model):
     """待ちの後に締めが始まっていて、 照合が通っていなければ True。 始まった印 = 締めの道具を回した turn か、 「締めてよい」 の一言
     (model が替わっていれば本人・別 session の短い合図、 替わっていなければ本人の「このまま締めて」 だけ)。 どちらも無い turn
-    (待ちの間の別の話) は見ない = 待ちは残り、 締めが始まった turn で求める。 差し戻しは turn に 1 回、 一言だけを印にした差し戻しは待ちに 1 回。"""
+    (待ちの間の別の話) は見ない = 待ちは残り、 締めが始まった turn で求める。 差し戻しは turn に一度だけ、 一言だけを印にした差し戻しは待ちに一度だけ。"""
     after = entries[ask_at + 1:]
     if _passed_checks(after):
         return False
@@ -580,7 +580,7 @@ def stop_check(entries):
     closing = bool(wait) and _closing_after_wait(entries, *wait)
     if not (wrap_turn or closing or targets):
         return None
-    blocked = _blocked(span)  # 自分の差し戻しは 1 turn に 1 回 (stop_hook_active だけでは見ない = 他の hook の差し戻しの後も判定する)
+    blocked = _blocked(span)  # 自分の差し戻しは同じ turn に一度だけ (stop_hook_active だけでは見ない = 他の hook の差し戻しの後も判定する)
     passed = _passed_checks(span)
     missing = [t for t in targets if not any(t in c for c in passed)]
     if missing and not blocked:
@@ -1172,7 +1172,7 @@ def selftest():
     expect("切り替わった後の締めで照合が通れば通す", stop_check(after + ok_run + [by("opus", "締めた")]), None)
     expect("切り替わった後の締めで照合が落ちたままは差し戻す", stop_check(after + [
         bash(cmd, "t9"), result("t9", "欠け・根拠の無いもの 1 件"), by("opus", "締めた")]) is not None, True)
-    expect("切り替わった後の締めの差し戻しも turn に 1 回", stop_check(after + [by("opus", "締めた"), own_fb, by("opus", "書き足した")]), None)
+    expect("切り替わった後の締めの差し戻しも turn に一度だけ", stop_check(after + [by("opus", "締めた"), own_fb, by("opus", "書き足した")]), None)
     expect("切り替わった後に /wrap を打ち直した締めも差し戻す", stop_check(wait + [wrap, skill, by("opus", "締めた")]) is not None, True)
     expect("切り替わった後の model がもう一度頼む文を書いても待ちにしない",
            stop_check(wait + [wrap, skill, by("opus", "締めた。 " + ask)]) is not None, True)
@@ -1193,7 +1193,7 @@ def selftest():
     expect("記録に在る返事は足さない", len(_with_last_message(wait, ask)), len(wait))
     expect("決まりを述べただけで頼んでいない返事は待ちでない (差し戻す)", stop_check([wrap, skill, by(
         "opus", "決まりでは Fable の窓は Opus に切り替えます。 この窓は Opus なので、 締めは終わりです。")]) is not None, True)
-    expect("道具を回した締めの差し戻しも turn に 1 回", stop_check(after + [listing, by("opus", "締めた"), own_fb, by("opus", "書き足した")]), None)
+    expect("道具を回した締めの差し戻しも turn に一度だけ", stop_check(after + [listing, by("opus", "締めた"), own_fb, by("opus", "書き足した")]), None)
     expect("替わっていない窓の短い返事 (はい・お願い) は締めの合図にしない",
            stop_check(wait + [human("お願い、 会議の時刻も教えて"), by("fable", "木曜の 10 時です")]), None)
     expect("待ちの turn の中で差し戻されて、 頼む文を書き直さずに止まった窓の後の締めも差し戻す",
