@@ -58,7 +58,7 @@
      "expect_fail": ["a wrap the parent called off: its run and its stop do not count", "a wrap the parent called off: check_child does not count the run"],
      "expect_pass": ["finished: wrap ran after the accept and the child stopped → wrapped"]},
     {"name": "子の背景の作業を照合に入れない",
-     "pairs": [["    if bg:\n        reasons.append(\"子の背景の作業が生きている", "    if False:\n        reasons.append(\"子の背景の作業が生きている"]],
+     "pairs": [["    if bg:\n        reasons.append(\"子の\" + sbt.headline(bg)", "    if False:\n        reasons.append(\"子の\" + sbt.headline(bg)"]],
      "expect_fail": ["a live background watch keeps a wrapped child and names the task to stop"],
      "expect_pass": ["... without it the same child is ok", "the parent's message after the child's last turn end keeps it (delivery or the next turn pending)"]},
     {"name": "子の最後の turn の後の親の message を照合に入れない",

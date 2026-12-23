@@ -26,6 +26,22 @@
      "expect_fail": ["an event-only notification does not end the monitor"],
      "expect_pass": ["a notification with a status ends the task"]},
     {"name": "連絡の見張りの区別を外す (どの見張りも連絡と読む)", "pairs": [["    return kind != \"monitor\" and _has_form(command, COORDINATION_FORMS)\n", "    return is_watch(kind, command)\n"]], "expect_fail": ["the board watch is a coordination watch; a calculation, a Monitor and a general *-watch.sh are not"], "expect_pass": ["the board watch is a watch"]},
+    {"name": "shell の snapshot がある形だけを作業と読む (直す前の形)",
+     "pairs": [[".*(?:shell-snapshots/snapshot-|\\beval '.*\\bpwd -P >\\|)\"", ".*shell-snapshots/snapshot-\""], ["or _task_id(files.get(p, \"\"))]", "]"], ["and _unknown(procs[p][\"command\"], stdin.get(p), bool(stdin or files))]", "and False]"]],
+     "expect_fail": ["the form without a shell snapshot: the board watch and the Monitor are counted, with their names", "a child in no known form with /dev/null on fd 0 is reported as unknown, not dropped", "exit codes: none 0 / alive 1 / cannot count 2 / only unknown 3"],
+     "expect_pass": ["the board watch is a watch", "a busy session's background tasks are still counted"]},
+    {"name": "見分けられない子を黙って落とす",
+     "pairs": [["and _unknown(procs[p][\"command\"], stdin.get(p), bool(stdin or files))]", "and False]"]],
+     "expect_fail": ["a child in no known form with /dev/null on fd 0 is reported as unknown, not dropped", "with no fd readable at all, a `sh -c` child in no known form is unknown (a server is not)"],
+     "expect_pass": ["the form without a shell snapshot: the board watch and the Monitor are counted, with their names"]},
+    {"name": "fd 0 を見ずに、 知らない形の子を全部見分けられないと読む",
+     "pairs": [["    return stdin != \"link\"\n", "    return True\n"]],
+     "expect_fail": ["the engine's keep-awake helper and a server are not unknown"],
+     "expect_pass": ["a child in no known form with /dev/null on fd 0 is reported as unknown, not dropped"]},
+    {"name": "見分けられない子だけのときも「無い」 の終了値を返す",
+     "pairs": [["any(t[\"kind\"] != \"unknown\" for t in rows) else 3", "any(t[\"kind\"] != \"unknown\" for t in rows) else 0"]],
+     "expect_fail": ["exit codes: none 0 / alive 1 / cannot count 2 / only unknown 3"],
+     "expect_pass": ["a child in no known form with /dev/null on fd 0 is reported as unknown, not dropped"]},
     {"name": "過去の時点の再生で、 止めた作業も生きていると読む", "pairs": [["        if end and (not end[:1].isdigit() or end[:19] <= at):\n", "        if False:\n"]], "expect_fail": ["replay: a stopped task is live from its start until its stop, not before or after"], "expect_pass": ["replay: a subagent's task is read too"]}
   ]
 }

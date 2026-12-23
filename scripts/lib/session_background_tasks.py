@@ -7,9 +7,14 @@ session の記憶で数えると漏れる (Monitor は turn が終わっても�
 仕掛けた掲示板の watch は何時間も終わらない)。 親が照合の道具で「畳んでよい」 と読んだ直後に app が断る食い違いの元。
 
 How:
-  - 生きている作業 = session の engine の process (live の registry の pid) の直下の shell
-    (`<sh> -c source …/shell-snapshots/snapshot-…`)。 MCP の server も直下に並ぶが形が違う。 呼んだ側の process の
-    祖先 (前景で走っているこの command) は数えない。
+  - 生きている作業 = session の engine の process (live の registry の pid) の直下の shell。 command の形は 2 つある (実測、
+    同じ版の窓に並ぶ): `<sh> -c source …/shell-snapshots/snapshot-…` (shell の snapshot がある窓) と
+    `<sh> -c -l … && eval '…' < /dev/null && pwd -P >| …` (無い窓 = login shell で起こす)。 形に依らず、 fd 1 が
+    `tasks/<id>.output` の子も作業と数える。 呼んだ側の process の祖先 (前景で走っているこの command) は数えない。
+  - 作業でない子 = MCP の server・hook・git の補助。 どれも fd 0 が engine とつながった socket か pipe (実測)。 作業の
+    shell の fd 0 は /dev/null。 だから、 fd 0 が socket でも pipe でもないのに上のどちらの形でもない子は「見分けられない」
+    として 1 件に数え、 「無い」 と言わない (形が次に変わったときも黙って「無い」 にならないため。 実測: 2 つめの形を
+    知らなかった版は、 見張りが動いている窓に「無い」 と答えた)。 すぐ終わる子を拾わないよう、 1 秒後にも居るものだけ。
   - 名前 = 会話記録: Bash の結果「Command running in background with ID: <id>」「moved to the background (ID: <id>)」、
     Monitor の結果「Monitor started (task <id>, expires in …|timeout <n>ms|persistent …)」。 終わり = task の知らせの
     <status> (completed / failed / killed / stopped) と TaskStop の「Successfully stopped task: <id>」。
@@ -30,7 +35,8 @@ How:
 予約・Remote Control・keep awake (app は数えるが engine 直下の shell にならない or 形を確かめていない)。
 Usage:
   session_background_tasks.py <self|local_…|transcript id> [--json]
-      exit 0 = 生きている背景の作業なし / 1 = ある (見張りには TaskStop の 1 行が付く) / 2 = 数えられない
+      exit 0 = 生きている背景の作業なし / 1 = ある (見張りには TaskStop の 1 行が付く) / 2 = 数えられない /
+      3 = 作業と分かるものは無いが、 見分けられない子が在る = 「無い」 とは言えない (畳む側は「残す」 と読む)
   session_background_tasks.py --selftest
 """
 from __future__ import annotations
@@ -56,7 +62,11 @@ NOTE_BLOCK = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
 NOTE_ID = re.compile(r"<task-id>(\w+)</task-id>")
 NOTE_END = re.compile(r"<status>(completed|failed|killed|stopped)</status>")
 STOPPED = re.compile(r"Successfully stopped task: (\w+)")
-SHELL = re.compile(r"^(?:\S*/)?(?:zsh|bash|sh)\s+-c\s+.*shell-snapshots/snapshot-", re.S)
+# The two command forms of the shells the Bash tool and Monitor start: with a shell snapshot, and without one (a login
+# shell; no snapshot path anywhere, so the first form alone counted a window with two live watches as "none", measured).
+SHELL = re.compile(r"^(?:\S*/)?(?:zsh|bash|sh)\s+-c\s+.*(?:shell-snapshots/snapshot-|\beval '.*\bpwd -P >\|)", re.S)
+SHELL_C = re.compile(r"^(?:\S*/)?(?:zsh|bash|sh)\s+-c\s")
+HELPERS = re.compile(r"^(?:\S*/)?caffeinate(?:\s|$)")  # the engine's own helper with stdin on /dev/null (keeps the machine awake)
 EVAL_BODY = re.compile(r"\beval '((?:[^']|'\\\\?'')*)'")
 QUOTED = re.compile(r"\"(?:\\.|[^\"\\])*\"|'[^']*'")
 # The watches this layer's tools start (the same command segment; quoted strings are blanked first, so a summary that
@@ -195,22 +205,57 @@ def _ps() -> dict[int, dict] | None:
     return procs
 
 
-def _stdout_files(pids: list[int]) -> dict[int, str]:
-    """pid -> the path its fd 1 writes to (lsof); {} when lsof is missing."""
+def _stdio(pids: list[int]) -> tuple[dict[int, str], dict[int, str]]:
+    """(pid -> what fd 0 is, pid -> the path fd 1 writes to). fd 0 = "link" (a socket or a pipe: the engine talks to it) or
+    the path. lsof (its full path too: a hook's PATH may lack /usr/sbin), else /proc; ({}, {}) when neither can be read."""
     if not pids:
-        return {}
-    try:
-        out = subprocess.run(["lsof", "-a", "-d", "1", "-Fn", "-p", ",".join(map(str, pids))],
-                             capture_output=True, text=True, timeout=15).stdout
-    except (OSError, subprocess.SubprocessError):
-        return {}
-    files, cur = {}, None
-    for ln in out.splitlines():
-        if ln.startswith("p") and ln[1:].isdigit():
-            cur = int(ln[1:])
-        elif ln.startswith("n") and cur is not None:
-            files[cur] = ln[1:]
-    return files
+        return {}, {}
+    stdin, files = {}, {}
+    for exe in ("lsof", "/usr/sbin/lsof"):
+        try:
+            out = subprocess.run([exe, "-a", "-d", "0,1", "-Fftn", "-p", ",".join(map(str, pids))],
+                                 capture_output=True, text=True, timeout=15).stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+        cur, fd, typ = None, "", ""
+        for ln in out.splitlines():
+            if ln.startswith("p") and ln[1:].isdigit():
+                cur, fd, typ = int(ln[1:]), "", ""
+            elif ln.startswith("f"):
+                fd, typ = ln[1:], ""
+            elif ln.startswith("t"):
+                typ = ln[1:]
+            elif ln.startswith("n") and cur is not None:
+                if fd == "0":
+                    stdin[cur] = "link" if typ.lower() in ("unix", "pipe", "fifo", "sock", "ipv4", "ipv6") else ln[1:]
+                elif fd == "1":
+                    files[cur] = ln[1:]
+        return stdin, files
+    for p in pids:
+        for fd, into in (("0", stdin), ("1", files)):
+            try:
+                name = os.readlink(f"/proc/{p}/fd/{fd}")
+            except OSError:
+                continue
+            into[p] = "link" if fd == "0" and name.startswith(("pipe:", "socket:")) else name
+    return stdin, files
+
+
+def _task_id(path: str) -> str:
+    """The background task id in an fd 1 path `…/tasks/<id>.output`; '' for anything else."""
+    head, base = os.path.split(path or "")
+    return base[:-len(".output")] if base.endswith(".output") and os.path.basename(head) == "tasks" else ""
+
+
+def _unknown(command: str, stdin: str | None, readable: bool) -> bool:
+    """A direct child of the engine that is in neither shell form and has no task output file: may it be background work?
+    Servers, hooks and git helpers have a socket or a pipe on fd 0, a background shell has /dev/null (measured). With no
+    fd to read at all (no lsof, no /proc), only a `<sh> -c` child counts as unknown."""
+    if HELPERS.match(command):
+        return False
+    if stdin is None:
+        return not readable and bool(SHELL_C.match(command))
+    return stdin != "link"
 
 
 def _ancestors(procs: dict[int, dict], pid: int) -> set[int]:
@@ -341,27 +386,38 @@ def _session_row(target: str) -> dict | None:
 
 
 def list_tasks(target: str = "", *, row: dict | None = None, path: str | None = None, procs: dict | None = None,
-               files: dict | None = None, now: float | None = None, me: int | None = None) -> list[dict] | None:
+               files: dict | None = None, now: float | None = None, me: int | None = None,
+               stdin: dict | None = None) -> list[dict] | None:
     """The session's live background work: [{id, kind, what, watch, expires_in, persistent, pid, note}], None = cannot count.
-    `row` / `path` / `procs` / `files` / `me` are for tests (default: the live registry, ps, lsof, this process)."""
+    A direct child that cannot be told apart is a row of kind "unknown" (not a watch, not coordination): every caller that
+    asks "is anything alive" then keeps the window. `row` / `path` / `procs` / `files` / `stdin` / `me` are for tests
+    (default: the live registry, ps, lsof, this process)."""
     row = row or _session_row(target)
     if not row or not isinstance(row.get("pid"), int):
         return None
-    procs = _ps() if procs is None else procs
+    live = procs is None
+    procs = _ps() if live else procs
     if procs is None:
         return None
     now = time.time() if now is None else now
     path = path if path is not None else (row.get("path") or sm.transcript_path(row["sessionId"]) or "")
     recorded = recorded_tasks(path)
     mine = _ancestors(procs, os.getpid() if me is None else me)
-    shells = [p for p, d in procs.items() if d["ppid"] == row["pid"] and p not in mine and SHELL.match(d["command"])]
-    files = _stdout_files(shells) if files is None else files
+    kids = [p for p, d in procs.items() if d["ppid"] == row["pid"] and p not in mine]
+    if files is None:
+        stdin, files = _stdio(kids)
+    stdin = stdin or {}
+    shells = [p for p in kids if SHELL.match(procs[p]["command"]) or _task_id(files.get(p, ""))]
+    odd = [p for p in kids if p not in shells and _unknown(procs[p]["command"], stdin.get(p), bool(stdin or files))]
+    if odd and live:  # a child that ends at once is not background work: keep only those still there a second later
+        time.sleep(1)
+        again = _ps() or {}
+        odd = [p for p in odd if (again.get(p) or {}).get("command") == procs[p]["command"]]
     busy = str(row.get("status") or "") in ("busy", "waiting")
     out = []
     for p in sorted(shells):
         body = eval_body(procs[p]["command"])
-        f = files.get(p, "")
-        tid = os.path.basename(f)[:-len(".output")] if f.endswith(".output") and os.path.basename(os.path.dirname(f)) == "tasks" else ""
+        tid = _task_id(files.get(p, ""))
         rec = recorded.get(tid) if tid else None
         if rec is None and not tid:  # no output file = a Monitor (or a background Bash not yet matched): match by command
             text = unvis(body).strip()
@@ -373,7 +429,7 @@ def list_tasks(target: str = "", *, row: dict | None = None, path: str | None = 
         if rec is None and tid and busy:
             continue  # an output file with no background record while the session is mid-turn = its foreground command
         kind = rec["kind"] if rec else "bash"
-        cmd = rec["command"] if rec else unvis(body)
+        cmd = rec["command"] if rec else unvis(body or procs[p]["command"])
         exp = rec.get("expires_at") if rec else None
         out.append({"id": tid or f"pid {p}", "kind": kind, "pid": p, "by": (rec or {}).get("by", ""),
                     "what": (rec.get("description") if rec else "") or " ".join(cmd.split())[:90],
@@ -382,10 +438,23 @@ def list_tasks(target: str = "", *, row: dict | None = None, path: str | None = 
                     "expires_in": max(0, int(exp - now)) if exp else None,
                     "note": "" if rec else "会話記録に背景の記録が無い (前景から移った command か、 記録の前に読んだ)"
                             if tid else "会話記録と照合できない shell"})
+    for p in sorted(odd):
+        out.append({"id": f"pid {p}", "kind": "unknown", "pid": p, "by": "", "what": " ".join(unvis(procs[p]["command"]).split())[:90],
+                    "watch": False, "coordination": False, "persistent": False, "expires_in": None,
+                    "note": "背景の作業かどうか見分けられない子 = 「無い」 とは言えない"})
     return out
 
 
+def exit_code(rows: list[dict] | None) -> int:
+    """0 = none / 1 = some are alive / 2 = cannot count / 3 = only children that cannot be told apart (not "none")."""
+    if rows is None:
+        return 2
+    return 0 if not rows else 1 if any(t["kind"] != "unknown" for t in rows) else 3
+
+
 def describe(t: dict) -> str:
+    if t["kind"] == "unknown":
+        return f"{t['id']}  「{t['what']}」  {t['note']}"
     kind = "Monitor" if t["kind"] == "monitor" else "Bash"
     bits = [f"{t['id']}  {kind}「{t['what']}」" + (f" ({t['by']} が仕掛けた)" if t.get("by") else "")]
     if t["watch"]:
@@ -399,10 +468,18 @@ def describe(t: dict) -> str:
     return "  ".join(bits)
 
 
+def headline(tasks: list[dict]) -> str:
+    """What the rows say in one phrase: work is alive, or only that "none" cannot be said."""
+    if any(t["kind"] != "unknown" for t in tasks):
+        return "背景の作業が生きている (app は archive を断る)"
+    return "背景の作業が無いとは言えない (見分けられない子の process が在る)"
+
+
 def child_next_step(tasks: list[dict]) -> str:
     """The parent's next move for a child whose background work is still alive (one line)."""
     watches = [t for t in tasks if t["watch"]]
-    others = [t for t in tasks if not t["watch"]]
+    odd = [t for t in tasks if t["kind"] == "unknown"]
+    others = [t for t in tasks if not t["watch"] and t["kind"] != "unknown"]
     out = []
     if watches:
         soon = [t for t in watches if t["expires_in"] is not None and t["expires_in"] <= SOON_S]
@@ -415,6 +492,9 @@ def child_next_step(tasks: list[dict]) -> str:
     if others:
         out.append("見張りでない背景の作業 (" + ", ".join(t["id"] for t in others) + ") は終わるまで待つ"
                    " (動いている間は app が archive を断る。 子の報告にその名前と、 止めてよいかがあるかを見る)")
+    if odd:
+        out.append("見分けられない子 (" + ", ".join(t["id"] for t in odd) + ") は残す = 子に「動かしている背景の作業は何か」 を 1 行で聞き、"
+                   " 形を session_background_tasks.py の SHELL か HELPERS に足す")
     return " / ".join(out)
 
 
@@ -433,13 +513,16 @@ def main(argv: list[str]) -> int:
         print(json.dumps(rows, ensure_ascii=False, indent=1))
     elif not rows:
         print(f"🔎 {args[0]} の背景の作業: 生きているものは無い")
+    elif exit_code(rows) == 3:
+        print(f"⚠️ {args[0]} の背景の作業は分からない: 見分けられない子が {len(rows)} 件 = 「無い」 とは言えないので、 窓を残す: "
+              + " / ".join(describe(t) for t in rows))
     else:
         print(f"🔎 {args[0]} の背景の作業: {len(rows)} 件が生きている")
         for t in rows:
             print("  - " + describe(t) + (f"  → TaskStop {t['id']}" if t["watch"] and not t["id"].startswith("pid ") else ""))
         if any(t["watch"] for t in rows):
             print("  見張りは TaskStop で止める。 見張りでないものは止めずに、 依頼元への報告に名前を書く")
-    return 1 if rows else 0
+    return exit_code(rows)
 
 
 def selftest() -> int:
@@ -570,6 +653,41 @@ def selftest() -> int:
         ok("the board watch is a coordination watch; a calculation, a Monitor and a general *-watch.sh are not",
            by["bwatch01"]["coordination"] is True and by["bcalc002"]["coordination"] is False
            and by["bmon0003"]["coordination"] is False and not is_coordination_watch("bash", "bash x/fold-trial-watch.sh"))
+        # the form without a shell snapshot (a login shell), and children that cannot be told apart
+        def sh2(body: str) -> str:
+            return vis("/bin/zsh -c -l ${BASH_VERSINFO+false}${ZSH_VERSION+false} || { \\builtin [ \"$PWD\" = \"${X-}\" ] || \\builtin exit 126; };"
+                       " \\builtin setopt NO_EQUALS 2>/dev/null || true && { \\builtin unalias -- 'which'; } >/dev/null 2>&1 || true && eval '"
+                       + body.replace("'", "'\\''") + "' < /dev/null && pwd -P >| /tmp/claude-1-cwd")
+        new = {100: procs[100], 204: procs[204],
+               301: {"ppid": 100, "command": sh2(watch_cmd)}, 302: {"ppid": 100, "command": sh2(mon_cmd)},
+               303: {"ppid": 100, "command": sh2("git status")}, 304: {"ppid": 100, "command": "bash /h/.claude/hooks/x.sh"}}
+        nfiles = {301: "/t/tasks/bwatch01.output", 303: "/t/tasks/bfg00005.output"}
+        nstdin = {204: "link", 301: "/dev/null", 302: "/dev/null", 303: "/dev/null", 304: "link"}
+        got_n = {t["id"]: t for t in list_tasks(row=busy, path=tr, procs=new, files=nfiles, stdin=nstdin, now=now, me=1) or []}
+        ok("the form without a shell snapshot: the board watch and the Monitor are counted, with their names",
+           set(got_n) == {"bwatch01", "bmon0003"} and got_n["bwatch01"]["watch"] is True and got_n["bmon0003"]["kind"] == "monitor")
+        ok("... a server and a hook (a socket on fd 0) are not, and the foreground command of a busy session is not", len(got_n) == 2)
+        ok("both forms side by side are counted", {"bwatch01", "bcalc002"} <= {t["id"] for t in list_tasks(
+            row=idle, path=tr, procs={100: procs[100], 202: procs[202], 301: new[301]}, now=now, me=1,
+            files={202: files[202], 301: nfiles[301]}, stdin={}) or []})
+        odd = {100: procs[100], 204: procs[204], 401: {"ppid": 100, "command": "/bin/zsh --new-form run 'sleep 9'"},
+               402: {"ppid": 100, "command": "/x/wrapper --task sleep 300"}, 403: {"ppid": 100, "command": "/usr/bin/caffeinate -i -t 300"}}
+        ostdin = {204: "link", 401: "/dev/null", 402: "/dev/null", 403: "/dev/null"}
+        got_o = list_tasks(row=idle, path=tr, procs=odd, files={402: "/t/tasks/bsub0009.output"}, stdin=ostdin, now=now, me=1) or []
+        kinds = {t["pid"]: t for t in got_o}
+        ok("a child in no known form with /dev/null on fd 0 is reported as unknown, not dropped", kinds.get(401, {}).get("kind") == "unknown")
+        ok("a child in no known form that writes a task's output file is that task", kinds.get(402, {}).get("id") == "bsub0009")
+        ok("the engine's keep-awake helper and a server are not unknown", set(kinds) == {401, 402})
+        only = [kinds[401]] if 401 in kinds else []
+        ok("exit codes: none 0 / alive 1 / cannot count 2 / only unknown 3",
+           [exit_code(x) for x in ([], got_o, None, only)] == [0, 1, 2, 3])
+        ok("the headline does not say an unknown child is work", "無いとは言えない" in headline(only) and "生きている" in headline(got_o))
+        ok("an unknown child is neither a watch nor coordination, and the next step says to keep the window",
+           bool(only) and only[0]["watch"] is False and only[0]["coordination"] is False
+           and "見分けられない" in describe(only[0]) and "残す" in child_next_step(only) and "TaskStop" not in child_next_step(only))
+        blind = {100: procs[100], 204: procs[204], 401: {"ppid": 100, "command": "/bin/sh -c some-new-form"}}
+        ok("with no fd readable at all, a `sh -c` child in no known form is unknown (a server is not)",
+           [t["pid"] for t in list_tasks(row=idle, path=tr, procs=blind, files={}, stdin={}, now=now, me=1) or []] == [401])
         ended, began = rec["bstop005"]["ended"], rec["bstop005"]["started"]
         ok("replay: a stopped task is live from its start until its stop, not before or after",
            "bstop005" in {t["id"] for t in tasks_at(tr, began)} and "bstop005" not in {t["id"] for t in tasks_at(tr, ended)}

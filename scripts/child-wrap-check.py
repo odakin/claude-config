@@ -1255,7 +1255,7 @@ def check_child(target: str, as_of: str = "", need_wrap: bool = True, wrap_since
     except Exception:
         bg = None  # cannot count = no reason (the app's refusal is the backstop)
     if bg:
-        reasons.append("子の背景の作業が生きている (app は archive を断る): " + " / ".join(sbt.describe(t) for t in bg)
+        reasons.append("子の" + sbt.headline(bg) + ": " + " / ".join(sbt.describe(t) for t in bg)
                        + " → " + sbt.child_next_step(bg))
     if ask:
         reasons.append(_ask_text(ask))
@@ -1788,6 +1788,8 @@ def waiting_work(cli: str, as_of: str = "") -> list[dict]:
 
 
 def _bg_text(tasks: list[dict]) -> str:
+    if all(t["kind"] == "unknown" for t in tasks):
+        return "子の" + sbt.headline(tasks) + " (畳む番でない): " + " / ".join(sbt.describe(t) for t in tasks[:3])
     return ("子の背景の作業が生きている = 外の待ちの見張りか計算の途中 (畳む番でない): "
             + " / ".join(sbt.describe(t) for t in tasks[:3]) + (" ほか" if len(tasks) > 3 else ""))
 
@@ -2447,7 +2449,7 @@ def close_plan(target: str = "", roots: list[str] | None = None) -> dict:
     if bg is None:
         blockers.append("背景の作業を数えられなかった (`python3 ~/Claude/claude-config/scripts/lib/session_background_tasks.py self` で数え直す)")
     elif bg:
-        blockers.append("背景の作業が生きている (app は archive を断る): " + " / ".join(sbt.describe(t) for t in bg))
+        blockers.append(sbt.headline(bg) + ": " + " / ".join(sbt.describe(t) for t in bg))
     if commits:
         blockers.append("push されていない commit: " + ", ".join(f"{os.path.basename(x['repo'])} {x['sha']}" for x in commits))
     if held:
@@ -3151,6 +3153,11 @@ def selftest() -> int:
                and any("背景の作業が生きている" in b for b in cp["blockers"]))
         except Exception as exc:  # sbt.describe may want more fields: the blocker must still be there
             ok(f"--close-plan: the window's own live background work → not closable ({exc})", False)
+        BG_TASKS = (lambda cli: [{"id": "pid 9", "kind": "unknown", "what": "x", "watch": False, "coordination": False,
+                                  "persistent": False, "expires_in": None, "note": "見分けられない子"}] if cli == lone_c else [])
+        cp = close_plan(lone_l, [])
+        ok("--close-plan: a process that cannot be told apart → not closable", not cp["closable"]
+           and any("無いとは言えない" in b and "pid 9" in b for b in cp["blockers"]))
         BG_TASKS = (lambda cli: [])
         # the requests this window posted: open ones are listed with their holder and state; accepted / withdrawn /
         # another machine's / another window's are not
@@ -3259,6 +3266,12 @@ def selftest() -> int:
         r = check_child(ids("answered")[0])
         ok("a live background watch keeps a wrapped child and names the task to stop",
            (not r["ok"]) and any("bwatch01" in x and "TaskStop" in x for x in r["reasons"]))
+        odd = {"id": "pid 9", "kind": "unknown", "pid": 9, "by": "", "what": "/bin/zsh --new-form", "watch": False, "coordination": False,
+               "persistent": False, "expires_in": None, "note": "見分けられない子"}
+        BG_TASKS = lambda cli: [odd] if cli == ids("answered")[1] else []
+        r = check_child(ids("answered")[0])
+        ok("a child process that cannot be told apart keeps a wrapped child, without calling it live work",
+           (not r["ok"]) and any("pid 9" in x and "無いとは言えない" in x and "生きている" not in x and "TaskStop" not in x for x in r["reasons"]))
         BG_TASKS = lambda cli: []
         ok("... without it the same child is ok", check_child(ids("answered")[0])["ok"])
 
@@ -3845,6 +3858,11 @@ def selftest() -> int:
         now_rows = {r["local"]: r for r in finished(bg_l, [board])}
         ok("finished (live): a live outside watch → bg; a live board watch → due",
            now_rows[bgk["outw"][0]]["state"] == "bg" and now_rows[bgk["boardw"][0]]["state"] == "due")
+        BG_TASKS = lambda cli: [dict(out_task, id="pid 9", kind="unknown", watch=False)] if cli == bgk["boardw"][1] else []
+        odd_row = {r["local"]: r for r in finished(bg_l, [board])}[bgk["boardw"][0]]
+        ok("finished (live): a process that cannot be told apart → bg, not due",
+           odd_row["state"] == "bg" and "無いとは言えない" in " ".join(odd_row["reasons"]))
+        BG_TASKS = lambda cli: [out_task] if cli == bgk["outw"][1] else [dict(out_task, id="tw0002", coordination=True)]
         ok("accept line for a bg child: not the fold, move the watch to the requester first, --wait-due",
            "畳む番でない" in _accept_line(now_rows[bgk["outw"][0]], "R") and "依頼元へ移す" in _accept_line(now_rows[bgk["outw"][0]], "R")
            and "--wait-due" in _accept_line(now_rows[bgk["outw"][0]], "R"))
