@@ -35,6 +35,10 @@ case "$out" in
   *'"permissionDecision": "deny"'*'while read -r'*) ok "zsh + 分割されない loop → deny + 直し方" ;;
   *) ng "deny されない: $out" ;;
 esac
+case "$out" in
+  *'繋いだ前の段'*'最初の段から打ち直す'*) ok "止めの文は、 繋いだ前の段も走っていないことを言う" ;;
+  *) ng "前の段の 1 行が無い: $out" ;;
+esac
 printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin)["hookSpecificOutput"]; assert d["hookEventName"]=="PreToolUse"' \
   && ok "出力は PreToolUse の JSON" || ng "JSON 形が違う"
 out="$(printf '%s' "$GOOD" | env -u CLAUDE_ZSH_SPLIT_GUARD -u CLAUDE_CODE_SHELL SHELL=/bin/zsh python3 "$HOOK")"

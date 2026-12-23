@@ -177,6 +177,10 @@ FIX = ("直し方: 出力を行ごとに回す → `cmd | while read -r x; do �
        "正本 = claude-config/conventions/shell-env.md#claude-issued-shell-commands")
 
 
+CHAIN_NOTE = ("\n止めたのは command の全体で、 走らせる前 = `&&` や `;` で繋いだ前の段 (git add・編集) も走っていない。"
+              " 直したら最初の段から打ち直す。")  # conventions/claude-code-permissions.md#blocked-chain-ran-nothing
+
+
 def _blank(m: re.Match) -> str:
     return re.sub(r"[^\n]", " ", m.group(0))
 
@@ -511,7 +515,7 @@ def main() -> int:
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
-        "permissionDecisionReason": " / ".join(reasons),
+        "permissionDecisionReason": " / ".join(reasons) + CHAIN_NOTE,
     }}, ensure_ascii=False))
     return 0
 
