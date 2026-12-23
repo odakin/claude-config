@@ -1024,6 +1024,8 @@ odakin の標準は **pdf 直接出力 (= pdftex 系)**。tex+dvi+dvipdfmx の 2
 
 ⚠️ <a id="partial-aux-cleanup"></a>**`.aux` だけ消して `.fdb_latexmk` を残すと、 latexmk が止まる**: latexmk は前回の記録 (`.fdb_latexmk`) を見て、 source が変わっていないと engine を回さずに bibtex だけを呼ぶ。 `.aux` が空なので bibtex は `I found no \citation commands` で失敗し、 latexmk は exit 12 で終わる (実測)。 PDF は古いまま残るので、 頁数だけ見ると成功に見える。 中間 file は `latexmk -c` でまとめて消すか、 `.aux` と一緒に `.fdb_latexmk`・`.fls`・`.bbl` も消す。
 
+⚠️ <a id="stdout-log-not-jobname-out"></a>**engine の標準出力を `<jobname>.out` に書かない**: `lualatex deck.tex > deck.out` の `deck.out` は、 hyperref (beamer も) がしおりを置き、 組み始めに TeX として読む file と同じ名。 shell が先に `deck.out` を開くので、 1 回目から自分の出力の文を source として読み、 `! Missing { inserted.` のように本文と関係の無い error で止まって PDF が出ない (実測。 控えの名を替えただけで通った)。 控えは `deck.stdout` のような、 LaTeX が使わない拡張子にし、 一度ぶつけた `.out` は消してから組み直す。
+
 ⚠️ <a id="nonstopmode-hides-undefined-env"></a>**`-interaction=nonstopmode` は undefined environment を握り潰して PDF を出す**: クラスが `amsmath` を読んでいないのに `\begin{equation*}` を書くと `! LaTeX Error: Environment equation* undefined.` が出るが、**nonstopmode では build が続き PDF も生成される** (中身は壊れた組版)。学会・申請書の配布クラスは `amsmath` を仮定できない (実測: 科研費の LaTeX クラス)。→ **build の度に `grep -c "^!" *.log` が 0 であることを確認する**。素の `\[ ... \]` は amsmath なしで動くので、可搬性が要る文書ではこちらを既定にする。
 
 ## <a id="silent-typesetting-traps"></a>silent に効かない組版指定 — 書いたのに無視される 5 型 (2026-09-12)

@@ -148,6 +148,12 @@ collaborator-check の conf に `python tools/py -- <用途>` の 1 行を置く
 - <a id="atexit-no-dunder-file"></a>**script として回した Python の `atexit` の関数の中では `__file__` が引けない** = `NameError: name '__file__' is not defined` (CPython は script を回し終えた後、 `__main__` から `__file__` を外す。 3.9 と 3.14 で実測)。 終わるときに自分の path から別の process を起こす script (`atexit` で子を起こす形) は、 import の時点で path を変数に取っておき (`ENGINE = Path(__file__).resolve().parent`)、 `atexit` の中ではその変数を使う (実測: `atexit` の中で `Path(__file__)` を書いた起動が NameError で子を起こさず、 試験で子が来ないことから見つかった)。 `atexit` の関数の中で起きた NameError などは traceback を出すだけで終了値を変えない = 起こす側は終了値でなく、 起きたはずの子の痕跡で確かめる
 - <a id="module-presence-by-import"></a>**module が機械に在るかは、 file を探さず python ごとに import して決める**: macOS の user site は `~/Library/Python/<版>/lib/python/site-packages/<名>` で home から深さ 7 にあり、 `find ~ -maxdepth 6` では届かない。 候補の python ごとに `<python> -c 'import X; print(X.__file__)'` を打つ。 **前に失敗した import が後で通ったら、 前の失敗を誤りと書き直す前に package の dir の時刻を見る** (`ls -ld -T <site>/<名> <site>/<名>-*.dist-info`) = 同じ機械の並列の session が間に入れたことがある (実測: 1 回目の `ModuleNotFoundError` はその時点で正しく、 その後に別の session が `pip install --user` で入れていた。 時刻を見ずに 1 回目を誤りと書き直し、 その書き直しが誤りだった)
 
+## <a id="multiprocessing-main-guard"></a>使い捨ての script を並列にするとき (macOS・Windows)
+
+- **`Pool`・`Process`・`ProcessPoolExecutor` を呼ぶ行は、 `if __name__ == '__main__':` の中 (か、 そこから呼ぶ関数の中) に置く**。 macOS と Windows の子の process は、 script をもう一度頭から読み込んで始まる (spawn)。 守りが無いと、 子も同じ行に来てまた子を作ろうとし、 `RuntimeError: An attempt has been made to start a new process before the current process has finished its bootstrapping phase` を出しながら、 `Pool` が落ちた子を補充し続けて終わらない (実測 = 自分では止まらず、 外から止めた)。 Linux の古い既定 (fork) では動いてしまうので、 書いた機械で通っても安心できない
+- 子に渡す関数は module の頭で定義する (関数の中の関数・`lambda` は子に渡せない)。 heredoc で流した code (`python3 - <<EOF`) には子が読み直す file が無く、 守りを書いても `FileNotFoundError: … '<stdin>'` を出し続けて終わらない (実測) = 並列にするなら file に書いて回す
+- 止めた後は、 残った子が居ないかを `ps` で見る。 `multiprocessing` の名だけで殺さない = 同じ機械で別の session の計算も同じ名で走る
+
 ## <a id="new-syntax-on-old-python"></a>3.10 からの構文の script を古い Python で回したとき
 
 - 型注釈の `X | None` (PEP 604) は 3.10 からの構文。 3.9 で読むと、 関数を定義する時点 (= import の時点) で `TypeError: unsupported operand type(s) for |: 'type' and 'NoneType'` で落ちる (実測 = 他所から配られた script の helper)。 script の誤りでなく interpreter の版の問題
