@@ -717,6 +717,24 @@ def own_closing(path):
             "handed": any(m.group(1) == me for e in span for c in _bash(e) for m in HAND_OVER.finditer(c))}
 
 
+def left_line(session, paths, owner_verbatim=False):
+    """照合 (--check) の結果の後に足す 1 行 = この締めでまだ回していない段。 打った窓が自分の締めを照らすときだけ (渡された締めと、
+    段を指揮所に渡す対話係 〔--owner-verbatim〕 の照合では出さない)。 実測: 照合が通った締めには Stop hook が何も言わないので、
+    閉じる前の一覧を通らない `/wrap` では、 ほかの段を飛ばしたことがどこにも出なかった。 差し戻しではない = 同じ turn の中で見える。"""
+    me = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
+    if owner_verbatim or not me or not session or not me.startswith(session[:36]):
+        return ""
+    own = next((p for p in paths if Path(p).stem == me), None)
+    if own is None:
+        return ""
+    st = own_closing(own)
+    left = [w for t, w in st["left"] if t != CLOSING_STAGES[0][0]]
+    if not st["begun"] or st["handed"] or not left:
+        return ""
+    return ("この締めでまだ回していない段: " + "・".join(left) + "。 `python3 %s %s --sweep` が 1 回で並べて回す"
+            " (回さない段が残るなら、 その段の名を返事に書く)" % (HERE / "session-reply-knowledge-report.py", me[:8]))
+
+
 def _is_prompt(entry):
     """turn を始める行 (本人の発言・別 session の message・app の知らせ)。 hook の差し戻しと tool の結果は数えない。"""
     origin = entry.get("origin")
@@ -1076,6 +1094,9 @@ def report(session, pdirs, args):
         print("✅ %d / ⚠️ %d / ❌ %d、 処分の file にあって候補に無い id %d 件" % (marks.count("✅"), marks.count("⚠️"),
                                                                      marks.count("❌"), len(unknown)))
         rc = 1 if bad else 0
+        more = left_line(session, paths, owner_verbatim)
+        if more:
+            print(more)
         print("終了値 = %d (--summary = 候補の文と根拠の行は出さない。 中身は --summary を外して読む)" % rc)
         return rc
     print("記録: " + ", ".join(map(str, paths)))
@@ -1093,6 +1114,9 @@ def report(session, pdirs, args):
                                          _one_line(shown, 180) + note))
         for u in unknown:
             print("⚠️ 処分の file にある id が候補に無い: %s" % u)
+        more = left_line(session, paths, owner_verbatim)
+        if more:
+            print(more)
         return 1 if bad else 0
     kinds = [("S", "圧縮の要約が「未決」 と書いた項目 (締めの入力。 要約の文で済ませず、 1 件ずつ今の記録と照らす)"),
              ("Q", "本人の問いと、 その turn の返事"),
@@ -1587,6 +1611,25 @@ def selftest():
         expect("窓自身の締め: 残りを別の窓に渡した", (len(got["left"]) > 0, got["handed"]), (True, True))
         got = put(*two[:2] + [at(bash("python3 a/wrap-delegate-spec.py 99999999", "k7"), "2026-01-01T08:02:00Z")])
         expect("窓自身の締め: ほかの窓の依頼書は、 この窓の残りを渡したことにならない", got["handed"], False)
+        was = os.environ.get("CLAUDE_CODE_SESSION_ID")
+        try:
+            os.environ["CLAUDE_CODE_SESSION_ID"] = p.stem
+            line = left_line("0123abcd", [p])
+            expect("照合の後の 1 行: 自分の締めで飛ばした段を名指し、 今回した照合の段は並べない",
+                   ("その場で書いた script" in line, "返事にしか無い知見" in line, "0123abcd --sweep" in line), (True, False, True))
+            expect("照合の後の 1 行: 対話係の照合では出さない", left_line("0123abcd", [p], True), "")
+            put(*two[1:3])
+            expect("照合の後の 1 行: 段を全部回した締めでは出さない", left_line("0123abcd", [p]), "")
+            put(*two[:2] + [at(bash("python3 a/wrap-delegate-spec.py 0123abcd --out s.md", "k7"), "2026-01-01T08:02:00Z")])
+            expect("照合の後の 1 行: 残りを別の窓に渡した締めでは出さない", left_line("0123abcd", [p]), "")
+            put(*two[:2])
+            os.environ["CLAUDE_CODE_SESSION_ID"] = "99999999-0000-0000-0000-000000000000"
+            expect("照合の後の 1 行: 別の窓の締めを照らすとき (渡された締め・検収) は出さない", left_line("0123abcd", [p]), "")
+        finally:
+            if was is None:
+                os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+            else:
+                os.environ["CLAUDE_CODE_SESSION_ID"] = was
     # まとめて回す口: 道具の代わりに決まった出力を返す
     with tempfile.TemporaryDirectory() as td:
         import contextlib as _ctx

@@ -356,6 +356,14 @@
       "expect_pass": [
         "根拠の行を見せる"
       ]
-    }
-  ]
+    },
+    {"name": "照合の後に、 まだ回していない段を言わない (直す前の判定)",
+     "pairs": [["    if not st[\"begun\"] or st[\"handed\"] or not left:\n", "    if True:\n"]],
+     "expect_fail": ["照合の後の 1 行: 自分の締めで飛ばした段を名指し"],
+     "expect_pass": ["照合の後の 1 行: 段を全部回した締めでは出さない"]},
+    {"name": "別の窓の締めの照合でも、 飛ばした段を言う",
+     "pairs": [["    if owner_verbatim or not me or not session or not me.startswith(session[:36]):\n", "    if owner_verbatim:\n"], ["    own = next((p for p in paths if Path(p).stem == me), None)\n", "    own = next(iter(paths), None)\n"]],
+     "expect_fail": ["照合の後の 1 行: 別の窓の締めを照らすとき"],
+     "expect_pass": ["照合の後の 1 行: 対話係の照合では出さない"]}
+]
 }
