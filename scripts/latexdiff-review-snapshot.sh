@@ -34,7 +34,7 @@
 #   latexdiff-review-snapshot.sh --base <rev> [--strip-cmd cl --strip-cmd CL --strip-color Orange]
 #
 # 前提と guard:
-#   - 多 file の原稿は、 旧版の sub-file を git show で、 新版を作業 tree から取り、 両版とも comment を
+#   - 多 file の原稿は、 旧版の sub-file を git から (git-crypt の repo でも平文で)、 新版を作業 tree から取り、 両版とも comment を
 #     剥がして \input / \include を中身で置き換えてから比べる (conventions/latex.md#latexdiff-multi-file)。
 #     \subfile・\import は平らにできないので止まる。 --no-flatten はこの段を飛ばす
 #     = sub-file が両版とも作業 tree の版になり、 sub-file の差分に色が付かない
@@ -128,11 +128,11 @@ selftest_multifile() {
     head7=$(git -C "$r" rev-parse --short=7 HEAD)
     out=$(bash "${BASH_SOURCE[0]}" --repo "$r" --tex main.tex --base HEAD~1 --diff-only 2>&1) || die "多 file の case が止まった: $out"
     tex=$(sed -n 's/^diff-only: //p' <<< "$out")
-    sed -n '/begin{document}/,$p' "$tex" | grep -q '\\DIFadd{' || die "sub-file の変更に印が付かない: $tex"
+    sed -n '/begin{document}/,$p' "$tex" | grep '\\DIFadd{' >/dev/null || die "sub-file の変更に印が付かない: $tex"
     [[ "$out" == *"-to-$head7"* ]] || die "snapshot 名の head が sub-file の commit に動かない: $out"
     out=$(bash "${BASH_SOURCE[0]}" --repo "$r" --tex main.tex --base HEAD~1 --diff-only --no-flatten 2>&1) || die "--no-flatten の case が止まった: $out"
     tex=$(sed -n 's/^diff-only: //p' <<< "$out")
-    sed -n '/begin{document}/,$p' "$tex" | grep -q '\\DIFadd{' && die "--no-flatten でも印が付いた = この case は赤を作れていない"
+    sed -n '/begin{document}/,$p' "$tex" | grep '\\DIFadd{' >/dev/null && die "--no-flatten でも印が付いた = この case は赤を作れていない"
     echo 'A later edit.' >> "$r/sub.tex"
     out=$(bash "${BASH_SOURCE[0]}" --repo "$r" --tex main.tex --base HEAD~1 --diff-only 2>&1) && die "sub-file の未 commit で止まらない"
     [[ "$out" == *"差分あり"* ]] || die "sub-file の未 commit の message が違う: $out"
@@ -144,7 +144,7 @@ selftest_multifile() {
     echo 'A proposed sentence.' > "$c/sub.tex"
     out=$(bash "${BASH_SOURCE[0]}" --repo "$r" --tex paper/main.tex --base HEAD --new-file "$c/copy.tex" --diff-only 2>&1) || die "下の dir の main tex の case が止まった: $out"
     tex=$(sed -n 's/^diff-only: //p' <<< "$out")
-    sed -n '/begin{document}/,$p' "$tex" | grep -q 'proposed' || die "--new-file の隣の sub-file を読まない: $tex"
+    sed -n '/begin{document}/,$p' "$tex" | grep 'proposed' >/dev/null || die "--new-file の隣の sub-file を読まない: $tex"
     # \input の無い原稿は平らにしない (comment も残る)
     printf '%s\n' '\documentclass{article}' '\begin{document}' 'One line. % kept' '\end{document}' > "$r/paper/one.tex"
     "${g[@]}" add -A && "${g[@]}" commit -qm one
@@ -152,8 +152,19 @@ selftest_multifile() {
     tex=$(sed -n 's/^diff-only: //p' <<< "$out")
     [[ "$out" != *"flatten:"* ]] || die "単一 file の原稿を平らにした: $out"
     grep -q '% kept' "$(dirname "$tex")/new.tex" || die "単一 file の原稿の comment を剥がした"
+    # 中身を変換して持つ repo (git-crypt と同じ仕組み) でも、 旧版の main tex と sub-file を平文で読む
+    printf '%s\n' '*.tex filter=rot' > "$r/.gitattributes"
+    git -C "$r" config filter.rot.clean "tr 'A-Za-z' 'N-ZA-Mn-za-m'"
+    git -C "$r" config filter.rot.smudge "tr 'A-Za-z' 'N-ZA-Mn-za-m'"
+    "${g[@]}" add --renormalize . && "${g[@]}" add -A && "${g[@]}" commit -qm rot
+    echo 'Another sentence.' >> "$r/paper/sub.tex"
+    "${g[@]}" add -A && "${g[@]}" commit -qm rot2
+    out=$(bash "${BASH_SOURCE[0]}" --repo "$r" --tex paper/main.tex --base HEAD~1 --diff-only 2>&1) || die "変換して持つ repo の case が止まった: $out"
+    tex=$(sed -n 's/^diff-only: //p' <<< "$out")
+    grep -q 'begin{document}' "$(dirname "$tex")/base.tex" || die "変換して持つ repo の旧版を平文で読まない"
+    sed -n '/begin{document}/,$p' "$tex" | grep 'DIFadd{.*Another' >/dev/null || die "変換して持つ repo の sub-file の変更に印が付かない: $tex"
     rm -rf "$r" "$c"
-    echo "multi-file case OK (marked when flattened, unmarked with --no-flatten, head and dirty follow the sub-file, sub-directory, --new-file, single file untouched)"
+    echo "multi-file case OK (marked when flattened, unmarked with --no-flatten, head and dirty follow the sub-file, sub-directory, --new-file, single file untouched, filtered blobs read as text)"
 }
 
 # ---- selftest (TeX 不要) ----
@@ -254,7 +265,9 @@ BASE7=$(git -C "$REPO" rev-parse --short=7 "$BASE") || die "baseline '$BASE' を
 # ---- workdir 構築 (作業 tree 不変) ----
 D=$(mktemp -d) || die "mktemp 失敗"
 echo "workdir: $D"
-git -C "$REPO" show "$BASE:$TEX" > "$D/base.tex" || die "git show $BASE:$TEX 失敗"
+# --filters = 作業 tree に出すときの中身で読む (git-crypt の repo では素の git show が暗号文を返し、 差分が作れない)
+git -C "$REPO" cat-file --filters "$BASE:$TEX" > "$D/base.tex" || die "$BASE:$TEX を取り出せない"
+[[ "$(head -c 9 "$D/base.tex" | tail -c 8)" != GITCRYPT ]] || die "$BASE:$TEX が暗号文のまま (この clone は git-crypt unlock していない)"
 cp "${NEWFILE:-$REPO/$TEX}" "$D/new.tex"
 [[ -n "$NEWFILE" ]] && echo "new: $NEWFILE (--new-file、 配備しない)"
 

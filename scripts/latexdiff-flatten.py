@@ -7,7 +7,8 @@ compile time both sides read the working-tree sub-file.  The PDF looks finished 
 nothing changed.  ``latexdiff --flatten`` needs the old tree on disk and runs inside
 latexdiff, after the steps that must see the text (the wrapper expansion and the
 safe-command list), so the two sides are flattened here first, the same way:
-the old side reads sub-files with ``git show REV:PATH``, the new side from the working tree.
+the old side reads sub-files from git (REV:PATH, as text in a git-crypt repository too), the new side from the
+working tree.
 ``scripts/latexdiff-review-snapshot.sh`` calls this; repo-specific diff scripts can too.
 
 What it does (conventions/latex.md#latexdiff-multi-file):
@@ -28,7 +29,7 @@ Usage
     latexdiff-flatten.py IN.tex OUT.tex --main REL [--repo DIR] [--rev REV] [--search DIR]... [--list FILE]
         IN     the main file's text (OUT may be the same file)
         --main the main file's path from the repo root (sets the directory that \\input is relative to)
-        --rev  read sub-files with git show REV:PATH instead of the working tree
+        --rev  read sub-files from git (REV:PATH) instead of the working tree
         --search  look here first, relative to the main file's directory (a processed copy)
         --list write the repo-relative files that were read, one per line
     latexdiff-flatten.py --has-inputs IN.tex      exit 0 if IN has \\input or \\include outside comments
@@ -44,6 +45,9 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Callable, Optional
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from git_blob import read_blob  # noqa: E402  (the text of a blob, also where a filter such as git-crypt stores it encoded)
 
 ENC = {"encoding": "utf-8", "errors": "surrogateescape"}
 # an even number of backslashes may precede: \\input is a line break followed by the word input
@@ -170,8 +174,8 @@ def reader(repo: Path, rev: Optional[str], search: list[str], main_dir: str) -> 
             if p.is_file():
                 return p.read_text(**ENC)
         if rev:
-            r = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{rel}"], capture_output=True)
-            return r.stdout.decode(**ENC) if r.returncode == 0 else None
+            rc, data = read_blob(f"{rev}:{rel}", cwd=str(repo))  # smudged: git show would return git-crypt ciphertext
+            return data.decode(**ENC) if rc == 0 else None
         p = repo / rel
         return p.read_text(**ENC) if p.is_file() else None
     return read
@@ -252,6 +256,15 @@ def selftest() -> int:
         (copy / "a.tex").write_text("copy\n", encoding="utf-8")
         check(flatten(main, "main.tex", reader(repo, None, [str(copy)], "")).result == "copy\n",  # type: ignore[attr-defined]
               "--search comes first")
+        # a repository that stores the files through a filter (the mechanism of git-crypt)
+        (repo / ".gitattributes").write_text("*.tex filter=rot\n", encoding="utf-8")
+        for side in ("clean", "smudge"):
+            subprocess.run(git + ["config", f"filter.rot.{side}", "tr 'a-z' 'n-za-m'"], check=True)
+        subprocess.run(git + ["add", "--renormalize", "."], check=True)
+        subprocess.run(git + ["add", "-A"], check=True)
+        subprocess.run(git + ["commit", "-qm", "filtered"], check=True)
+        check(flatten(main, "main.tex", reader(repo, "HEAD", [], "")).result == "new\n",  # type: ignore[attr-defined]
+              "the old side reads a filtered blob as text")
     print("selftest: FAIL" if bad else "selftest: OK")
     return 1 if bad else 0
 
