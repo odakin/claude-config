@@ -17,12 +17,17 @@ file に書かずに流した code (heredoc・`-c`) は `--bash-match <名前>=<
 (引用符・改行を含む目印は記録の escape と合わないことがある = path や変数名のような素の語が確実。 空白を含む目印は
 `--bash-match=<名前>=<目印>` の 1 語で渡す)。 この道具を起こした command は目印を含んでも一致に数えない (起動の command は
 実行の前に会話記録に書かれるので、 除かないと code に無い目印でも起動の command が「取り出し」 に出る = 実測)。
+流した code が何十本もあるときは `--inline-all` = session-scripts-report.py が「流しただけで file に無い」 と並べるもの (5 行以上の
+heredoc・`-c`) を、 同じ取り出し方で 1 本ずつ `<番号>-<時刻>.<拡張子>` に書き、 一覧 `INDEX.txt` (名前・時刻・行数・失敗した回か・
+最初の行) を添える (実測: 検算の窓の締めで何十本もあり、 目印を 1 本ずつ選ぶ形では済まず、 使い捨ての取り出し script を書いた)。
+出力 (tool_result) は書かない。 書いた後に INDEX を読み、 記録の根拠に使ったものを選ぶ。
 
 使い方:
   replay-session-scripts.py <session id か先頭の数文字> --list                 # 戻せる file と、 今あるか (ある / もう無い) の一覧
   replay-session-scripts.py <id8> --out <dir>                                 # もう無い file を全部 <dir> に戻す
   replay-session-scripts.py <id8> --out <dir> foo.py bar.py                    # 名前 (basename か path の一部) で選ぶ (ある file も戻す)
   replay-session-scripts.py <id8> --out <dir> --bash-match check.sh=<目印>      # 流した command を取り出す (繰り返し可、 file の復元はしない)
+  replay-session-scripts.py <id8> --out <dir> --inline-all                     # 流した code を全部 1 本ずつ取り出す (file の復元はしない)
   replay-session-scripts.py --selftest
 
 projects-dir の既定 = この機械の全部の設定 dir の projects/ (lib/claude_config_dirs.py、 session-scripts-report.py と同じ)。
@@ -30,6 +35,7 @@ OS: macOS / Linux / Windows で同じに動く (標準 library だけ、 Python 
 """
 import argparse
 import glob
+import importlib.util
 import json
 import os
 import sys
@@ -159,6 +165,42 @@ def write_bash_matches(timed, specs, out):
     return rc
 
 
+INLINE_EXT = {"py": ".py", "node": ".js", "ruby": ".rb", "perl": ".pl", "Rscript": ".R", "julia": ".jl", "wolframscript": ".wls"}
+
+
+def _report_module():
+    """session-scripts-report.py (名前に - があるので path から読む)。 流した code の拾い方の正本はあちらの collect。"""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "session-scripts-report.py")
+    spec = importlib.util.spec_from_file_location("session_scripts_report", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def write_inline_all(transcripts, out):
+    """流した code を時刻順に全部書き、 本数を返す。"""
+    rep = _report_module()
+    rows = []
+    for t in transcripts:
+        rows.extend(rep.collect(rep.read_calls(t))[1])
+    rows.sort(key=lambda r: r[0] or "")
+    index = []
+    for k, (ts, interp, body, err, _output) in enumerate(rows, 1):
+        base = os.path.basename(interp.split()[0])
+        ext = INLINE_EXT.get(base) or (".py" if base.startswith("python") else ".sh")
+        stamp = "".join(ch for ch in (ts or "")[:19] if ch.isalnum()) or "unknown"
+        dest = out / f"{k:03d}-{stamp}{ext}"
+        mark = " 失敗した回" if err else ""
+        note = "//" if ext == ".js" else "#"
+        dest.write_text(f"{note} 会話記録から取り出した、 流した code ({interp}、 {ts or '?'} UTC{mark})。 path は当時のもの = 回す前に読む。\n"
+                        + body + ("" if body.endswith("\n") else "\n"), encoding="utf-8")
+        first = next((x.strip() for x in body.splitlines() if x.strip() and not x.lstrip().startswith("#")), "")
+        index.append(f"{dest.name}\t{ts or '?'}\t{len(body.splitlines())} 行{mark}\t{first[:100]}")
+    (out / "INDEX.txt").write_text("\n".join(index) + ("\n" if index else ""), encoding="utf-8")
+    print(f"取り出し: 流した code {len(rows)} 本 → {out} (一覧 = INDEX.txt)")
+    return len(rows)
+
+
 def main(argv=None):
     _utf8_stdout()
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -169,6 +211,8 @@ def main(argv=None):
     ap.add_argument("--projects-dir")
     ap.add_argument("--bash-match", action="append", default=[], metavar="NAME=SUBSTR",
                     help="目印を含む Bash の command を <out>/NAME に書き出す (heredoc・-c で流した code)")
+    ap.add_argument("--inline-all", action="store_true",
+                    help="流した code (5 行以上の heredoc・-c) を全部、 1 本ずつ <out> に書き出す (一覧 = INDEX.txt)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_intermixed_args(argv)  # 「<id8> --out <dir> foo.py」 の順 (使い方の例) でも名前を拾う
     if a.selftest:
@@ -194,6 +238,10 @@ def main(argv=None):
     out = Path(a.out).expanduser()
     out.mkdir(parents=True, exist_ok=True)
     rc_bash = write_bash_matches(timed, a.bash_match, out) if a.bash_match else 0
+    if a.inline_all:
+        write_inline_all(trs, out)
+        if not a.names:   # 取り出しだけを頼まれた
+            return rc_bash
     if a.bash_match and not a.names:   # 取り出しだけを頼まれた = 消えた file の一括復元はしない
         return rc_bash
     chosen = select(files, a.names, only_gone=True)
@@ -280,6 +328,17 @@ def selftest():
                    "--projects-dir", str(Path(d) / "projects")])
         expect("一致の無い --bash-match は 1 で終わる (この道具を起こした command は一致に数えない)",
                rc == 1 and not (out3 / "none.sh").exists())
+        longer = "python3 - <<'EOF'\nimport math\na = 1\nb = 2\nc = a + b\nprint(math.sqrt(c))\nEOF"
+        (proj / "abcd1234-0000.jsonl").open("a", encoding="utf-8").write(json.dumps(
+            {"type": "assistant", "timestamp": "2026-01-02T03:06:07Z", "message": {"content": [
+                {"type": "tool_use", "id": "8", "name": "Bash", "input": {"command": longer}}]}}) + "\n")
+        out4 = Path(d) / "out4"
+        rc = main(["abcd1234", "--out", str(out4), "--inline-all", "--projects-dir", str(Path(d) / "projects")])
+        made = sorted(x.name for x in out4.iterdir())
+        code = (out4 / "001-20260102T030607.py").read_text(encoding="utf-8") if len(made) == 2 else ""
+        expect("--inline-all は 5 行以上の流した code を 1 本ずつ書き、 INDEX を添える (短いもの・file の復元は書かない)",
+               rc == 0 and made == ["001-20260102T030607.py", "INDEX.txt"] and code.endswith("print(math.sqrt(c))\n")
+               and "import math" in (out4 / "INDEX.txt").read_text(encoding="utf-8"))
     print("selftest: " + ("ALL PASS" if ok else "FAILED"))
     return 0 if ok else 1
 
