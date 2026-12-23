@@ -615,7 +615,8 @@ def _move_dead_lock(root: Path, gd: Path, mtime: int) -> str:
 
 def untracked_copies(root) -> tuple[list, list]:
     """upstream が足す file と同じ名前の untracked の file を (中身が upstream の版と同じ, 違う) に分ける。 比べるのは平文
-    (git-crypt の file も復号して比べる)。 規約 = multi-session-coordination.md#origin-worktree-untracked-copy。"""
+    (git-crypt の file も復号して比べる)。 規約 = multi-session-coordination.md#origin-worktree-untracked-copy。
+    止められた fast-forward の書きかけの末尾 (_killed_ff_tail) は、 中身が無いので同じ側に数える。"""
     _, add = git(root, "-c", "core.quotepath=off", "diff", "--name-only", "-z", "--diff-filter=A", "HEAD...@{u}")
     _, oth = git(root, "ls-files", "-z", "--others", "--exclude-standard")
     same, differ = [], []
@@ -627,7 +628,24 @@ def untracked_copies(root) -> tuple[list, list]:
         except OSError:
             ok = False
         (same if ok else differ).append(rel)
+    if len(differ) == 1 and _killed_ff_tail(root, same, differ[0]):
+        same.append(differ.pop())
     return same, differ
+
+
+def _killed_ff_tail(root, same: list, rel: str) -> bool:
+    """rel が、 止められた fast-forward の書きかけの末尾か。 git は path の順に file を作り、 作ってから中身を書くので、 その間に
+    止まると 0 バイトの file が最後に 1 つ残る (実測: 120 回止めて 1 回。 数えなければ、 その clone の同期は人が消すまで止まる)。
+    0 バイトで、 同じ中身の写しがほかに在り、 そのどれよりも path が後ろで、 最後の写しから 60 秒以内に作られたものだけ
+    (空の file だけが在る・途中の path が空 = 人が置いたかもしれない = 数えない)。"""
+    p = Path(root) / rel
+    try:
+        st = p.lstat()
+        if not stat.S_ISREG(st.st_mode) or st.st_size or not same or rel.encode() < max(x.encode() for x in same):
+            return False
+        return abs(st.st_mtime - max((Path(root) / x).stat().st_mtime for x in same)) <= 60
+    except OSError:
+        return False
 
 
 def auto(repo, min_age_min: int = MIN_AGE_MIN, held_owner: str | None = None) -> dict:
@@ -766,12 +784,14 @@ def _auto_locked(root: Path, min_age_min: int) -> dict:
         restore()
         return stop("ff-failed", "fast-forward が通らなかった = 控えから戻した (何も変わっていない)" + (f"。 {moved}" if moved else ""))
     bad = [rel for rel, f in files if (root / rel).read_bytes() != f["_merged"]]
-    bad += [rel for rel in same if (root / rel).read_bytes() != backup[rel][0]]
+    bad += [rel for rel in same if (root / rel).read_bytes() != _blob(root, "HEAD", rel)]
     if bad:
         return stop("verify-failed", f"最新化したが、 {len(bad)} つの file が控えと合わない = 手で確かめる")
     parts = ([moved] if moved else []) + \
             ([f"重なった未 commit {len(files)} file は upstream が全部含んでいた"] if files else []) + \
-            ([f"upstream と同じ中身の untracked の写し {len(same)} 件を消した"] if same else [])
+            ([f"upstream と同じ中身の untracked の写し {len(same)} 件を消した"
+              + ("(うち 1 件は書きかけの 0 バイト)" if any(not backup[r][0] and _blob(root, "HEAD", r) for r in same) else "")]
+             if same else [])
     out.update(applied=True, code="applied", reason="最新化した: " + "、 ".join(parts))
     return out
 

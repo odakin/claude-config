@@ -363,6 +363,35 @@ def selftest() -> int:
         x = isync.auto(a)
         check(not x.get("applied") and x.get("code") == "untracked-differs" and (a / "new.yaml").read_text() == "local\n"
               and g(a, "rev-parse", "HEAD") == head0, f"A5 中身の違う写し = untracked-differs、 触らない ({x.get('reason')})")
+        for name, copies, want in (                 # A5b 止められた ff の書きかけの末尾 = 0 バイトの 1 つだけを、 写しの続きと数える
+                ("a5b", {"n1.txt": "one\n", "n2.txt": ""}, "applied"),
+                ("a5c", {"n1.txt": "", "n2.txt": "two\n"}, "untracked-differs"),   # 途中の path が空
+                ("a5d", {"n1.txt": ""}, "untracked-differs"),                       # 空の file だけ
+                ("a5e", {"n1.txt": "one\n", "n2.txt": "tw"}, "untracked-differs"),  # 途中まで書けている = 人が見る
+                ("a5f", {"n1.txt": "one\n", "n2.txt": "", "n3.txt": ""}, "untracked-differs")):
+            w, a, b = world(name)
+
+            def add_n(r):
+                for i, t in enumerate(("one", "two", "three"), 1):
+                    (r / f"n{i}.txt").write_text(t + "\n")
+            push_b(b, add_n)
+            for n, text in copies.items():
+                (a / n).write_text(text)
+                age(a / n, 60)
+            g(a, "fetch", "-q")
+            x = isync.auto(a)
+            left = {n: (a / n).read_text() for n in copies}
+            good = left == copies if want != "applied" else (a / "n2.txt").read_text() == "two\n" and "0 バイト" in x.get("reason", "")
+            check(x.get("code") == want and good, f"{name.upper()} 書きかけの末尾の見分け = {want} ({x.get('reason')})")
+        w, a, b = world("a5g")                      # A5g 末尾の 0 バイトが、 写しと離れた時刻に置かれた = 数えない
+        push_b(b, lambda r: [(r / f"n{i}.txt").write_text(f"{i}\n") for i in (1, 2)])
+        (a / "n1.txt").write_text("1\n")
+        (a / "n2.txt").write_text("")
+        age(a / "n1.txt", 90)
+        age(a / "n2.txt", 60)
+        g(a, "fetch", "-q")
+        x = isync.auto(a)
+        check(x.get("code") == "untracked-differs" and (a / "n2.txt").stat().st_size == 0, f"A5G 離れた時刻の空の file = 触らない ({x.get('reason')})")
         w, a, b = world("a6")                       # A6 今回の事故の形: subsumed の交差 + 同じ中身の写し → まとめて解く
 
         def m6(r):
