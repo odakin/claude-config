@@ -16,7 +16,7 @@ summary: 層1 の repo (claude-config・ai-collaboration) を push できない�
 | 入口 | いつ出るか | 役目 |
 |---|---|---|
 | turn の終わり (`hooks/session-commit-nudge.sh`) | その session が層1 の repo を書き換え、 その人が push できないとき。 「commit + push」 の代わりに PR の道を出す | 主な入口。 なぜ直したかを知っているのは書き換えた session だけ = PR の本文を書けるのはこの時点 |
-| session の開始 (`hooks/session-start-upstream-pr.sh`) | 手元の変更か、 出して閉じた PR が残っているとき | 人が手で直した分と、 前の session の残りを拾う |
+| session の開始 (`hooks/session-start-upstream-pr.sh`) | 手元の変更・準備してまだ出していない PR・出した PR (閉じるまで) のどれかが在るとき | 人が手で直した分と、 前の session の残りを拾う。 merge された PR の手元の branch もここで片付ける |
 | 共同研究者の点検 ([`shared-repo.md#sibling-repo-auto-clone`](shared-repo.md#sibling-repo-auto-clone) の repo 行) | 隣の clone を最新にできず、 手元の変更があるとき | `setup.sh` を回していない人に届く |
 
 ## <a id="flow"></a>流れ
@@ -36,6 +36,7 @@ PR は公開の発信なので、 **本人の明示の OK の後に出す**。 �
 - 聞く前に `prepare` を全部の PR で済ませ、 その turn で出す PR を並べて **1 回だけ**聞く。 1 PR 1 行 = 題・変えた file・漏洩の検査と言い換えを読んだ結果。 答えは 1 語で足りる形にする。 PR ごとには聞かない。
 - 締めの sweep の中でも同じ = 締めの最後の 1 問にまとめる ([`closing-sweep.md#upstream-pr`](closing-sweep.md#upstream-pr))。
 - 選択肢は 3 つ: PR にする / 個人層に移す / 捨てる。 **「手元に置いたまま」 を選択肢に入れない** = 選ばれるとその clone の最新化が止まり続け、 同じ知らせが毎回出る。
+- 答えが「個人層に移す」「捨てる」 なら、 準備した branch を `drop --repo <clone> --slug <名>` で捨ててから `restore` する。 `restore` だけでは準備済みの記録が残り、 session の開始の hook が同じ知らせを出し続ける (捨てた中身は backup の ref に残る)。
 - 答えが無いまま session が終わるときは、 準備した branch を残して終える (次の session の開始の hook がまた出す)。 答えの無いことを OK と読まない。
 
 ## <a id="leak-check"></a>公開の前の漏洩の検査

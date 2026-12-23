@@ -5,7 +5,7 @@ summary: 用事から引く短い索引 (scripts/generate-tree.py の生成物)
 -->
 # 用事から引く規約の索引
 
-規約 164 本を 1 行ずつ、 file 名 — いつ読むか、 で並べる。 用事に合う行があれば、 その規約 (この file と同じ dir) を開いてから始める。
+規約 165 本を 1 行ずつ、 file 名 — いつ読むか、 で並べる。 用事に合う行があれば、 その規約 (この file と同じ dir) を開いてから始める。
 行末の「ほか」 = 読む場面がほかにもある。 合う行が見当たらないときは、 全部の場面と要約を用事の語で引く: `grep -n '<用事の語>' README.md` (この file と同じ dir)。
 規約が別の公開 repo の file (`../../ai-collaboration/<path>`) を指していたら、 隣に clone があればそれを、 無ければ `https://raw.githubusercontent.com/odakin/ai-collaboration/main/<path>` で原文を読む (読むだけなら clone は要らない)。
 この file は `scripts/generate-tree.py --write` が各規約の冒頭の `when` から作る (手で直さない)。
@@ -45,6 +45,7 @@ summary: 用事から引く短い索引 (scripts/generate-tree.py の生成物)
 - `time-context.md` — multi-day session で「今日・明日・今夜」等の時刻 deictic を解釈するとき (ほか)
 - `tool-call-malformed-paste.md` — malformed tool call バグを別 session に説明するとき (貼り付け用短縮版)
 - `tool-call-robustness.md` — tool call が malformed で壊れたとき (ほか)
+- `upstream-pr.md` — claude-config か ai-collaboration の clone を書き換えたが、 自分は push できないとき (ほか)
 
 ## Office 様式・事務書類
 

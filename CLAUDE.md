@@ -193,6 +193,7 @@ claude-config/
 │   ├── tool-call-robustness.md             # tool call が malformed で壊れたとき・permission classifier に session ごとブロックされたとき (= `denied by the Claude Code auto mode classifier` / `because of earlier conversation content`)・classifier が判定を返さないとき (= `gave no verdict (error)`、 #classifier-no-verdict)・その予防を設計するとき
 │   ├── tts-review.md                       # 長文ドキュメント (提案書・原稿・メール draft 等) を音声読み上げで校正したいとき
 │   ├── ui-toggle-convention.md             # UI panel 内の toggle group を設計するとき
+│   ├── upstream-pr.md                      # claude-config か ai-collaboration の clone を書き換えたが、 自分は push できないとき + commit したのに push を断られたとき + 「層1 の repo に upstream へ入っていない変更がある」「最新にできなかった」 の知らせが出たとき + 層1 への改善案を PR で出す・出した PR の後を片付けるとき
 │   ├── value-defense.md                    # AI か査読者に「既知」「当たり前」「意義が小さい」 と言われて、 仕事の題・序論・主張を変えようとする前 + 「弁護役を立てて」 と頼まれたとき + AI として仕事の価値に疑いを述べるとき + 「この仕事に価値はあるのか」 と迷っている人に答えるとき + 「似たものがもうある」 と言われて、 道具・授業・申請書などをやめるか迷っているとき
 │   ├── verification-cycle-ops.md           # 検証サイクルを session を越えて回し続ける仕組みを設計・運用・診断するとき
 │   ├── web-form-automation.md              # 過負荷・レガシー・validation の噛み合わない web サイトの入力フォームを browser automation (Chrome MCP 等) で代行するとき

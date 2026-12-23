@@ -4,7 +4,7 @@
 
 # conventions/ — カテゴリ別 index
 
-layer 1 (public) のドメイン固有規約 164 file をカテゴリ別に列挙する。用事から引く短い索引は [INDEX.md](INDEX.md)、全 file の名前順 1 行列挙は [CONVENTIONS.md](../CONVENTIONS.md) 冒頭、リポ全体の構造 tree は [CLAUDE.md](../CLAUDE.md) を参照。
+layer 1 (public) のドメイン固有規約 165 file をカテゴリ別に列挙する。用事から引く短い索引は [INDEX.md](INDEX.md)、全 file の名前順 1 行列挙は [CONVENTIONS.md](../CONVENTIONS.md) 冒頭、リポ全体の構造 tree は [CLAUDE.md](../CLAUDE.md) を参照。
 
 ## Claude Code / harness 運用 (`harness-core`)
 
@@ -74,6 +74,8 @@ layer 1 (public) のドメイン固有規約 164 file をカテゴリ別に列�
   - 別 session 貼り付け用 malformed バグ概要 (= 正本 tool-call-robustness.md の短縮版、 現象 + 真因 + 報告先 issue 一覧 + 緩和策 6 + poisoned 時の対処を 1 file に凝縮、 別 session が初対面で即理解できる self-contained memo)
 - **[tool-call-robustness.md](tool-call-robustness.md)** — tool call が malformed で壊れたとき・permission classifier に session ごとブロックされたとき (= `denied by the Claude Code auto mode classifier` / `because of earlier conversation content`)・classifier が判定を返さないとき (= `gave no verdict (error)`、 #classifier-no-verdict)・その予防を設計するとき
   - Claude の tool call が「malformed and could not be parsed」 で壊れるのを防ぐ (= 真因は Anthropic backend の Opus 4.8 1M-context model serialization bug 〔canonical evidence = #64774 = 6/2 開設・~1万ターン統計・model 別失敗率 Opus 4.8 のみ ~1.5% / Opus 4.7・4.6・Sonnet 4.6・Haiku 4.5 すべて 0、 CLI 横断 = model 起因、 76% が text→tool_use 切り替え瞬間、 OPEN 未修正・area:model、 occurrence 報告は #64774 へコメント。 ⚠️ 旧版が canonical hub と書いた #62123 は別 variant = Opus 4.7 + VS Code 系で「4.7 = 0%」 と矛盾するため別扱い、 衛星 #64684/#64955/#64235 は duplicate〕 で書き方の問題ではない、 特殊文字密集/並列 tool call/非 ASCII/装飾過多は発生確率を上げる副次トリガー、 副次緩和 = 1 ターン 1 tool call / 複雑ロジックは Write でファイル化 / tool call ターンは本文プレーン / malformed 連発は新 session / **model 切替が最優先**・本命 Opus 5 1M 〔`/model claude-opus-5[1m]`、 2026-07-29 owner 判定で bug 非該当・全 pin 切替済。 旧本命 Opus 4.7 1M は fallback〕、 Sonnet 4.6 は次善 / poisoned したら work tool を subagent 委譲 + 残作業 spec ファイル化して別 session へ平文 handoff、 root は backend fix 待ち、 2026-06-05 RCA + 2026-06-16 canonical 訂正 + rotted-session 回収手順 〔transcript salvage / git log / stale-handoff-plan vs working-tree の罠〕、 hook-authoring.md#bash32-heredoc-parser-bug の bash 3.2 parser bug とは別 layer)
+- **[upstream-pr.md](upstream-pr.md)** — claude-config か ai-collaboration の clone を書き換えたが、 自分は push できないとき + commit したのに push を断られたとき + 「層1 の repo に upstream へ入っていない変更がある」「最新にできなかった」 の知らせが出たとき + 層1 への改善案を PR で出す・出した PR の後を片付けるとき
+  - 層1 の repo (claude-config・ai-collaboration) を push できない人の手元の変更を、 fork からの PR に運ぶ流れの正本。 気づく 3 つの入口 (turn の終わり・session の開始・共同研究者の点検)、 道具 scripts/upstream-pr.py の段の順、 出す PR を全部並べて 1 回だけ聞く確認、 公開の前の漏洩の検査と機械が見ない言い換え、 PR の中身の形、 手元の main の戻し方、 PR にしない変更の置き場、 Codex での違い
 
 ## Office 様式・事務書類 (`office`)
 
