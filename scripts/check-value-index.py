@@ -9,6 +9,8 @@
 索引に入れないもの (誤検出になる) = 短すぎる値 (支店番号・口座の下 4 桁) と、 他の平文に公開済みの値。
 
 止める範囲: git-crypt で暗号化されない path の追加行 (暗号化される path = 値の置き場なので見ない) と commit message。
+もう 1 つ = 値の行が `‹伏せた値: …›` の行に替わる差分 (暗号化される path も見る)。 tool の出力は hooks/value-index-output-nudge.py が値を
+伏せて窓に渡すので、 伏せた文を file の中身と思って書き戻すと値が消える = その差分だけを止める。 伏せた文の新しい写しは止めない。
 出力 = 当たった file と行番号だけ。 値も kind も説明も出さない (検査の出力が漏洩経路にならない)。
 索引が読めない (鍵の無い機械 = 先頭が \\0GITCRYPT / file が無い) ときは、 検査が走っていないと 1 行出して通す (exit 0)。
 
@@ -200,6 +202,30 @@ def check_staged(matcher, cwd=None):
     return [(p, ln) for p, ln, text in added if p not in enc and matcher.hit(text)]
 
 
+def written_back(matcher, cwd=None):
+    """値の行が、 同じ値を伏せた印 (lib/value_mask.py の ‹伏せた値: …›) の行に替わった所 = [(path, 新しい行番号)]。"""
+    from value_mask import MARK_RE, OPEN, mask  # 印の形の正本 (向こうもこの file を読むので、 使う時に読む)
+    out = subprocess.run(["git", "-c", "core.quotepath=off", "diff", "--cached", "-U0", "--no-color", "--no-ext-diff",
+                          "--diff-filter=M", "--text"], cwd=cwd, capture_output=True).stdout.decode("utf-8", "replace")
+    if OPEN not in out:
+        return []
+    hits, path, ln, gone = [], None, 0, []
+    for raw in out.split("\n"):
+        if raw.startswith("+++ "):
+            path = raw[6:] if raw.startswith("+++ b/") else raw[4:]
+        elif raw.startswith("@@"):
+            m = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)", raw)
+            ln, gone = int(m.group(1)) if m else 0, []
+        elif raw.startswith("-") and not raw.startswith("--- "):
+            gone.append(raw[1:])
+        elif path and raw.startswith("+"):
+            marks = set(MARK_RE.findall(raw))
+            if marks and marks & set(MARK_RE.findall(mask("\n".join(gone), matcher)[0])):
+                hits.append((path, ln))
+            ln += 1
+    return hits
+
+
 def check_message(matcher, path: Path):
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     return [("(commit message)", i) for i, l in enumerate(lines, 1) if not l.startswith("#") and matcher.hit(l)]
@@ -244,6 +270,15 @@ def report(hits, where: str) -> None:
           " 値でないと確かめた一度だけの通過 = CLAUDE_VALUE_INDEX_GUARD=0", file=sys.stderr)
 
 
+def report_written_back(hits) -> None:
+    # 見出しの頭「the staged change contains」 は呼ぶ側が違反と engine の故障を分ける印 = 変えない
+    print(f"{HEADER}the staged change contains a masked form where the real value was (file と行番号だけ):", file=sys.stderr)
+    for p, ln in hits:
+        print(f"  {p}:{ln}", file=sys.stderr)
+    print("  → 伏せた出力 (‹伏せた値: …›) を file の中身として書き戻している。 その行を HEAD の版に戻し、"
+          " 要る直しは伏せた行に触れない Edit か script で入れる", file=sys.stderr)
+
+
 def main(argv=None) -> int:
     _utf8_stdio()
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -279,6 +314,11 @@ def main(argv=None) -> int:
         return 1 if hits else 0
     else:
         hits, where = check_staged(matcher), "staged change"
+        lost = written_back(matcher)
+        if lost:
+            report_written_back(lost)
+            if not hits:
+                return 1
     if hits:
         report(hits, where)
         return 1
@@ -358,6 +398,22 @@ def selftest() -> int:
                        rc == 1 and HEADER in err.getvalue() and "0000" not in err.getvalue())
             finally:
                 os.chdir(old)
+            git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "x")
+            mk = "‹伏せた値: 携帯›"
+            (repo / "private" / "v.md").write_text(f"携帯 {mk}\n", encoding="utf-8")
+            (repo / "log.md").write_text(f"出力の写し {mk}\n", encoding="utf-8")
+            git("add", "-A")
+            expect("書き戻し: 値の行が伏せた印の行に替わる差分だけを返す (暗号化の path も。 新しい写しは返さない)",
+                   written_back(m, cwd=str(repo)) == [("private/v.md", 1)] and check_staged(m, cwd=str(repo)) == [])
+            os.chdir(repo)
+            try:
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = main(["--config", str(cfg)])
+            finally:
+                os.chdir(old)
+            expect("書き戻し: main は exit 1 + 呼ぶ側が見分ける見出し",
+                   rc == 1 and f"{HEADER}the staged change contains" in err.getvalue() and "private/v.md:1" in err.getvalue())
     print("check-value-index selftest:", "ALL PASS" if ok else "FAILED")
     return 0 if ok else 1
 

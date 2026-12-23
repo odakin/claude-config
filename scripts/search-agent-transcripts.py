@@ -83,6 +83,8 @@ repo に無くても、 会話そのものから発言者と時刻を確かめ�
 
 出力: 1 件ごとに `時刻  agent  session先頭8文字  役割  本文の前後`。 --tool-runs は役割の欄が `run` / `run(error)` で、
 本文の後に ` → 結果の冒頭`。 圧縮した記録を読めなかったときは、 その本数と理由を stderr に 1 行。 exit 0 (見つからなくても 0)。
+出力の中の値 (個人層の値の索引にある電話・生年月日など、 見出しと形で分かるパスワード・口座など) は `‹伏せた値: …›` に置き換えて出す
+(本人が chat に書いた値が、 発言を並べるだけで別の窓の記録に写った = 実測。 見分け方 = lib/value_mask.py)。 値そのものが要るときだけ --show-values。
 ⚠️ 時刻は記録の timestamp のまま = Claude Code も Codex も UTC (末尾の Z を落とした形)。 発言を日本時間などで引くときは
    読み手が直す。 --since / --until も UTC で、 日付 (YYYY-MM-DD) か日時の先頭 (YYYY-MM-DDTHH[:MM[:SS]]) を
    timestamp の同じ長さの先頭と比べる = 日本時間の朝 9 時より前の発言は前の日付で引く (実測 = 日本時間で書かれた記録と
@@ -110,6 +112,10 @@ try:
     import claude_config_dirs as _ccd
 except Exception:  # pragma: no cover - 古い配置
     _ccd = None
+try:
+    import value_mask as _vm   # 出力の中の本人・他人の値 (電話・生年月日など) を伏せる
+except Exception:  # pragma: no cover - 古い配置 (伏せずに出す)
+    _vm = None
 try:
     import compressed_jsonl as _cj
 except Exception:  # pragma: no cover - 古い配置 (圧縮した記録は読めなかった本数として数える)
@@ -844,6 +850,24 @@ def selftest() -> int:
             check("Codex の子の session の user 役は --role user に入らない (role = parent)",
                   search("なつめ", **kb) == [] and [x[3] for x in search("なつめ", **{**kb, "role": "parent"})] == ["parent"]),
         ]
+        # 出力の値を伏せる (既定)。 --show-values でそのまま出す
+        vd = Path(td) / "values" / "p"
+        vd.mkdir(parents=True)
+        (vd / "abababab-0001.jsonl").write_text(json.dumps(
+            {"type": "user", "timestamp": "2099-06-01T00:00:00Z", "message": {"content": "柚子の連絡先は 080-1234-5678 です"}},
+            ensure_ascii=False) + "\n", encoding="utf-8")
+
+        def printed(*extra):
+            import io
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                main(["柚子", "--agent", "claude", "--claude-dir", str(vd.parent), *extra])
+            return out.getvalue()
+
+        results += [
+            check("出力の電話の番号は伏せ、 前後の文は残る", "1234-5678" not in printed() and "柚子の連絡先は ‹伏せた値: " in printed()),
+            check("--show-values はそのまま出す", "080-1234-5678" in printed("--show-values")),
+        ]
         # 既定 (claude_dir=None) = この機械の全部の設定フォルダ。 偽の HOME に既定とアカウント固定の 2 つを置く
         if _ccd is not None:
             home = Path(td) / "home"
@@ -898,6 +922,7 @@ def main(argv=None) -> int:
                     help="pattern を道具の呼び出しの入力に当て、 結果の冒頭と対にして出す (RCA で実行時刻と成否を拾う)")
     ap.add_argument("--tool-outputs", action="store_true",
                     help="pattern を道具の呼び出しの結果の全文に当て、 入力の冒頭と対にして出す (その窓が何を読んだかを探す)")
+    ap.add_argument("--show-values", action="store_true", help="電話・生年月日などの値を伏せずに出す (既定は伏せる)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
     if a.selftest:
@@ -922,8 +947,9 @@ def main(argv=None) -> int:
     total = len(hits)
     if a.limit and total > a.limit:
         hits = hits[:a.limit]
+    clean = _vm.output_masker(a.show_values) if _vm is not None else (lambda s: s)
     for ts, ag, sid, r, snip in hits:
-        print(f"{ts[:19]}  {ag:6}  {sid}  {r:9}  {snip}")
+        print(f"{ts[:19]}  {ag:6}  {sid}  {r:9}  {clean(snip)}")
     if not hits:
         print("(このマシンの記録には見つからない)", file=sys.stderr)
     if a.limit and total > a.limit:
