@@ -27,7 +27,7 @@ run() { printf '%s' "$1" | python3 "$HOOK"; }
 edit_json() { printf '{"session_id":"%s","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":{"file_path":"%s","old_string":"%s","new_string":"%s"}}' "$1" "$2" "$3" "${4:-1}" "${5:-3}"; }
 
 out="$(run "$(edit_json s1 Edit "$TMP/tools/engine.py")")"
-if printf '%s' "$out" | grep -q '"permissionDecision": "deny"' && printf '%s' "$out" | grep -q 'mock の git hook pre-commit'; then
+if grep -q '"permissionDecision": "deny"' <<< "$out" && grep -q 'mock の git hook pre-commit' <<< "$out"; then
   ok "T1 読まれている file の初めての Edit は止め、 呼び元を出す"
 else ng "T1: ${out:-silent}"; fi
 
@@ -44,7 +44,7 @@ out="$(run "$(edit_json s4 MultiEdit "$TMP/tools/engine.py")")$(run "$(edit_json
 if [ -z "$out" ]; then ok "T5 MultiEdit と Write は通す (1 回で全体を書く)"; else ng "T5: $out"; fi
 
 out="$(LIVE_ENGINE_EDIT_GUARD_MODE=nudge run "$(edit_json s5 Edit "$TMP/tools/engine.py")")"
-if printf '%s' "$out" | grep -q additionalContext && ! printf '%s' "$out" | grep -q permissionDecision; then ok "T6 nudge mode は止めずに知らせる"
+if grep -q additionalContext <<< "$out" && ! grep -q permissionDecision <<< "$out"; then ok "T6 nudge mode は止めずに知らせる"
 else ng "T6: ${out:-silent}"; fi
 
 out="$(printf 'not json' | python3 "$HOOK"; echo "rc=$?")"
@@ -54,15 +54,15 @@ if [ "$out" = "rc=0" ]; then ok "T7 壊れた入力は黙って rc 0"; else ng "
 o1="$(run "$(edit_json s8 Edit "$TMP/tools/engine.py" a b)")"
 o2="$(run "$(edit_json s8 Edit "$TMP/tools/engine.py" c d)")"
 o3="$(run "$(edit_json s8 Edit "$TMP/tools/engine.py" e f)")"
-if printf '%s' "$o1" | grep -q deny && printf '%s' "$o2" | grep -q deny && printf '%s' "$o3" | grep -q deny \
-   && printf '%s' "$o2" | grep -q "再送がまだ無い"; then
+if grep -q deny <<< "$o1" && grep -q deny <<< "$o2" && grep -q deny <<< "$o3" \
+   && grep -q "再送がまだ無い" <<< "$o2"; then
   ok "T8 止めた後、 再送の前に来た別の Edit も止める (同じ message の 2 本目以降)"
 else ng "T8: o1=${o1:-silent} o2=${o2:-silent} o3=${o3:-silent}"; fi
 
 o4="$(run "$(edit_json s8 Edit "$TMP/tools/engine.py" c d)")"
 o5="$(run "$(edit_json s8 Edit "$TMP/tools/engine.py" a b)")"
 o6="$(run "$(edit_json s8 Edit "$TMP/tools/engine.py" c d)")"
-if printf '%s' "$o4" | grep -q deny && [ -z "$o5" ] && [ -z "$o6" ]; then
+if grep -q deny <<< "$o4" && [ -z "$o5" ] && [ -z "$o6" ]; then
   ok "T9 通るのは止めた Edit の再送だけ、 通った後はこの file を止めない"
 else ng "T9: o4=${o4:-silent} o5=${o5:-silent} o6=${o6:-silent}"; fi
 
@@ -70,7 +70,7 @@ o7="$(run "$(edit_json s10 Edit "$TMP/tools/engine.py" a b)")"
 sleep 1; printf 'print(9)\n' > "$TMP/tools/engine.py.wip"; mv -f "$TMP/tools/engine.py.wip" "$TMP/tools/engine.py"
 o8="$(run "$(edit_json s10 Edit "$TMP/tools/engine.py" x y)")"
 o9="$(run "$(edit_json s10 Edit "$TMP/tools/engine.py" x y)")"
-if printf '%s' "$o7" | grep -q deny && printf '%s' "$o8" | grep -q "呼び元" && [ -z "$o9" ]; then
+if grep -q deny <<< "$o7" && grep -q "呼び元" <<< "$o8" && [ -z "$o9" ]; then
   ok "T10 止めた後に file が別の手段で変わったら、 控えを捨てて改めて 1 回止める (閉じ込めない)"
 else ng "T10: o7=${o7:-silent} o8=${o8:-silent} o9=${o9:-silent}"; fi
 

@@ -101,7 +101,7 @@ expect_block() {
     FAILED_CASES="${FAILED_CASES}  [exit!=1] $name (exit=$exit_code)\n"
     return
   fi
-  if ! echo "$stderr_out" | grep -q "commit rejected"; then
+  if ! grep -q "commit rejected" <<< "$stderr_out"; then
     FAIL=$((FAIL+1))
     FAILED_CASES="${FAILED_CASES}  [no-reject-msg] $name\n"
     return
@@ -152,12 +152,12 @@ expect_in_repo() {
     FAILED_CASES="${FAILED_CASES}  [exit=$exit_code want=$want] $name\n"
     return
   fi
-  if [ "$want" = "1" ] && ! echo "$stderr_out" | grep -q "message-amounts: BLOCK"; then
+  if [ "$want" = "1" ] && ! grep -q "message-amounts: BLOCK" <<< "$stderr_out"; then
     FAIL=$((FAIL+1))
     FAILED_CASES="${FAILED_CASES}  [no-amount-heading] $name\n"
     return
   fi
-  if [ "$want" = "1" ] && echo "$stderr_out" | grep -q "CLAUDE_MESSAGE_AMOUNT_GUARD"; then
+  if [ "$want" = "1" ] && grep -q "CLAUDE_MESSAGE_AMOUNT_GUARD" <<< "$stderr_out"; then
     FAIL=$((FAIL+1))
     FAILED_CASES="${FAILED_CASES}  [block text shows the bypass] $name\n"
     return
@@ -339,7 +339,7 @@ if command -v python3 >/dev/null 2>&1 && [ -f "$(dirname "$RUNNER")/check-activi
   af_msg="$TMPDIR_TEST/msg-af-$RANDOM.txt"
   printf '%s' "Fix the form used on 20""31-04-02 for the ""応募""" > "$af_msg"
   af_err="$("$RUNNER" "$af_msg" message 2>&1 >/dev/null)"; af_rc=$?
-  if [ "$af_rc" = "0" ] && printf '%s' "$af_err" | grep -q '\[activity-facts\]'; then PASS=$((PASS+1)); else
+  if [ "$af_rc" = "0" ] && grep -q '\[activity-facts\]' <<< "$af_err"; then PASS=$((PASS+1)); else
     FAIL=$((FAIL+1)); FAILED_CASES="${FAILED_CASES}  [exit=$af_rc, warning shown?] pass-activity-fact-warn-only-in-message\n"; fi
   rm -f "$MOCK_LAYER/activity-fact-terms.txt"
 fi
@@ -401,7 +401,7 @@ if command -v python3 >/dev/null 2>&1 && [ -f "$(dirname "$RUNNER")/check-studen
   printf 'import sys\nsys.exit(1)\n' > "$SID_FAKE/check-student-identifiers.py"
   crash_msg="$TMPDIR_TEST/msg-crash-$RANDOM.txt"; printf '%s' "fix: see $SID_ID" > "$crash_msg"
   crash_err="$(cd "$PRIV" && bash "$SID_FAKE/commit-msg-leak-guard-runner.sh" "$crash_msg" message 2>&1 >/dev/null)"; crash_rc=$?
-  if [ "$crash_rc" = "0" ] && printf '%s' "$crash_err" | grep -q '学生の識別子の検査が異常終了'; then PASS=$((PASS+1)); else
+  if [ "$crash_rc" = "0" ] && grep -q '学生の識別子の検査が異常終了' <<< "$crash_err"; then PASS=$((PASS+1)); else
     FAIL=$((FAIL+1)); FAILED_CASES="${FAILED_CASES}  [exit=$crash_rc, line shown?] pass-student-id-engine-crash-is-not-a-block\n"; fi
 fi
 
@@ -429,9 +429,9 @@ printf '%s\n' '# 範囲の宣言 (この行は読まない)' '# all' > "$SCOPE"
 s0b "pass-0b-literal-scope-comment-only" 0 "update MOCK_SECRET_TERM_ALPHA configuration"
 printf '%s\n' '# 範囲の宣言' 'all' > "$SCOPE"
 s0b "block-0b-ascii-literal-in-private-repo" 1 "update MOCK_SECRET_TERM_ALPHA configuration"
-if printf '%s' "$S0B_ERR" | grep -q 'commit rejected'; then PASS=$((PASS+1)); else
+if grep -q 'commit rejected' <<< "$S0B_ERR"; then PASS=$((PASS+1)); else
   FAIL=$((FAIL+1)); FAILED_CASES="${FAILED_CASES}  [no-reject-msg] block-0b-ascii-literal-in-private-repo\n"; fi
-if printf '%s' "$S0B_ERR" | grep -q -e 'MOCK_SECRET_TERM_ALPHA' -e 'CLAUDE_COMMIT_NAME_GUARD'; then
+if grep -q -e 'MOCK_SECRET_TERM_ALPHA' -e 'CLAUDE_COMMIT_NAME_GUARD' <<< "$S0B_ERR"; then
   FAIL=$((FAIL+1)); FAILED_CASES="${FAILED_CASES}  [echoes term or bypass] block-0b-output-hides-term-and-bypass\n"; else PASS=$((PASS+1)); fi
 s0b "block-0b-nonascii-literal-in-private-repo" 1 "記録: モック秘語さんへ返信した"
 s0b "block-0b-literal-in-body-line" 1 "inbox: 返事を記録

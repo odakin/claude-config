@@ -30,12 +30,12 @@ out="$(run "$R" 'git pull -q --rebase --autostash && git push -q')"
 
 printf 'b\n' >> "$R/a.md"
 out="$(run "$R" 'git pull -q --rebase --autostash && git push -q')"
-if printf '%s' "$out" | grep -q '"permissionDecision": "deny"' && printf '%s' "$out" | grep -q 'a.md' && printf '%s' "$out" | grep -q 'rev-list'; then
+if grep -q '"permissionDecision": "deny"' <<< "$out" && grep -q 'a.md' <<< "$out" && grep -q 'rev-list' <<< "$out"; then
   ok "T2 未 commit の変更がある tree の autostash は deny (path と直し方つき)"
 else ng "T2: ${out:-silent}"; fi
 
 out="$(run "$R" 'git stash')"
-printf '%s' "$out" | grep -q '"permissionDecision": "deny"' && ok "T3 素の git stash は deny" || ng "T3: ${out:-silent}"
+grep -q '"permissionDecision": "deny"' <<< "$out" && ok "T3 素の git stash は deny" || ng "T3: ${out:-silent}"
 
 out="$(run "$R" 'git stash list')"
 [ -z "$out" ] && ok "T4 git stash list は通す" || ng "T4 鳴った: $out"

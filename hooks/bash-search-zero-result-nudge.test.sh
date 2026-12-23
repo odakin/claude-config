@@ -35,7 +35,7 @@ assert_fire() {
   sdir="$(mktemp -d)"
   out="$(printf '%s' "$input" | BASH_SEARCH_NUDGE_STATE_DIR="$sdir" BASH_SEARCH_NUDGE_WINDOW=0 "$HOOK" 2>/dev/null)" || true
   rm -rf "$sdir" 2>/dev/null || true
-  if printf '%s' "$out" | grep -qF "$MARKER"; then actual=1; fi
+  if grep -qF "$MARKER" <<< "$out"; then actual=1; fi
   if [ "$actual" = "$expect" ]; then
     pass=$((pass+1)); results+=("✅ $label")
   else
@@ -140,7 +140,7 @@ in_a='{"tool_name":"Bash","tool_input":{"command":"grep -rn needle /tmp/demo-rep
 out1="$(printf '%s' "$in_a" | BASH_SEARCH_NUDGE_STATE_DIR="$sdir" BASH_SEARCH_NUDGE_WINDOW=9999 "$HOOK" 2>/dev/null)" || true
 out2="$(printf '%s' "$in_a" | BASH_SEARCH_NUDGE_STATE_DIR="$sdir" BASH_SEARCH_NUDGE_WINDOW=9999 "$HOOK" 2>/dev/null)" || true
 rm -rf "$sdir" 2>/dev/null || true
-if printf '%s' "$out1" | grep -qF "$MARKER" && ! printf '%s' "$out2" | grep -qF "$MARKER"; then
+if grep -qF "$MARKER" <<< "$out1" && ! grep -qF "$MARKER" <<< "$out2"; then
   pass=$((pass+1)); results+=("✅ R1: rate limit — 1 回目 fire / 窓内 2 回目 silent")
 else
   fail=$((fail+1)); results+=("❌ R1: rate limit (out1=$(printf '%s' "$out1" | grep -cF "$MARKER") out2=$(printf '%s' "$out2" | grep -cF "$MARKER"))")
@@ -148,7 +148,7 @@ fi
 
 # === FORCE bypass ===
 out="$(printf '%s' '{"tool_name":"Read","tool_response":"hits everywhere"}' | BASH_SEARCH_NUDGE_FORCE=1 "$HOOK" 2>/dev/null)" || true
-if printf '%s' "$out" | grep -qF "$MARKER"; then
+if grep -qF "$MARKER" <<< "$out"; then
   pass=$((pass+1)); results+=("✅ F1: FORCE bypass fires on any tool")
 else
   fail=$((fail+1)); results+=("❌ F1: FORCE bypass failed")
@@ -212,12 +212,12 @@ c_in="$(c_input "grep -c needle $(q "$CDIR/bad.txt")")"
 out1="$(printf '%s' "$c_in" | BASH_SEARCH_NUDGE_STATE_DIR="$sdir" BASH_SEARCH_NUDGE_WINDOW=9999 "$HOOK" 2>/dev/null)" || true
 out2="$(printf '%s' "$c_in" | BASH_SEARCH_NUDGE_STATE_DIR="$sdir" BASH_SEARCH_NUDGE_WINDOW=9999 "$HOOK" 2>/dev/null)" || true
 rm -rf "$sdir" 2>/dev/null || true
-if printf '%s' "$out1" | grep -qF 'detector: C' && ! printf '%s' "$out2" | grep -qF 'detector: C'; then
+if grep -qF 'detector: C' <<< "$out1" && ! grep -qF 'detector: C' <<< "$out2"; then
   pass=$((pass+1)); results+=("✅ C21: A の窓の中でも 1 回出て、 C の窓の中は 2 回目を出さない")
 else
   fail=$((fail+1)); results+=("❌ C21: rate limit (out1=$(printf '%s' "$out1" | grep -cF 'detector: C') out2=$(printf '%s' "$out2" | grep -cF 'detector: C'))")
 fi
-if printf '%s' "$out1" | grep -qF 'command grep か grep -a で読み直す' && printf '%s' "$out1" | grep -qF 'bad.txt'; then
+if grep -qF 'command grep か grep -a で読み直す' <<< "$out1" && grep -qF 'bad.txt' <<< "$out1"; then
   pass=$((pass+1)); results+=("✅ C22: 読み直し方と file の名前を出す")
 else
   fail=$((fail+1)); results+=("❌ C22: 読み直し方か file の名前が出ていない")

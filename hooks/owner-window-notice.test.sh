@@ -54,10 +54,10 @@ run() { printf '%s' "$1" | bash "$HOOK"; }
 ev() { python3 -c 'import json,sys; print(json.dumps({"session_id": sys.argv[1], "hook_event_name": "PreToolUse", "tool_name": sys.argv[2], "tool_input": json.loads(sys.argv[3])}))' "$S" "$1" "$2"; }
 
 out="$(run "$(ev SendMessage '{"to": "reader", "message": "another agenda"}')")"
-if printf '%s' "$out" | grep -q 'owner-driven-window-no-funnel' && printf '%s' "$out" | grep -q '"additionalContext"'; then
+if grep -q 'owner-driven-window-no-funnel' <<< "$out" && grep -q '"additionalContext"' <<< "$out"; then
   ok "T1 本人が話している窓への SendMessage で鳴る (additionalContext)"
 else ng "T1: ${out:-silent}"; fi
-printf '%s' "$out" | grep -q 'permissionDecision' && ng "T2 permissionDecision を出した: $out" || ok "T2 止めない (permissionDecision を出さない)"
+grep -q 'permissionDecision' <<< "$out" && ng "T2 permissionDecision を出した: $out" || ok "T2 止めない (permissionDecision を出さない)"
 
 out="$(run "$(ev SendMessage '{"to": "uds:/tmp/owt/2000.sock", "message": "x"}')")"
 [ -z "$out" ] && ok "T3 同じ宛先は 1 時間に 1 回 (宛先の書き方が違っても同じ session)" || ng "T3 鳴った: $out"
@@ -71,7 +71,7 @@ out="$(run "$(ev SendMessage '{"to": "launched", "message": "x"}')")"
 export OWNER_WINDOW_NOTICE_STATE_DIR="$TMP/state2"
 NOTE="python3 $TMP/board/scripts/board.py note --agent claude --session $S --request 20260101T000000Z-claude-aaaaaa --project p --policy ordinary --summary 'another agenda'"
 out="$(run "$(ev Bash "$(python3 -c 'import json,sys; print(json.dumps({"command": sys.argv[1]}))' "$NOTE")")")"
-printf '%s' "$out" | grep -q 'reader' && ok "T5 窓の役割に宛てた掲示板の note で鳴る (claim から session を引く)" || ng "T5: ${out:-silent}"
+grep -q 'reader' <<< "$out" && ok "T5 窓の役割に宛てた掲示板の note で鳴る (claim から session を引く)" || ng "T5: ${out:-silent}"
 
 # board.py を含まない Bash は engine を起動しない (起動したら印を残す偽の engine で確かめる)
 cat > "$TMP/fake-engine.py" <<'PY'

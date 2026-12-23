@@ -40,7 +40,7 @@ echo "=== §A logic tests ==="
 
 # A1. SessionStart event → FIRE
 out="$(printf '%s' '{"hook_event_name":"SessionStart","source":"startup"}' | "$HOOK" 2>&1)" || true
-if printf '%s' "$out" | grep -q '🔌 MCP scope reminder'; then
+if grep -q '🔌 MCP scope reminder' <<< "$out"; then
   pass=$((pass+1)); results+=("✅ A1: SessionStart → fires")
 else
   fail=$((fail+1)); results+=("❌ A1: SessionStart → did not fire")
@@ -56,7 +56,7 @@ fi
 
 # A3. FORCE bypass: arbitrary stdin でも FIRE
 out="$(printf '%s' 'not-json' | CLAUDE_MCP_SCOPE_FORCE=1 "$HOOK" 2>&1)" || true
-if printf '%s' "$out" | grep -q '🔌 MCP scope reminder'; then
+if grep -q '🔌 MCP scope reminder' <<< "$out"; then
   pass=$((pass+1)); results+=("✅ A3: FORCE bypass → fires")
 else
   fail=$((fail+1)); results+=("❌ A3: FORCE bypass → did not fire")
@@ -74,7 +74,7 @@ fi
 
 # A5. system-reminder tag を出す (= Claude が context として認識する形式)
 out="$(printf '%s' '{"hook_event_name":"SessionStart","source":"startup"}' | "$HOOK")"
-if printf '%s' "$out" | grep -q '<system-reminder>' && printf '%s' "$out" | grep -q '</system-reminder>'; then
+if grep -q '<system-reminder>' <<< "$out" && grep -q '</system-reminder>' <<< "$out"; then
   pass=$((pass+1)); results+=("✅ A5: system-reminder tags present")
 else
   fail=$((fail+1)); results+=("❌ A5: system-reminder tags missing")
@@ -92,7 +92,7 @@ fi
 # A7. desktop frontend detection
 out="$(CLAUDE_CODE_ENTRYPOINT=claude-desktop printf '%s' '{"hook_event_name":"SessionStart","source":"startup"}' | "$HOOK" 2>&1)"
 out2="$(CLAUDE_CODE_ENTRYPOINT=claude-desktop bash -c 'printf "%s" "{\"hook_event_name\":\"SessionStart\",\"source\":\"startup\"}" | "$1"' _ "$HOOK" 2>&1)"
-if printf '%s' "$out2" | grep -q 'claude-desktop 検出'; then
+if grep -q 'claude-desktop 検出' <<< "$out2"; then
   pass=$((pass+1)); results+=("✅ A7: desktop frontend detected")
 else
   fail=$((fail+1)); results+=("❌ A7: desktop frontend detection failed")
@@ -144,7 +144,7 @@ missing=""
 scope_keys=("session-active" "universal claim" "Verified scope" "NOT verified")
 [ "$REGISTERED_GMAIL" = 0 ] || scope_keys+=("Gmail account")
 for key in "${scope_keys[@]}"; do
-  if ! printf '%s' "$out" | grep -q "$key"; then
+  if ! grep -q "$key" <<< "$out"; then
     missing="$missing [$key]"
   fi
 done
@@ -164,7 +164,7 @@ out="$(printf '%s' '{"hook_event_name":"SessionStart","source":"startup"}' | "$H
 # D1. capability block の鍵概念が全部出る
 missing_d=""
 for key in "write/send capability" "send_email" "アプリ内蔵 connector" "account-direct.py"; do
-  if ! printf '%s' "$out" | grep -qF "$key"; then
+  if ! grep -qF "$key" <<< "$out"; then
     missing_d="$missing_d [$key]"
   fi
 done
@@ -175,7 +175,7 @@ else
 fi
 
 # D2. 「read-only」 と書かず「send 不可」 と正確に framing している (= 起票 plan の誤 framing 修正)
-if printf '%s' "$out" | grep -qF 'send 不可' && printf '%s' "$out" | grep -qF 'draft 作成'; then
+if grep -qF 'send 不可' <<< "$out" && grep -qF 'draft 作成' <<< "$out"; then
   pass=$((pass+1)); results+=("✅ D2: 「send 不可」 + draft 可 と正確に framing (read-only と誤記しない)")
 else
   fail=$((fail+1)); results+=("❌ D2: capability の正確 framing 欠落")
@@ -183,7 +183,7 @@ fi
 
 # D3. KNOWN_GMAIL がある machine では send route に alias 列が出る / 無い machine でも fail-open
 if [ "$REGISTERED_GMAIL" = 1 ]; then
-  if printf '%s' "$out" | grep -qF 'register 済 alias:'; then
+  if grep -qF 'register 済 alias:' <<< "$out"; then
     pass=$((pass+1)); results+=("✅ D3: standalone alias 登録 machine で send route に alias 列挙")
   else
     fail=$((fail+1)); results+=("❌ D3: alias 登録あるのに send route に列挙なし")
@@ -196,7 +196,7 @@ fi
 # D4. 返信の経路を send 経路と別に案内している (= 返信に使えない経路だけを指さない)
 missing_d4=""
 for key in "--reply-to-message" "send_mail.py" "thread が割れ" "threading 引数"; do
-  if ! printf '%s' "$out" | grep -qF -- "$key"; then
+  if ! grep -qF -- "$key" <<< "$out"; then
     missing_d4="$missing_d4 [$key]"
   fi
 done

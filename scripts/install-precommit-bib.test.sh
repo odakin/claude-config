@@ -49,7 +49,7 @@ R="$TMP/p1"; mkrepo "$R"
 bash "$SUT" "$R" >/dev/null 2>&1
 [ -L "$R/.git/hooks/pre-commit" ] && [ "$R/.git/hooks/pre-commit" -ef "$SRC" ] && ok "linked" || ng "not linked"
 out="$(bash "$SUT" "$R" 2>&1)"
-echo "$out" | grep -q "Already up to date: 1 repos" && ok "re-run is up to date" || ng "re-run output: $out"
+grep -q "Already up to date: 1 repos" <<< "$out" && ok "re-run is up to date" || ng "re-run output: $out"
 
 echo "=== P2: link installed by the repo's own installer is kept ==="
 R="$TMP/p2"; declared_repo "$R"
@@ -59,7 +59,7 @@ out="$(bash "$SUT" "$R" 2>&1)"
 [ "$(readlink "$R/.git/hooks/pre-commit")" = "$R/hooks/pre-commit" ] && ok "link target kept" || ng "link changed -> $(readlink "$R/.git/hooks/pre-commit")"
 [ "$(cat "$R/hooks/pre-commit")" = "$before" ] && ok "tracked hook content unchanged" || ng "tracked hook rewritten"
 no_bak "$R" && ok "no backup" || ng "backup created"
-echo "$out" | grep -q "chains pre-commit-bib" && ok "reports the chain" || ng "output: $out"
+grep -q "chains pre-commit-bib" <<< "$out" && ok "reports the chain" || ng "output: $out"
 bash "$SUT" --check "$R" >/dev/null 2>&1 && ok "--check clean" || ng "--check flagged a working repo"
 
 echo "=== P3: another tool's untracked pre-commit is kept ==="
@@ -68,16 +68,16 @@ printf '#!/bin/sh\necho other-tool\n' > "$R/.git/hooks/pre-commit"; chmod +x "$R
 out="$(bash "$SUT" "$R" 2>&1)"
 grep -q other-tool "$R/.git/hooks/pre-commit" && [ ! -L "$R/.git/hooks/pre-commit" ] && ok "kept" || ng "replaced"
 no_bak "$R" && ok "no backup" || ng "backup created"
-echo "$out" | grep -q "does not call pre-commit-bib" && ok "reports missing chain" || ng "output: $out"
+grep -q "does not call pre-commit-bib" <<< "$out" && ok "reports missing chain" || ng "output: $out"
 
 echo "=== P4: declared repo whose slot holds pre-commit-bib (2026-09-16) ==="
 R="$TMP/p4"; declared_repo "$R"
 ln -s "$SRC" "$R/.git/hooks/pre-commit"
 out="$(bash "$SUT" "$R" 2>&1)"
 [ "$R/.git/hooks/pre-commit" -ef "$SRC" ] && ok "installer does not guess the repo hook" || ng "installer changed the slot"
-echo "$out" | grep -q "⚠ p4: the repo manages its own pre-commit, but the active pre-commit is claude-config pre-commit-bib" && ok "install mode warns" || ng "output: $out"
+grep -q "⚠ p4: the repo manages its own pre-commit, but the active pre-commit is claude-config pre-commit-bib" <<< "$out" && ok "install mode warns" || ng "output: $out"
 chk="$(bash "$SUT" --check "$R" 2>&1)"; rc=$?
-[ "$rc" -eq 1 ] && echo "$chk" | grep -q "scripts/install-hooks.sh" && ok "--check exit 1 with the repo installer" || ng "--check rc=$rc: $chk"
+[ "$rc" -eq 1 ] && grep -q "scripts/install-hooks.sh" <<< "$chk" && ok "--check exit 1 with the repo installer" || ng "--check rc=$rc: $chk"
 bash "$R/scripts/install-hooks.sh"
 bash "$SUT" --check "$R" >/dev/null 2>&1 && ok "--check clean after the repo installer" || ng "--check still flags"
 
@@ -85,7 +85,7 @@ echo "=== P5: fresh clone of a declared repo ==="
 R="$TMP/p5"; declared_repo "$R"
 out="$(bash "$SUT" "$R" 2>&1)"
 [ ! -e "$R/.git/hooks/pre-commit" ] && [ ! -L "$R/.git/hooks/pre-commit" ] && ok "pre-commit-bib not installed" || ng "something installed"
-echo "$out" | grep -q "active pre-commit is missing" && ok "warns" || ng "output: $out"
+grep -q "active pre-commit is missing" <<< "$out" && ok "warns" || ng "output: $out"
 bash "$SUT" --check "$R" >/dev/null 2>&1; [ $? -eq 1 ] && ok "--check exit 1" || ng "--check did not flag"
 
 echo "=== P6: relative link to a tracked repo hook without chain ==="
@@ -108,7 +108,7 @@ bash "$SUT" "$R" >/dev/null 2>&1
 bash "$SUT" --check "$R" >/dev/null 2>&1 && ok "--check clean" || ng "--check flagged"
 R2="$TMP/p7b"; mkrepo "$R2"; mkdir -p "$R2/.githooks"; repo_hook "$R2/.githooks/pre-commit"; commit_all "$R2"
 chk="$(bash "$SUT" --check "$R2" 2>&1)"  # exit 1 は想定どおり (pipefail 下で pipe にすると grep の成否が消える)
-echo "$chk" | grep -q "core.hooksPath .githooks" && ok "fresh clone: --check suggests hooksPath" || ng "no hooksPath suggestion: $chk"
+grep -q "core.hooksPath .githooks" <<< "$chk" && ok "fresh clone: --check suggests hooksPath" || ng "no hooksPath suggestion: $chk"
 
 echo "=== P8: our old copy / stale link are refreshed ==="
 R="$TMP/p8"; mkrepo "$R"
@@ -137,7 +137,7 @@ R="$TMP/p11"; mkrepo "$R"
 PRECOMMIT_BIB_OS=MINGW64_NT bash "$SUT" "$R" >/dev/null 2>&1
 [ -f "$R/.git/hooks/pre-commit" ] && [ ! -L "$R/.git/hooks/pre-commit" ] && cmp -s "$R/.git/hooks/pre-commit" "$SRC" && ok "copied" || ng "not copied"
 out="$(PRECOMMIT_BIB_OS=MINGW64_NT bash "$SUT" "$R" 2>&1)"
-echo "$out" | grep -q "Already up to date: 1 repos" && ok "re-run is up to date" || ng "output: $out"
+grep -q "Already up to date: 1 repos" <<< "$out" && ok "re-run is up to date" || ng "output: $out"
 R2="$TMP/p11b"; mkrepo "$R2"
 printf '#!/bin/sh\necho other-tool\n' > "$R2/.git/hooks/pre-commit"
 PRECOMMIT_BIB_OS=MINGW64_NT bash "$SUT" "$R2" >/dev/null 2>&1

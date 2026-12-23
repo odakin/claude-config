@@ -52,7 +52,7 @@ expect_stop() {  # name, fire|silent, final_text, [needle in output]
   mktranscript "$tr" "$3"
   out="$(run_stop "$tr")"
   if [ "$2" = "fire" ]; then
-    if printf '%s' "$out" | grep -q '"decision": *"block"' && { [ -z "${4:-}" ] || printf '%s' "$out" | grep -qF -- "$4"; }; then ok "$1"
+    if grep -q '"decision": *"block"' <<< "$out" && { [ -z "${4:-}" ] || grep -qF -- "$4" <<< "$out"; }; then ok "$1"
     else ng "$1" "expect fire${4:+ with $4}, got: ${out:-silent}"; fi
   else
     if [ -z "$out" ]; then ok "$1"; else ng "$1" "expect silent, got: ${out:0:200}"; fi
@@ -97,13 +97,13 @@ out="$(printf 'not json' | bash "$HOOK")"; [ -z "$out" ] && ok "C6 入力が JSO
 
 # §D tool の面
 out="$(run_tool AskUserQuestion '{"questions":[{"question":"reviewer をこの session に移して accept してよいですか？","header":"x","options":[{"label":"移す","description":"human handover で移す"},{"label":"置く","description":"そのまま"}]}]}')"
-if printf '%s' "$out" | grep -qF '"hookEventName": "PreToolUse"' && printf '%s' "$out" | grep -qF 'additionalContext' && printf '%s' "$out" | grep -qF 'handover'; then ok "D1 選択肢 UI の作業側の語に注意 (additionalContext)"; else ng "D1" "got: ${out:0:200}"; fi
+if grep -qF '"hookEventName": "PreToolUse"' <<< "$out" && grep -qF 'additionalContext' <<< "$out" && grep -qF 'handover' <<< "$out"; then ok "D1 選択肢 UI の作業側の語に注意 (additionalContext)"; else ng "D1" "got: ${out:0:200}"; fi
 out="$(run_tool AskUserQuestion '{"questions":[{"question":"文献を引きますか？","header":"x","options":[{"label":"引く","description":"序論に 1 文"},{"label":"引かない","description":"そのまま"}]}]}')"
 [ -z "$out" ] && ok "D2 普通の語の選択肢 UI は沈黙" || ng "D2" "got: ${out:0:200}"
 out="$(run_tool mcp__ccd_turn__wrap_up '{"recap":"残りは報告書 Q19 の追記 4–8 の確認です。","ask":"一覧にしますか？","actions":[{"label":"一覧に","message":"一覧にして"}]}')"
-if printf '%s' "$out" | grep -qF 'additionalContext' && printf '%s' "$out" | grep -qF 'Q19'; then ok "D3 turn 終わりの箱の recap の符号に注意"; else ng "D3" "got: ${out:0:200}"; fi
+if grep -qF 'additionalContext' <<< "$out" && grep -qF 'Q19' <<< "$out"; then ok "D3 turn 終わりの箱の recap の符号に注意"; else ng "D3" "got: ${out:0:200}"; fi
 out="$(jq -nc '{hook_event_name:"PreToolUse", tool_name:"AskUserQuestion", tool_input:{questions:[{question:"この依頼を accept してよいですか？",header:"x",options:[{label:"はい",description:"する"}]}]}}' | DECISION_QUESTION_JARGON_TOOL_MODE=deny bash "$HOOK")"
-if printf '%s' "$out" | grep -qF '"permissionDecision": "deny"' && printf '%s' "$out" | grep -qF 'accept'; then ok "D4 deny mode は止めて理由を返す"; else ng "D4" "got: ${out:0:200}"; fi
+if grep -qF '"permissionDecision": "deny"' <<< "$out" && grep -qF 'accept' <<< "$out"; then ok "D4 deny mode は止めて理由を返す"; else ng "D4" "got: ${out:0:200}"; fi
 out="$(run_tool Bash '{"command":"accept W-3"}')"; [ -z "$out" ] && ok "D5 対象外の tool は沈黙" || ng "D5" "got: ${out:0:200}"
 out="$(run_tool AskUserQuestion '{"questions":[{"question":"Q14 = 赤字 4 か所を外しますか？","header":"x","options":[{"label":"外す","description":"4 か所とも"}]}]}')"
 [ -z "$out" ] && ok "D6 選択肢 UI でも説明つきの符号は通す" || ng "D6" "got: ${out:0:200}"
@@ -111,7 +111,7 @@ out="$(run_tool AskUserQuestion '{"questions":[{"question":"Q14 = 赤字 4 か�
 # §E 文面
 tr="$TMP/e1.jsonl"; mktranscript "$tr" "この依頼を accept してよいですか？"
 out="$(run_stop "$tr")"
-if printf '%s' "$out" | grep -qF '短い追記' && ! printf '%s' "$out" | grep -qF '同じ内容で終了' && printf '%s' "$out" | grep -qF 'concise-output.md#decision-questions'; then ok "E1 差し戻しは問いの部分の短い追記を求め、 正本を名指す"; else ng "E1" "got: ${out:0:300}"; fi
+if grep -qF '短い追記' <<< "$out" && ! grep -qF '同じ内容で終了' <<< "$out" && grep -qF 'concise-output.md#decision-questions' <<< "$out"; then ok "E1 差し戻しは問いの部分の短い追記を求め、 正本を名指す"; else ng "E1" "got: ${out:0:300}"; fi
 
 # §F engine の selftest
 if python3 "$ENGINE" --selftest >/dev/null 2>&1; then ok "F1 engine --selftest"; else ng "F1 engine --selftest" "$(python3 "$ENGINE" --selftest 2>&1 | grep '❌' | head -3)"; fi
@@ -131,7 +131,7 @@ mkboxturn() {  # path, final_text, ask
 }
 tr="$TMP/g4.jsonl"; mkboxturn "$tr" "文案は note に置きました。" "序論の文を変えますか？"
 out="$(run_stop "$tr")"
-printf '%s' "$out" | grep -q '"decision": *"block"' && printf '%s' "$out" | grep -qF "$SHOW_MARK" && ok "G4 箱の ask が対なしで問えば鳴る" || ng "G4" "got: ${out:-silent}"
+grep -q '"decision": *"block"' <<< "$out" && grep -qF "$SHOW_MARK" <<< "$out" && ok "G4 箱の ask が対なしで問えば鳴る" || ng "G4" "got: ${out:-silent}"
 tr="$TMP/g5.jsonl"; mkboxturn "$tr" $'並べます。\n- 今: The old sentence stays here.\n- 案: The new sentence goes here.' "序論の文を変えますか？"
 out="$(run_stop "$tr")"; [ -z "$out" ] && ok "G5 箱で問い、 締めの返事に対を並べれば通す" || ng "G5" "got: ${out:0:200}"
 mkchain() {  # path, feedback_text, addendum_text
@@ -145,7 +145,7 @@ $2" '{type:"user", isMeta:true, message:{content:[{type:"text", text:$f}]}}'
 }
 tr="$TMP/g6.jsonl"; mkchain "$tr" "🔗 別の hook の差し戻し" "追記: 題を見直しますか？ 推す案は「A new look at an old problem」 です。"
 out="$(run_stop "$tr" true)"
-printf '%s' "$out" | grep -qF "$SHOW_MARK" && ok "G6 他の hook の差し戻しの続きの追記も見る" || ng "G6" "got: ${out:-silent}"
+grep -qF "$SHOW_MARK" <<< "$out" && ok "G6 他の hook の差し戻しの続きの追記も見る" || ng "G6" "got: ${out:-silent}"
 tr="$TMP/g7.jsonl"; mkchain "$tr" "🗣 $SHOW_MARK: 原稿の 題 の文を…" "追記: 題を見直しますか？"
 out="$(run_stop "$tr" true)"; [ -z "$out" ] && ok "G7 自分が差し戻した続きは黙る" || ng "G7" "got: ${out:0:200}"
 tr="$TMP/g8.jsonl"; mkchain "$tr" "🔗 別の hook の差し戻し" "追記: この依頼を accept してよいですか？"
@@ -153,12 +153,12 @@ out="$(run_stop "$tr" true)"; [ -z "$out" ] && ok "G8 差し戻しの続きで�
 tr="$TMP/g9.jsonl"; mktranscript "$tr" "この依頼を accept してよいですか？ 要旨の文も変えますか？"
 out="$(run_stop "$tr")"
 c="$(printf '%s' "$out" | grep -c '"decision": *"block"')"
-[ "$c" = "1" ] && printf '%s' "$out" | grep -qF 'accept' && printf '%s' "$out" | grep -qF "$SHOW_MARK" && ok "G9 2 つの検査は 1 つの差し戻しにまとめる" || ng "G9" "got: ${out:0:300}"
+[ "$c" = "1" ] && grep -qF 'accept' <<< "$out" && grep -qF "$SHOW_MARK" <<< "$out" && ok "G9 2 つの検査は 1 つの差し戻しにまとめる" || ng "G9" "got: ${out:0:300}"
 tr="$TMP/g10.jsonl"; mktranscript "$tr" "要旨の文を変えますか？"
 out="$(jq -nc --arg p "$tr" '{hook_event_name:"Stop", transcript_path:$p}' | DECISION_QUESTION_JARGON_TERMS="$TMP/no-terms.txt" DECISION_QUESTION_JARGON_EXT="$TMP/no-ext.txt" bash "$HOOK")"
-printf '%s' "$out" | grep -qF "$SHOW_MARK" && ok "G10 語の一覧が無くても変える文の検査は動く" || ng "G10" "got: ${out:-silent}"
+grep -qF "$SHOW_MARK" <<< "$out" && ok "G10 語の一覧が無くても変える文の検査は動く" || ng "G10" "got: ${out:-silent}"
 out="$(run_tool mcp__ccd_turn__wrap_up '{"recap":"文案を作りました。","ask":"要旨の言い方を変えますか？","actions":[{"label":"変える"}]}')"
-if printf '%s' "$out" | grep -qF 'additionalContext' && printf '%s' "$out" | grep -qF "$SHOW_MARK" && printf '%s' "$out" | grep -qF '締めの返事'; then ok "G11 箱の ask の注意は締めの返事に向ける"; else ng "G11" "got: ${out:0:200}"; fi
+if grep -qF 'additionalContext' <<< "$out" && grep -qF "$SHOW_MARK" <<< "$out" && grep -qF '締めの返事' <<< "$out"; then ok "G11 箱の ask の注意は締めの返事に向ける"; else ng "G11" "got: ${out:0:200}"; fi
 out="$(run_tool mcp__ccd_turn__wrap_up '{"recap":"要旨をおすすめどおり当てました。","actions":[{"label":"次へ"}]}')"
 [ -z "$out" ] && ok "G12 箱の recap だけなら黙る" || ng "G12" "got: ${out:0:200}"
 
