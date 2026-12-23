@@ -569,6 +569,13 @@ LuaTeX-ja は英数字と和文の間に空き (xkanjiskip) を入れる。 半�
 - **直し方**: 年を外し、 日付ごと `howpublished = "Unpublished note, 1 January 2026"` と大文字で始めて書く = 「“Title.” Unpublished note, 1 January 2026.」 (年は 1 回、 ピリオドの後は大文字)。 題が引用符とピリオドで閉じるのは、 同じ bst が `@unpublished` 型に使う書き方と同じ。 年を外して `howpublished` を小文字のまま書くと、 題のピリオドの後に小文字が残る (実測)。
 - 同じ bib を読む文書 (正の版・訳・前の候補) は、 組み直すとどれもこの形になる = 直した turn に、 その項目を引く文書を数える (`grep -l '<key>' *.tex`)。
 
+## <a id="bst-article-without-journal"></a>JHEP.bst は、 `journal` の無い `@article` の番号と年を黙って捨てる — 報告書 (設計報告書・yellow report など) の書誌
+
+- **症状**: 文献表が「編者 eds., *Title*, .」 と終わり、 報告書の番号と年が出ない。 repo に写した古い版 (ver. 2.7) では編者も出ず、 「*Title*, .」 だけになる (どちらも実測)。 bib には `editor`・`reportNumber`・`year` が在る。 bibtex の警告は `empty author` の 1 行だけで、 LaTeX の記録は警告 0 のまま。
+- **原因**: INSPIRE は、 編者だけが在る報告書も `@article` で書き出すことがある。 この bst の `@article` は、 年を `journal` と組で出すので、 `journal` が無ければ年を出さず、 `reportNumber` はどの型でも読まない。 編者も落ちるなら、 repo の bst が古い写し = 正本の md5 と照らす ([#bibliography-style](#bibliography-style) の vendor の項)。
+- **直し方**: `@book` に替え、 `publisher`・`address`・`series`・`number` (報告書の番号) を足す = 編者・題・番号・発行元・年・DOI が出る。 `month` は「6, 2004」 のような印字になるので外す。 `@techreport` (`institution`・`number`) でも番号と年は出るが、 編者は `author` に書かないと出ない (どちらも実測)。
+- **見つけ方**: bibtex の記録の `empty author` を 0 にする。 組んだ PDF の文献表で「, .」 を引く (`pdftotext <pdf> - | grep -n ', \.'`)。
+
 ## <a id="figure-table-shared-counter"></a>図と表を 1 本の通し番号にする (jsclasses・ltjsbook)
 
 - `\let\c@table\c@figure` (`\makeatletter` の中で) で表が図の counter を使う。 番号の見た目は `\thefigure` と `\thetable` を同じ形に定義する
