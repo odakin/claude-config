@@ -27,13 +27,20 @@ Why: 掲示板の Codex の worker は、 掲示板の起動側が `codex queue`
                                       1 = 確かめられない
 
 置き換わった文が残る窓の数は機械ごとに違う (もう 1 台は、 その機械で scan を打つ)。 起動文の 1 文を変える commit を
-入れたら、 REPLACED に 1 行足し、 各機械で scan → notice --send を回すまでが 1 単位。
+入れたら、 REPLACED に 1 行足し、 各機械で scan → notice --send を回すまでが 1 単位。 足し忘れは自己試験が落として
+知らせる: 起動文の指紋 (CURRENT_TEXT) が、 隣の掲示板の道具が今書く文と違えば落ちる (実測: 足す決まりは契約の 1 文に
+しか無く、 起動文を変えた窓がそれを読まなければ、 古い起動文の窓に知らせが届かないままだった)。 落ちたら、 開いた窓が従う文を
+置き換えたのかを見て、 置き換えたなら REPLACED に足し、 どちらでも `fingerprint` の値で CURRENT_TEXT を書き直す。
+
+  fingerprint                         隣の掲示板の道具が今書く起動文の指紋と、 記録の指紋 (CURRENT_TEXT) を出す。 違えば 1
+
 正本 = ai-collaboration board/CONTRACT.md#codex-worker-wrap-readiness (起動文の締めの段)。 Codex の窓の記録の読み方 =
 lib/codex_threads.py (queue の経路と lock の読み方)。
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -67,6 +74,9 @@ REPLACED = (
      "after": ("次に本人が締め (wrap) を頼んだら、 今の文のとおり締めを最後まで回し、 残る担当と検収はそのまま持って"
                "報告に並べる。 窓を閉じる段 (wrap-close の終わり・archive) は今までどおり残りで止まる。")},
 )
+
+# 台帳を最後に見直したときの起動文の指紋 (generator_fingerprint の値)。 起動文を変えた commit の後に書き直す。
+CURRENT_TEXT = "dcd01499594975d0"
 
 
 # ---------------------------------------------------------------- the thread's own record
@@ -157,6 +167,27 @@ def generator_text(engine: Path) -> str | None:
             sys.path.remove(str(board.parent))
         except ValueError:
             pass
+
+
+def generator_fingerprint(engine: Path) -> str | None:
+    """その道具が今書く起動文の指紋 (空白と、 道具の置き場の違いを除いた SHA-256 の頭 16 字)。 読み込めなければ None。"""
+    text = generator_text(engine)
+    if text is None:
+        return None
+    for base, name in ((engine, "ENGINE"), (engine.resolve(), "ENGINE"), (engine.resolve().parent, "WORKSPACE")):
+        text = text.replace(str(base), name)
+    return hashlib.sha256(" ".join(text.split()).encode("utf-8")).hexdigest()[:16]
+
+
+def fingerprint_lines(engine: Path, recorded: str = CURRENT_TEXT) -> tuple[int, list[str]]:
+    now = generator_fingerprint(engine)
+    if now is None:
+        return 2, [f"起動文を読めない ({engine})"]
+    if now == recorded:
+        return 0, [f"今の起動文 {now} = 記録と同じ"]
+    return 1, [f"今の起動文 {now} が、 台帳を見直したときの記録 {recorded} と違う = 起動文が変わった。",
+               "開いた窓が従う文を置き換えたなら REPLACED に 1 行足して各機械で scan → notice --send、"
+               f" どちらでも CURRENT_TEXT を {now} に書き直す (冒頭の説明)"]
 
 
 def _git(engine: Path, *args: str) -> subprocess.CompletedProcess | None:
@@ -426,6 +457,15 @@ def _selftest() -> int:
            sent and seen == [[str(cli), "queue", "--thread", ids["a"], "--message", text]])
         refused, _msg = send_notice(ids["a"], text, lambda cmd, **k: subprocess.CompletedProcess(cmd, 2, "", "no thread"), **fake)
         ok("send (foil): a queue that exits non-zero reads as not sent", not refused)
+        same, other = engine("a start text"), engine("a start text, changed")
+        fp = generator_fingerprint(same) or "none"
+        ok("fingerprint: one start text has one fingerprint wherever the engine is, a changed one has another",
+           fp == generator_fingerprint(engine("a  start\ntext")) and fp != generator_fingerprint(other))
+        ok("fingerprint (foil): a start text that changed after the ledger was last read is reported",
+           fingerprint_lines(same, fp)[0] == 0 and fingerprint_lines(other, fp)[0] == 1)
+    if (ENGINE_DEFAULT / "board" / "board.py").is_file():   # この repo だけの checkout (CI) は掲示板の道具を隣に持たない
+        code, lines = fingerprint_lines(ENGINE_DEFAULT)
+        ok("fingerprint: the board's start text is the one this ledger was last read against (" + " ".join(lines) + ")", code == 0)
     bad = [r for r in results if not r]
     print(f"{len(results) - len(bad)}/{len(results)} ok")
     return 1 if bad else 0
@@ -438,6 +478,8 @@ def main(argv=None) -> int:
     ap.add_argument("--selftest", action="store_true")
     sub = ap.add_subparsers(dest="cmd")
     p = sub.add_parser("scan"); p.add_argument("--json", action="store_true")
+    p = sub.add_parser("fingerprint")
+    p.add_argument("--engine", default=str(ENGINE_DEFAULT))
     for name in ("notice", "check"):
         p = sub.add_parser(name)
         p.add_argument("--thread", default="")
@@ -451,6 +493,10 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.selftest:
         return _selftest()
+    if a.cmd == "fingerprint":
+        code, lines = fingerprint_lines(Path(a.engine))
+        print("\n".join(lines))
+        return code
     if a.cmd == "scan":
         rows = scan()
         if a.json:
