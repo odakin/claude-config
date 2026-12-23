@@ -582,6 +582,7 @@
 - **[lib/attributed_quotes.py](lib/attributed_quotes.py)** — 外に出す文の中で他人 (referee・共著者・文献) に帰して引いた文が、 原文の部分文字列かを数える engine (CLI = scripts/check-attributed-quotes.py、 送信の道具 discord-post.py と送信の CLI が import する)。
 - **[lib/browser_tab.py](lib/browser_tab.py)** — 起動中の Chromium 系 browser に裏で tab を 1 枚開かせ、 行き先を見て、 自分が開いた tab だけを閉じる (macOS)。 SSO 保護サイトの login 切れからの復帰用
 - **[lib/calendar_attendance.py](lib/calendar_attendance.py)** — 予定表の持ち主がその予定を欠席 (declined) にしているかの判定 (python3 calendar_attendance.py で selftest)
+- **[lib/calendar_times.py](lib/calendar_times.py)** — Mac の現地時刻で書き出した予定を、 決めた時間帯の時刻に直す (共有の部品)。
 - **[lib/chat_file_refs.py](lib/chat_file_refs.py)** — chat の最終発話にある file 参照 (markdown link の href と、 path に見える inline code) を、 Claude Code desktop app の右パネルと同じ基準で解決し、 開けないものに正しい path を添えて返す共通部品 (Stop hook chat-file-ref-enforce.sh と校正が共用)
 - **[lib/class_meetings.py](lib/class_meetings.py)** — 授業の「第何回か」 をクラスのカレンダーから数え、 撮影時刻を時限に振り分ける helper (python3 class_meetings.py で selftest)
 - **[lib/classroom-courses.mjs](lib/classroom-courses.mjs)** — Google Classroom course engine: create / update, invite (parallel), announcements, assignments with attachments and their readback, roster match by address, coursework list, short answers without names; takes a googleapis classroom client, no imports.

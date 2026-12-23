@@ -105,14 +105,18 @@ DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def gh_api(path: str):
-    """gh api を叩いて (data, None) か (None, 理由) を返す。 理由 = gh の stderr 最終行。"""
-    try:
-        r = subprocess.run(["gh", "api", path], capture_output=True, text=True,
-                           timeout=API_TIMEOUT)
-    except FileNotFoundError:
-        return None, "gh CLI 不在"
-    except subprocess.TimeoutExpired:
-        return None, f"{API_TIMEOUT}s timeout"
+    """gh api を叩いて (data, None) か (None, 理由) を返す。 理由 = gh の stderr 最終行。
+    時間切れは 1 度だけ試し直す (遅い回線では 1 本だけ詰まって、 次の 1 回は通ることが多い)。"""
+    for left in (1, 0):
+        try:
+            r = subprocess.run(["gh", "api", path], capture_output=True, text=True,
+                               timeout=API_TIMEOUT)
+            break
+        except FileNotFoundError:
+            return None, "gh CLI 不在"
+        except subprocess.TimeoutExpired:
+            if not left:
+                return None, f"{API_TIMEOUT}s timeout が 2 回"
     if r.returncode != 0:
         lines = [l.strip() for l in (r.stderr or "").splitlines() if l.strip()]
         msg = lines[-1] if lines else f"gh rc={r.returncode}"
