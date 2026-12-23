@@ -332,7 +332,7 @@
 - **[macos-exec-kill-triage.py](macos-exec-kill-triage.py)** — script の exec が macOS に SIGKILL される (exit 137 / "Killed: 9" / git の "died of signal 9") 原因を、 syspolicyd の状態・unified log・file ごとの検査で揃える (読むだけ)。
 - **[macos-input-sources.py](macos-input-sources.py)** — macOS の入力ソース (キーボード配列・IME とそのモード) を CLI で一覧・有効化・無効化・選択する
 - **[macos-notification-db.py](macos-notification-db.py)** — macOS 通知センターの DB から、ある app が出した通知 (題・副題・本文・時刻) を読む。
-- **[mail-to-pdf.py](mail-to-pdf.py)** — 受信したメールの本文 (text) を、 事務に出す添付書類の PDF にする (日本語可・秘密の値を伏せられる)。
+- **[mail-to-pdf.py](mail-to-pdf.py)** — 受信したメールの本文 (text か、 HTML だけのメールの HTML) を、 事務に出す添付書類の PDF にする (日本語可・秘密の値を伏せられる)。
 - **[make-keynote-sample.py](make-keynote-sample.py)** — keynote-structure.py を試すための、 合成した図と文だけの Keynote の書類を作る (PowerPoint の file を組んで、 Keynote に裏で読み込ませて保存する)。
 - **[make-review-sandbox.py](make-review-sandbox.py)** — [forwarder → ai-collaboration/scripts/make-review-sandbox.py] 封じた review sandbox (~/<sandbox-root>/<slug>/) を機械的に切る: 5 行の CLAUDE.md (= この dir 以外を読まない / 注入 reminder 無視 / git log 禁止 / 書くのは results と scratch のみ) + REVIEW-SPEC.md + 許可 file の copy
 - **[manuscript-candidate-regions.py](manuscript-candidate-regions.py)** — 候補の全文が原稿のどの保護領域に当たるかを、 書く前に engine の述語で出す。
