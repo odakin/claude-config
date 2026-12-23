@@ -71,6 +71,10 @@
 
 ## Open items（forward-looking）
 
+- [ ] **締めの照合の Stop hook が、 長い turn で何も言わずに黙る** — [`session-reply-knowledge-report.py`](scripts/session-reply-knowledge-report.py) の `tail_entries` は記録の末尾だけを読み、 API 送信の写しの行がその量を食うと、 起動の印か本人の最後の発言が窓の外に出て `stop_check` が終わる (実測)。 直しの案 = 写しの行を除いて量を数える + 要るものが窓に無ければ記録の頭まで読む + 差し戻す前に候補を数えて 0 なら黙る。 一般形 = [`hook-authoring.md#tail-window-holds-what`](conventions/hook-authoring.md#tail-window-holds-what)。
+
+- [ ] **判定の行を書き換えて壊す形の一覧 (`*.mutants.json`) を直し忘れた commit が、 push の後の CI で初めて赤になる** — commit の前に見る口 (`check-foil-teeth.py --staged`、 1 秒未満) は在るが、 [`.claude/pre-commit-extra.sh`](.claude/pre-commit-extra.sh) に繋がっていない。 警告だけを足す案は写しの repo で試し済み。 門の配線の変更なので、 当てるには owner の判断が要る。
+
 - [ ] **取り込み検査の記録の行を公開 repo に写すと逐語の門が止める** — [`downloaded-file-scan.md#scan-record`](conventions/downloaded-file-scan.md#scan-record) は道具の記録の行をそのまま写すと決めているが、 同じ定型の行が未公開の文書にもあると、 公開 repo の pre-commit の逐語の検査 (`check-unpublished-quote.py`) がその行を止める (実測、 門は外さず段ごとの表に書き直して通した = [`data/joyo-kanji/README.md`](data/joyo-kanji/README.md))。 直す案 = 門が道具の定型の行を除く / 規約に公開 repo での形を足す。 本人の判断待ち。
 
 - [ ] **pdf-publish の pre-push が branch を選ばない** — 既定の branch 以外の push でも、 変わった文書の PDF を共有フォルダへ写す (実測、 今の回避 = [`shared-repo.md#pdf-publish-on-branch-push`](conventions/shared-repo.md#pdf-publish-on-branch-push))。 直す案 = 既定の branch への push だけ写す。 各 repo の写しの配り直しを伴う運用の変更なので、 本人の判断待ち。
