@@ -35,6 +35,9 @@
    自分の変更を戻していることがある → reset の後に、 自分の commit より後の commit の版に自分の変更が無ければ終了値 5
    (自分の変更を 3-way で HEAD の版に当てて変わるかで見る = 相手が同じ file に足しただけなら止めない)。
    commit の前の待ちと後の待ちは、 それぞれ合わせて LOCK_WAIT 秒まで (待ちの合計が呼び出し側の timeout を越えない)。
+8. **`git read-tree` だけで作った一時 index には file の大きさ・時刻の控えが無く、 `git commit` と hook の git が全 file を読み直す**。
+   暗号化 (git-crypt 等) の repo では file ごとに filter の process が起き、 1 回の commit が何分もかかって、 その間に HEAD が動く。
+   → 実 index の写しから作る ([`lib/temp_index.py`](lib/temp_index.py))。
 
 commit は `git commit` で作る (pre-commit / prepare-commit-msg / commit-msg / post-commit がそのまま走る)。
 
@@ -120,6 +123,9 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+import temp_index  # noqa: E402
 
 RC_OK, RC_GATE, RC_USAGE, RC_WORKTREE, RC_MOVED, RC_STUCK, RC_LOCKED = 0, 1, 2, 3, 4, 5, 6
 TEST_HOOK_ENV = "GIT_COMMIT_OWN_HUNK_TEST_HOOK"   # selftest 専用: 最初の commit の直前に 1 回だけ shell で実行する (窓を決定的に開ける)
@@ -254,13 +260,19 @@ def msg_subject(msg_file: Path) -> str:
     return " ".join(para)
 
 
+def read_parent(top: Path, parent: str, env: dict) -> None:
+    """env の GIT_INDEX_FILE に親の tree の index を作る。 実 index の写しから作り、 写せなければ read-tree だけで作る (遅いが中身は同じ)。"""
+    if not temp_index.seed(top, env["GIT_INDEX_FILE"], parent, lambda *a: run(top, *a, env=env).returncode == 0):
+        out(top, "read-tree", parent, env=env)
+
+
 def commit_once(top: Path, parent: str, built: dict, msg_file: Path, first: bool) -> tuple:
     """(状態, 値)。 状態 = ok (値 = commit) / gate (値 = git の出力) / moved (値 = 説明。 何も入っていない = やり直せる)
     / stuck (値 = 説明。 誤った commit を HEAD から外せなかった = やり直さない)。"""
     tmp = Path(tempfile.mkdtemp(prefix="own-hunk-"))
     try:
         env = dict(os.environ, GIT_INDEX_FILE=str(tmp / "index"))
-        out(top, "read-tree", parent, env=env)
+        read_parent(top, parent, env)
         for path, (mode, mine) in built.items():
             blob = out(top, "hash-object", "-w", "--path", path, "--stdin", inp=mine).decode().strip()
             out(top, "update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}", env=env)
@@ -316,7 +328,7 @@ def dry_run(top: Path, parent: str, built: dict) -> None:
     tmp = Path(tempfile.mkdtemp(prefix="own-hunk-"))
     try:
         env = dict(os.environ, GIT_INDEX_FILE=str(tmp / "index"))
-        out(top, "read-tree", parent, env=env)
+        read_parent(top, parent, env)
         for path, (mode, mine) in built.items():
             blob = out(top, "hash-object", "-w", "--path", path, "--stdin", inp=mine).decode().strip()
             out(top, "update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}", env=env)
@@ -923,6 +935,39 @@ def selftest() -> int:
         ok("上流に無い他の commit を件名つきで知らせ、 自分の commit は並べない",
            rc == 0 and "1 件一緒に出る" in buf.getvalue() and len(listed) == 1 and listed[0].endswith(" other")
            and tail.startswith("一緒に出してよいか"), f"rc={rc} out={buf.getvalue()!r}")
+
+        # 30. 触っていない file に filter を掛けない (= 一時 index が控えを持つ)。 時間でなく filter の呼び出しを数える。
+        #     相手が stage した後にまた変えた file (o1.enc) が在っても同じ
+        top, log = new_repo(root, "r30"), root / "r30.log"
+        g(top, "config", "filter.count.clean", f"echo %f >> '{log.as_posix()}'; cat")
+        (top / ".gitattributes").write_text("*.enc filter=count\n")
+        for n in ("mine", "o1", "o2", "o3", "o4"):
+            (top / f"{n}.enc").write_text(f"{n}\n")
+            os.utime(top / f"{n}.enc", (1_600_000_000, 1_600_000_000))   # 直後に作った file は、 控えが在っても中身を比べる
+        g(top, "add", ".")
+        g(top, "commit", "-q", "-m", "enc")
+        h = top / ".git" / "hooks" / "pre-commit"
+        h.write_text("#!/bin/sh\ngit diff --quiet\ngit status --porcelain >/dev/null\n")
+        h.chmod(0o755)
+        (top / "o1.enc").write_text("o1 staged\n")
+        g(top, "add", "o1.enc")
+        (top / "o1.enc").write_text("o1 staged, then changed\n")
+        log.write_text("")
+        rc = call(top, ["-F", str(msg), "--replace-str", "mine.enc", "mine\n", "mine 2\n"])
+        read = set(log.read_text().split())
+        ok("触っていない file に filter を掛けない (暗号化の repo で全 file を読み直さない)",
+           rc == 0 and head_file(top, "mine.enc") == "mine 2\n" and "mine.enc" in read and not read & {"o2.enc", "o3.enc", "o4.enc"},
+           f"rc={rc} filter={sorted(read)}")
+        ok("相手が stage した後にまた変えた file はそのまま残る",
+           g(top, "status", "--porcelain", "--", "o1.enc").stdout.decode().startswith("MM") and head_file(top, "o1.enc") == "o1\n"
+           and (top / "o1.enc").read_text() == "o1 staged, then changed\n")
+
+        # 31. 実 index が無ければ read-tree だけで作る (遅いが commit は同じ)
+        top = new_repo(root, "r31")
+        (top / ".git" / "index").unlink()
+        rc = call(top, ["-F", str(msg), "--replace-str", "f.txt", "e\n", "e-mine\n"])
+        ok("実 index が無くても commit は同じ中身になる",
+           rc == 0 and head_file(top, "f.txt") == "a\nb\nc\nd\ne-mine\n" and head_file(top, "g.txt") == "g0\n", f"rc={rc}")
     finally:
         LOCK_WAIT = saved_wait
         os.environ.clear()

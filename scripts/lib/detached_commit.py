@@ -13,7 +13,8 @@ commit-tree (親 = upstream の先端) → `git push <remote> <commit>:refs/head
 (既定 2 回まで)。 中身が upstream と同じなら commit しない。
 - hook: commit-tree は hook を呼ばないので、 pre-commit と commit-msg を手で回す (gate を素通りしない)。 pre-commit に見せる index は
   「HEAD の木 + 自分の blob」 = hook の `git diff --cached` が自分の file だけになる (upstream の木で回すと、 手元が遅れている分の
-  upstream の変更が全部 stage 済みに見える)。 push は pre-push (履歴の書き換えの guard など) を通る。
+  upstream の変更が全部 stage 済みに見える)。 この index は実 index の写しから作る (temp_index.py = 暗号化の repo で hook の git が
+  全 file を読み直さない)。 push は pre-push (履歴の書き換えの guard など) を通る。
 - git-crypt などの filter: blob は `hash-object --path` で作る (path の clean filter が掛かる)。 前の中身は `cat-file --filters` で読む。
 - 作業 tree の file は書かない。 呼び手が作業 tree にも書くと、 未 commit の変更が upstream の同じ file と重なり、 その clone の最新化を
   止める (同期は重なる未 commit を持ち主の commit まで待つ)。 自分だけが書く file を前の版の呼び手が作業 tree に残していたら、
@@ -27,6 +28,8 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
+
+import temp_index   # 同じ dir (呼び手は lib/ を sys.path に足して本 module を import する)
 
 PUSH_RETRIES = 2          # 競り負けた push を取り直して作り直す回数
 FETCH_TIMEOUT = 60
@@ -172,10 +175,14 @@ def commit_file(repo, rel: str, data: bytes, message: str, *, fetch: bool = True
                 msgf = Path(td) / "COMMIT_MSG"
                 msgf.write_text(message.rstrip("\n") + "\n", encoding="utf-8")
                 if run_hooks:
-                    henv = dict(os.environ, GIT_INDEX_FILE=str(Path(td) / "hook-index"))
+                    hidx = Path(td) / "hook-index"
+                    henv = dict(os.environ, GIT_INDEX_FILE=str(hidx))
                     rc_h, _, _ = _run(repo, ["rev-parse", "--verify", "-q", "HEAD^{tree}"])
-                    steps = ([["read-tree", "HEAD"]] if rc_h == 0 else [["read-tree", "--empty"]]) + \
-                            [["update-index", "--add", "--cacheinfo", f"{mode},{blob},{rel}"]]
+                    steps = [["update-index", "--add", "--cacheinfo", f"{mode},{blob},{rel}"]]
+                    if rc_h != 0:
+                        steps.insert(0, ["read-tree", "--empty"])
+                    elif not temp_index.seed(repo, hidx, "HEAD", lambda *a: _run(repo, a, env=henv)[0] == 0):
+                        steps.insert(0, ["read-tree", "HEAD"])
                     for s in steps:
                         rc, _, err = _run(repo, s, env=henv)
                         if rc != 0:
@@ -352,6 +359,24 @@ def selftest() -> int:
         r = commit_file(a, "status/m.json", b'{"n": 5}\n', "beat 5")
         staged = (td / "home" / "staged.txt").read_text().split()
         check(r["ok"] and staged == ["status/m.json"], f"D5 hook に見える stage は自分の file だけ (got {staged})")
+        (hooks / "pre-commit").unlink()
+
+        # D8 hook の git が、 触っていない file に filter を掛けない (hook に見せる index が file の大きさ・時刻の控えを持つ)
+        log = td / "filter.log"
+        g(a, "config", "filter.count.clean", f"echo %f >> '{log.as_posix()}'; cat")
+        (a / ".git" / "info").mkdir(exist_ok=True)
+        (a / ".git" / "info" / "attributes").write_text("*.enc filter=count\n")
+        for n in ("o1.enc", "o2.enc"):
+            (a / n).write_text(n + "\n")
+            os.utime(a / n, (1_600_000_000, 1_600_000_000))   # 直後に作った file は、 控えが在っても中身を比べる
+        g(a, "add", "o1.enc", "o2.enc")
+        g(a, "commit", "-q", "-m", "enc")
+        (hooks / "pre-commit").write_text("#!/bin/sh\ngit diff --quiet\n: > \"$HOME/hook-ran\"\n")
+        os.chmod(hooks / "pre-commit", 0o755)
+        log.write_text("")
+        r = commit_file(a, "status/m.json", b'{"n": 7}\n', "beat 7")
+        check(r["ok"] and (td / "home" / "hook-ran").exists() and log.read_text() == "",
+              f"D8 hook の git が触っていない file に filter を掛けない (got {log.read_text().split()}, {r['reason']})")
         (hooks / "pre-commit").unlink()
 
         # D6 upstream の無い clone・fetch できない remote

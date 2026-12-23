@@ -1,5 +1,5 @@
 {
-  "_comment": "git-commit-own-hunk.py の selftest の foil に歯があることを、 修正の一部を外した mutant 18 本で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。 各 mutant は docstring の「穴」 1〜7 の塞ぎと、 --base を越えて進む条件・やり直しの判定・上流にまだ無い他の commit の知らせを 1 つずつ外す。",
+  "_comment": "git-commit-own-hunk.py の selftest の foil に歯があることを、 修正の一部を外した mutant 19 本で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。 各 mutant は docstring の「穴」 1〜8 の塞ぎと、 --base を越えて進む条件・やり直しの判定・上流にまだ無い他の commit の知らせを 1 つずつ外す。",
   "target": "git-commit-own-hunk.py",
   "run": "python3 {} --selftest",
   "fail_marker": "FAIL ",
@@ -289,6 +289,22 @@
       ],
       "expect_pass": [
         "上流にある分だけなら知らせない",
+        "自分の分だけが commit に入る"
+      ]
+    },
+    {
+      "name": "一時 index を read-tree だけで作る (穴 8 = 控えが無く、 暗号化の repo で全 file に filter が掛かって 1 回の commit に何分もかかる)",
+      "pairs": [
+        [
+          "    if not temp_index.seed(top, env[\"GIT_INDEX_FILE\"], parent, lambda *a: run(top, *a, env=env).returncode == 0):\n",
+          "    if True:\n"
+        ]
+      ],
+      "expect_fail": [
+        "触っていない file に filter を掛けない"
+      ],
+      "expect_pass": [
+        "相手が stage した後にまた変えた file はそのまま残る",
         "自分の分だけが commit に入る"
       ]
     }

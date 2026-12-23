@@ -194,6 +194,7 @@
 - **[decision-question-jargon.py](decision-question-jargon.py)** — 本人への問い (最終の返事の問いの行・選択肢 UI・turn 終わりの箱) に作業側の語 (掲示板の動詞・台帳の符号・event id・内輪の略語) が入っているか、 原稿の要旨・序論・題・結論の文を変えるかを今の文と直した文を見せずに問うていたら、 1 回だけ注意する engine (hook = hooks/decision-question-jargon-nudge.sh、 語 = hooks/decision-question-jargon-terms.txt + ~/.claude/decision-question-jargon-ext.txt、 校正 = `calibrate --since`、 --selftest。 conventions/concise-output.md#decision-questions / #show-the-text-being-changed)
 - **[decode-qr.py](decode-qr.py)** — Decode QR payloads from screenshots without opening them.
 - **[dependabot-ecosystems.py](dependabot-ecosystems.py)** — dependabot.yml の ecosystem を repo の実体に合わせる（manifest の無い / git-crypt で暗号化された npm・pip・github-actions の entry を検出、 --apply で contents API 経由で削る (全部消えるなら file ごと削除)、 manifest があるのに未設定は ℹ️、 --render で配置時に template から選ぶ、 --selftest。 conventions/github-security-automation.md#dependabot-ecosystem-must-exist）
+- **[detached_commit.mutants.json](detached_commit.mutants.json)** — lib/detached_commit.py の selftest のうち、 hook に見せる index を実 index の写しから作る段の foil に歯があることを確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[diff-form-docx.py](diff-form-docx.py)** — 様式 docx の記入ミスを blank diff で検出（ラベル欄上書き/見出し消失/段落の増加/足した欧文の font/Word で描いた頁数と様式の字のずれ=HARD・空の箇条書き/全空 labeled 列=surface、描けなければ exit 3 = 見た目は未確認、--selftest 内蔵、office-automation.md#diff-form-docx-detection）
 - **[diff-form-xlsx.py](diff-form-xlsx.py)** — 様式 xlsx の label 上書き (= 様式改変) を雛形 diff で検出（office-automation.md#diff-form-xlsx-detection）
 - **[discord-board-bridge.py](discord-board-bridge.py)** — Discord ⇄ agent-board bridge engine (決定的 tick、 LLM 不使用、 config 駆動)。
@@ -232,7 +233,7 @@
 - **[generate-tree.py](generate-tree.py)** — CLAUDE.md 構造 tree (conventions/hooks/scripts) + CONVENTIONS.md 冒頭列挙 +
 - **[generate-trigger-table.py](generate-trigger-table.py)** — 全文の markdown table (源) から、 auto-load 面に置く「trigger + ⚠️ だけ」 の表を marker の間に生成する (--write / --check / --selftest)
 - **[git-amend-shared-clone.py](git-amend-shared-clone.py)** — 並列の session が居うる clone での git commit --amend と、 直前の commit の成否に繋がらない git push を止める PreToolUse(Bash) の述語と本体 (find_issues(command) = 校正の道具が呼ぶ形、 --selftest)。 規約 = conventions/multi-session-coordination.md#no-amend-in-shared-worktree / #confirm-commit-landed
-- **[git-commit-own-hunk.mutants.json](git-commit-own-hunk.mutants.json)** — git-commit-own-hunk.py の selftest の foil に歯があることを、 修正の一部を外した mutant 18 本で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
+- **[git-commit-own-hunk.mutants.json](git-commit-own-hunk.mutants.json)** — git-commit-own-hunk.py の selftest の foil に歯があることを、 修正の一部を外した mutant 19 本で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[git-commit-own-hunk.py](git-commit-own-hunk.py)** — 同じ file に別の session の未 commit の変更が居る時に、 自分の変更だけを commit する (一時 index。 作業 tree の相手の変更は触らない)。
 - **[git-drop-path-history.py](git-drop-path-history.py)** — ある file の全版を git の履歴から落とす (不可逆) を、 予行演習・本番・他 machine の追従の 3 段で安全に行う。
 - **[git-rewrite-follow.py](git-rewrite-follow.py)** — 書き換えられた (force-push された) 履歴に手元の clone を中身で揃える / 古い世代の commit・blob の push を止める / 揃える機構が各マシンに届いたかを状態で答える (engine = scripts/lib/git_rewrite_follow.py、 追従の判定は書き換えられない層 = 本 repo に置く)
@@ -473,6 +474,7 @@
 - **[sync-protected-dirs.py](sync-protected-dirs.py)** — 「触る前に確認を出す dir」 の宣言を machine-local の一覧 file に配る (冪等)
 - **[sync-root-entry.sh](sync-root-entry.sh)** — <base>/CLAUDE.md と <base>/AGENTS.md (個人層の無い人の入口) を、 手で直していない時だけ今の雛形に揃える
 - **[sync-root-entry.test.sh](sync-root-entry.test.sh)** — 個人層の無い人の入口が、 git pull だけで新しくなり、 手で直した file は 1 字も変わらないかの test
+- **[temp_index.mutants.json](temp_index.mutants.json)** — lib/temp_index.py (一時 index を実 index の写しから作る部品) の selftest の foil に歯があることを、 部品を 1 つずつ外した mutant で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[test-worker-safety-stop.py](test-worker-safety-stop.py)** — synthetic regression checks for refusal handling and duplicate guidance.
 - **[test_codex_close_one_pass.py](test_codex_close_one_pass.py)** — codex-thread-close.py が、 終わった Codex の窓を 1 回の締めで閉じられるかの試験: 窓の残りでないもの (名が出ただけの依頼・別の窓の差分・親の締めの頼みの直後の時計) を残す理由に数えず、 本物の残りは今までどおり残す。 合成の記録と一時の git だけ。
 - **[test_codex_close_settlement.py](test_codex_close_settlement.py)** — Regression cases for a review handoff, worker reassignment and a delivered shared-file row.
@@ -649,6 +651,7 @@
 - **[lib/stalled_windows.py](lib/stalled_windows.py)** — 通信が切れて turn が終わったままの窓 (自分の子と自分) を、 回線が戻った後に見つける (child-wrap-check.py の --stalled / --wait-stalled の本体。 読むだけ)。
 - **[lib/stop_first.py](lib/stop_first.py)** — subprocess.run / check_output と同じ呼び方で、 時間切れの子を終了の合図 (SIGTERM) から止める部品。
 - **[lib/tcc_disclaim.py](lib/tcc_disclaim.py)** — macOS で、 子 process を「自分がプライバシー許可 (TCC) の責任者」 として起動する。
+- **[lib/temp_index.py](lib/temp_index.py)** — 一時 index (GIT_INDEX_FILE) を、 実 index の写しから作る部品 (file の大きさ・時刻の控えを引き継ぐ = 後の git が全 file を読み直さない)。 --selftest 内蔵。
 - **[lib/test-err-trap.sh](lib/test-err-trap.sh)** — set -e の bash test で落ちた assertion の行とコマンドを stderr に出す ERR trap (sourceable lib)
 - **[lib/test-err-trap.test.sh](lib/test-err-trap.test.sh)** — test-err-trap.sh の self-test (hermetic、 走らせた bash で fixture を実行)
 - **[lib/time_bound.py](lib/time_bound.py)** — 道具の --since / --until の値を日付か日時の先頭だけに絞り、 記録の時刻とは境界と同じ長さの先頭で比べる共通規則 (形の違う値で黙って 0 件・全件にしない)。--selftest。

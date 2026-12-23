@@ -1,0 +1,73 @@
+{
+  "_comment": "lib/temp_index.py (一時 index を実 index の写しから作る部品) の selftest の foil に歯があることを、 部品を 1 つずつ外した mutant で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。",
+  "target": "lib/temp_index.py",
+  "run": "python3 {} --selftest",
+  "fail_marker": "FAIL ",
+  "pass_marker": "PASS ",
+  "mutants": [
+    {
+      "name": "写しに tree を読む時に --reset -i を外す (read-tree だけ = 控えが消える)",
+      "pairs": [
+        [
+          "READ_TREE = (\"read-tree\", \"--reset\", \"-i\")",
+          "READ_TREE = (\"read-tree\",)"
+        ]
+      ],
+      "expect_fail": [
+        "控えを引き継ぐ"
+      ],
+      "expect_pass": [
+        "対照: read-tree だけの index",
+        "実 index と作業 tree は変わらない"
+      ]
+    },
+    {
+      "name": "--reset -i を -m に替える (相手の stage が作業 tree と違う時・merge の途中で止まる)",
+      "pairs": [
+        [
+          "READ_TREE = (\"read-tree\", \"--reset\", \"-i\")",
+          "READ_TREE = (\"read-tree\", \"-m\")"
+        ]
+      ],
+      "expect_fail": [
+        "相手の stage が居ても作れ",
+        "merge の途中の index からでも作れる"
+      ],
+      "expect_pass": [
+        "控えを引き継ぐ",
+        "linked worktree では"
+      ]
+    },
+    {
+      "name": "index の更新時刻を写さない (同じ時刻に同じ大きさで書き換えた file を見落とす)",
+      "pairs": [
+        [
+          "    os.utime(dest, ns=(st.st_atime_ns, st.st_mtime_ns))\n",
+          ""
+        ]
+      ],
+      "expect_fail": [
+        "index と同じ時刻に同じ大きさで書き換えた file を見落とさない"
+      ],
+      "expect_pass": [
+        "控えを引き継ぐ",
+        "相手の stage が居ても作れ"
+      ]
+    },
+    {
+      "name": "作れなかった時に写しを残す (呼び手が壊れた写しの上に作る)",
+      "pairs": [
+        [
+          "    dest.unlink(missing_ok=True)\n    return False\n",
+          "    return False\n"
+        ]
+      ],
+      "expect_fail": [
+        "実 index が無い・壊れているなら False"
+      ],
+      "expect_pass": [
+        "控えを引き継ぐ"
+      ]
+    }
+  ]
+}

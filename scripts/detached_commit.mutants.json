@@ -1,0 +1,25 @@
+{
+  "_comment": "lib/detached_commit.py の selftest のうち、 hook に見せる index を実 index の写しから作る段の foil に歯があることを確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。",
+  "target": "lib/detached_commit.py",
+  "run": "python3 {} --selftest",
+  "fail_marker": "  FAIL: ",
+  "pass_marker": "  PASS: ",
+  "mutants": [
+    {
+      "name": "hook に見せる index を read-tree だけで作る (控えが無く、 hook の git が全 file に filter を掛ける)",
+      "pairs": [
+        [
+          "                    elif not temp_index.seed(repo, hidx, \"HEAD\", lambda *a: _run(repo, a, env=henv)[0] == 0):\n",
+          "                    else:\n"
+        ]
+      ],
+      "expect_fail": [
+        "D8 hook の git が触っていない file に filter を掛けない"
+      ],
+      "expect_pass": [
+        "D5 hook に見える stage は自分の file だけ",
+        "D1 作業 tree・index・HEAD は変わらない"
+      ]
+    }
+  ]
+}
