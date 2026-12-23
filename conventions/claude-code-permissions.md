@@ -60,6 +60,7 @@ cwd 配下のファイルは確認なしで編集できるのに、cwd の**外*
   規則の保護の承認の記録 (`agent-rule-guard.py` / `manuscript-claim-guard.py` の `approve`) も同じ: 依頼元の窓で本人が答えた発言を `--session <依頼元の session>` で記録しても、 worker の commit は止まる。 承認は session ごとの記録に入り、 commit の検査は commit した session の記録だけを見る (実測)。 worker の窓で本人に 1 行打ってもらう ([`agent-rule-ownership.md#approval`](agent-rule-ownership.md#approval) の末尾の段)
 - **1 回の操作にだけ効く**: 次の同種の操作はまた止まる。 決まった形を毎回承認するのをやめるなら、 本人が settings の `autoMode.allow` に足す (公式 docs [`auto-mode-config`](https://code.claude.com/docs/en/auto-mode-config))
 - **承認で外れない止めもある**: classifier の優先順位の上位の止めは、 下の (a)〜(c) で消す
+- <a id="session-launch-blocked"></a>**別の session の窓の起動 (`start_session`) も止まることがある** (実測): 理由の名の無い断り (`[No rule named]`) で、 その道具のまとまりへの `permissions.allow` が設定に入っていても止まった。 まず、 直前に本人に伝えたことと違う窓を起こそうとしていないかを見る (「この役の窓は増やさない」 と伝えた後に、 道具が出した引数どおり起こそうとして止まった回がある)。 違っていれば先に言い直し、 合っていれば、 打ち直さずに窓の名と機械の名を入れた 1 問で聞く。 本人が窓を名指して答えた後は、 同じ引数の起動が通った
 - <a id="classifier-blocks-send-dry-run"></a>**外部発信の CLI の dry-run (送信の flag を付けない実行) も、 送信と見なされて止まることがある** (実測): classifier は command の形 (宛先・本文の file・送信の script 名) から判定し、 flag が無いことでは外れない。 dry-run を通すために command の形を変えるのは迂回 = やらない。 本文の file の中身を chat に全文出し (承認してもらう文面と送る文面を同じ file から出す)、 宛先と件名を添えて、 操作と宛先を名指した送信の承認をもらってから本送信を 1 回打つ (この形で通った、 実測)。 止められた直後は、 読むだけの別の command も同じ理由で止まった (原因は切り分けていない) = 送信の後の記録などは承認の後にまとめて回す
 
 **止められたときの順序**:
