@@ -397,6 +397,9 @@ sections:
   - id: sealed-sandbox-quiet
     level: 2
     title: "§30. 一覧と促しの hook は、 封じた作業場 (盲検の判定の窓) では黙る — 守りの hook は黙らせない"
+  - id: post-write-nudge
+    level: 2
+    title: "§31. 書いた直後に候補を見せる hook — その書き込みで入った分だけを返し、 配線の前に、 見せる版と見せない版で試す"
   - id: related-docs
     level: 2
     title: "関連"
