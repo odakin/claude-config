@@ -51,9 +51,13 @@
         (--delegated と同じ)、 本人の発言の候補の「記録済み」「足した」 は根拠の file (commit なら差分) に発言が逐語で在ることも
         求める (空白は無視、 長い発言は頭の 300 字。 closing-sweep.md#dialogue-window-sweep)
   session-reply-knowledge-report.py --hook-stop < <Stop hook の JSON>   # 締め (/wrap) の turn で照合が通っていなければ 1 回差し戻す
+  session-reply-knowledge-report.py <id> --sweep [--from-start] [--out DIR] [--jobs N] [--limit N]   # 締めの段の道具 7 つを並べて回す
+        (Bash の run_in_background で 1 回)。 段ごとに、 前の締めの後に増えた分だけを短く並べ、 全文は --out の dir に置く。 読めなかった段は
+        「0 件」 と言わず ⚠️ で出す (終了値 1)。 なぜ (実測) = Stop hook が見る段だけが回り、 1 つずつ打つ段は /wrap-close の締めの
+        半分以上で落ちた (conventions/closing-sweep.md#sweep-in-one-run)
   session-reply-knowledge-report.py --selftest
 一覧の 1 行は 200 字以内 (cut で切って読んでも id と問いが残る)。
---hook-stop は記録の末尾 4 MB だけを読み、 締めの印 (/wrap・wrap の skill・締めを渡した依頼の受け取りの印) が無ければすぐ戻る
+--hook-stop は記録の末尾 4 MB (API 送信の写しの行を除いて数える = tail_lines) を読み、 締めの印 (/wrap・wrap の skill・締めを渡した依頼の受け取りの印) が無ければすぐ戻る
 (Stop のたびに呼ばれるため)。 締めを渡した依頼 (scripts/wrap-delegate-spec.py の骨で渡したもの) を受け取った turn では、
 受け取りの直後の hook が出す印 (`wrap-delegate: target=<id8>`) が名指す session の id の --check が通るまで 1 回差し戻す
 (依頼元が自分の窓で回す 1 行 = closing-sweep.md#delegated-reply-knowledge-check)。
@@ -67,6 +71,8 @@ conventions/closing-sweep.md#model-switch-wait。 実測: 切り替えを頼む�
 OS: macOS / Linux / Windows (Git Bash・PowerShell) で同じに動く (標準 library、 Python 3.8+、 出力は UTF-8)。
 """
 import argparse
+import calendar
+import concurrent.futures
 import importlib.util
 import itertools
 import json
@@ -247,9 +253,15 @@ def scan(entries, delegated=False):
     return cands, len(bounds)
 
 
+# API 送信の写しの行 (前の発言と道具の呼び出しを送信の形で繰り返す)。 会話の行ではないので読まない
+API_COPY = '"api-request-blob"'
+
+
 def load(path):
     out = []
     for line in open(path, encoding="utf-8", errors="replace"):
+        if API_COPY in line[:300]:
+            continue
         try:
             o = json.loads(line)
         except ValueError:
@@ -370,24 +382,56 @@ def evidence_text(ev, base):
         return ""
 
 
+def _in_record(words, text):
+    """発言が記録 (空白を除いた text) に在るか。 続けて在るか、 改行を含む発言なら行ごとに在る (記録が行の頭に引用の印を足した形・
+    commit の差分が行ごとに + を挟んだ形・1 回に打った 2 つの答えを台帳の別の行に分けた形。 実測: 3 行に分けて在る発言を「逐語で無い」 と出した)。"""
+    want = _squash(words)[:OWNER_WORDS_MAX]
+    if want in text:
+        return True
+    lines, n = [], 0
+    for ln in map(_squash, words.splitlines()):
+        if ln and n < OWNER_WORDS_MAX:
+            lines.append(ln[:OWNER_WORDS_MAX - n])
+            n += len(ln)
+    return len(lines) > 1 and all(ln in text for ln in lines)
+
+
 def owner_words_missing(head, ev, base):
     """head (本人の発言。 続けて打った発言は ' / ' でつないである) のうち、 根拠の file に逐語で無いものの list。"""
     text = _squash(evidence_text(ev, base))
-    return [part for part in head.split(" / ") if _squash(part) and _squash(part)[:OWNER_WORDS_MAX] not in text]
+    return [part for part in head.split(" / ") if _squash(part) and not _in_record(part, text)]
+
+
+def tail_lines(path, max_bytes=4_000_000, most=64_000_000):
+    """記録の末尾の行。 API 送信の写しを除いて max_bytes になるまで遡る (読むのは most まで)。
+    実測: 写しの行が末尾の 4 MB を埋め、 締めの印か本人の発言が窓の外に出て、 照合を求めるはずの締めで hook が黙った。"""
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        size, want = f.tell(), max_bytes
+        while True:
+            f.seek(max(0, size - want))
+            lines = f.read(min(size, want)).split(b"\n")
+            if size > want:
+                lines = lines[1:]  # 途中から読んだ最初の行は切れている
+            lines = [ln for ln in lines if API_COPY.encode() not in ln[:300]]
+            if want >= min(size, most) or sum(map(len, lines)) >= max_bytes:
+                return lines
+            want *= 2
 
 
 def tail_entries(path, max_bytes=4_000_000):
-    """記録の末尾 max_bytes だけを読む (Stop のたびに全体を読まない)。 締めの印が無ければ [] を返す。"""
-    with open(path, "rb") as f:
-        f.seek(0, os.SEEK_END)
-        size = f.tell()
-        f.seek(max(0, size - max_bytes))
-        raw = f.read()
-    if not WRAP_MARK.search(raw):  # 「wrap」 だけでは絞れない (desktop は毎 turn wrap_up を呼ぶ)
+    """記録の末尾 (tail_lines) を読む (Stop のたびに全体を読まない)。 締めの印が無ければ [] を返す。 印は在るのに本人の発言が
+    1 つも無ければ、 発言が窓の外に出ているので記録の頭から読む。"""
+    lines = tail_lines(path, max_bytes)
+    if not any(WRAP_MARK.search(ln) for ln in lines):  # 「wrap」 だけでは絞れない (desktop は毎 turn wrap_up を呼ぶ)
         return []
-    lines = raw.split(b"\n")
-    if size > max_bytes:
-        lines = lines[1:]  # 途中から読んだ最初の行は切れている
+    out = _parsed(lines)
+    if _wrap_marks(out) and not any(_turn_head(e) is not None for e in out):
+        return load(path)
+    return out
+
+
+def _parsed(lines):
     out = []
     for line in lines:
         try:
@@ -457,6 +501,20 @@ SWEEP_RUN = re.compile(r"(?:(?:^|[;&|\n])\s*|(?<![\w-])(?:python[0-9.]*|py)(?:\s
 SWEEP_NAME = re.compile(r"(?:session-(?:reply-knowledge|scripts|claims|open-questions|fetched-docs)-report|subagent-reports|headless-worker-reports)")
 SCRIPT_IN_VAR = re.compile(r"(?<![\w-])python[0-9.]*(?:\s+-\S+)*\s+[\"']?(?:[^\s;&|]*/)?[^\s;&|/]*\$(?:\{?=?\w+\}?|[@*])[^\s/;&|]*(?=[\s;&|]|$)"
                            r"(?![^\n;&|]*--(?:selftest|help))")
+# 締めの段の道具 (手順 = conventions/closing-sweep.md の 0.3 と 0.5 の表)。 まとめて回す口 (--sweep)・Stop の差し戻しの文・閉じる前の一覧
+# (child-wrap-check.py --close-plan) が、 この 1 つの表で「まだ回していない段」 を数える
+CLOSING_STAGES = (
+    ("session-reply-knowledge-report", "返事にしか無い知見"),
+    ("session-claims-report", "根拠の無い検算の主張と先送り"),
+    ("session-open-questions-report", "答えの無い箱の問い"),
+    ("session-scripts-report", "その場で書いた script"),
+    ("session-fetched-docs-report", "読んだ原典"),
+    ("subagent-reports", "agent の報告"),
+    ("headless-worker-reports", "Bash から起こした worker"),
+)
+SWEEP_ALL = re.compile(r"\s--sweep(?![\w-])")
+HAND_OVER = re.compile(r"(?<![\w-])wrap-delegate-spec\.py[\"']?\s+[\"']?([0-9a-f]{8})")
+CLOSING_GAP_H = 3  # 前の締めの起動からこの時間の内の起動は、 同じ締めの続き (/wrap-close の途中で wrap の skill を起動する形)
 # file を書いた・commit した印 (git は subcommand の位置だけ = 「git log --grep=push」「git config push.default」 は数えない)。 child-wrap-check.py も使う
 WRITE_TOOLS = frozenset(("Edit", "Write", "MultiEdit", "NotebookEdit"))
 GIT_WRITE = re.compile(r"\bgit(?:\s+-[Cc]\s+\S+|\s+--[\w-]+(?:=\S+)?)*\s+(?:commit|push)\b")
@@ -485,6 +543,29 @@ def sweep_tool(cmd):
         return m.group("tool")
     m = SWEEP_NAME.search(cmd) if SCRIPT_IN_VAR.search(cmd) else None
     return m.group(0) + ".py" if m else ""
+
+
+def sweep_tools(cmd):
+    """command が走らせた締めの道具の名 (.py なし) の set。 --sweep は全部の段を回す口。"""
+    out = set()
+    for m in SWEEP_RUN.finditer(cmd):
+        name = m.group("tool")[:-3]
+        out.add(name)
+        if name == CLOSING_STAGES[0][0] and SWEEP_ALL.search(re.split(r"[\n;&|]", cmd[m.end():], maxsplit=1)[0]):
+            return {t for t, _w in CLOSING_STAGES}
+    if SCRIPT_IN_VAR.search(cmd):
+        out |= set(SWEEP_NAME.findall(cmd))
+    return out
+
+
+def _bash(entry):
+    return [str((b.get("input") or {}).get("command", "")) for b in _tool_uses(entry) if b.get("name") == "Bash"]
+
+
+def stages_left(entries):
+    """entries の中でまだ回していない締めの段 [(道具, 段の名)]。"""
+    ran = set().union(*[sweep_tools(c) for e in entries for c in _bash(e)])
+    return [(t, w) for t, w in CLOSING_STAGES if t not in ran]
 
 
 def _wrote(entry):
@@ -602,6 +683,40 @@ def wrap_runs(entries):
     return runs
 
 
+def _seconds(ts):
+    try:
+        return calendar.timegm(time.strptime(str(ts)[:19], "%Y-%m-%dT%H:%M:%S"))
+    except ValueError:
+        return 0
+
+
+def current_closing(entries):
+    """いまの締めが始まった行の位置 (締めの起動が無ければ None)。 続けて起動した回 (CLOSING_GAP_H 時間の内) は 1 つの締めと数える。"""
+    at = [r["marks"][0] for r in wrap_runs(entries)]
+    if not at:
+        return None
+    first = at[-1]
+    for i in reversed(at[:-1]):
+        if _seconds(entries[first].get("timestamp")) - _seconds(entries[i].get("timestamp")) > CLOSING_GAP_H * 3600:
+            break
+        first = i
+    return first
+
+
+def own_closing(path):
+    """窓自身の締めの進み = {"begun": いまの締めの起動の時刻か "", "left": まだ回していない段 [(道具, 段の名)],
+    "unchecked": 処分の照合が通っていない候補の数, "handed": 残りを別の窓に渡す依頼書を作ったか}。
+    実測: 閉じる前の一覧がこれを見ずに「閉じてよい」 と出し、 回していない段を本人に言わないまま閉じる口を出した。"""
+    entries = load(path)
+    at = current_closing(entries)
+    if at is None:
+        return {"begun": "", "left": list(CLOSING_STAGES), "unchecked": 0, "handed": False}
+    span, me = entries[at:], Path(path).name[:8]
+    return {"begun": str(entries[at].get("timestamp") or ""), "left": stages_left(span),
+            "unchecked": 0 if _passed_checks(span) else len(scan(entries)[0]),
+            "handed": any(m.group(1) == me for e in span for c in _bash(e) for m in HAND_OVER.finditer(c))}
+
+
 def _is_prompt(entry):
     """turn を始める行 (本人の発言・別 session の message・app の知らせ)。 hook の差し戻しと tool の結果は数えない。"""
     origin = entry.get("origin")
@@ -662,13 +777,21 @@ def stop_check(entries):
                 % (HERE / "session-reply-knowledge-report.py", missing[0]))
     if not closing and (blocked or passed or not wrap_turn):
         return None
+    at = current_closing(entries)
+    left = [w for t, w in stages_left(entries[at:] if at is not None else span) if t != CLOSING_STAGES[0][0]]
+    me = next((str(e["sessionId"])[:8] for e in reversed(entries) if e.get("sessionId")), "<session id の先頭 8 字>")
+    tool = HERE / "session-reply-knowledge-report.py"
+    more = ("この締めでまだ回していない段も在る = " + "・".join(left) + "。 `python3 %s %s --sweep` が全部を 1 回で並べて回す"
+            " (Bash の run_in_background で。 前の締めの後に増えた分だけを並べる)。 出たものを 1 件ずつ決め、 回さない段が残るなら、"
+            " その段の名を返事に書く。\n" % (tool, me)) if left else ""
     return (("model の切り替えを待っていた締めが始まった turn で、 " if closing else "締め (/wrap) の turn で、 ") + BLOCK_MARK + "。 "
-            "`python3 %s <session id の先頭 8 字>` で候補 (文脈圧縮の要約が「未決」 と書いた項目・本人の問いとその返事・"
+            "`python3 %s %s` で候補 (文脈圧縮の要約が「未決」 と書いた項目・本人の問いとその返事・"
             "圧縮より前の返事) を出し、 1 件ずつ読んで記録し、 処分 (記録済み / 足した / 不要) を file に書いて `--check <file>` を通す。\n"
+            "%s"
             "報告に「足したものは無い」「すべて記録済み」 と書いていたら、 照合の後の件数で言い直す (全文は出し直さず、 書き足す)。\n"
             "%s\n"
             "正本 = claude-config/conventions/closing-sweep.md#reply-knowledge" % (
-                HERE / "session-reply-knowledge-report.py",
+                tool, me, more,
                 "この turn が締めより先に頼まれた別の仕事なら、 照合は締めるときに回す (このまま turn を終えてよい)。" if closing else
                 "締めに入る前に model の切り替えを頼んで止まる turn なら、 照合は切り替わった後の締めで回す "
                 "(このまま turn を終えてよい = 同 doc #model-switch-wait)。"))
@@ -708,7 +831,7 @@ def hook_stop_main():
 def read_dispositions(path):
     disp = {}
     for line in Path(path).read_text(encoding="utf-8").splitlines():
-        line = line.split("#", 1)[0].strip()
+        line = re.split(r"(?:^|\s)#", line, maxsplit=1)[0].strip()  # 語の頭の # だけが注記 (path#anchor の # は根拠の一部)
         if not line:
             continue
         parts = line.split(None, 2)
@@ -987,6 +1110,99 @@ def report(session, pdirs, args):
                                                           _one_line(c["text"], 150)))
     print("→ 1 件ずつ処分を file に書き (記録済み / 足した / 記録しない)、 --check <file> で照合する。 「足したものは無い」 と報告するのは照合が通った後")
     return 1 if (args.strict and cands) else 0
+
+
+# ---- 締めの段をまとめて回す口 (--sweep)。 なぜ = conventions/closing-sweep.md#sweep-in-one-run
+SWEEP_ARGS = {"session-reply-knowledge-report": ["--json"], "session-claims-report": ["--json"], "session-open-questions-report": ["--json"],
+              "session-scripts-report": ["--json"], "session-fetched-docs-report": ["--json"], "subagent-reports": ["--json"],
+              "headless-worker-reports": ["--max-chars", "0"]}
+SWEEP_REST = ("この口が回さない段 = 本人の発言を頭から読む・掲示板の口と問いの台帳・置き場を決めて書く・一時置き場 (find-unsaved-files.py)・"
+              "壊れた link (fix-md-links.py)・背景の作業の数え (lib/session_background_tasks.py self)")
+
+
+def sweep_items(tool, out):
+    """1 つの段の道具の出力から、 決めるものだけを [(時刻, 1 行)] で返す。 読めない出力は ValueError。"""
+    if tool == "headless-worker-reports":   # JSON を持たない = 件数の行と起動の見出しだけ
+        m = re.search(r"起動候補: (\d+) 件", out)
+        if not m:
+            raise ValueError("件数の行が無い")
+        return [(n.group(1), ln.strip("= ")) for ln in out.splitlines() for n in [re.match(r"== 起動 \d+: (\S*)", ln)] if n]
+    d = json.loads(out)
+    if tool == "session-reply-knowledge-report":
+        return [(c["ts"], "%s%s %s" % (c["id"], " ⏪" if c["pre"] else "", c["text"] if c["kind"] == "S" else c["head"])) for c in d["candidates"]]
+    if tool == "session-claims-report":
+        return [(r["ts"], "%s [%s] %s" % (r["kind"], os.path.basename(r["where"]) or r["where"], r["line"])) for r in d]
+    if tool == "session-open-questions-report":
+        return [(r["ts"], "%s: %s" % (r["why"], r["ask"])) for r in d]
+    if tool == "subagent-reports":
+        return [(r.get("timestamp") or "", "%s %s (報告 %d 本、 書いた file %d)" % (r.get("agentType") or "agent", r.get("description") or "",
+                                                                      len(r.get("reports") or []), len(r.get("files_written") or []))) for r in d]
+    out = [(r["time"], "%s %s — %s" % (r["mark"], r["what"], r["note"])) for r in d["rows"] if r["mark"] not in ("✅", "·")]
+    for r in d["rows"]:   # 数値を出したのに、 その数値がどの記録にも無い run
+        lost = [n for n in r.get("numbers") or [] if n not in (r.get("recorded") or [])]
+        if lost:
+            out.append((r["time"], "🔢 %s → 記録に無い数: %s" % (r["what"], ", ".join(lost[:5]))))
+    return sorted(out, key=lambda x: x[0])
+
+
+def last_runs(entries):
+    """いまの締めより前に、 段の道具を最後に回した時刻 {道具: 時刻}。 前の締めで見た分を頭から外すため。"""
+    at = current_closing(entries)
+    out = {}
+    for e in entries[:at] if at is not None else []:
+        for t in set().union(*[sweep_tools(c) for c in _bash(e)], set()):
+            out[t] = str(e.get("timestamp") or "")
+    return out
+
+
+def sweep(session, pdirs, args):
+    """締めの段の道具を全部、 並べて回し、 段ごとに決めるものを短く並べる (全文は --out の dir)。"""
+    paths = ssr.find_main_transcripts(pdirs, session)
+    if not paths:
+        print("記録が見つからない: session=%s (見た dir: %s)" % (session, ", ".join(map(str, pdirs))))
+        return 2
+    path = max(paths, key=lambda p: os.path.getmtime(p))
+    me = path.name[:8]
+    before = {} if args.from_start else last_runs(load(path))
+    out_dir = Path(args.out or os.path.join(tempfile.gettempdir(), "closing-sweep-" + me)).expanduser()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    def run(tool):
+        t0 = time.time()
+        cmd = [sys.executable, str(HERE / (tool + ".py")), path.stem] + SWEEP_ARGS[tool]
+        if args.projects_dir:
+            cmd += ["--projects-dir", args.projects_dir]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=args.stage_minutes * 60)
+            rc, out, err = r.returncode, r.stdout, r.stderr
+        except subprocess.TimeoutExpired:
+            rc, out, err = 124, "", "%g 分で切った" % args.stage_minutes
+        (out_dir / (tool + ".txt")).write_text(out + ("\n[stderr]\n" + err if err.strip() else ""), encoding="utf-8")
+        try:
+            items, why = sweep_items(tool, out), ""
+        except (ValueError, KeyError, TypeError) as e:
+            items, why = None, (err.strip().splitlines() or [str(e)])[-1]
+        return tool, rc, items, why, time.time() - t0
+
+    t0, bad = time.time(), 0
+    with concurrent.futures.ThreadPoolExecutor(max(1, args.jobs)) as ex:
+        rows = list(ex.map(run, [t for t, _w in CLOSING_STAGES]))
+    print("🧹 締めの段をまとめて回した: session %s、 %.0f 秒。 全文 = %s/<道具の名>.txt" % (me, time.time() - t0, out_dir))
+    for (tool, rc, items, why, sec), (_t, words) in zip(rows, CLOSING_STAGES):
+        if items is None:
+            bad += 1
+            print("\n⚠️ %s: 読めなかった (終了値 %s、 %s) = 0 件ではない。 %s.py を手で回す" % (words, rc, _one_line(why, 120), tool))
+            continue
+        since = before.get(tool, "")
+        new = [x for x in items if not since or not x[0] or x[0][:19] > since[:19]]
+        print("\n■ %s: %d 件%s (%.0f 秒)" % (words, len(new), "、 ほかに前の締めで出ていた %d 件" % (len(items) - len(new))
+                                          if len(items) > len(new) else "", sec))
+        for ts, text in new[:args.limit]:
+            print("  %s %s" % (ts[5:16], _one_line(text, 170)))
+        if len(new) > args.limit:
+            print("  … ほか %d 件 (全文の file)" % (len(new) - args.limit))
+    print("\n→ 1 件ずつ決める (closing-sweep.md の 0.3 と 1 の表)。 返事にしか無い知見は処分を file に書いて --check を通す。\n" + SWEEP_REST)
+    return 1 if bad else 0
 
 
 def selftest():
@@ -1334,6 +1550,76 @@ def selftest():
                                                     bash(dcmd.replace("0123abcd", "99999999"), "c1"),
                                                     result("c1", "欠け・根拠の無いもの 0 件"), said("済")]) is not None, True)
     expect("印の無い受け取りは見ない", stop_check([human("受け取って"), acc, result("a1", "accepted"), said("受け取った")]), None)
+    # 締めの段 (CLOSING_STAGES): 回した段の数え・まとめて回す口・差し戻しの文・窓自身の締めの進み
+    reply = "python3 a/session-reply-knowledge-report.py 0123abcd"
+    expect("段: 1 本の command の中の道具を全部数える", sorted(sweep_tools("python3 a/session-claims-report.py x; python3 a/subagent-reports.py x")),
+           ["session-claims-report", "subagent-reports"])
+    expect("段: --sweep は全部の段を回したと数える", len(sweep_tools(reply + " --sweep --limit 5")), len(CLOSING_STAGES))
+    expect("段: 後ろの別の command の --sweep・名を grep しただけは数えない",
+           [len(sweep_tools(c)) for c in (reply + " && echo --sweep", reply + " --sweeper", "grep -n session-claims-report.py a.md")], [1, 1, 0])
+    said_block = stop_check([wrap, bash("python3 a/session-claims-report.py 0123abcd", "k1"), said("締めた")])
+    expect("差し戻しの文: 回していない段を名指し、 まとめて回す 1 行を出す",
+           ["その場で書いた script" in said_block, "根拠の無い検算の主張" in said_block, "--sweep" in said_block], [True, False, True])
+    expect("差し戻しの文: 全部の段を回した締めには、 段の行を足さない",
+           "まだ回していない段" in stop_check([wrap, bash(reply + " --sweep", "k1"), said("締めた")]), False)
+    expect("段が残っていても、 照合が通った締めは差し戻さない (差し戻しの数を増やさない)",
+           stop_check([wrap, bash(reply + " --check d.txt", "k2"), result("k2", "欠け・根拠の無いもの 0 件"), said("締めた")]), None)
+
+    def at(e, ts):
+        return dict(e, timestamp=ts)
+    two = [at(human("仕事"), "2026-01-01T00:00:00Z"), at(wrap, "2026-01-01T08:00:00Z"), at(bash(reply + " --sweep", "k3"), "2026-01-01T08:01:00Z"),
+           at(wrap, "2026-01-01T09:00:00Z"), at(bash("git commit -m x", "k4"), "2026-01-01T09:01:00Z")]
+    expect("いまの締め: 3 時間の内に続けて起動した締めは 1 つ", current_closing(two), 1)
+    expect("いまの締め: 前の日の締めは数えない", current_closing([at(wrap, "2025-12-31T00:00:00Z"), at(bash("git push", "k5"), "2025-12-31T00:01:00Z")] + two), 3)
+    expect("前の締めで回した時刻: いまの締めの中の回は数えない", (last_runs(two), last_runs(two + [
+        at(wrap, "2026-01-02T00:00:00Z"), at(bash("git push", "k6"), "2026-01-02T00:01:00Z")]).get("subagent-reports")), ({}, "2026-01-01T08:01:00Z"))
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "0123abcd-0000-0000-0000-000000000000.jsonl"
+
+        def put(*rows):
+            p.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in rows) + "\n", encoding="utf-8")
+            return own_closing(p)
+        got = put(at(human("なぜ？"), "2026-01-01T00:00:00Z"), at(said("理由は 3 つ"), "2026-01-01T00:00:01Z"))
+        expect("窓自身の締め: 起動が無ければ、 全部の段が残っている", (got["begun"], len(got["left"])), ("", len(CLOSING_STAGES)))
+        got = put(*[at(human("なぜ？"), "2026-01-01T00:00:00Z"), at(said("理由は 3 つ"), "2026-01-01T00:00:01Z")] + two[1:3])
+        expect("窓自身の締め: 段は全部回したが、 照合が通っていない候補が 1 件", (got["left"], got["unchecked"], got["handed"]), ([], 1, False))
+        got = put(*two[:2] + [at(bash("python3 a/wrap-delegate-spec.py 0123abcd --out s.md", "k7"), "2026-01-01T08:02:00Z")])
+        expect("窓自身の締め: 残りを別の窓に渡した", (len(got["left"]) > 0, got["handed"]), (True, True))
+        got = put(*two[:2] + [at(bash("python3 a/wrap-delegate-spec.py 99999999", "k7"), "2026-01-01T08:02:00Z")])
+        expect("窓自身の締め: ほかの窓の依頼書は、 この窓の残りを渡したことにならない", got["handed"], False)
+    # まとめて回す口: 道具の代わりに決まった出力を返す
+    with tempfile.TemporaryDirectory() as td:
+        import contextlib as _ctx
+        import io as _io
+        proj = Path(td) / "proj"
+        proj.mkdir()
+        (proj / "0123abcd-0000-0000-0000-000000000000.jsonl").write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in two + [
+            at(wrap, "2026-01-02T00:00:00Z"), at(bash("git push", "k6"), "2026-01-02T00:01:00Z")]) + "\n", encoding="utf-8")
+        canned = {"session-reply-knowledge-report": '{"candidates": []}', "session-open-questions-report": "[]", "subagent-reports": "[]",
+                  "session-claims-report": json.dumps([{"kind": "B 先送り", "ts": t, "where": "返事", "line": ln} for t, ln in (
+                      ("2026-01-01T07:00:00Z", "前の締めで見た行"), ("2026-01-01T12:00:00Z", "後で増えた行"))], ensure_ascii=False),
+                  "session-scripts-report": json.dumps({"rows": [
+                      {"time": "2026-01-01T12:00:00", "what": "/tmp/a.py", "mark": "⚠️", "note": "repo の外"},
+                      {"time": "2026-01-01T12:00:01", "what": "/x/b.py", "mark": "✅", "note": "commit 済み"},
+                      {"time": "2026-01-01T12:00:02", "what": "実行: b.py", "mark": "·", "note": "", "numbers": ["0.123"], "recorded": []}]}),
+                  "session-fetched-docs-report": "Traceback: 読めない", "headless-worker-reports":
+                  "headless・Codex アプリの起動候補: 1 件 (…)\n== 起動 1: 2026-01-01T12:00:00Z  claude\n   作業 dir: /x"}
+        real = subprocess.run
+        subprocess.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, canned[Path(cmd[1]).stem], "")
+        buf = _io.StringIO()
+        ns = argparse.Namespace(from_start=False, out=os.path.join(td, "out"), projects_dir="", stage_minutes=1, jobs=2, limit=5)
+        try:
+            with _ctx.redirect_stdout(buf):
+                rc = sweep("0123abcd", [Path(td)], ns)
+        finally:
+            subprocess.run = real
+        text = buf.getvalue()
+        expect("まとめて回す口: 前の締めで見た行は件数だけ、 後で増えた行を並べる",
+               ("前の締めで見た行" in text, "後で増えた行" in text, "ほかに前の締めで出ていた 1 件" in text), (False, True, True))
+        expect("まとめて回す口: 保存済みの script は並べず、 記録に無い数は並べる", ("/x/b.py" in text, "/tmp/a.py" in text, "記録に無い数: 0.123" in text),
+               (False, True, True))
+        expect("まとめて回す口: 読めなかった段は 0 件と言わず、 終了値 1", ("読んだ原典: 読めなかった" in text, "読んだ原典: 0 件" in text, rc), (True, False, 1))
+        expect("まとめて回す口: 起動の数", "Bash から起こした worker: 1 件" in text, True)
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "t.jsonl"
         p.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in [human("x" * 300), said("y")] * 20 + [wrap, said("締めた")]) + "\n",
@@ -1343,6 +1629,17 @@ def selftest():
         expect("末尾から締めを判定", stop_check(tail) is not None, True)
         p.write_text(json.dumps(human("進めて")) + "\n", encoding="utf-8")
         expect("締めの印が無ければ読まない", tail_entries(p), [])
+        copy = {"type": "api-request-blob", "message": {"role": "user", "content": [{"type": "text", "text": "z" * 900}]}}
+        p.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in [human("仕上げて"), wrap, said("締めた")] + [copy] * 20) + "\n",
+                     encoding="utf-8")
+        expect("API 送信の写しの行が末尾を埋めても、 締めの印と本人の発言を読む", stop_check(tail_entries(p, max_bytes=2000)) is not None, True)
+        skill_mark = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "s", "name": "Skill", "input": {"skill": "wrap"}}]}}
+        p.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in [human("仕上げて"), said("y" * 3000), said("w" * 900), skill_mark, said("締めた")]) + "\n",
+                     encoding="utf-8")
+        expect("印は窓の中、 本人の発言は窓の外なら、 記録の頭から読む", stop_check(tail_entries(p, max_bytes=1000)) is not None, True)
+        (Path(td) / "d.txt").write_text("Q1 記録済み note.md#sym-rule  # 注記\n# 行の全部が注記\nQ2 足した note.md:3 # 注記\n", encoding="utf-8")
+        expect("処分の file: path#anchor の # は注記にしない", read_dispositions(Path(td) / "d.txt"),
+               {"Q1": ("recorded", "note.md#sym-rule"), "Q2": ("added", "note.md:3")})
         box = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "w", "name": "mcp__ccd_turn__wrap_up", "input": {}}]}}
         p.write_text(json.dumps(human("進めて")) + "\n" + json.dumps(box) + "\n", encoding="utf-8")
         expect("turn 終わりの箱 (wrap_up) は締めの印にしない", tail_entries(p), [])
@@ -1409,6 +1706,10 @@ def selftest():
         expect("owner-verbatim: 発言が逐語で在る根拠は通り、 要約だけの根拠は ❌",
                [(r[0]["id"], r[2]) for r in rows_v], [("S1", True), ("Q1", False), ("R1", True), ("P1", True)])
         expect("owner-verbatim: ❌ の文は発言の頭を見せる", "表の列は" in rows_v[1][3], True)
+        note.write_text("> 図は左から読む。\n> 記号 Y は残す。\n\n別の行: 表は消す\n", encoding="utf-8")
+        expect("owner-verbatim: 行の頭に引用の印のある記録と、 別の行に分けた記録は通り、 1 行でも無ければ ❌",
+               [owner_words_missing(w, "note.md:1", base) for w in ("図は左から読む。\n記号 Y は残す。", "記号 Y は残す。\n表は消す", "図は左から読む。\n色は青")],
+               [[], [], ["図は左から読む。\n色は青"]])
         rows_n, bad_n, _u = check(cands, disp, base)
         expect("owner-verbatim なし: 根拠が実在すれば通る (従来どおり)", bad_n, 0)
         ns = argparse.Namespace(show=None, json=False, check=None, base=td, delegated=False, strict=False, summary=False,
@@ -1446,6 +1747,13 @@ def main(argv=None):
                     help="研究の対話係の締め: 問いでない発言も候補に並べ (--delegated と同じ)、 --check で「記録済み」「足した」 の根拠の file に"
                          " 研究者の発言が逐語で在るかも照らす")
     ap.add_argument("--strict", action="store_true", help="候補が 1 件でもあれば exit 1")
+    ap.add_argument("--sweep", action="store_true",
+                    help="締めの段の道具 (返事の知見・検算の主張・箱の問い・script・原典・agent・背景の worker) を全部、 並べて回し、 決めるものだけを並べる")
+    ap.add_argument("--from-start", action="store_true", help="--sweep: 前の締めで出ていた分も並べる")
+    ap.add_argument("--out", help="--sweep: 全文を置く dir (既定 = 一時 dir の closing-sweep-<id8>)")
+    ap.add_argument("--jobs", type=int, default=4, help="--sweep: 同時に回す道具の数")
+    ap.add_argument("--limit", type=int, default=12, help="--sweep: 段ごとに並べる件数")
+    ap.add_argument("--stage-minutes", type=float, default=20, help="--sweep: 1 つの道具を待つ分")
     ap.add_argument("--hook-stop", action="store_true", help="Stop hook として stdin の JSON を読む (締めの turn で照合が通っていなければ 1 回差し戻す)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
@@ -1455,6 +1763,8 @@ def main(argv=None):
         return hook_stop_main()
     if not a.session and not a.codex:
         ap.error("session id を渡す (または CLAUDE_CODE_SESSION_ID / Codex なら --codex <id>)")
+    if a.sweep:
+        return sweep(a.session, ssr.projects_dirs(a.projects_dir), a)
     if a.summary and not a.check:
         ap.error("--summary は --check と使う")
     return report(a.session, ssr.projects_dirs(a.projects_dir), a)

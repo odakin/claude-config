@@ -251,6 +251,111 @@
       "expect_pass": [
         "wrap_runs: 起動の turn に何も無く、 後の turn で締めの道具を回した"
       ]
+    },
+    {
+      "name": "まとめて回す口を、 1 つの段だけと数える",
+      "pairs": [
+        [
+          "            return {t for t, _w in CLOSING_STAGES}\n",
+          "            pass\n"
+        ]
+      ],
+      "expect_fail": [
+        "段: --sweep は全部の段を回したと数える"
+      ],
+      "expect_pass": [
+        "段: 1 本の command の中の道具を全部数える"
+      ]
+    },
+    {
+      "name": "差し戻しの文に、 回していない段を書かない",
+      "pairs": [
+        [
+          "tool, me)) if left else \"\"",
+          "tool, me)) if False else \"\""
+        ]
+      ],
+      "expect_fail": [
+        "差し戻しの文: 回していない段を名指し、 まとめて回す 1 行を出す"
+      ],
+      "expect_pass": [
+        "照合の無い締めは差し戻す"
+      ]
+    },
+    {
+      "name": "API 送信の写しの行も末尾の量に数える",
+      "pairs": [
+        [
+          "            lines = [ln for ln in lines if API_COPY.encode() not in ln[:300]]\n",
+          ""
+        ]
+      ],
+      "expect_fail": [
+        "API 送信の写しの行が末尾を埋めても、 締めの印と本人の発言を読む"
+      ],
+      "expect_pass": [
+        "末尾から締めを判定"
+      ]
+    },
+    {
+      "name": "本人の発言が窓の外でも、 記録の頭を読まない",
+      "pairs": [
+        [
+          "    if _wrap_marks(out) and not any(_turn_head(e) is not None for e in out):\n        return load(path)\n",
+          ""
+        ]
+      ],
+      "expect_fail": [
+        "印は窓の中、 本人の発言は窓の外なら、 記録の頭から読む"
+      ],
+      "expect_pass": [
+        "末尾から締めを判定"
+      ]
+    },
+    {
+      "name": "続けて起動した締めを別の締めと数える",
+      "pairs": [
+        [
+          "CLOSING_GAP_H = 3 ",
+          "CLOSING_GAP_H = 0 "
+        ]
+      ],
+      "expect_fail": [
+        "いまの締め: 3 時間の内に続けて起動した締めは 1 つ"
+      ],
+      "expect_pass": [
+        "窓自身の締め: 起動が無ければ、 全部の段が残っている"
+      ]
+    },
+    {
+      "name": "読めなかった段を 0 件と読む",
+      "pairs": [
+        [
+          "            items, why = None, (err.strip().splitlines() or [str(e)])[-1]\n",
+          "            items, why = [], \"\"\n"
+        ]
+      ],
+      "expect_fail": [
+        "まとめて回す口: 読めなかった段は 0 件と言わず、 終了値 1"
+      ],
+      "expect_pass": [
+        "まとめて回す口: 起動の数"
+      ]
+    },
+    {
+      "name": "path#anchor の # から後を注記と読む",
+      "pairs": [
+        [
+          "re.split(r\"(?:^|\\s)#\", line, maxsplit=1)",
+          "re.split(r\"#\", line, maxsplit=1)"
+        ]
+      ],
+      "expect_fail": [
+        "処分の file: path#anchor の # は注記にしない"
+      ],
+      "expect_pass": [
+        "根拠の行を見せる"
+      ]
     }
   ]
 }

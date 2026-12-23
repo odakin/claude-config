@@ -115,9 +115,13 @@ Usage:
         --wait の 1 行つき) / 親の番 (判断の問い・本人の答えを送る・go) / 開いている依頼 / 待つ / 閉じない (本人待ち・本人と
         話している途中・確認が出たまま) / 残す。 掲示板の状態 (finished_state) を先に、 素の照合 (check_child) を後に読む
         (2) この窓が出して、 受け取りも取り下げもされていない依頼 (担当 = 子・Codex・別の機械・まだ誰も) と状態
-        (3) この窓の背景の作業・push していない commit・手放していない touch。
-        子が 1 つでも残る・閉じると受け取る窓が無くなる依頼 (常駐の依頼・この窓が検収役の依頼) がある・背景の作業か未 push が
-        ある = 閉じない (exit 1)、 無ければ exit 0 (検収役が役 id か別の窓の依頼は窓を越えて残る = 「閉じても残る」 と並べて
+        (3) この窓が引き受けてまだ提出していない依頼と、 この窓が本人に出して答えの無い問い (問いの台帳)
+        (4) この窓自身の締めの進み = まだ回していない段 (session-reply-knowledge-report.py の own_closing。 段の表 = CLOSING_STAGES) と、
+        返事の知見の処分の照合。 回す 1 行 (--sweep) と、 急ぐときに残りを別の窓に渡す 1 行を出す
+        (5) この窓の背景の作業・push していない commit・手放していない touch。
+        子が 1 つでも残る (何日さわられていない子でも数える)・閉じると受け取る窓が無くなる依頼 (常駐の依頼・この窓が検収役の依頼) がある・
+        引き受けたままの依頼がある・締めの段が残る (残りを渡す依頼書を作っていれば止めない)・背景の作業か未 push がある =
+        閉じない (exit 1)、 無ければ exit 0 (検収役が役 id か別の窓の依頼は窓を越えて残る = 「閉じても残る」 と並べて
         止めない。 続けるなら引き継ぎとして報告に書き、 やめるなら依頼元の取り下げの 1 行 = ai-collaboration
         board/CONTRACT.md#requester-withdraw)、
         窓が見つからない = exit 2。 子を残したまま閉じない理由 = app は親の archive で動いていない子も一緒に畳む
@@ -385,8 +389,13 @@ CLOSE_WORD = re.compile(r"締め(?!切)|〆(?!切)|仕上げ|片[づ付]け")  #
 # not a request to close: about the word or a step around it (締めの前に / 締めが上げたもの / 締めは後で), negated, done
 # or a noun / a place made from the word (「締めの監督」「締めの記録」「締めで見つけた」 = measured: a message about the
 # supervision of closings was stopped twice as a closing request)
-CLOSE_NOT = re.compile(r"^[\s)）」』]*(?:の(?!\s*(?:作業|仕事|追記|続き|分))|で(?!す)|が|は\s*(?:後|あと|まだ|不要|要らな|いらな)"
-                       r"|ない|ず|る\s*(?:な|の\s*は)|済|終え|終わ)")
+# (measured: 「締めない」 told to a child, with a request to record something in the same sentence, was stopped as a request)
+CLOSE_NOT = re.compile(r"^[\s)）」』]*(?:の(?!\s*(?:作業|仕事|追記|続き|分))|で(?!す)|が"
+                       r"|は\s*(?:後|あと|まだ|不要|要らな|いらな|し(?:な|ませ)|せず|頼(?:ま|みませ)|やら(?:な|ず)|始め(?:な|ず|ませ))"
+                       r"|ない|ません|ず|る\s*(?:な|の\s*は|前|とき|時|側)|た(?!い)|中(?!に)|に(?:入(?!って\s*(?:ください|下さい|よ|い))|戻)|済|終え|終わ)")
+# a job on another object finished and handed in (「文書を仕上げて submit」「続きを仕上げて」): the object marker in front, or a
+# submit / commit right after. Measured: of the messages read as closing requests over weeks, about a third were of these forms
+CLOSE_JOB = re.compile(r"^(?:て|ること|りの)?[\s、]*(?:て\s*)?(?:submit|commit|push|提出|出し)", re.I)
 CLOSE_REQ = re.compile(r"ください|下さい|お願い|終えて|おえて|進めて|やって|して(?:終|おわ|から|ね|$|。)|しといて|て終")
 CLOSE_TOPIC = re.compile(r"^[\s)）」』]*は")
 # the sentence puts the closing off (「仕上げ (wrap) も、 区切りが付いてからで構いません」 = measured, not a request now)
@@ -406,8 +415,8 @@ def close_ask(text: str) -> bool:
         after = t[m.end():]
         if CLOSE_NOT.match(after):
             continue
-        if m.group(0).startswith("片") and t[:m.start()].rstrip().endswith("を"):
-            continue  # 「TODO を片付けて」 = a job on an object, not the child's closing
+        if m.group(0)[0] in "片仕" and (t[:m.start()].rstrip().endswith("を") or CLOSE_JOB.match(after)):
+            continue  # 「TODO を片付けて」「続きを仕上げて submit」 = a job on an object, not the child's closing
         sentence = WRAP_SENTENCE_END.split(after, 1)[0]
         req = CLOSE_REQ.search(sentence)
         if req and CLOSE_TOPIC.match(sentence) and "を" in sentence[:req.start()]:
@@ -1597,12 +1606,20 @@ def _let_go_at(es: list[dict], cli: str, instance: str) -> str:
     """When the child stopped holding this request: it released its claim, the request was handed over to another
     assignee, or another session claimed it after the child's lease ran out (the board clears the claim on all three).
     '' while the child holds it. A release is matched to the claim it releases, not to its poster (measured: the child's
-    release carried the task "workflow", and a requester's proxy release its own id)."""
-    held, at = False, ""
+    release carried the task "workflow", and a requester's proxy release its own id).
+    A claim posted under the role id without a window's name (no transcript id in actor.task), on this machine, under a
+    role the child had claimed this request with, is the child taking its claim up again (measured twice: a resident desk
+    took its claim up after a night, the board recorded the task "workflow", and its requester was told to fold it). A
+    later window that takes the role over carries its own id there (the hand-off text gives it --session-name)."""
+    held, at, roles = False, "", set()
     for e in sorted(es, key=lambda x: str(x.get("created_at") or "")):
         k, t = e.get("kind"), str(e.get("created_at") or "")
         if k == "claim":
-            own = _by_child(e, cli, instance)
+            a = _actor(e)
+            own = _by_child(e, cli, instance) or (a.get("instance") == instance and not ID8.match(str(a.get("task") or ""))
+                                                  and str(a.get("session_id") or "") in roles)
+            if own:
+                roles.add(str(a.get("session_id") or ""))
             at = "" if own else (t if held else at)
             held = own
         elif held and (k == "release" or (k == "handover" and e.get("handover_role") == "assignee")):
@@ -1656,9 +1673,11 @@ def board_state(cli: str, events: list[dict], instance: str, as_of: str = "") ->
             "settled_at": max(acc + list(released.values()), default="") if done else ""}
 
 
-def children_of(parent_local: str) -> list[dict]:
-    """App records whose spawnedFrom is the parent (touched in the last CHILD_DAYS days)."""
-    out, cutoff = [], time.time() - CHILD_DAYS * 86400
+def children_of(parent_local: str, days: float | None = CHILD_DAYS) -> list[dict]:
+    """App records whose spawnedFrom is the parent, touched in the last `days` days (None = of any age: the close plan,
+    since the app folds a window's old children with it too. Measured: a window stopped for weeks showed only some of its
+    open children, and the plan said it may be closed once those were folded)."""
+    out, cutoff = [], 0 if days is None else time.time() - days * 86400
     for p in glob.glob(os.path.join(ds.root(), "*", "*", "local_*.json")):
         try:
             if os.path.getmtime(p) < cutoff:
@@ -2441,19 +2460,86 @@ def desk_first(rows: list[dict], reqs: list[dict]) -> None:
                                 " 常駐の務めの submit と畳むのはその後"] + list(r.get("reasons") or [])
 
 
+def own_claims(cli: str, events: list[dict], instance: str) -> list[dict]:
+    """The requests this window took up and has not submitted (a claim or a revise is their last step): closing the window
+    drops them without a word (measured: the plan listed the requests the window had posted, not the ones it held)."""
+    st, out = board_state(cli, events, instance), []
+    for rid in st["open"]:
+        if rid not in st["claimed"]:
+            continue
+        es = sorted((e for e in events if e.get("request_id") == rid), key=lambda e: str(e.get("created_at") or ""))
+        steps = [e.get("kind") for e in es if e.get("kind") in ("claim", "revise", "submit")]
+        if steps and steps[-1] != "submit":
+            req = next((e for e in es if e.get("kind") == "request"), {})
+            out.append({"request": rid, "thread": st["threads"].get(rid, rid), "summary": str(req.get("summary") or "")[:80]})
+    return out
+
+
+def own_asks(cli: str, roots: list[str]) -> list[dict]:
+    """The questions this window put to the person that stand open in the boards' question ledgers (label, text): the
+    ledger shows an open question only to the window that asked it, so a closed window's question is asked by nobody."""
+    eng, out = _asks_engine(), []
+    for recs in asks_ledgers(roots) if eng else []:
+        try:
+            st = eng.state(recs)
+        except Exception:
+            continue
+        out += [{"label": str(a.get("label") or ""), "text": str(a.get("text") or "")[:80]} for a in st.values()
+                if a.get("status") == "open" and str(a.get("session") or "")[:8] == cli[:8]]
+    return out
+
+
+SWEEP_CMD = "python3 ~/Claude/claude-config/scripts/session-reply-knowledge-report.py {id8} --sweep"
+HAND_CMD = "python3 ~/Claude/claude-config/scripts/wrap-delegate-spec.py {id8} --out <依頼書の file>"
+
+
+def own_closing_lines(own: dict, id8: str) -> tuple[list[str], str]:
+    """(the lines of the window's own closing, the blocker or ''). own = session-reply-knowledge-report.py own_closing.
+    Measured: the plan did not look at the window's own closing, so a window that had run two of the seven stages read
+    "may be closed" and told the person that the closing was all done."""
+    names = "・".join(w for _t, w in own["left"])
+    lines, why = [], ""
+    if not own["begun"]:
+        lines.append("まだ始めていない (wrap か wrap-close の skill の起動が無い) = closing-sweep.md の 0〜5 を回す")
+        why = "この窓の締めを始めていない"
+    elif own["left"]:
+        lines.append(f"まだ回していない段 {len(own['left'])}: {names}")
+        why = f"この窓の締めで回していない段が残る: {names}"
+    if own["left"]:
+        lines.append(f"  → 全部を 1 回で並べて回す = Bash の run_in_background で `{SWEEP_CMD.format(id8=id8)}`"
+                     " (子を締めている間に回しておく。 前の締めの後に増えた分だけが出る)")
+    if own["unchecked"]:
+        lines.append(f"返事の知見の処分の照合が通っていない (候補 {own['unchecked']} 件) → 処分を file に書き、 同じ道具の --check を通す")
+        why = why or "返事の知見の処分の照合が通っていない"
+    if not lines:
+        lines.append("道具のある段は全部回し、 返事の知見の照合も通った")
+    if why and own["handed"]:
+        lines.append("残りは別の窓に渡した (wrap-delegate-spec.py の依頼書) = この窓で回していない段の名を、 返事に書いて閉じる")
+        return lines, ""
+    if why:
+        lines.append(f"  急ぐなら: 残りを別の窓に渡す = `{HAND_CMD.format(id8=id8)}` で依頼書を作って掲示板に出し、"
+                     " 回していない段の名を返事に書く")
+    return lines, why
+
+
 def close_plan(target: str = "", roots: list[str] | None = None) -> dict:
     """--close-plan: the children sorted by their next step, the open requests this window posted, this window's own
-    leftovers (live background work, commits not pushed, files it declared on the board and did not let go of), and
-    whether the window may be closed now (no child left unarchived, no open request, no leftover)."""
+    closing (which stages it has not run), its own leftovers (requests it holds, live background work, commits not
+    pushed, files it declared on the board and did not let go of), and whether the window may be closed now (no child
+    left unarchived, no open request, no leftover, its own closing run or handed over)."""
     roots = roots if roots is not None else CHECK_ROOTS
     sid = self_id(target)
     prec = ds.find(sid) if sid else None
     if not prec:
         return {"found": False, "target": sid}
-    kids = [c for c in children_of(prec["local_id"]) if not c["detached"] and not c["archived"] and c["cli"]]
+    kids = [c for c in children_of(prec["local_id"], None) if not c["detached"] and not c["archived"] and c["cli"]]
     since = _iso(min(c["created_ms"] for c in kids) / 1000 - 86400) if kids and all(c["created_ms"] for c in kids) else ""
     events = load_board(roots, since) if roots else []
     ppath = sm.transcript_path(prec["cli_id"]) or ""
+    try:
+        own = _srk.own_closing(ppath) if ppath else None
+    except Exception:
+        own = None  # said below as "could not be read", never as done
     asks = lazy_asks(roots) if roots else None
     instance = instance_name()
     codex = codex_children(prec, roots)
@@ -2477,12 +2563,23 @@ def close_plan(target: str = "", roots: list[str] | None = None) -> dict:
     commits = [x for x in child_commits(prec["cli_id"], first) if not x["pushed"] and not x.get("landed")]
     held = child_touches(prec["cli_id"], own_ev, instance) if roots else []
     left = uncommitted_writes(scan_child(ppath)) if ppath else []
+    claims = own_claims(prec["cli_id"], own_ev, instance) if roots else []
+    open_asks = own_asks(prec["cli_id"], roots) if roots else []
+    if own is None:
+        own_lines, own_why = ["会話記録を読めず、 この窓の締めの進みが分からない"], "この窓の締めの進みを読めなかった"
+    else:
+        own_lines, own_why = own_closing_lines(own, prec["cli_id"][:8])
     blockers = []
     if rows:
         blockers.append(f"畳んでいない子 {len(rows)} 件 (この窓の archive は動いていない子も一緒に畳む = 先に wrap と照合を済ませる)")
     if codex:
         blockers.append("Codex 子の締め・archive の読戻し、または子の照合が残っている")
     blockers.extend(request_blockers(reqs, prec["cli_id"]))
+    if claims:
+        blockers.append(f"この窓が引き受けて、 まだ提出していない依頼 {len(claims)} 件 (提出するか、 手放す = board.py release): "
+                        + ", ".join(c["request"] for c in claims))
+    if own_why:
+        blockers.append(own_why)
     if bg is None:
         blockers.append("背景の作業を数えられなかった (`python3 ~/Claude/claude-config/scripts/lib/session_background_tasks.py self` で数え直す)")
     elif bg:
@@ -2495,7 +2592,8 @@ def close_plan(target: str = "", roots: list[str] | None = None) -> dict:
         blockers.append(f"この窓が{UNCOMMITTED_WRITES}: {', '.join(left[:4])}{' ほか' if len(left) > 4 else ''}"
                         " (commit するか戻す。 他の窓に渡すなら stale-worktree-changes.py keep / handoff で持ち主と期日を記録)")
     return {"found": True, "local": prec["local_id"], "cli": prec["cli_id"], "title": prec.get("title") or "",
-            "children": rows, "codex_children": codex, "requests": reqs, "background": bg, "unpushed": commits, "touches": held, "uncommitted": left,
+            "children": rows, "codex_children": codex, "requests": reqs, "claims": claims, "own_asks": open_asks,
+            "own_closing": own, "own_lines": own_lines, "background": bg, "unpushed": commits, "touches": held, "uncommitted": left,
             "blockers": blockers, "closable": not blockers, "board_read": bool(roots)}
 
 
@@ -2537,6 +2635,15 @@ def render_close_plan(p: dict) -> str:
         for hand in (receipt_hand(q, cli), withdraw_hand(q, cli)):
             if hand:
                 lines.append("      → " + hand)
+    if p["claims"]:
+        lines.append(f"■ この窓が引き受けて、 まだ提出していない依頼 {len(p['claims'])} 件")
+        lines.extend(f"    - {c['thread']} ({c['request']})  {c['summary']}" for c in p["claims"])
+    if p["own_asks"]:
+        lines.append(f"■ この窓が本人に出して、 答えの無い問い {len(p['own_asks'])} 件 (閉じた窓の問いは誰も聞き直さない = まだ要るものは"
+                     " 印を添えて TODO の ask に写し、 要らないものは理由をつけて取り下げる。 closing-sweep.md#open-ledger-asks)")
+        lines.extend(f"    - {q['label']}: {q['text']}" for q in p["own_asks"])
+    lines.append("■ この窓の締め (closing-sweep.md の 0〜5)")
+    lines.extend("    " + x for x in p["own_lines"])
     lines.append("■ この窓")
     lines.append("    背景の作業: " + ("数えられなかった" if p["background"] is None else
                                      (" / ".join(sbt.describe(t) for t in p["background"]) if p["background"] else "無い")))
@@ -2546,7 +2653,8 @@ def render_close_plan(p: dict) -> str:
         lines.append("    手放していない宣言 (touch): " + (", ".join(p["touches"]) if p["touches"] else "無い"))
     lines.append("    書いた file の未 commit: " + (", ".join(p.get("uncommitted") or []) or "無い"))
     if p["closable"]:
-        lines.append("✅ この窓を閉じてよい (残した子・閉じると受け取る窓が無くなる依頼・背景の作業・push していない commit が無い)")
+        lines.append("✅ この窓を閉じてよい (残した子・閉じると受け取る窓が無くなる依頼・引き受けたままの依頼・背景の作業・push していない"
+                     " commit が無く、 この窓の締めは" + ("残りを別の窓に渡した" if (p["own_closing"] or {}).get("handed") else "段を回した") + ")")
         if carried:
             lines.append(f"    閉じても残る依頼 {len(carried)} 件 = 締めの報告に引き継ぎとして書く (続けるもの) か、 依頼元が取り下げる (やめるもの)")
     else:
@@ -3181,10 +3289,46 @@ def selftest() -> int:
             "CLAUDE_CODE_SESSION_ID") or "") and self_id("x") == "x")
         lone_l, lone_c = "local_5e5e5e5e-0000-4000-8000-000000000000", "5e5e5e5e-aaaa-4000-8000-000000000000"
         record(lone_l, lone_c)
-        transcript(lone_c, [u("2026-01-01T00:00:00Z", "依頼", origin={"kind": "human"}), reply("2026-01-01T00:01:00Z")])
+        first = [u("2026-01-01T00:00:00Z", "依頼", origin={"kind": "human"})]
+
+        def closing(cmd: str, ts: str = "2026-01-01T00:01:00Z") -> list[dict]:
+            return [{"type": "assistant", "timestamp": ts, "message": {"content": [
+                {"type": "tool_use", "id": "c" + ts[14:19], "name": "Skill", "input": {"skill": "wrap-close"}},
+                {"type": "tool_use", "id": "d" + ts[14:19], "name": "Bash", "input": {"command": cmd}}]}}]
+        sweep_all = f"python3 ~/w/scripts/session-reply-knowledge-report.py {lone_c[:8]} --sweep"
+        # the window's own closing (measured: the plan said "may be closed" to windows that had run two of the stages)
+        transcript(lone_c, first + [reply("2026-01-01T00:01:00Z")])
         cp = close_plan(lone_l, [])
-        ok("--close-plan: no child, no request, no background work, no commit → closable", cp["found"] and cp["closable"]
-           and "この窓を閉じてよい" in render_close_plan(cp))
+        ok("--close-plan: the window's own closing not started → not closable, with the one command that runs the stages",
+           not cp["closable"] and any("締めを始めていない" in b for b in cp["blockers"])
+           and f"session-reply-knowledge-report.py {lone_c[:8]} --sweep" in render_close_plan(cp))
+        transcript(lone_c, first + closing("python3 ~/w/scripts/session-claims-report.py 0"))
+        cp = close_plan(lone_l, [])
+        ok("--close-plan: one stage run → not closable, the blocker names the others and not that one", not cp["closable"]
+           and any("その場で書いた script" in b and "根拠の無い検算の主張" not in b for b in cp["blockers"]))
+        transcript(lone_c, first + closing(f"python3 ~/w/scripts/wrap-delegate-spec.py {lone_c[:8]} --out s.md"))
+        cp = close_plan(lone_l, [])
+        ok("--close-plan: the rest handed to another window → closable, and the reply names the stages not run", cp["closable"]
+           and "残りは別の窓に渡した" in render_close_plan(cp) and "その場で書いた script" in render_close_plan(cp))
+        why = [u("2026-01-01T00:00:00Z", "なぜ止まるの？", origin={"kind": "human"}),
+               {"type": "assistant", "timestamp": "2026-01-01T00:00:30Z", "message": {"content": [{"type": "text", "text": "理由は 2 つ"}]}}]
+        transcript(lone_c, why + closing(sweep_all))
+        cp = close_plan(lone_l, [])
+        ok("--close-plan: every stage run but the reply candidates not settled → not closable", not cp["closable"]
+           and any("処分の照合が通っていない" in b for b in cp["blockers"]))
+        transcript(lone_c, first + closing(sweep_all) + [reply("2026-01-01T00:02:00Z")])
+        cp = close_plan(lone_l, [])
+        ok("--close-plan: no child, no request, no background work, no commit, its own closing run → closable", cp["found"]
+           and cp["closable"] and "この窓を閉じてよい" in render_close_plan(cp))
+        # a child the app has not touched for weeks is folded with this window too: listed, not dropped without a word
+        record("local_7d7d7d7d-0000-4000-8000-000000000000", "7d7d7d7d-aaaa-4000-8000-000000000000", lone_l)
+        old_rec = os.path.join(ddir, "acct", "env", "local_7d7d7d7d-0000-4000-8000-000000000000.json")
+        long_ago = time.time() - 60 * 86400
+        os.utime(old_rec, (long_ago, long_ago))
+        cp = close_plan(lone_l, [])
+        ok("--close-plan: a child not touched for weeks is listed (the other lists still look at the recent ones only)",
+           [r["local"][:14] for r in cp["children"]] == ["local_7d7d7d7d"] and not cp["closable"] and children_of(lone_l) == [])
+        os.remove(old_rec)
         ok("--close-plan: an unknown window → not found (exit 2)", not close_plan("nobody-0000", [])["found"])
         BG_TASKS = (lambda cli: [{"id": "b1", "kind": "bash", "what": "watch", "watch": True, "persistent": True, "expires_in": None}] if cli == lone_c else [])
         try:
@@ -3230,6 +3374,37 @@ def selftest() -> int:
         ok("own requests: a Codex thread on another machine holds it → named with its instance",
            reqs["r2"]["state"] == "working" and "codex" in reqs["r2"]["holder"] and "codex@other" in reqs["r2"]["holder"])
         ok("own requests: nobody claimed it → requested", reqs["r7"]["state"] == "requested" and not reqs["r7"]["holder"])
+        # the requests this window took up: held without a submission → listed; submitted / accepted / let go of → not
+        mine_a = {"agent": "claude", "task": lone_c[:8] + " (opus)", "instance": inst, "session_id": "role-p-m"}
+        evs_c = [e for rid, kinds in (("m1", ("claim",)), ("m2", ("claim", "submit")), ("m3", ("claim", "submit", "revise")),
+                                      ("m4", ("claim", "release")), ("m5", ("claim", "submit", "accept")))
+                 for e in [bev("request", rid, "2026-01-01T00:00:00Z", actor=kid_a, assignee={"session_id": "role-p-m"}, summary="仕事")]
+                 + [bev(k, rid, f"2026-01-01T00:0{n + 1}:00Z", actor=mine_a) for n, k in enumerate(kinds)]]
+        ok("own claims: taken up and not submitted (or sent back) are listed; submitted, let go of and accepted are not",
+           [c["request"] for c in own_claims(lone_c, evs_c, inst)] == ["m1", "m3"])
+        # a claim taken up again under the role id alone (task "workflow") is the child's; a named later window's is not
+        desk = {"agent": "claude", "instance": inst, "session_id": "role-p-desk"}
+        first_claim = bev("claim", "d1", "2026-01-01T00:01:00Z", actor=dict(desk, task=lone_c[:8] + " (opus)"))
+        for label, actor2, want in (("the role id alone, same machine → still held", dict(desk, task="workflow"), ""),
+                                    ("a later window that names itself → let go", dict(desk, task="abcdef12 (opus)"), "2026-01-01T09:00:00Z"),
+                                    ("the role id alone on another machine → let go", dict(desk, task="workflow", instance="claude@else"),
+                                     "2026-01-01T09:00:00Z"),
+                                    ("another role without a name → let go", dict(desk, task="workflow", session_id="role-p-other"),
+                                     "2026-01-01T09:00:00Z")):
+            ok("let go: a second claim by " + label,
+               _let_go_at([first_claim, bev("claim", "d1", "2026-01-01T09:00:00Z", actor=actor2)], lone_c, inst) == want)
+        # the questions this window put to the person and nobody answered (the stub ledger)
+        with open(os.path.join(td, "asks-own.jsonl"), "w", encoding="utf-8") as fh:
+            for r in ({"type": "ask", "label": "W1", "text": "写しを消してよいですか", "session": lone_c},
+                      {"type": "ask", "label": "W2", "text": "別の窓の問い", "session": "ffffffff-0"},
+                      {"type": "ask", "label": "W3", "text": "取り下げた問い", "session": lone_c}, {"type": "withdraw", "label": "W3"}):
+                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+        saved_ledgers = globals()["asks_ledgers"]
+        globals()["asks_ledgers"] = lambda roots: [_asks_engine().load(os.path.join(td, "asks-own.jsonl"))]
+        try:
+            ok("own asks: the open question of this window only", [q["label"] for q in own_asks(lone_c, ["x"])] == ["W1"])
+        finally:
+            globals()["asks_ledgers"] = saved_ledgers
         # how each submission is received: this window as the reviewer, a standing request (its own --session), a
         # role-id reviewer (that id with this window's native), a request marked for a separate reviewer (not here)
         def hand_for(rid: str, details: str = "", handover: str = "") -> str:
@@ -3731,6 +3906,15 @@ def selftest() -> int:
         ok("close_ask: closing requests without the skill's name", all(close_ask(m) for m in unnamed))
         ok("close_ask: a request that names the skill is not one", not any(close_ask(m) for m in named))
         ok("close_ask: not a closing request (later / about the word / a deadline / negated)", not any(close_ask(m) for m in not_close))
+        refuse = ("締めはしないで、 記録だけお願いします。", "この窓は締めませんので、 続きを待ってからやってください。", "締めは頼みませんので、 先に照合をお願いします。",
+                  "締めはせずに、 file を 1 つ書いてください。", "締めはまだ始めないで、 次の依頼をお願いします。", "締めないで残しますので、 記録をお願いします。")
+        ok("close_ask: a refusal to close with another request in the sentence is not a closing request",
+           [m for m in refuse if close_ask(m)] == [])
+        ok("close_ask: a job on another object, a closing already done or under way is not a closing request", [m for m in (
+            "結果を文書に書いて仕上げて submit してください。", "続きを仕上げてください。", "試しの窓を片づけたかどうかも書いてください。",
+            "向こうの窓は締めに入ったので、 続きをお願いします。", "あなたが締める前に、 1 文足してください。", "依頼元は締め中なので、 こちらで受けてください。") if close_ask(m)] == [])
+        ok("close_ask: a closing request that says when or how is still one", all(close_ask(m) for m in (
+            "締めはこの turn でお願いします。", "待つことはもうありません。 締めに入ってください。", "締めをして終えてください。", "仕上げは全部この窓でやってください。")))
         os.environ["CHILD_CLOSE_ASK_STATE_DIR"] = os.path.join(td, "close-ask")
         pre = dict(hook, tool_input={"to": ids("answered")[0], "message": unnamed[0]})
         out1 = hook_presend(pre, "R")
