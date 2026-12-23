@@ -300,6 +300,8 @@ desktop app の窓 (子 session を起こし、 archive できる窓) の手順�
    - 一覧は道具で出す (記憶で子を数えない): `python3 scripts/child-wrap-check.py --close-plan` (既定 = この窓)。
      子 (畳んでいない・切り離していない) を次の一手ごとに分け (畳む / wrap を頼む / 親の番 / 開いている依頼 / 待つ / 閉じない / 残す)、
      この窓が出して受け取っていない依頼 (閉じても残るか、 閉じる前に片づけるか) と、 この窓の背景の作業・push していない commit・手放していない宣言を並べる。
+     <a id="close-plan-old-children"></a>何日も止まっていた窓では、 出た子の数を app の一覧 (`list_sessions` に `linked: true`) と照らす = 道具は app の記録が最近さわられた子だけを数え、 古い子を何も言わずに落とす (実測: 開いている子の一部だけが並んだ。 並んだ分だけを閉じると ✅ が出て、 残りはこの窓の archive で確かめ無しに一緒に畳まれる)。
+   - <a id="wrap-close-swept-by-successor"></a>**別の窓が会話記録から締めを済ませた子** ([#delegated-sweep](#delegated-sweep)。 使用枠の上限で止まった窓を後継が継いだときなど): その締めの報告の「読んだ範囲」 が会話の全部で、 子の記録の最後の時刻が締めより前なのを、 子ごとに確かめてから畳む。 `archive_session` の門は子自身の wrap の記録を見るので 1 回目を止める = 出た理由を全部読み、 それが wrap の記録の無いことだけなら同じ操作で畳む。 後継の居ない係の子 (検収係など) が混じっていないかも数える = その子には wrap を頼む (実測: 担当には全部後継が居て、 検収係だけ誰も締めていなかった)。
    - **wrap を頼む** 子: 頼む前に子の model を読み、 wrap の model・effort を規則が決めていれば切り替える
      ([`multi-session-coordination.md#wrap-model-before-ask`](multi-session-coordination.md#wrap-model-before-ask)。 道具の行が値つきの手を出す)。
      道具が出す文で wrap skill を頼み、 同じ turn に `--wait` の見張りを出す。 見張りが終わった turn に照らし、 通った子を `archive_session` で畳む

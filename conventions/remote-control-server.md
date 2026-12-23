@@ -231,6 +231,10 @@ zsh -l -c 'echo $PATH' | tr ':' '\n' | head -5
 - `remoteControlAtStartup: true` (`~/.claude/settings.json`、machine-local): 手元で開いた
   **対話セッション全部**を自動でリモート続行可能にする。サーバーモード (= 何も開いて
   いなくても外から新規に生やす) とは役割が別で、併用が自然。
+- <a id="claude-science-compute"></a>**Claude Science (claude.ai の plugin) との接点は、 計算機としてつなぐ向きだけ** (公式 docs を 2026-12 に読んだ範囲):
+  自分の機械やサーバーで `claude remote-control --only-plugins claude-science` を動かし続けると、 Claude Science がその機械で計算できる
+  ([docs](https://claude.com/docs/claude-science-in-claude/your-own-compute.md))。 逆向き (Claude Code の中から Claude Science を呼ぶ) の口は、 読んだ docs に無い。
+  CLI 2.1.312 の `claude remote-control --help` に `--only-plugins` は出ない (実測)。 実際につないで試してはいない。
 
 ## <a id="multi-account-servers"></a>複数アカウント — 1 マシンに 2 サーバー
 
