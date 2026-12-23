@@ -21,10 +21,10 @@ Why (実測、 正本 = conventions/multi-session-coordination.md#tidy-after-chi
     後に子が file を書いた・commit した (Edit・Write・MultiEdit・NotebookEdit・`git commit|push`) なら、 その分は wrap されて
     いない = 記録が無いと数える (実測: wrap の後に親が仕事を 1 つ足し、 前の wrap が数えられて、 足した分は wrap なしで畳まれた。
     「wrap の後の親の message」 で数える形は、 過去の archive に当てると受け取りの知らせ・礼の後の畳みを止めた = 実測)。
-    **model の切り替えを頼んで止まっただけの wrap は数えない** (締める model を規則が決めている窓は、 skill を起動してから切り替えを
-    頼んで turn を終える = conventions/closing-sweep.md#model-switch-wait。 実測: 起動の時刻だけを数えて「畳んでよい」 と出した)。
-    待ちの後に締めの道具を回していれば、 skill を起動し直さなくても、 その時刻からの wrap と数える (判定 = 締めの照合の道具
-    session-reply-knowledge-report.py の wrap_runs)。
+    **起動しただけの wrap は数えない** = 起動の後に締めの道具か書き込みが在って初めて締めたと数える (返事の言葉では決めない。 判定 =
+    締めの照合の道具 session-reply-knowledge-report.py の wrap_runs)。 起動だけで止まる形 = 締める model を規則が決めている窓が、
+    model の切り替えを頼んで turn を終えた (conventions/closing-sweep.md#model-switch-wait) / 起動の直後に API の拒否で止まった
+    (実測: 起動の時刻だけを数えて「畳んでよい」 と出した)。 その後に締めの道具を回していれば、 起動し直さなくてもその時刻から数える。
     wrap の記録の無いことだけが残す理由なら、 出力の頭に「次の一手 = 先に wrap skill を頼む」 と送る文
     (WRAP_ASK_TEXT) を出す (実測: 親が本人への問いからこの理由を落とし、 本人の「畳んで」 が理由の欠けた問いへの答えになった)
   - commit: 子の commit (全 repo の commit に入る `Agent-Session: claude:<子の transcript id>` の trailer で引く) が、
@@ -624,7 +624,8 @@ def scan_child(path: str, as_of: str = "") -> dict:
     The app's retry line after an API error ("Try again") goes to `retries`, not to the person's prompts."""
     out = {"first": "", "replies": [], "stops": [], "human": [], "said": [], "peers": [], "asks": [], "wraps": [],
            "retries": [], "peer_wraps": [], "peer_unwraps": [], "model_checks": [], "claims": [], "step0_handoff": False,
-           "starts": [], "texts": [], "writes": [], "close_runs": [], "cwd": "", "written": {}, "switch_wait": ""}
+           "starts": [], "texts": [], "writes": [], "close_runs": [], "cwd": "", "written": {}, "switch_wait": "",
+           "bare_start": ""}
     closing = []  # the entries from the first wrap mark on, for _srk.wrap_runs (a wrap that only waits for a model switch)
     try:
         fh = open(path, encoding="utf-8", errors="replace")
@@ -722,18 +723,20 @@ def scan_child(path: str, as_of: str = "") -> dict:
                     if t.startswith("Base directory for this skill:") and WRAP_SKILL_BASE.search(t[:300]):
                         out["wraps"].append(ts)
     for run in _srk.wrap_runs(closing):
-        out["switch_wait"] = ""
-        if run["wait"] is None:
+        out["switch_wait"] = out["bare_start"] = ""
+        if run["start"] == run["marks"][0]:
             continue
-        # the skill was started, and the window stopped to have its model switched: not a wrap by itself. The closing tools
-        # run after it = the wrap, from there (unless the parent called the wrap off in between)
-        asked = _ts(closing[run["wait"]])
+        # the skill was started and nothing of the closing followed in that turn (the window stopped to have its model
+        # switched, or the API refused): not a wrap by itself. The closing tools run later = the wrap, from there (unless
+        # the parent called the wrap off in between)
+        stopped = _ts(closing[run["wait"] if run["wait"] is not None else run["marks"][-1]])
         began = _ts(closing[run["start"]]) if run["start"] is not None else ""
-        if began and any(asked < t <= began for t, _frm in out["peer_unwraps"]):
+        if began and any(stopped < t <= began for t, _frm in out["peer_unwraps"]):
             began = ""
         gone = {_ts(closing[i]) for i in run["marks"]}
         out["wraps"] = [w for w in out["wraps"] if w not in gone] + ([began] if began else [])
-        out["switch_wait"] = "" if began else asked
+        if not began:
+            out["switch_wait" if run["wait"] is not None else "bare_start"] = stopped
     return out
 
 
@@ -1076,10 +1079,12 @@ def owner_reasons(target: str) -> list[str]:
 
 
 def _drop_called_off(ev: dict, off: str) -> None:
-    """Keep only what came after the parent's last retraction (`off`): the wrap runs, and the wait for a model switch."""
+    """Keep only what came after the parent's last retraction (`off`): the wrap runs, and a start that led to no closing."""
     ev["wraps"] = [w for w in ev["wraps"] if w > off]
-    if ev.get("switch_wait") and ev["switch_wait"] <= off:
-        ev["switch_wait"] = ""
+    for k in ("switch_wait", "bare_start"):
+        if ev.get(k) and ev[k] <= off:
+            ev[k] = ""
+    ev["close_runs"] = [r for r in ev.get("close_runs", []) if r[0] > off]  # tools run for a wrap that was called off
 
 
 def late_writes(ev: dict) -> list[str]:
@@ -1102,6 +1107,9 @@ def _wrap_reason(ev: dict, parent: str, earlier_wraps: list[str] | tuple = ()) -
     if ev.get("switch_wait"):
         return (f"{WRAP_MISSING} ({_local_hm(ev['switch_wait'])} に model の切り替えを頼んで止まったまま = 締めはまだ始まっていない。"
                 " 子の model を切り替えてから wrap を頼み直す)")
+    if ev.get("bare_start"):
+        return (f"{WRAP_MISSING} ({_local_hm(ev['bare_start'])} に wrap skill を起動したが、 締めの道具も書き込みも無いまま止まっている"
+                " = 締めはまだ。 子の最後の返事を読み、 wrap を頼み直す)")
     if not ev["wraps"]:
         # the closing tools run without the skill = closed by hand, told apart from no closing at all (the plain reason).
         # Both still keep the child (the wrap record is what the archive needs); only the words differ.
@@ -1932,7 +1940,7 @@ def finished_state(child: dict, parent_local: str, parent_path: str, events: lis
         # the Stop net said "wrapped = check and archive" while the check said the later work was unwrapped)
         ev_w = dict(ev)
         _drop_called_off(ev_w, off)
-        if late_writes(ev_w) or ev_w["switch_wait"]:
+        if late_writes(ev_w) or ev_w["switch_wait"] or ev_w["bare_start"]:
             row["state"] = "due"
             row["reasons"].append(_wrap_reason(ev_w, parent_local))
         else:
@@ -3052,9 +3060,12 @@ def selftest() -> int:
                 f"<cross-session-message from=\"uds:/tmp/cc-socks/77.sock\" from-session=\"{frm}\" from-name=\"p\" "
                 f"from-mode=\"prompting\">{text}</cross-session-message>"}}
 
+    # a wrap that ran = the skill and one of its tools (the start alone is not a wrap)
+    swept = {"type": "tool_use", "id": "s2", "name": "Bash", "input": {"command": "python3 ~/w/scripts/session-scripts-report.py 0"}}
+
     def skill_wrap(ts: str) -> dict:
         return {"type": "assistant", "timestamp": ts, "message": {"content": [
-            {"type": "tool_use", "id": "s", "name": "Skill", "input": {"skill": "wrap"}}]}}
+            {"type": "tool_use", "id": "s", "name": "Skill", "input": {"skill": "wrap"}}, swept]}}
 
     def reply(ts: str, ask: str | None = None) -> dict:
         inp = {"recap": "r"} | ({"ask": ask} if ask else {})
@@ -3110,7 +3121,7 @@ def selftest() -> int:
             record(local, cli, parent_l)
             live(n, cli, local, "busy" if k == "busy" else "idle")
             wrap = [{"type": "assistant", "timestamp": "2026-01-01T01:05:00Z",
-                     "message": {"content": [{"type": "tool_use", "id": "s", "name": "Skill", "input": {"skill": "wrap"}}]}}]
+                     "message": {"content": [{"type": "tool_use", "id": "s", "name": "Skill", "input": {"skill": "wrap"}}, swept]}}]
             rows = [u("2026-01-01T00:00:00Z", "依頼", origin={"kind": "human"}), reply("2026-01-01T00:10:00Z"),
                     stop("2026-01-01T00:10:01Z")]
             if k in ("answered", "overridden"):
@@ -3282,7 +3293,8 @@ def selftest() -> int:
             {"type": "user", "isMeta": True, "timestamp": "2026-01-01T01:05:01Z", "message": {"content": [
                 {"type": "text", "text": "Base directory for this skill: /h/.claude/skills/wrap-close\n\n# wrap-close"}]}},
             {"type": "assistant", "timestamp": "2026-01-01T01:06:00Z", "message": {"content": [
-                {"type": "tool_use", "id": "t", "name": "Skill", "input": {"skill": "wrapup-notes"}}]}}])
+                {"type": "tool_use", "id": "t", "name": "Skill", "input": {"skill": "wrapup-notes"}},
+                {"type": "tool_use", "id": "t2", "name": "Edit", "input": {"file_path": "/x"}}]}}])
         wc = scan_child(os.path.join(pdir, "-w", wc_c + ".jsonl"))["wraps"]
         ok("the wrap-close skill (tool call and skill body) counts as a wrap run; wrapup-notes does not",
            wc == ["2026-01-01T01:05:00Z", "2026-01-01T01:05:01Z"])
@@ -3620,7 +3632,7 @@ def selftest() -> int:
                 {"type": "attachment", "timestamp": "2026-01-01T01:02:00Z", "attachment": {
                     "type": "queued_command", "origin": {"kind": "human"}, "prompt": "どうやって消すの？"}},
                 {"type": "assistant", "timestamp": "2026-01-01T01:05:00Z",
-                 "message": {"content": [{"type": "tool_use", "id": "s", "name": "Skill", "input": {"skill": "wrap"}}]}},
+                 "message": {"content": [{"type": "tool_use", "id": "s", "name": "Skill", "input": {"skill": "wrap"}}, swept]}},
                 stop("2026-01-01T01:10:00Z")]
         transcript(ids("nowrap")[1], talk)
         r = check_child(ids("nowrap")[0])
@@ -3792,7 +3804,7 @@ def selftest() -> int:
                 rows_ += [reply("2026-01-02T01:00:00Z"), stop("2026-01-02T01:00:01Z")]
             if k == "wrapd":
                 rows_ = base + [{"type": "assistant", "timestamp": "2026-01-02T01:20:00Z", "message": {"content": [
-                    {"type": "tool_use", "id": "s", "name": "Skill", "input": {"skill": "wrap"}}]}}, stop("2026-01-02T01:30:00Z")]
+                    {"type": "tool_use", "id": "s", "name": "Skill", "input": {"skill": "wrap"}}, swept]}}, stop("2026-01-02T01:30:00Z")]
             cases[k] = kid(n, rows_)
         event("request", "20260102T020000Z-claude-0000ff", "2026-01-02T02:00:00", task="parent", sid=bp_c,
               assignee={"agent": "claude", "session_id": "role-proj-reuse"})  # the next request to the same role = reuse
@@ -4354,7 +4366,9 @@ def selftest() -> int:
         plain = brief + [told("2026-01-05T00:20:00Z", WRAP_ASK_TEXT), by("2026-01-05T00:20:10Z", "opus", "", ("Skill", {"skill": "wrap"})),
                          body("2026-01-05T00:20:11Z"), by("2026-01-05T00:20:20Z", "opus", "", put),
                          by("2026-01-05T00:20:30Z", "opus", "締めました。"), stop("2026-01-05T00:20:31Z")]
-        shapes = {"waits": waited, "tools": waited + go + by_tools, "skill": waited + go + again, "late": waited + go + by_tools + late,
+        bare = brief + [told("2026-01-05T00:20:00Z", WRAP_ASK_TEXT), by("2026-01-05T00:20:10Z", "opus", "", ("Skill", {"skill": "wrap"})),
+                        body("2026-01-05T00:20:11Z"), by("2026-01-05T00:20:12Z", "opus", "締めました。"), stop("2026-01-05T00:20:13Z")]
+        shapes = {"bare": bare, "waits": waited, "tools": waited + go + by_tools, "skill": waited + go + again, "late": waited + go + by_tools + late,
                   "off": waited + off_, "plain": plain}
         sw_l = {}
         for n, (name, rows) in enumerate(shapes.items()):
@@ -4368,6 +4382,9 @@ def selftest() -> int:
            len(why["waits"]) == 1 and "切り替えを頼んで止まったまま" in why["waits"][0] and not check_child(sw_l["waits"], as_of=at)["ok"])
         ok("closed after the switch, by the closing tools or by starting the skill again → no wrap reason", (why["tools"], why["skill"]) == ([], []))
         ok("closed on the right model from the start → no wrap reason, as before", why["plain"] == [])
+        ok("the skill was started and nothing followed (an API refusal, or a reply that only says it closed) → missing, with its own reason",
+           len(why["bare"]) == 1 and "締めの道具も書き込みも無いまま" in why["bare"][0] and "切り替え" not in why["bare"][0]
+           and "締めの道具も書き込みも無いまま" in wrap_hold(sw_l["bare"])["reason"])
         ok("closed after the switch, then wrote again → missing for the later work", len(why["late"]) == 1 and "turn が終わった後" in why["late"][0])
         ok("the parent called the wrap off while the child waited → the plain reason, not the wait", why["off"] == [WRAP_MISSING])
         ok("the same children right after the wait → each is missing its wrap", all(
@@ -4376,7 +4393,7 @@ def selftest() -> int:
            "切り替えを頼んで止まったまま" in wrap_hold(sw_l["waits"])["reason"] and wrap_hold(sw_l["tools"])["reason"] == "")
         st_sw = {r["local"]: r for r in finished(sw_p, [board], as_of=at)}
         ok("finished: the waiting child is due with the reason (not wrapped); the closed ones are wrapped",
-           [st_sw[sw_l[k]]["state"] for k in ("waits", "tools", "skill", "plain")] == ["due", "wrapped", "wrapped", "wrapped"]
+           [st_sw[sw_l[k]]["state"] for k in ("waits", "bare", "tools", "skill", "plain")] == ["due", "due", "wrapped", "wrapped", "wrapped"]
            and any("切り替えを頼んで止まったまま" in x for x in st_sw[sw_l["waits"]]["reasons"]))
         ok("render: the waiting child's next step is to ask for the wrap",
            "先に wrap skill を頼む" in render([check_child(sw_l["waits"], as_of=at)]))

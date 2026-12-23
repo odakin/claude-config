@@ -94,7 +94,7 @@
      "expect_fail": ["presend: the resend to the same child passes"],
      "expect_pass": ["presend: an unnamed closing request to own child → denied once"]},
     {"name": "畳む番の判定が wrap の turn の後の書き込みを見ない (直す前の判定)",
-     "pairs": [["        if late_writes(ev_w) or ev_w[\"switch_wait\"]:\n", "        if ev_w[\"switch_wait\"]:\n"]],
+     "pairs": [["        if late_writes(ev_w) or ev_w[\"switch_wait\"] or ev_w[\"bare_start\"]:\n", "        if ev_w[\"switch_wait\"] or ev_w[\"bare_start\"]:\n"]],
      "expect_fail": ["finished: wrap ran after the accept, then the child wrote after the wrap's turn → due"],
      "expect_pass": ["finished: wrap ran, only the parent's notice after it → wrapped"]},
     {"name": "子が手放した依頼も開いている依頼と数える (直す前の数え方)",
@@ -190,6 +190,9 @@
     {"name": "model の切り替え待ちで止まった起動も wrap と数える (直す前の数え方)", "pairs": [["    for run in _srk.wrap_runs(closing):\n", "    for run in []:\n"]], "expect_fail": ["stopped to have the model switched → the wrap is missing", "wrap_hold (the archive guard's part): the waiting child is held", "finished: the waiting child is due with the reason"], "expect_pass": ["closed on the right model from the start → no wrap reason"]},
     {"name": "待ちの後に締めの道具で締めた分を数えない", "pairs": [[" + ([began] if began else [])", ""]], "expect_fail": ["closed after the switch, by the closing tools or by starting the skill again → no wrap reason"], "expect_pass": ["stopped to have the model switched → the wrap is missing", "closed on the right model from the start → no wrap reason"]},
     {"name": "畳む番の判定が切り替え待ちを見ない", "pairs": [[" or ev_w[\"switch_wait\"]", ""]], "expect_fail": ["finished: the waiting child is due with the reason"], "expect_pass": ["stopped to have the model switched → the wrap is missing", "finished: wrap ran after the accept, then the child wrote after the wrap's turn → due"]},
-    {"name": "親が締めを取り消した後も切り替え待ちと言う", "pairs": [["    if ev.get(\"switch_wait\") and ev[\"switch_wait\"] <= off:\n        ev[\"switch_wait\"] = \"\"\n", ""]], "expect_fail": ["the parent called the wrap off while the child waited → the plain reason"], "expect_pass": ["stopped to have the model switched → the wrap is missing"]}
+    {"name": "親が締めを取り消した後も切り替え待ちと言う", "pairs": [["        if ev.get(k) and ev[k] <= off:\n            ev[k] = \"\"\n", "        pass\n"]], "expect_fail": ["the parent called the wrap off while the child waited → the plain reason"], "expect_pass": ["stopped to have the model switched → the wrap is missing"]},
+    {"name": "起動しただけで止まった窓の理由を出さない", "pairs": [["    if ev.get(\"bare_start\"):\n", "    if False:\n"]], "expect_fail": ["the skill was started and nothing followed (an API refusal"], "expect_pass": ["stopped to have the model switched → the wrap is missing"]},
+    {"name": "畳む番の判定が起動しただけの窓を見ない", "pairs": [[" or ev_w[\"bare_start\"]", ""]], "expect_fail": ["finished: the waiting child is due with the reason"], "expect_pass": ["the skill was started and nothing followed (an API refusal"]},
+    {"name": "取り消された締めで回した道具も、 skill なしの締めと言う", "pairs": [["    ev[\"close_runs\"] = [r for r in ev.get(\"close_runs\", []) if r[0] > off]  # tools run for a wrap that was called off\n", ""]], "expect_fail": ["a wrap the parent called off: check_child does not count the run"], "expect_pass": ["no wrap skill but the closing tools ran"]}
   ]
 }

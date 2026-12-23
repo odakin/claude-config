@@ -444,7 +444,8 @@ SWITCH_MODEL = re.compile(r"モデル|メニュー|\bmodel\b|\bmenu\b|opus|sonne
 SWITCH_VERB = re.compile(r"切り?替[えわ]|切替|選[んび]|\bswitch(?:ing)?\b|\bchange\b|\bpick\b|\bselect\b", re.I | re.A)
 SWITCH_ASK = re.compile(r"ください|下さい|もらえ|いただけ|頂け|ほしい|欲しい|お願い|要り|必要|[ただ]ら|[てで]から|まで|次第|待ち|待[っつ]|"
                         r"後[にの、]|\bplease\b|\bonce\b|\bafter\b|\bthen\b|\bwait", re.I | re.A)
-SWITCH_NOT = re.compile(r"要りません|要らない|不要|必要(?:は|も)?(?:ありません|ない)|しなくて|\bno need\b", re.I | re.A)
+# 切り替えが要らないと書いた文 (「切り替えは要りません」)。 ほかの物が不要と書いただけの文は、 頼みのまま
+SWITCH_NOT = re.compile(r"切り?替え?[^。、\n]{0,8}?(?:要りません|要らない|不要|必要(?:は|も)?(?:ありません|ない)|なくて|ません)|\bno need to switch\b", re.I | re.A)
 SWITCH_DONE = re.compile(r"(?:ました|した|済み(?:です)?|済)[\s*)）」]*$")
 THIS_WINDOW = re.compile(r"この窓|この session|頼み直|\bthis (?:window|session)\b", re.I | re.A)
 # 締めが始まった印 = この session を読む締めの道具を python で走らせた (名を grep・sed しただけ・--selftest は数えない)
@@ -459,12 +460,12 @@ SCRIPT_IN_VAR = re.compile(r"(?<![\w-])python[0-9.]*(?:\s+-\S+)*\s+[\"']?(?:[^\s
 # file を書いた・commit した印 (git は subcommand の位置だけ = 「git log --grep=push」「git config push.default」 は数えない)。 child-wrap-check.py も使う
 WRITE_TOOLS = frozenset(("Edit", "Write", "MultiEdit", "NotebookEdit"))
 GIT_WRITE = re.compile(r"\bgit(?:\s+-[Cc]\s+\S+|\s+--[\w-]+(?:=\S+)?)*\s+(?:commit|push)\b")
-# 締めを終えたと書いた文 (「締めました」 の後に「次は model を切り替えて」 と書いた返事を、 待ちと読まない)。 子・別の窓の締めの話と、
-# まだの話は数えない (子を締めてから自分の切り替えを頼む形がある = closing-sweep.md#wrap-close)
-CLOSED_SAID = re.compile(r"(?:締め|仕上げ|(?<!/)\bwrap)\s*(?:[をはがも]\s*(?:これで|すべて|全部|ぜんぶ)?\s*)?"
+# この窓の締めを終えたと書いた文 (「締めました」 の後に「次は model を切り替えて」 と書いた返事を、 待ちと読まない)。 子・書記係・別の窓の
+# 締めの話は数えない (それを締めてから自分の切り替えを頼む形がある = closing-sweep.md#wrap-close) = 文の頭か「この窓」 に続くときだけ
+CLOSED_SAID = re.compile(r"(?:^[\s\-*>#・]*|、\s*|(?:この窓|この session|ここ|こちら|これ|以上)[のはもで]*\s*)(?:これで|すべて|全部|ぜんぶ)?\s*"
+                         r"(?:締め|仕上げ|(?<!/)\bwrap)\s*(?:[をはがも]\s*(?:これで|すべて|全部|ぜんぶ)?\s*)?"
                          r"(?:ました|終え(?:た|ました)|終わ(?:った|り)|済ませ(?:た|ました)|済み|済んだ|完了|終了)|"
                          r"\b(?:closing|wrap(?:ped)?(?: up)?) (?:is )?(?:done|complete|finished)\b", re.I | re.A)
-CLOSED_NOT_MINE = re.compile(r"子|別の窓|前の窓|ほかの窓|まだ|頼み|渡し|\bchild", re.I | re.A)
 # 待ちの後の「締めてよい」 の一言。 切り替わっていれば短い合図でも読み、 切り替わっていなければ「この model のまま締めて」 だけを読む
 GO_SWITCHED = re.compile(r"切り?替|切替|[替変]えた|選んだ|このまま|opus|sonnet|haiku|fable|締め(?:て|よう|る)|仕上げ(?:て|よう)|\bwrap|"
                          r"\bswitch|^\s*(?:go\b|ok\b|はい|うん|よし|どうぞ|お願い|よろしく|続けて|進めて|やって|始めて)", re.I | re.A)
@@ -492,7 +493,7 @@ def _wrote(entry):
 
 
 def _says_closed(text):
-    return any(CLOSED_SAID.search(s) and not CLOSED_NOT_MINE.search(s) for s in re.split(r"[。\n！!？?]", text))
+    return any(CLOSED_SAID.search(s) for s in re.split(r"[。\n！!？?]", text))
 
 
 def _entry_model(entry):
@@ -572,24 +573,32 @@ def _switch_wait(entries, marks):
 
 def wrap_runs(entries):
     """締めの回ごとの {"marks": [印の行の位置], "wait": 切り替えを頼んだ行の位置か None, "start": 締めが始まった行の位置か None} (古い順)。
-    待ちで止まったままの回は start が None = 締めていない。 待ちの後に締めの道具を回した回は、 その行が start (skill を起動し直さなくても
-    締め)。 1 つの起動が残す 2 つの印 (Skill tool の起動か /wrap の発言と、 差し込まれる skill の本文) は 1 回にまとめる。
-    子を畳んでよいかを見る道具 (child-wrap-check.py) がこの関数で「wrap の記録」 を数える。"""
+    始まったと読むのは、 したことだけで決める (返事の言葉では決めない = 言い回しの読み違いが「締めた」 の側に倒れない):
+      起動と同じ turn に締めの道具か書き込み・commit が在る → 印の行から
+      起動の turn に無く、 後の turn で締めの道具を回した → その行から (後の turn の書き込みだけでは決めない = 別の仕事かもしれない)
+      model の切り替えを頼んで止まった回 (wait) → 頼んだ後に締めの道具を回した行から (頼む前の書き込みは締めでない)
+      どれも無い → None = 締めていない (切り替え待ちのまま・起動の直後に API の拒否で止まった など)
+    1 つの起動が残す 2 つの印 (Skill tool の起動か /wrap の発言と、 差し込まれる skill の本文) は 1 回にまとめる。
+    子の締めを確かめる道具 (child-wrap-check.py) がこの関数で「wrap の記録」 を数える。"""
     runs = []
     for i in _wrap_marks(entries):
         body = _text(entries[i]).startswith("Base directory for this skill:")
         if body and runs and not any(_is_prompt(e) for e in entries[runs[-1]["marks"][-1] + 1:i]):
             runs[-1]["marks"].append(i)
         else:
-            runs.append({"marks": [i], "wait": None, "start": i})
+            runs.append({"marks": [i], "wait": None, "start": None})
     marks = []
     for k, run in enumerate(runs):
         marks += run["marks"]
         end = runs[k + 1]["marks"][0] if k + 1 < len(runs) else len(entries)
-        wait = _switch_wait(entries[:end], marks)
+        wait, first = _switch_wait(entries[:end], marks), run["marks"][0]
+        turn = [entries[first]] + list(itertools.takewhile(lambda e: not _is_prompt(e), entries[first + 1:end]))
         if wait:
-            run["wait"] = wait[0]
-            run["start"] = next((j for j in range(wait[0] + 1, end) if _ran_sweep(entries[j:j + 1])), None)
+            run["wait"], first = wait[0], wait[0] + 1
+        elif _ran_sweep(turn) or any(_wrote(e) for e in turn):
+            run["start"] = first
+            continue
+        run["start"] = next((j for j in range(first, end) if _ran_sweep(entries[j:j + 1])), None)
     return runs
 
 
@@ -1261,6 +1270,9 @@ def selftest():
         expect("「締めました」 と書いた返事は待ちと数えない (差し戻す): " + t[:12], stop_check([wrap, skill, by("opus", t)]) is not None, True)
     expect("途中の文で締めたと書き、 最後の返事で次の切り替えを頼んだ形も差し戻す",
            stop_check([wrap, skill, by("opus", "締めました。", ("Bash", {"command": "git status"})), by("opus", nxt)]) is not None, True)
+    for t in ("新しい作業は不要なので、 Opus に切り替えてから締めを頼み直してください。", "書記係の締めは終わりました。 この窓は Opus に切り替えてください。",
+              "子の締めは済みました。 " + ask, "照合は要らないので、 model を Opus に切り替えてください。"):
+        expect("ほかの物が不要・ほかの窓の締めが済んだと書いた頼みも待ち: " + t[:16], stop_check([wrap, skill, by("fable", t)]), None)
     for t in ("子 2 つは締めて畳みました。 " + ask, "この窓の締めはまだ始めていません。 " + ask, "前の窓は締めました。 " + ask, "この窓の締めを頼まれましたが、 まず切り替えます。 " + ask,
               "「仕上げて」 と締めの依頼を受け取りました。 " + ask):
         expect("子・別の窓の締めと、 まだの話は待ちのまま: " + t[:14], stop_check([wrap, skill, by("fable", t)]), None)
@@ -1274,11 +1286,19 @@ def selftest():
     # 締めの回の数え上げ (wrap_runs): 待ちで止まったままの回は締めていない
     def runs_of(entries):
         return [(r["marks"], r["wait"], r["start"]) for r in wrap_runs(entries)]
-    expect("wrap_runs: 待ちのない締め = 印の行から (2 つの印は 1 回)", runs_of([wrap, skill, by("opus", "締めた")]), [([0, 1], None, 0)])
+    expect("wrap_runs: 待ちのない締め = 印の行から (2 つの印は 1 回)", runs_of([wrap, skill, by("opus", "", edit), by("opus", "締めた")]), [([0, 1], None, 0)])
+    expect("wrap_runs: 起動の turn で締めの道具を回した = 印の行から", runs_of([wrap, skill, listing, by("opus", "締めた")]), [([0, 1], None, 0)])
+    expect("wrap_runs: 起動しただけで止まった (API の拒否など) = 締めていない", runs_of([wrap, skill, by("opus", "API Error: refused")]), [([0, 1], None, None)])
+    expect("wrap_runs: 締めたと書いただけで何もしていない = 締めていない", runs_of([wrap, skill, by("opus", "締めました。")]), [([0, 1], None, None)])
+    expect("wrap_runs: 起動の turn に何も無く、 後の turn で締めの道具を回した = その行から",
+           runs_of([wrap, skill, by("opus", "待ちます"), peer("続けて"), listing, by("opus", "締めた")]), [([0, 1], None, 4)])
+    expect("wrap_runs: 後の turn の書き込みだけでは決めない (別の仕事)",
+           runs_of([wrap, skill, by("opus", "待ちます"), human("表を直して"), by("opus", "", edit)]), [([0, 1], None, None)])
+    expect("wrap_runs: 切り替えを頼む前の書き込みは締めでない", runs_of([wrap, skill, by("fable", "", edit), by("fable", ask)]), [([0, 1], 3, None)])
     expect("wrap_runs: 待ちで止まったまま = 始まっていない", runs_of(wait + [peer("受け取りました"), by("fable", "了解")]), [([0, 1], 2, None)])
     expect("wrap_runs: 待ちの後に締めの道具を回した = その行から", runs_of(after + [listing, by("opus", "締めた")]), [([0, 1], 2, 4)])
     expect("wrap_runs: 待ちの後に skill を起動し直した = 2 回目を数える",
-           runs_of(wait + [peer("切り替えました。 wrap skill を"), skill, by("opus", "締めた")]), [([0, 1], 2, None), ([4], None, 4)])
+           runs_of(wait + [peer("切り替えました。 wrap skill を"), skill, by("opus", "", edit)]), [([0, 1], 2, None), ([4], None, 4)])
     expect("SWEEP_RUN: python・頭の command の起動だけ (読むだけ・--selftest・heredoc の中の名は数えない)", [bool(SWEEP_RUN.search(c)) for c in (
         "cd /w && python3 scripts/session-scripts-report.py 1234abcd", "./scripts/session-claims-report.py 1234abcd",
         "timeout 60 python3 -I ~/x/subagent-reports.py 1", 'S=/w; python3 "$S"/session-claims-report.py 1', "grep -n x scripts/session-claims-report.py",

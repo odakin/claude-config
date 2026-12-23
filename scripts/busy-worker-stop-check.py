@@ -742,7 +742,8 @@ def selftest() -> int:
                       f'<cross-session-message from="{parent_local}">{cw_mod.WRAP_ASK_TEXT}</cross-session-message>'}}]
             if wrap:
                 rows_.append({"type": "assistant", "timestamp": "2026-01-01T01:10:30.000Z", "message": {"content": [
-                    {"type": "tool_use", "id": "w", "name": "Skill", "input": {"skill": "wrap"}}]}})
+                    {"type": "tool_use", "id": "w", "name": "Skill", "input": {"skill": "wrap"}},
+                    {"type": "tool_use", "id": "w2", "name": "Bash", "input": {"command": "python3 ~/w/scripts/session-scripts-report.py 0"}}]}})
             rows_ += [{"type": "assistant", "timestamp": "2026-01-01T01:11:00.000Z", "message": {"content": [{"type": "text", "text": "済み"}]}},
                       {"type": "system", "subtype": "stop_hook_summary", "timestamp": "2026-01-01T01:11:01.000Z"}]
             with open(os.path.join(pdir, "-w", cli + ".jsonl"), "w", encoding="utf-8") as fh:
