@@ -114,6 +114,7 @@
 - **[check-pipefail-grep-q.py](check-pipefail-grep-q.py)** — pipefail の下の shell script で、 変数や file を `grep -q` に pipe で流す形 (`printf '%s' "$x" | grep -q …`) を見つける: commit gate の段 (--staged、 足した行の違反で exit 1) + fleet の棚卸し (--tree) (`grep -q` が最初の一致で読み終えると、 書き終わっていない書き手が閉じた pipe に書いて死に、 pipefail の下では一致したのに偽になる。 改行を含む入力なら小さくても時々起き、 pipe の容量を越えると毎回起きる)。
 - **[check-preamble-aliases.py](check-preamble-aliases.py)** — flag raw notation where the preamble defines an alias.
 - **[check-public-marker.py](check-public-marker.py)** — Are the public-repo leak gates switched on? Lists local clones whose GitHub repo is public but lack .claude/public-repo.marker (no public pre-commit gate runs), clones marked public whose repo is private, and marked clones whose gate hooks are not installed on this machine; --fix-hooks installs them; --selftest.
+- **[check-py-escapes.py](check-py-escapes.py)** — .py に書いた無効な escape (`"\d"` など) を、 新しく足す commit で止める / 木ぜんぶで数える (--staged / --tree / --selftest)
 - **[check-remote-control-auth.py](check-remote-control-auth.py)** — Remote Control サーバーの auth を **この機械で** 診断する。
 - **[check-repo-registration.py](check-repo-registration.py)** — Find locally cloned, self-owned Git repositories absent from a registry.
 - **[check-script-index.py](check-script-index.py)** — Check that a Git repository's script inventory has direct Markdown links.
