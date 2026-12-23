@@ -48,6 +48,8 @@ suffix と behavior の対応がずれている (= 例: `-nudge` 接尾辞だが
 
 ⚠️ **`pdf-open-enforce.sh` の suffix は 2026-06-23 から grandfathered (= suffix↔behavior 不一致)**: 同 hook は **block (`-enforce`) から side-effect ACTION (= hook 自身が `open <pdf>` を実行、 block せず always exit 0) へ転換**した。理由 = block 型は §9.3 の desktop-hook-gap で死ぬ (= Stop の `decision:block` が honれない) ため、 §9.3 の「side effect は走る」 非対称を使って hook が直接 `open` する形に変えた (= RCA `<personal-layer>/plans/2026-06-23-pdf-preview-discipline-rca.md`)。**side-effect action は本 §0 の 3 suffix のどれにも当てはまらない 4 つ目の behavior class** だが、 rename の blast radius (= settings.json + symlink + manifest + test + cross-doc ref) を避けて filename を据え置いた。新規に side-effect action hook を作るなら `-open` / `-action` 等の suffix を検討し、 本 hook も将来 pass で rename 余地あり。audit (§6) で「`-enforce` だから block する」 と reflex 判定しないこと (= 本 hook は exit 0 / 非 block)。
 
+<a id="observe-needs-a-review-day"></a>**記録だけで入れた網は、 止める形に上げるかを決める日を同じ commit で作る** — 記録だけの mode で入れた検査は、 だれも数えなければ記録だけのまま残る (実測: 記録が溜まり続けても、 上げるかを決める日がどこにも無かった)。 見直す日の TODO か、 件数が溜まったら出る検査を、 網と同じ commit に入れる。 見直しでは誤検出の形を並べて数え、 上げる・直す・外すのどれかを書く。 1 本の hook に、 文面を推測する検査と、 状態だけを読む検査 (掲示板の状態・process の有無・file の有無) が混ざるときは、 検査の種類ごとに mode を分けて、 別々に見直す。
+
 ### <a id="shebang-set-policy"></a>§0 補足: shebang / set 方針
 
 repo 内 shell script (hooks/ + scripts/ + setup.sh) の統一方針 (2026-07-10):
