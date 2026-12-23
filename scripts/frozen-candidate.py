@@ -7,6 +7,8 @@
     frozen-candidate.py make  --repo <clone> --base <commit> --tree <候補の木> --out <dir> --name <名> <file>...
         基点を `git archive` で一時 dir に出し、 <候補の木> の同じ path の file を写して `git diff` で差分を作る。
         <dir>/<名>.patch と <dir>/<名>-manifest.json (key = repo の dir 名) を書く。 新規の file は基点の SHA-256 が null。
+        候補の木に、 基点と違うのに <file> に挙げていない file が在れば、 stderr に ⚠️ で並べる (止めない = 他の窓の変更・
+        生成物のこともある)。 check は一覧に在る file だけを照らすので、 挙げ忘れは check では見つからない。
     frozen-candidate.py check --repo <clone> --manifest <file> [--key <repo 名>]
         基点を出し直して基点の SHA-256 を照らし、 差分を `git apply` で当てて、 各 file の候補の SHA-256 と mode、
         差分の SHA-256 を照らす。 一致で ALL MATCH・終了値 0、 食い違いは MISMATCH・終了値 1。
@@ -50,7 +52,36 @@ def _git_env():
                 GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
 
 
-def make(repo, base, tree, out, name, files):
+def unlisted(work, tree, files):
+    """候補の木で基点 (<work> に出した版) と違うのに、 一覧 <files> に無い path。 [(path, '変更' | '新規' | '削除')]。
+    木が git の作業木なら ignore した file は数えず、 削除も見る。 基点の一部だけを置いた dir なら、 無い file は数えない。"""
+    work, tree = Path(work), Path(tree)
+    is_repo = (tree / '.git').exists()
+
+    def under(root):
+        paths = (q.relative_to(root) for q in root.rglob('*') if q.is_file())
+        return {str(r) for r in paths if r.parts[0] != '.git'}
+    if is_repo:
+        raw = subprocess.run(['git', '-C', str(tree), 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+                             check=True, capture_output=True).stdout
+        names = {os.fsdecode(n) for n in raw.split(b'\0') if n}
+    else:
+        names = under(tree)
+    listed = {os.path.normpath(f) for f in files}
+    found = []
+    for n in sorted(names - listed):
+        if not (tree / n).is_file():
+            continue
+        if not (work / n).is_file():
+            found.append((n, '新規'))
+        elif sha(work / n) != sha(tree / n) or mode(work / n) != mode(tree / n):
+            found.append((n, '変更'))
+    if is_repo:
+        found += [(n, '削除') for n in sorted(under(work) - listed) if not os.path.lexists(tree / n)]
+    return found
+
+
+def make(repo, base, tree, out, name, files, warn=None):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     entry = {'base': subprocess.run(['git', '-C', str(repo), 'rev-parse', base], check=True, capture_output=True,
@@ -66,6 +97,11 @@ def make(repo, base, tree, out, name, files):
         g('init', '-q')
         g('add', '-A')
         g('commit', '-qm', 'base')
+        left = unlisted(work, tree, files)
+        if left:
+            print(f'⚠️ 候補の木に、 基点と違うのに一覧に無い file が {len(left)} 件 (自分の変更なら挙げ直す): '
+                  + ', '.join(f'{n} ({k})' for n, k in left[:20]) + (' …' if len(left) > 20 else ''),
+                  file=warn or sys.stderr)
         for f in files:
             before = sha(work / f)
             (work / f).parent.mkdir(parents=True, exist_ok=True)
@@ -161,7 +197,23 @@ def _selftest():
         (tree / 'a.txt').write_text('two\n')
         (tree / 'sub').mkdir()
         (tree / 'sub' / 'new.txt').write_text('new\n')
-        entry = make(repo, base, tree, out, 'c', ['a.txt', 'sub/new.txt', 'run.sh'])
+        err = io.StringIO()
+        entry = make(repo, base, tree, out, 'c', ['a.txt', 'sub/new.txt', 'run.sh'], warn=err)
+        expect('make: a full list says nothing', err.getvalue() == '')
+        make(repo, base, tree, td / 'out2', 'c', ['run.sh'], warn=err)
+        expect('make: a changed and a new file left off the list are named',
+               'a.txt (変更)' in err.getvalue() and 'sub/new.txt (新規)' in err.getvalue())
+        part = td / 'part'
+        part.mkdir()
+        (part / 'a.txt').write_text('two\n')
+        expect('unlisted: files absent from a partial tree are not counted', unlisted(repo, part, ['a.txt']) == [])
+        clone = td / 'clone'
+        subprocess.run(['git', 'clone', '-q', str(repo), str(clone)], check=True, capture_output=True, env=env)
+        (clone / '.git' / 'info' / 'exclude').write_text('*.log\n')
+        (clone / 'x.log').write_text('ignored\n')
+        (clone / 'run.sh').unlink()
+        expect('unlisted: in a git tree a deleted file counts and an ignored one does not',
+               unlisted(repo, clone, []) == [('run.sh', '削除')])
         expect('make: new file has no base hash', entry['files']['sub/new.txt']['base_sha256'] is None)
         expect('make: executable mode kept', entry['files']['run.sh']['mode'] == '100755')
         sink = io.StringIO()
