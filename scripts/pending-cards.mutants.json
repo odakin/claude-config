@@ -42,7 +42,7 @@
       "name": "箱が別件のときの 1 行を認めない",
       "pairs": [
         [
-          "        busy = bool(ask) and not pc.asks_about(ask, names)\n",
+          "        busy = bool(ask) and not pc.asks_about(ask, [ch[\"name\"] for ch in jobs])\n",
           "        busy = False\n"
         ]
       ],
@@ -57,8 +57,8 @@
       "name": "箱が空でも、 1 行が在れば黙る",
       "pairs": [
         [
-          "        busy = bool(ask) and not pc.asks_about(ask, names)\n",
-          "        busy = not pc.asks_about(ask, names)\n"
+          "        busy = bool(ask) and not pc.asks_about(ask, [ch[\"name\"] for ch in jobs])\n",
+          "        busy = not pc.asks_about(ask, [ch[\"name\"] for ch in jobs])\n"
         ]
       ],
       "expect_fail": [
@@ -218,6 +218,36 @@
       ],
       "expect_pass": [
         "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
+      ]
+    },
+    {
+      "name": "箱の問いが別の仕事の次の段でも、 待っている仕事の問いと読む",
+      "pairs": [
+        [
+          "        busy = bool(ask) and not pc.asks_about(ask, [ch[\"name\"] for ch in jobs])\n",
+          "        busy = bool(ask) and not pc.asks_about(ask, names)\n"
+        ]
+      ],
+      "expect_fail": [
+        "箱が別の仕事の次の段を聞いている → 別件として"
+      ],
+      "expect_pass": [
+        "箱が別件で、 1 行を書いた → 黙る"
+      ]
+    },
+    {
+      "name": "名前を含むだけの問いも、 同じ問いとして外させる",
+      "pairs": [
+        [
+          "pc.asks_same(ask, names)",
+          "pc.asks_about(ask, names)"
+        ]
+      ],
+      "expect_fail": [
+        "始まった仕事の名前を含む次の段の問い → 外させない"
+      ],
+      "expect_pass": [
+        "起こした仕事を箱がまた聞いた → 外させる"
       ]
     }
   ]

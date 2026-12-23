@@ -509,6 +509,14 @@ def _answer_covers(entries: list[dict], row: int, group: list[dict], names: list
     return bool(ASK_GENERIC.search(ask))
 
 
+def asks_same(ask: str, names: list[str]) -> bool:
+    """箱の問いが、 これらの仕事そのもの (か「待っている仕事」・card) を起こすかを聞いているか。 名前の後ろに続きがある問い
+    (「〈仕事の名前〉の実装を始めますか」 = 次の段の別の問い) は当てない = 外させる判定はこちらで読む。"""
+    if not ask or not ASK_VERB.search(ask):
+        return False
+    return bool(ASK_GENERIC.search(ask)) or any(n and re.search(re.escape(n) + r"[」』)）]?\s*を\s*(?:始め|起こ|押)", ask) for n in names)
+
+
 def _box_was_ours(entries: list[dict], row: int, names: list[str]) -> bool:
     """本人の発言 (row) の前の最後の箱が、 別件を聞いていなかったか (問いが無いか、 card の件を聞いていた)。"""
     asks = _box_asks(entries, 0, row)

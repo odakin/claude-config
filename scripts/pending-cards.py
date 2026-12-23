@@ -122,8 +122,8 @@ def _near_text(n: int) -> str:
 
 
 def reason_double() -> str:
-    return (f"{pc.DOUBLE_HEAD}: card は返事のそばに在り、 点呼の行だけで足ります。 2 か所で聞くと、 本人は同じことを 2 回答え、 "
-            "2 つめの答えは、 もう始まった窓への空振りになります。\n"
+    return (f"{pc.DOUBLE_HEAD}: その仕事は、 card が返事のそばに在るか、 もう始まっているか、 本人が「あとで」 と答えたかです。 "
+            "ここで聞くと、 本人は同じことを 2 回答え、 2 つめの答えは空振りになります。\n"
             "wrap_up を、 この問いとボタンを外して (要約はそのまま) 呼び直す。 別件の問いが在れば、 それを入れてよい。")
 
 
@@ -172,7 +172,7 @@ def reason_ask(jobs: list[dict], copies: dict[str, str] | None = None) -> str:
     """答えを待っている仕事を、 この turn の箱で聞かせる文。"""
     return "\n".join([
         f"{pc.ASK_HEAD}: {'・'.join(ch['name'] for ch in jobs)}。 本人が答えるまで (「起こして」・「あとで」・最初の card から 7 日)、 "
-        "返事のたびに箱で聞く (箱は次の turn の箱で置き換わる)。",
+        "返事のたびに箱で聞く (箱は次の turn の箱で置き換わる。 まだ答えが無いだけで、 見送られたのではない)。",
         f"wrap_up を呼び直す: {_box_spec(jobs)}。 本文は出し直さない。",
         _busy_box(jobs),
         f"本人が「起こして」 と答えた turn で: {_start_how(jobs, copies)}。 {PRESSED}。"])
@@ -254,12 +254,12 @@ def evaluate(entries: list[dict], now: float | None = None, app_until: float | N
     jobs += [ch for ch, _ in flowed] if asked_withdraw else []
     ask, final = pc.box_ask(entries), _final_text(entries)
     if jobs:
-        busy = bool(ask) and not pc.asks_about(ask, names)
+        busy = bool(ask) and not pc.asks_about(ask, [ch["name"] for ch in jobs])
         ok = (pc.has_rollcall(final, len(jobs), pc.WAITING_MARK, "件") if busy
               else pc.asks_about(ask, [ch["name"] for ch in jobs], every=True))
         if not ok and told(pc.ASK_HEAD) < MAX_FEEDBACK:
             res["ask"] = jobs
-    elif not res["due"] and pc.asks_about(ask, names) and not told(pc.DOUBLE_HEAD):
+    elif not res["due"] and pc.asks_same(ask, names) and not told(pc.DOUBLE_HEAD):
         res["double"] = True
     if not stop_hook_active and final.strip():
         res["second"] = pc.second_worker_cards(chs, now=now)
@@ -731,6 +731,20 @@ def selftest() -> int:
         x.box(ask1, yes)
         x.say("始めますか？")
         check("起こした仕事を箱がまた聞いた → 外させる", pc.DOUBLE_HEAD in _reason(_run_stop(x.write(d))))
+        x = answered()
+        x.tool("mcp__ccd_session__start_session", dict(_T.card_input("見張りの直し [opus]", R1), initiation="user_asked"),
+               'Started session "見張りの直し [opus]" (session_id: local_5). It runs on its own.')
+        x.say("起こしました。")
+        x.event()
+        x.box("見張りの直しの実装を始めますか？", yes)
+        x.say("方針が出ました。")
+        check("始まった仕事の名前を含む次の段の問い → 外させない", _run_stop(x.write(d)) == "")
+        x = asked()
+        x.card("task_oth9", "図の直し [opus]", None)
+        x.dismiss("task_oth9", reason="[聞かない]")
+        x.box("図の直しの実装を始めますか？", yes)
+        x.say("方針が出ました。\n🃏 待っている仕事 1 件: 見張りの直し — 「起こして」 の一言で始まります")
+        check("箱が別の仕事の次の段を聞いている → 別件として、 待っている仕事の 1 行で認める", _run_stop(x.write(d), active=True) == "")
         no_card = ("Nothing was proposed. The user is working over Remote Control and may not see a session card, so do not "
                    "mention a card or suggest a session on this turn; carry on with what you were doing.")
         x = answered("1 件とも起こして")
