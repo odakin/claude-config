@@ -442,6 +442,7 @@
 - **[session-reply-knowledge-report.mutants.json](session-reply-knowledge-report.mutants.json)** — session-reply-knowledge-report.py の「締めの前に model の切り替えを頼んで止まった turn (待ち) は差し戻さず、 切り替わった後の締めで求める」 の foil の歯 (判定の一部を外した mutant で、 その部分を見る check だけが落ちるか)。
 - **[session-reply-knowledge-report.py](session-reply-knowledge-report.py)** — 締めで「返事にしか無い知見」 を拾うための一覧を会話記録から作り、 1 件ずつの処分を照合する。--selftest 内蔵。
 - **[session-scripts-report.py](session-scripts-report.py)** — 会話記録からスクリプトを拾い、保存先を照合する。--selftest 内蔵。
+- **[session-timeline.py](session-timeline.py)** — 何本かの session の会話記録を、 時刻順の 1 本に並べる (窓をまたいだ受け渡しの RCA 用)。--selftest 内蔵。
 - **[session_background_tasks.mutants.json](session_background_tasks.mutants.json)** — lib/session_background_tasks.py の selftest の foil に歯があることを、 要所を 1 か所ずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。
 - **[session_provenance_cache.py](session_provenance_cache.py)** — Own shared Codex model/effort resolution and the hook metadata cache.
 - **[set-file-associations.py](set-file-associations.py)** — Apply or verify declared macOS filename-extension handlers with duti; fail loud on unverifiable state. --selftest included.

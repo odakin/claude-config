@@ -1017,6 +1017,10 @@ sections:
     legacy: "8.100"
     level: 3
     title: "8.100 正本と参照が揃っていても、 その層の観客の入口から辿れるとは限らない — 書いた人の個人の層を外して試す"
+  - id: consent-stays-with-the-hearing-window
+    legacy: "8.101"
+    level: 3
+    title: "8.101 許しが session に結びつく操作では、 言葉を受ける窓と手を動かす窓を分けない — 分けると、 許しは渡らず問いになって戻る"
   - id: environment-literal-placement
     legacy: "24"
     level: 2

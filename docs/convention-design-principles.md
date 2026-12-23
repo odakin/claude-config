@@ -4060,6 +4060,19 @@ session が本人の線を外れた仕事をしたとき、 「規則は在っ�
 
 instance = [`conventions/INDEX.md`](../conventions/INDEX.md) (生成と検査 = `scripts/generate-tree.py`) / `scripts/sync-root-entry.sh` (pull で入口を揃える) / `scripts/entry-reach-trial.py` (3 の試し)。 近い原則 = 規則は行為をする session が読む場所に置く ([§8.44](#rule-visible-where-the-act-happens))、 home と入口を分けて設計する ([§8.12b](#symptom-keyed-entry-point))。
 
+### <a id="consent-stays-with-the-hearing-window"></a>8.101 許しが session に結びつく操作では、 言葉を受ける窓と手を動かす窓を分けない — 分けると、 許しは渡らず問いになって戻る
+
+file の保存・外への送信・公開のように、 harness が「本人がその窓の chat で認めてから」 と決めている操作がある。 言葉を受ける窓 (対話・振り分け) と手を動かす窓 (作業) を分ける分担は、 この種の操作とだけ噛み合わない: 受けた窓が頼みを言葉ごと渡しても、 渡された窓には許しが無く、 正しく止まり、 本人への問いを返す。 本人には、 自分が 1 回言ったことを聞き直されたように見える (実測: 頼みが窓から窓へ渡り、 最後の窓が「この窓では許しが無い」 と一覧を返して止まった)。
+
+1. **先に、 止めた文を 2 つに分ける** — harness が決めていて規約では変わらない分と、 こちらの規約・依頼書・起動の文が足した分。 同じ決まりを何か所にも言い直していると、 止まった窓はこちらの文を理由に引き、 規約を緩めれば直るように見える。 言い直しは 1 か所にまとめ、 ほかは指すだけにする。
+2. **変えられるのは、 どの窓が動くかと、 いつ聞くか** — 動く側: 言葉を受けた窓が、 その窓の中の手 (同じ session の subagent) でそこまでを済ませ、 ほかの窓には結果の場所だけを渡す。 聞く側: その操作だけの問いを立てず、 どのみち本人に出す問い (仕事を始めてよいか) に一覧か範囲の 1 行で混ぜる。
+3. **決まりの側を回り込まない** — 発言の引用を許しと読ませる文、 恒久の許しを規約に書く形、 決まりを持たない別の種類の窓・定期実行に回す形は、 どれも直しに数えない。
+4. **効いたかは、 本人に出た問いの数で測る** — 直す前と後で、 その操作だけのために聞いた回数を会話記録で数える。 答えがいつも同じだった問いは、 混ぜる先を探す。
+
+**適用の見分け方**: 同じ種類の問いに本人が同じ答えを返し続けている。 または、 止まった窓が「この窓では許しが無い」 と言っている。
+
+instance = [`web-tools.md#fetch-permission`](../conventions/web-tools.md#fetch-permission) (原典の file の取得)。 近い原則 = 規則の割り当てどおりだった違反 ([§8.99](#violation-assigned-by-the-rule))、 本人が決められる確認だけを出す ([`claude-code-permissions.md#ask-only-owner-judgeable`](../conventions/claude-code-permissions.md#ask-only-owner-judgeable))。
+
 ## <a id="environment-literal-placement"></a>24. 環境に依存する値は「配る物」 に焼かない — 実行時に導くか、 導けない形式なら install 時に生成する
 
 ### <a id="literal-placement-question"></a>24.1 判別の 1 問
