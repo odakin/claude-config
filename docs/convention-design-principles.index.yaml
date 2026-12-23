@@ -1021,6 +1021,10 @@ sections:
     legacy: "8.101"
     level: 3
     title: "8.101 許しが session に結びつく操作では、 言葉を受ける窓と手を動かす窓を分けない — 分けると、 許しは渡らず問いになって戻る"
+  - id: cue-on-proof-of-agreement
+    legacy: "8.102"
+    level: 3
+    title: "8.102 短い答えを誘う合図は、 食い違いが見つからないことでなく、 一致の証拠で出す"
   - id: environment-literal-placement
     legacy: "24"
     level: 2
