@@ -32,10 +32,12 @@ from pathlib import Path
 BASE = "https://photospicker.googleapis.com/v1"
 
 
-def load_credentials(token_path: Path, oauth_path: Path, auth_hint: str, write_back: bool = True):
+def load_credentials(token_path: Path, oauth_path: Path, auth_hint: str, write_back: bool = False):
     """googleapis 形式の token json から Credentials を作り、 期限切れなら refresh する。
 
-    write_back=True なら refresh した access_token と expiry_date を token file に書き戻す。
+    refresh した access_token はこの process の中だけで使い、 token file には書き戻さない (既定)。 token file が git で追跡されて
+    いると、 書き戻しは読むたびに commit されない変更を残す (実測)。 書き戻さなくても、 refresh_token で次も refresh できる。
+    write_back=True なら refresh した access_token と expiry_date を token file に書き戻す (追跡されない file のときだけ)。
     """
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
@@ -224,6 +226,40 @@ def selftest() -> int:
     check([i["id"] for i in items] == ["a", "c"], "nextPageToken が尽きるまで読み、 写真以外 (動画) は除く")
     check(len(pk.media_items("S1", photos_only=False)) == 3, "photos_only=False なら動画も返す")
     check(pk.download("https://example.invalid/a") == b"BYTES:https://example.invalid/a=d", "原寸は baseUrl に =d を付けて取る")
+    # 期限切れの token の refresh: 既定では token file を書き換えない (google-auth は偽物に差し替える)
+    import tempfile
+    import types
+
+    class _FakeCreds:
+        def __init__(self, token=None, expiry=None, **kw):
+            self.token, self.expiry, self.valid = token, expiry, False
+
+        def refresh(self, request):
+            self.token, self.expiry, self.valid = "NEW", dt.datetime(2030, 1, 2), True
+
+    fake = {"google.auth.transport.requests": {"Request": object}, "google.oauth2.credentials": {"Credentials": _FakeCreds}}
+    names = ["google", "google.auth", "google.auth.transport", "google.oauth2", *fake]
+    saved = {n: sys.modules.get(n) for n in names}
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            for n in names:
+                sys.modules[n] = types.ModuleType(n)
+                for k, v in fake.get(n, {}).items():
+                    setattr(sys.modules[n], k, v)
+            tp, op = Path(d) / "token.json", Path(d) / "oauth.json"
+            before = json.dumps({"access_token": "OLD", "refresh_token": "R", "expiry_date": 1000})
+            tp.write_text(before)
+            op.write_text(json.dumps({"installed": {"client_id": "i", "client_secret": "s"}}))
+            c = load_credentials(tp, op, "x")
+            check(c.token == "NEW" and tp.read_text() == before, "refresh しても、 既定では token file を書き換えない")
+            load_credentials(tp, op, "x", write_back=True)
+            check(json.loads(tp.read_text())["access_token"] == "NEW", "write_back=True なら書き戻す")
+        finally:
+            for n, m in saved.items():
+                if m is None:
+                    sys.modules.pop(n, None)
+                else:
+                    sys.modules[n] = m
     jst = dt.timezone(dt.timedelta(hours=9))
     check(taken_at(items[1], jst).strftime("%Y-%m-%d %H:%M") == "2030-01-02 12:04", "createTime (Z 付き UTC) を現地時刻に直す")
     print("photos_picker selftest:", "ALL PASS" if not fails else f"FAIL {fails}")
