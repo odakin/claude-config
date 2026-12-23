@@ -306,6 +306,7 @@
 - **[latexdiff-fine-fixups.py](latexdiff-fine-fixups.py)** — Repair latexdiff output made with --math-markup=fine, and splice in whole-equation markup where fine is unreadable.
 - **[latexdiff-flatten.py](latexdiff-flatten.py)** — Flatten one side of a multi-file LaTeX manuscript for latexdiff (\input / \include replaced by the text).
 - **[latexdiff-inline-math.py](latexdiff-inline-math.py)** — Let latexdiff mark only the changed tokens inside in-line math ($...$), as --math-markup=fine does for displays.
+- **[latexdiff-old-refs.py](latexdiff-old-refs.py)** — Give the references of a latexdiff output that point at labels of the OLD version only the numbers they had there.
 - **[latexdiff-review-snapshot.sh](latexdiff-review-snapshot.sh)** — 共著レビュー用「変更点カラー版 PDF」を 1 コマンドで生成・配備（baseline を git rev から取り出し → \input の多 file は両版を平らに → レビュー markup unwrap --strip-cmd/--strip-color → latexdiff → compile → snapshot 命名〔#snapshot-artifact-naming 準拠、head = main tex と sub-file の最終 commit に pin〕→ 同 baseline 旧版 supersede → commit+push+open。behind/dirty guard + --selftest 内蔵、conventions/latex.md#latexdiff-review-snapshot）
 - **[latexdiff-safecmd.py](latexdiff-safecmd.py)** — Derive latexdiff's --append-safecmd list from the manuscript preamble.
 - **[latexdiff-strip-dup-labels.py](latexdiff-strip-dup-labels.py)** — Drop \label{...} from the DELETED side of a latexdiff output, so each label survives only on the new text.

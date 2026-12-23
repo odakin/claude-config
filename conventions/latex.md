@@ -251,7 +251,18 @@ fine は token の平らな列を比べるので、 `_{a` のような波括弧�
 
 **原因**: 移動元 (DIFdel 側) と移動先 (挿入側) の両方に同じ `\label{}` が残る。 `--math-markup=off` なら error 0 だが削除側の式そのものが消える。
 
-**扱い**: 恒久手当 = 実装済 (2026-09-13) — [`scripts/latexdiff-strip-dup-labels.py`](../scripts/latexdiff-strip-dup-labels.py) が `\DIFdelbegin … \DIFdelend` の中の `\label` を落とす (engine [`latexdiff-review-snapshot.sh`](../scripts/latexdiff-review-snapshot.sh) は latexdiff の直後に自動適用、 project の regen script は同 script を呼ぶ)。 error は 0 になり、 旧版だけにあった label への参照だけが undefined で残る (diff としては正しい)。 同じ重複は **`--math-markup=whole` では変更のあった式すべて**で起きる (旧式と新式が丸ごと 2 回出る) ので、 whole を使うなら必須。 それ以前の扱い = coarse のまま error と無印 token の件数を「MOVE 由来」 として ledger に記録していた。
+**扱い**: 恒久手当 = 実装済 (2026-09-13) — [`scripts/latexdiff-strip-dup-labels.py`](../scripts/latexdiff-strip-dup-labels.py) が `\DIFdelbegin … \DIFdelend` の中の `\label` を落とす (engine [`latexdiff-review-snapshot.sh`](../scripts/latexdiff-review-snapshot.sh) は latexdiff の直後に自動適用、 project の regen script は同 script を呼ぶ)。 error は 0 になり、 旧版だけにあった label への参照だけが undefined で残る (PDF では「??」 = 下の [#latexdiff-old-refs](#latexdiff-old-refs) で旧版の番号に直す)。 同じ重複は **`--math-markup=whole` では変更のあった式すべて**で起きる (旧式と新式が丸ごと 2 回出る) ので、 whole を使うなら必須。 それ以前の扱い = coarse のまま error と無印 token の件数を「MOVE 由来」 として ledger に記録していた。
+
+<a id="latexdiff-old-refs"></a>**消した図・表・式・節への参照が、 差分の PDF で「??」 になる** (実測): 取り消し線の付いた旧版の文は `\ref{…}` のまま残るが、 その label は差分のどこにも無い (消した側の `\label` は上の script が落とし、 消した図は comment out される)。 読む人には、 旧版の文がどの図を指していたかが分からない。 番号を手で推測せず、 旧版を 1 回組んで `.aux` から読む:
+
+```bash
+git archive <旧版> | tar -x -C <空の dir>     # その dir で latexmk を 1 回
+python3 scripts/latexdiff-old-refs.py DIFF.tex <その dir>/<原稿>.aux    # 差分を組む直前に
+```
+
+道具 = [`scripts/latexdiff-old-refs.py`](../scripts/latexdiff-old-refs.py)。 旧版にだけ在る label への `\ref`・`\eqref`・`\pageref` だけを旧版の番号に替え、 差分の中で引ける参照には触らない。 組んだ後に、 PDF の文字に「??」 が残っていないかを数える。
+
+<a id="latexdiff-float-only-move"></a>**図・表の source の置き場所だけを動かした版** も「削除 + 挿入」 に見え、 動かした表が 2 回出て頁からはみ出すことがある (実測)。 組版の都合の移動は読む人に見せる変更ではないので、 その float を旧版の位置に置いた写しを新しい側にして比べる (原稿と写しの語の集まりが同じことを機械で確かめてから使う)。
 
 ## <a id="float-drift-after-insert"></a>display を 1 本足したら `[t]` の表が次頁 = References に流れた — float の source 位置を前へ (2026-09-08)
 
@@ -259,7 +270,7 @@ fine は token の平らな列を比べるので、 `_{a` のような波括弧�
 
 **原因**: `[t]` float は source 位置以降の最初の「上」 に置かれる。 付録の最終頁で source が頁の下半分にあると、 次頁 (References) の上に行く。
 
-**対処**: float の source を、 参照する段落より前 (頁の前半に来る位置) へ移す。 参照文 (`\cref{tab:…} collects …`) は末尾のままでよい。 `[h]` / `[H]` より安定で、 組版後に「Table 1 の頁 < References の頁」 を PDF text で機械確認する。
+**対処**: float の source を、 参照する段落より前 (頁の前半に来る位置) へ移す。 参照文 (`\cref{tab:…} collects …`) は末尾のままでよい。 `[h]` / `[H]` より安定で、 組版後に「Table 1 の頁 < References の頁」 を PDF text で機械確認する。 流れた float が何枚もあるときは、 流れた図そのものでなく、 その手前で頁の上を塞いでいる表や図を 1 段落前へ動かすと、 後ろが全部戻ることがある (実測: 流れた図を前へ動かしても変わらず、 `\clearpage` は頁が 1 つ増え、 手前の表を 1 段落前へ動かした形だけが、 頁数を変えずに全部を節の中に収めた)。 1 つずつ組んで、 頁数と各 float の頁を比べて選ぶ。
 
 ## <a id="figures-in-body-references-last"></a>本文の図を本文の中に置き、 文献表を付録の後ろに置く — `placeins` の section option と `[tbp]`
 
