@@ -12,6 +12,8 @@ Google Drive にローカル file を upload し、 指定 user (email) / ドメ
         [--role viewer|commenter|editor] [--folder-id <id> | --make-folder <NAME>] \\
         [--reuse-by-name] [--overwrite-others] [--as-google-doc] [--notify] \\
         [--account-label <表示名>]
+    python3 drive-upload-share.py … --file <新しい版> --replace-id <fileId> --expect-old <前の版> \\
+        [--changed-pages 1 [2 …]] [--apply]          # 同じ file の中身だけ差し替える (既定は空回し)
     python3 drive-upload-share.py --selftest
 
     <token.json> = refresh_token と scope を持つ OAuth の token (authorized user の形)。
@@ -27,6 +29,12 @@ Google Drive にローカル file を upload し、 指定 user (email) / ドメ
 - `--share-domain` はリンク限定 (allowFileDiscovery=False)。 ⚠️ 同じ組織でも subdomain ごとに別ドメイン扱いになる
   ことがある (親のドメインへの共有が子に届かない = 実測) → 見せたい subdomain を別々に付ける。
 - `--notify` が無ければ共有の通知メールは送らない。
+- `--replace-id` = Drive の file を id で名指し、 中身だけを入れ替える (Classroom の添付・配った link はそのまま新しい版を指す。
+  前の版は Drive の版履歴に残る。 共有は変えない)。 同じ名前の file が何本もある Drive では名前で選べないので id で渡す。
+  上書きの前に、 Drive の中身が `--expect-old` (差し替える前の手元の file) と同じかを見て、 違えば止まる: md5 が同じなら同じ、
+  違っても PDF なら全頁の絵で比べる (組み直した PDF は中の時刻が変わり、 紙面が同じでも md5 が違う = 実測)。
+  `--changed-pages` を渡すと、 前の版と絵の違う頁がその番号と一致しなければ止まる (1 行の直しで頁の境まで動いた版を配る前に拾う)。
+  上書きの後に、 Drive の md5 が新しい file と一致するかを見る。 PDF を絵で比べるには PyMuPDF (`fitz`) が要る。
 
 scope: `drive.file` (= この OAuth client で作った file だけを書ける) + `drive.readonly` (= 同名検索用)。
 出力 (stdout): 完了の見出し・account・file ごとの名前と URL・付けた権限・コピー用 URL。
@@ -36,6 +44,7 @@ scope: `drive.file` (= この OAuth client で作った file だけを書ける)
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import mimetypes
 import sys
@@ -181,6 +190,68 @@ def upload_file(drive, local_path: Path, folder_id: str | None,
     return created
 
 
+def _md5(data: bytes) -> str:
+    return hashlib.md5(data).hexdigest()  # Drive の md5Checksum と比べるだけ (安全性の用途ではない)
+
+
+def pdf_page_images(data: bytes, dpi: int = 70):
+    """PDF の全頁の絵 (幅・高さ・画素) の list。 PDF でない・PyMuPDF が無い → None (絵では比べられない)。"""
+    if not data.startswith(b"%PDF"):
+        return None
+    try:
+        import fitz
+    except ImportError:
+        return None
+    with fitz.open(stream=data, filetype="pdf") as doc:
+        return [(pix.width, pix.height, pix.samples) for pix in (page.get_pixmap(dpi=dpi) for page in doc)]
+
+
+def replace_content(drive, file_id: str, new: Path, old: Path, changed_pages=None, apply: bool = False,
+                    media_factory=None, page_images=pdf_page_images) -> bool:
+    """Drive の file_id の中身を new に入れ替える。 Drive の今の中身が old と同じときだけ。
+
+    apply=False は照合だけ。 返り値 = 新しい版が Drive にある (今入れ替えた・既に入っていた) か。
+    照合が合わなければ sys.exit (上書きしない)。"""
+    files = drive.files()
+    meta = files.get(fileId=file_id, fields="id, name, mimeType, md5Checksum, modifiedTime").execute()
+    print(f"Drive: {meta.get('name')} ({file_id}) 最終更新 {meta.get('modifiedTime')}")
+    if not meta.get("md5Checksum"):
+        sys.exit("❌ 差し替えない: Drive 上の native の文書 (md5 が無い) = 共同編集の編集が消える。 Docs API で書き足す")
+    new_b, old_b = new.read_bytes(), old.read_bytes()
+    if meta["md5Checksum"] == _md5(new_b):
+        print("  もう新しい版になっている = 何もしない")
+        return True
+    new_p, old_p = page_images(new_b), page_images(old_b)
+    if meta["md5Checksum"] == _md5(old_b):
+        print("  Drive の中身 = 前の版 (md5 が一致)")
+    else:
+        cur_p = page_images(files.get_media(fileId=file_id).execute())
+        if cur_p is not None and cur_p == new_p:
+            print("  もう新しい版と同じ紙面になっている = 何もしない")
+            return True
+        if cur_p is None or cur_p != old_p:
+            sys.exit("❌ 差し替えない: Drive の中身が --expect-old と違う (別の file か、 だれかが先に差し替えた)")
+        print(f"  Drive の中身 = 前の版 (md5 は違うが、 全 {len(cur_p)} 頁の絵が同じ)")
+    if new_p is not None and old_p is not None:
+        diff = [i + 1 for i in range(max(len(new_p), len(old_p)))
+                if i >= len(new_p) or i >= len(old_p) or new_p[i] != old_p[i]]
+        print(f"  新しい版: {len(old_p)} 頁 → {len(new_p)} 頁、 絵が違う頁 = {diff}")
+        if changed_pages is not None and diff != sorted(set(changed_pages)):
+            sys.exit(f"❌ 差し替えない: 絵が違う頁 {diff} が --changed-pages {sorted(set(changed_pages))} と違う")
+    elif changed_pages is not None:
+        sys.exit("❌ 差し替えない: 頁の絵を比べられない (PDF でないか PyMuPDF が無い) のに --changed-pages がある")
+    if not apply:
+        print("  (空回し = 書いていない。 差し替えるなら --apply)")
+        return False
+    mime = mimetypes.guess_type(str(new))[0] or meta.get("mimeType") or "application/octet-stream"
+    files.update(fileId=file_id, media_body=(media_factory or _media)(new, mime), fields="id").execute()
+    after = files.get(fileId=file_id, fields="md5Checksum, modifiedTime").execute()
+    if after.get("md5Checksum") != _md5(new_b):
+        sys.exit("❌ 上書きの後の md5 が新しい file と違う = Drive の版履歴で中身を確かめる")
+    print(f"♻️  差し替えた (Drive の md5 = 新しい file)。 最終更新 {after.get('modifiedTime')}")
+    return True
+
+
 def grant_permission(drive, file_id: str, email: str, role: str,
                      send_notification: bool = False) -> dict:
     """指定 email に role 付与。"""
@@ -248,6 +319,14 @@ def build_parser(add_account_args=None, description: str | None = None) -> argpa
                              "(既定は止める = 共有相手の編集を消さない)")
     parser.add_argument("--notify", action="store_true",
                         help="送信先 email に通知メールを送る (default: silent)")
+    parser.add_argument("--replace-id", metavar="FILE_ID",
+                        help="この file の中身だけを --file (1 本) に入れ替える (id と共有と link はそのまま)。 "
+                             "--expect-old が要る。 既定は照合だけ = 書くのは --apply")
+    parser.add_argument("--expect-old", metavar="PATH",
+                        help="差し替える前の手元の file。 Drive の今の中身がこれと違えば止まる")
+    parser.add_argument("--changed-pages", nargs="+", type=int, metavar="N",
+                        help="PDF: 前の版と絵が違うはずの頁の番号。 一致しなければ止まる")
+    parser.add_argument("--apply", action="store_true", help="--replace-id で実際に書く")
     if add_account_args:
         add_account_args(parser)
     else:
@@ -267,6 +346,21 @@ def run(args, drive, account_label: str, media_factory=None) -> None:
     missing = [p for p in local_paths if not p.exists()]
     if missing:
         sys.exit("❌ file not found: " + ", ".join(str(p) for p in missing))
+
+    if args.replace_id:
+        if len(local_paths) != 1 or not args.expect_old:
+            sys.exit("❌ --replace-id は --file 1 本と --expect-old <差し替える前の file> と一緒に使う")
+        if args.make_folder or args.folder_id or args.reuse_by_name or args.as_google_doc \
+                or args.share_with or args.share_domain:
+            sys.exit("❌ --replace-id は中身だけを入れ替える = upload 先・共有・変換の指定と一緒に使わない")
+        old = Path(args.expect_old).expanduser().resolve()
+        if not old.exists():
+            sys.exit(f"❌ file not found: {old}")
+        print(f"account     : {account_label}")
+        replace_content(drive, args.replace_id, local_paths[0], old, args.changed_pages, args.apply, media_factory)
+        return
+    if args.expect_old or args.changed_pages or args.apply:
+        sys.exit("❌ --expect-old / --changed-pages / --apply は --replace-id と一緒に使う")
 
     role = ROLE_MAP[args.role]
 
@@ -469,6 +563,68 @@ def _selftest() -> int:
     p = build_parser(lambda ps: ps.add_argument("--account", default="a1", choices=["a1", "a2"]))
     a = p.parse_args(["--file", str(doc)])
     check("build_parser(add_account_args): 認証の引数を下層が足す", a.account == "a1" and not hasattr(a, "credentials"))
+
+    # 7. 差し替え: 前の版と同じときだけ、 --apply のときだけ書く
+    class _Store:
+        """files().get / get_media / update だけの fake。 中身を 1 本持つ。"""
+
+        def __init__(self, data, native=False):
+            self.data, self.native, self.writes = data, native, 0
+
+        def files(self):
+            outer = self
+
+            class F:
+                def get(self, fileId, fields):
+                    meta = {"id": fileId, "name": "x.pdf", "mimeType": "application/pdf", "modifiedTime": "t"}
+                    if not outer.native:
+                        meta["md5Checksum"] = _md5(outer.data)
+                    return _Req(lambda: meta)
+
+                def get_media(self, fileId):
+                    return _Req(lambda: outer.data)
+
+                def update(self, fileId, media_body, fields):
+                    def go():
+                        outer.data, outer.writes = media_body, outer.writes + 1
+                        return {"id": fileId}
+                    return _Req(go)
+            return F()
+
+    # 偽の「PDF」 = 1 行目が時刻、 残りの行が頁の絵 (組み直すと時刻だけ変わる、 を真似る)
+    pages = lambda b: b.split(b"\n")[1:] if b.startswith(b"T") else None  # noqa: E731
+    old_f, new_f = d / "old.pdf", d / "new.pdf"
+    old_f.write_bytes(b"T1\np1\np2")
+    new_f.write_bytes(b"T9\nP1\np2")
+    body_of = lambda p, m: p.read_bytes()  # noqa: E731
+
+    def attempt(store, **k):
+        try:
+            return quiet(replace_content, store, "F", new_f, old_f, media_factory=body_of, page_images=pages, **k)
+        except SystemExit:
+            return "stop"
+
+    st = _Store(b"T1\np1\np2")
+    check("差し替え: 空回しは書かない", attempt(st) is False and st.writes == 0)
+    check("差し替え: md5 が同じ前の版 → 書く", attempt(st, apply=True) is True and st.data == new_f.read_bytes())
+    check("差し替え: もう新しい版 → 何もしない", attempt(st, apply=True) is True and st.writes == 1)
+    st = _Store(b"T5\np1\np2")
+    check("差し替え: md5 は違うが紙面が同じ (組み直した版) → 書く",
+          attempt(st, apply=True, changed_pages=[1]) is True and st.writes == 1)
+    st = _Store(b"T5\nother\np2")
+    check("差し替え: 紙面の違う file → 止まる", attempt(st, apply=True) == "stop" and st.writes == 0)
+    st = _Store(b"T1\np1\np2")
+    check("差し替え: 変わった頁が指定と違う → 止まる",
+          attempt(st, apply=True, changed_pages=[2]) == "stop" and st.writes == 0)
+    st = _Store(b"T1\np1\np2", native=True)
+    check("差し替え: native の文書 → 止まる", attempt(st, apply=True) == "stop" and st.writes == 0)
+    stopped = False
+    try:
+        quiet(run, build_parser().parse_args(["--file", str(new_f), "--replace-id", "F",
+                                              "--credentials", "x", "--client", "y"]), _Store(b""), "l", media)
+    except SystemExit:
+        stopped = True
+    check("--replace-id は --expect-old が要る", stopped)
     print(f"drive-upload-share selftest: {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
 
