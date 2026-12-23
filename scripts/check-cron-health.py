@@ -19,7 +19,8 @@ fleet heartbeat (scripts/fleet-heartbeat.py) は他のマシンに「そのジ�
     = plist の読み込み直しで終了コードが 0 に戻った失敗
   - 各行に log の鮮度 (mtime) と、 既知の失敗なら原因 (認証切れ + config dir / Prompt is too long) を付ける
   - 認証切れがあれば config dir ごとに 1 行: 今ログイン済みなら「次の run で消える」、 未ログインなら login の command
-  - 🔴 = 無人の書き手が関門で止めた回 (lib/unattended_stop.py の記録 = 揃っていない clone に書かなかった・push できなかった)。
+  - 🔴 = 無人の書き手が関門で止めた回 (lib/unattended_stop.py の記録 = 揃っていない clone に書かなかった・push できなかった) と、
+    同じ仕事に続けて失敗した回 (同じ記録。 何が続いたかと直し方は書き手が what / fix に書く)。
     routine の終了値は 0 のままでも、 記録が進んでいない (2026-12-01、 実測 = ある無人の書き手の 6 回が全部止まり、 一度も出なかった)。
     書けた回で記録は消える。 env (test 用): CLAUDE_UNATTENDED_STOP_DIR
   - 該当 0 件なら silent (= dashboard 契約)。 launchctl が無い (非 macOS) なら fail-open (exit 0)
@@ -107,7 +108,7 @@ def findings(text: str, prefixes: list[str], now: float | None = None) -> list[s
 
 
 def stop_findings(now: float | None = None) -> list[str]:
-    """無人の書き手が関門で止めた回 (lib/unattended_stop.py の記録) を 1 行ずつ。 記録が無ければ空。"""
+    """無人の書き手が関門で止めた回・同じ仕事に続けて失敗した回 (lib/unattended_stop.py の記録) を 1 行ずつ。 記録が無ければ空。"""
     if us is None:
         return []
     import time as _t
@@ -116,10 +117,10 @@ def stop_findings(now: float | None = None) -> list[str]:
     for d in us.read_all():
         since = _t.strftime("%m/%d %H:%M", _t.localtime(d.get("since") or now))
         age_h = max(0, now - (d.get("last") or now)) / 3600
-        out.append(f"  🔴 {d['name']}: 無人の書き手が関門で止めた回が {d.get('count', 1)} 回続いている ({since} から、 最後は"
-                   f" {age_h:.0f}h 前。 理由 = {d.get('reason') or '?'}) = routine の終了値は 0 でも記録は進んでいない。"
-                   f" 止めた理由 (多くは手元が upstream と揃っていない) を解く = 層1 multi-session-coordination.md"
-                   f"#stale-base-writer-self-block")
+        fix = d.get("fix") or ("止めた理由 (多くは手元が upstream と揃っていない) を解く = 層1 multi-session-coordination.md"
+                               "#stale-base-writer-self-block")
+        out.append(f"  🔴 {d['name']}: 無人の書き手が{d.get('what') or '関門で止めた回'}が {d.get('count', 1)} 回続いている ({since} から、 最後は"
+                   f" {age_h:.0f}h 前。 理由 = {d.get('reason') or '?'}) = routine の終了値は 0 でも記録は進んでいない。 {fix}")
     return out
 
 
@@ -168,7 +169,7 @@ def main(argv: list[str]) -> int:
         return 0
     print()
     print("🚦 launchd cron の失敗 (= LastExitStatus != 0、 または exit 0 でも直近 run の log 末尾が既知の失敗、"
-          " または無人の書き手が関門で止めた回。 log は job の plist の出力先)")
+          " または無人の書き手が関門で止めた回・同じ仕事に続けて失敗した回。 log は job の plist の出力先)")
     for r in rows:
         print(r)
     rem = auth_remedies(text, prefixes)
@@ -254,6 +255,15 @@ def selftest() -> int:
                    and "1h 前" in sf[0])
                 us.clear("書き手 A")
                 ck("書けた回の後は出さない", stop_findings() == [])
+                for i in (0, 1):
+                    us.mark_stopped("便 7", f"理由 {i}", now=1_800_000_000 + i, show_from=2, what="記録に失敗した回", fix="直せば消える")
+                    if i == 0:
+                        ck("同じ仕事の失敗は 1 回目では出さない", stop_findings() == [])
+                sf = stop_findings(now=1_800_000_000 + 7200)
+                ck("同じ仕事に続けて失敗した回を、 書き手の言う中身・直し方つきで出す",
+                   len(sf) == 1 and "便 7: 無人の書き手が記録に失敗した回が 2 回" in sf[0] and "理由 1" in sf[0]
+                   and sf[0].endswith("直せば消える") and "関門" not in sf[0])
+                us.clear("便 7")
             finally:
                 if _sd_prev is None:
                     os.environ.pop(us.STOP_DIR_ENV, None)

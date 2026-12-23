@@ -98,6 +98,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
@@ -866,15 +867,36 @@ def show_attachments(cfg: Config, p: dict, out=print) -> None:
         out("     🔒 暗号化 zip = パスワードは別便で来る。 まだ届いていなければ、 その便を見張る (項目の watch_query) を立て、 届いた turn で開く")
 
 
+def _git_place(d: Path) -> tuple[Path, Path] | None:
+    """d が git の作業 tree の中なら (その作業 tree の root, 本体の clone の root)。 linked worktree でなければ 2 つは同じ。"""
+    r = subprocess.run(["git", "-C", str(d), "rev-parse", "--show-toplevel", "--git-common-dir"], capture_output=True, text=True)
+    out = r.stdout.splitlines()
+    if r.returncode != 0 or len(out) != 2:
+        return None
+    top, common = Path(out[0]).resolve(), Path(out[1])
+    common = (common if common.is_absolute() else d / common).resolve()
+    return top, (common.parent if common.name == ".git" else top)
+
+
 def _display_dir(cfg: Config, d: Path) -> str:
+    """entry に書く保存先 = 後で誰が読んでも開ける path (root からの相対 → home からの相対)。
+    origin から切った一時の worktree の中の dir は、 本体の clone の同じ path で書く (worktree は commit の後に消える =
+    絶対 path で書くと、 file は repo に在るのに記録の path が開けない。 実測)。 root の外の一時の clone は「<clone の名>/<中の path>」。"""
+    d = d.resolve()
     try:
-        return str(d.resolve().relative_to(cfg.root.resolve())) + "/"
-    except ValueError:
-        home = Path.home()
+        place = _git_place(d)
+    except OSError:   # git の無い機械
+        place = None
+    if place and place[0] != place[1]:
+        d = place[1] / d.relative_to(place[0])
+    for base, head in ((cfg.root.resolve(), ""), (Path.home().resolve(), "~/")):
         try:
-            return "~/" + str(d.resolve().relative_to(home.resolve())) + "/"
+            return head + str(d.relative_to(base)) + "/"
         except ValueError:
-            return str(d) + "/"
+            continue
+    if place:
+        return str(Path(place[1].name) / d.relative_to(place[1])) + "/"
+    return str(d) + "/"
 
 
 def attachment_fetcher(gmail, account: str):
@@ -2248,6 +2270,29 @@ def _selftest() -> int:
         e_none = _yaml_safe_load(set_attachments_text(hand.replace('"a.xlsx (= 参考)"', "なし"), "x1", "保存済み: b.pdf → d/"))[0]
         check(e_hand["attachments"] == "a.xlsx (= 参考) / 保存済み: b.pdf → d/" and e_none["attachments"] == "保存済み: b.pdf → d/",
               "t23 人が書いた値の後ろには足し、 「なし」 は置き換える")
+        # 一時の worktree に保存した添付も、 本体の clone の path で書く (worktree は commit の後に消える)
+        gsh = lambda d, *a: subprocess.run(["git", "-C", str(d), *a], capture_output=True, text=True)  # noqa: E731
+        main_r, wt_r, far_r = td / "ledger-repo", td.parent / f"{td.name}-wt" / "any-name", td.parent / f"{td.name}-far" / "ledger-repo"
+        try:
+            (main_r / "docs" / "a").mkdir(parents=True)
+            (main_r / "docs" / "a" / "f.pdf").write_bytes(b"x")
+            gsh(main_r, "init", "-q")
+            for k, v in (("user.email", "t@example.org"), ("user.name", "t")):
+                gsh(main_r, "config", k, v)
+            gsh(main_r, "add", "-A")
+            gsh(main_r, "commit", "-q", "-m", "base")
+            wt_r.parent.mkdir()
+            gsh(main_r, "worktree", "add", "-q", "--detach", str(wt_r))
+            far_r.parent.mkdir()
+            subprocess.run(["git", "clone", "-q", str(main_r), str(far_r)], capture_output=True)
+            shown = [_display_dir(cfg_t, r / "docs" / "a") for r in (main_r, wt_r, far_r)]
+            check((wt_r / "docs" / "a").is_dir() and (far_r / "docs" / "a").is_dir() and shown == ["ledger-repo/docs/a/"] * 3,
+                  f"t23 保存先の path: 本体・一時の worktree (名前が違っても)・root の外の clone のどれも repo からの相対で書く ({shown})")
+            check(_display_dir(cfg_t, far_r.parent) == str(far_r.parent.resolve()) + "/",
+                  "t23 保存先の path: repo の外の dir は絶対 path")
+        finally:
+            shutil.rmtree(wt_r.parent, ignore_errors=True)
+            shutil.rmtree(far_r.parent, ignore_errors=True)
         # 無人の書き手 (添付を開かない決まり) = 「未保存」 と書いて記録する。 「保存しない」 ではない (網が出し続ける)
         fresh23 = txt23.replace("  attachments: " + yaml_str(e23["attachments"]) + "\n", "")
         ns_p = {**vars(ns_t), "attachments_pending": "無人の当番は開いていない"}
