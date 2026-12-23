@@ -4,8 +4,7 @@
 Why not openpyxl
 ----------------
 ``openpyxl``'s ``add_image`` + ``wb.save()`` looks like the obvious route, but on a
-real office template it silently damages two things (measured 2026-07-27 on a
-university travel form):
+real office template it silently damages two things (measured):
 
 ===================  ==================  ==================
 part                 before              after openpyxl

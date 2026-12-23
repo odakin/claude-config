@@ -7,7 +7,7 @@ Office form templates commonly ship with ``page_setup.blackAndWhite = True``.
 That flag serves a purpose: input-cell background fills (orange / blue hints)
 are suppressed in print, so the printed form looks like the official one.
 But the same flag renders **any embedded image in monochrome** — a red seal
-comes out gray (measured 2026-07-27 on a university travel form).
+comes out gray (measured).
 
 Turning the flag off recovers the red seal but leaks every background fill
 onto paper, changing the form's appearance. The clean split is:
