@@ -1,0 +1,209 @@
+{
+  "_comment": "session-reply-knowledge-report.py の「締めの前に model の切り替えを頼んで止まった turn (待ち) は差し戻さず、 切り替わった後の締めで求める」 の foil の歯 (判定の一部を外した mutant で、 その部分を見る check だけが落ちるか)。",
+  "target": "session-reply-knowledge-report.py",
+  "run": "python3 {} --selftest",
+  "fail_marker": "FAIL ",
+  "pass_marker": "ok ",
+  "mutants": [
+    {
+      "name": "待ちを読まない (直す前の判定)",
+      "pairs": [
+        [
+          "    wait = _switch_wait(entries, marks)\n    wrap_turn",
+          "    wait = None\n    wrap_turn"
+        ]
+      ],
+      "expect_fail": [
+        "待ち: 切り替えを頼んで止まった turn は差し戻さない",
+        "切り替わった後の締め (/wrap の印なし) は差し戻す"
+      ],
+      "expect_pass": [
+        "照合の無い締めは差し戻す"
+      ]
+    },
+    {
+      "name": "待ちを外すだけで、 切り替わった後の締めを見ない",
+      "pairs": [
+        [
+          "    closing = bool(wait) and _closing_after_wait(entries, *wait)\n",
+          "    closing = False\n"
+        ]
+      ],
+      "expect_fail": [
+        "切り替わった後の締め (/wrap の印なし) は差し戻す",
+        "替えずに「このまま締めて」 と言われた締めは差し戻す"
+      ],
+      "expect_pass": [
+        "待ち: 切り替えを頼んで止まった turn は差し戻さない"
+      ]
+    },
+    {
+      "name": "済んだ形の文も頼みと読む",
+      "pairs": [
+        [
+          " and not SWITCH_DONE.search(s)",
+          ""
+        ]
+      ],
+      "expect_fail": [
+        "待ちの文でない (差し戻す): model を Opus に切り替えてから、 知見を commit しました。"
+      ],
+      "expect_pass": [
+        "待ち: 切り替えを頼んで止まった turn は差し戻さない"
+      ]
+    },
+    {
+      "name": "「切り替えは要らない」 も頼みと読む",
+      "pairs": [
+        [
+          "\n               and not SWITCH_NOT.search(s)",
+          ""
+        ]
+      ],
+      "expect_fail": [
+        "切り替えは要らないと書いた締めは待ちでない"
+      ],
+      "expect_pass": [
+        "待ち: 切り替えを頼んで止まった turn は差し戻さない"
+      ]
+    },
+    {
+      "name": "頼みの形を求めない",
+      "pairs": [
+        [
+          " and SWITCH_ASK.search(s)",
+          ""
+        ]
+      ],
+      "expect_fail": [
+        "待ちの文でない (差し戻す): 決まりでは、 Fable の窓は Opus に切り替えます。"
+      ],
+      "expect_pass": [
+        "待ち: 切り替えを頼んで止まった turn は差し戻さない"
+      ]
+    },
+    {
+      "name": "頼んだ後に書き進めた turn も待ちと読む",
+      "pairs": [
+        [
+          "        return None\n    before = entries",
+          "        pass\n    before = entries"
+        ]
+      ],
+      "expect_fail": [
+        "途中の文で切り替えに触れ、 そのまま書き進めた締めは待ちでない"
+      ],
+      "expect_pass": [
+        "待ち: 切り替えを頼んで止まった turn は差し戻さない"
+      ]
+    },
+    {
+      "name": "切り替わった後の別の model の書き込みで待ちを消す",
+      "pairs": [
+        [
+          "_entry_model(e) == model and _wrote(e)",
+          "_wrote(e)"
+        ]
+      ],
+      "expect_fail": [
+        "頼んだ後に親の窓が替えて、 同じ turn を別の model が続けた形は待ちのまま"
+      ],
+      "expect_pass": [
+        "途中の文で切り替えに触れ、 そのまま書き進めた締めは待ちでない"
+      ]
+    },
+    {
+      "name": "「締めました」 と書いた返事も待ちと読む",
+      "pairs": [
+        [
+          " or any(_says_closed(_text(e)) for e in before if e.get(\"type\") == \"assistant\")",
+          ""
+        ]
+      ],
+      "expect_fail": [
+        "「締めました」 と書いた返事は待ちと数えない (差し戻す): 締めました"
+      ],
+      "expect_pass": [
+        "子・別の窓の締めと、 まだの話は待ちのまま"
+      ]
+    },
+    {
+      "name": "別の窓の締めの話も自分の締めと読む",
+      "pairs": [
+        [
+          " and not CLOSED_NOT_MINE.search(s)",
+          ""
+        ]
+      ],
+      "expect_fail": [
+        "子・別の窓の締めと、 まだの話は待ちのまま: 前の窓は締めました"
+      ],
+      "expect_pass": [
+        "「締めました」 と書いた返事は待ちと数えない (差し戻す): 締めました"
+      ]
+    },
+    {
+      "name": "替わった後の model がもう一度頼めば待ちにする",
+      "pairs": [
+        [
+          "    if any(i < marks[-1] and m != model and not _passed_checks(entries[i:]) for i, m in asks):\n        return None\n",
+          ""
+        ]
+      ],
+      "expect_fail": [
+        "切り替わった後の model がもう一度頼む文を書いても待ちにしない"
+      ],
+      "expect_pass": [
+        "待ち: 切り替えを頼んで止まった turn は差し戻さない",
+        "切り替わった後の締め (/wrap の印なし) は差し戻す"
+      ]
+    },
+    {
+      "name": "待ちの間のどの発言も締めの合図と読む",
+      "pairs": [
+        [
+          "if head and (GO_SWITCHED if switched else GO_SAME).search(head):",
+          "if head:"
+        ]
+      ],
+      "expect_fail": [
+        "待ちの間の別の問いに答えた turn は差し戻さない",
+        "切り替わった後でも、 先に頼まれた別の仕事の turn は差し戻さない"
+      ],
+      "expect_pass": [
+        "切り替わった後の締め (/wrap の印なし) は差し戻す"
+      ]
+    },
+    {
+      "name": "締めの道具を loop で回した形を起動と読まない",
+      "pairs": [
+        [
+          "    m = SWEEP_NAME.search(cmd) if SCRIPT_IN_VAR.search(cmd) else None\n",
+          "    m = None\n"
+        ]
+      ],
+      "expect_fail": [
+        "sweep_tool: 名を loop・関数に並べて回す形も起動"
+      ],
+      "expect_pass": [
+        "SWEEP_RUN: python・頭の command の起動だけ"
+      ]
+    },
+    {
+      "name": "待ちで止まった回も始まったと数える (wrap_runs)",
+      "pairs": [
+        [
+          "        if wait:\n            run[\"wait\"]",
+          "        if False:\n            run[\"wait\"]"
+        ]
+      ],
+      "expect_fail": [
+        "wrap_runs: 待ちで止まったまま = 始まっていない",
+        "wrap_runs: 待ちの後に締めの道具を回した = その行から"
+      ],
+      "expect_pass": [
+        "wrap_runs: 待ちのない締め = 印の行から"
+      ]
+    }
+  ]
+}

@@ -439,6 +439,7 @@
 - **[session-launch-check.py](session-launch-check.py)** — desktop の start_session で起こした session が、 頼んだ model と effort で起きたかを app の記録で確かめ、 違えば直し方を出し、 直るまで go の SendMessage を止める (hook の engine。 正本 = conventions/multi-session-coordination.md#desktop-start-model-cap)。
 - **[session-model.py](session-model.py)** — print the model a Claude Code session actually runs on (read from its transcript), before sending it work.
 - **[session-open-questions-report.py](session-open-questions-report.py)** — ある session が turn 終わりの箱で問うて、 本人の答えが無いままの問いを会話記録から並べる。--selftest 内蔵。
+- **[session-reply-knowledge-report.mutants.json](session-reply-knowledge-report.mutants.json)** — session-reply-knowledge-report.py の「締めの前に model の切り替えを頼んで止まった turn (待ち) は差し戻さず、 切り替わった後の締めで求める」 の foil の歯 (判定の一部を外した mutant で、 その部分を見る check だけが落ちるか)。
 - **[session-reply-knowledge-report.py](session-reply-knowledge-report.py)** — 締めで「返事にしか無い知見」 を拾うための一覧を会話記録から作り、 1 件ずつの処分を照合する。--selftest 内蔵。
 - **[session-scripts-report.py](session-scripts-report.py)** — 会話記録からスクリプトを拾い、保存先を照合する。--selftest 内蔵。
 - **[session_background_tasks.mutants.json](session_background_tasks.mutants.json)** — lib/session_background_tasks.py の selftest の foil に歯があることを、 要所を 1 か所ずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。

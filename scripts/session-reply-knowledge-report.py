@@ -988,6 +988,8 @@ def selftest():
         if got != want:
             ok = False
             print("FAIL", name, got, want)
+        else:
+            print("ok", name)
 
     summ = "\n".join([
         "Summary:", "1. **Primary Request and Intent**", "   - 決定は本人の指示で保留。",
@@ -1209,7 +1211,8 @@ def selftest():
               "切り替え待ちです (model = Fable → Opus)。", "Please switch this window to Opus from the model menu, then say go."):
         expect("待ちの文: " + t, stop_check([wrap, skill, by("fable", t)]), None)
     for t in ("締めました。", "Opus に切り替えてから締めました。", "model を Opus に切り替えていただいたので、 締めました。",
-              "この窓は Fable です。 知見を正本に移して commit しました。"):
+              "この窓は Fable です。 知見を正本に移して commit しました。", "model を Opus に切り替えてから、 知見を commit しました。",
+              "決まりでは、 Fable の窓は Opus に切り替えます。"):
         expect("待ちの文でない (差し戻す): " + t, stop_check([wrap, skill, by("fable", t)]) is not None, True)
     expect("待ち: 締めの箱 (wrap_up) の問いだけに書いた形", stop_check([wrap, skill, by("fable", "この窓は Fable です。", (
         "mcp__x__wrap_up", {"ask": "model を Opus に切り替えてもらえますか？", "recap": "締めはまだ始めていない。"}))]), None)

@@ -94,7 +94,7 @@
      "expect_fail": ["presend: the resend to the same child passes"],
      "expect_pass": ["presend: an unnamed closing request to own child → denied once"]},
     {"name": "畳む番の判定が wrap の turn の後の書き込みを見ない (直す前の判定)",
-     "pairs": [["        if late_writes(ev_w):\n            row[\"state\"] = \"due\"", "        if False:\n            row[\"state\"] = \"due\""]],
+     "pairs": [["        if late_writes(ev_w) or ev_w[\"switch_wait\"]:\n", "        if ev_w[\"switch_wait\"]:\n"]],
      "expect_fail": ["finished: wrap ran after the accept, then the child wrote after the wrap's turn → due"],
      "expect_pass": ["finished: wrap ran, only the parent's notice after it → wrapped"]},
     {"name": "子が手放した依頼も開いている依頼と数える (直す前の数え方)",
@@ -186,6 +186,10 @@
     {"name": "「締めの〜」 を全部締めの頼みと読む", "pairs": [["(?:の(?!\\s*(?:作業|仕事|追記|続き|分))|で(?!す)|が|は", "(?:で(?!す)|が|は"]], "expect_fail": ["close_ask: not a closing request (later / about the word / a deadline / negated)"], "expect_pass": ["close_ask: closing requests without the skill's name"]},
     {"name": "話題の「締めは」 の別の目的語を見ない", "pairs": [["if req and CLOSE_TOPIC.match(sentence) and \"を\" in sentence[:req.start()]:", "if False:"]], "expect_fail": ["close_ask: not a closing request (later / about the word / a deadline / negated)"], "expect_pass": ["close_ask: closing requests without the skill's name"]},
     {"name": "「締めの追記」 も頼みでないと読む", "pairs": [["の(?!\\s*(?:作業|仕事|追記|続き|分))", "の"]], "expect_fail": ["close_ask: closing requests without the skill's name"], "expect_pass": ["close_ask: not a closing request (later / about the word / a deadline / negated)"]},
-    {"name": "子の背景の作業を見ずに畳む番と読む (前の形)", "pairs": [["        bg = waiting_work(child[\"cli\"], as_of)\n", "        bg = []\n"]], "expect_fail": ["finished (replay): accepted, idle, a watch on something outside the board live → bg, not due", "finished (live): a live outside watch → bg; a live board watch → due"], "expect_pass": ["finished (replay): the same child after the watch was stopped → due"]}
+    {"name": "子の背景の作業を見ずに畳む番と読む (前の形)", "pairs": [["        bg = waiting_work(child[\"cli\"], as_of)\n", "        bg = []\n"]], "expect_fail": ["finished (replay): accepted, idle, a watch on something outside the board live → bg, not due", "finished (live): a live outside watch → bg; a live board watch → due"], "expect_pass": ["finished (replay): the same child after the watch was stopped → due"]},
+    {"name": "model の切り替え待ちで止まった起動も wrap と数える (直す前の数え方)", "pairs": [["    for run in _srk.wrap_runs(closing):\n", "    for run in []:\n"]], "expect_fail": ["stopped to have the model switched → the wrap is missing", "wrap_hold (the archive guard's part): the waiting child is held", "finished: the waiting child is due with the reason"], "expect_pass": ["closed on the right model from the start → no wrap reason"]},
+    {"name": "待ちの後に締めの道具で締めた分を数えない", "pairs": [[" + ([began] if began else [])", ""]], "expect_fail": ["closed after the switch, by the closing tools or by starting the skill again → no wrap reason"], "expect_pass": ["stopped to have the model switched → the wrap is missing", "closed on the right model from the start → no wrap reason"]},
+    {"name": "畳む番の判定が切り替え待ちを見ない", "pairs": [[" or ev_w[\"switch_wait\"]", ""]], "expect_fail": ["finished: the waiting child is due with the reason"], "expect_pass": ["stopped to have the model switched → the wrap is missing", "finished: wrap ran after the accept, then the child wrote after the wrap's turn → due"]},
+    {"name": "親が締めを取り消した後も切り替え待ちと言う", "pairs": [["    if ev.get(\"switch_wait\") and ev[\"switch_wait\"] <= off:\n        ev[\"switch_wait\"] = \"\"\n", ""]], "expect_fail": ["the parent called the wrap off while the child waited → the plain reason"], "expect_pass": ["stopped to have the model switched → the wrap is missing"]}
   ]
 }
