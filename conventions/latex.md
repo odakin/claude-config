@@ -714,6 +714,11 @@ comm -23 <(grep -o '^\\bibitem{[^}]*}' paper.bbl | sed 's/.*{\(.*\)}/\1/' | sort
 
 ⚠️ 同じ shadowing は `\input` / `\includegraphics` の解決先でも起きる (= source dir 側の古い生成 tex / 古い図を掴む)。 cwd 優先は path 変数 3 つ全部に効かせる。
 
+⚠️ <a id="outdir-reads-stale-bbl"></a>**`latexmk -outdir=<別の dir>` でも同じことが起きる** (合成の原稿で再現): source の dir に前の組みの `<原稿>.bbl` が残っていると、 出力先に `.bbl` がまだ無い最初の回に TeX がそれを読み、 latexmk も入力の file と見なして (log に `Found input bbl file`) bibtex を回さない。 終了値は 0 で、 後から足した引用だけが [?] の PDF が出る。 `-g`・`-bibtex` を付けても同じ。 出力先を分けることは、 入力を分けることではない。
+
+- **避け方**: 生成物の無い写しで組む (`git archive <版> | tar -x -C <空の dir>`、 または source・`.bib`・`.bst`・図だけを空の dir に写す)。 `-jobname=<元と別の名>` でも避けられる (共有の原稿を変えずに組む回 = [`#writein-without-editing-source`](#writein-without-editing-source))。
+- **見分け方**: 終了値でなく log の `undefined` の数を見る。 出力先に `.bbl` が無いのに文献表が印字されていたら、 これ。
+
 <a id="stale-copy-in-scratch-cwd"></a>⚠️ **逆向きの shadowing — cwd を先に見るなら、 cwd は毎回新しい dir に**: 前の試しで preamble や macro の file を写した scratch dir を使い回すと、 cwd を先に見るので、 その古い写しが source dir の新しい file を隠す。 `$SRC//` (再帰) にすると、 source dir の下の古い写し (build の写しの dir など) も拾う。 試しの文書が「直す前の挙動」 を出し続けて、 仕掛けが効いていないと誤って結論しかけた (実測)。 試しの文書は `mktemp -d` の dir で組み、 log で読んだ path を確かめる (`grep -o '([^ ()]*preamble.tex' t.log`)。
 
 ⚠️ <a id="eq-number-from-current-build"></a>**人が式番号・頁で指したときも、 source dir に残った `.aux` で引かない**: 共著者が「(77) 式」 と書いたら、 その番号は相手が読んだ版 (送った PDF・いまの版) のもの。 source dir の `.aux` は前に in-place で組んだ古い版のことがあり、 同じ label が別の番号を指す (実測)。 いまの版を tree 外で組み、 その `.aux` の `\newlabel` で番号から label を引く。 相手が読んだのが差分の PDF なら、 その PDF の番号とも突き合わせる。
