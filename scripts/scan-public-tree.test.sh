@@ -64,14 +64,14 @@ DIRTY="$(mk_repo dirty "setup は ${FAKE_ABS}/Claude/x を見る。")"
 out="$(run "$ST2" --repo "$DIRTY")"; rc=$?
 [ "$rc" -eq 1 ] && check ok "T2: 既に commit 済の Tier A leak を見つける" \
   || check ng "T2: 既に commit 済の Tier A leak を見つける (rc=$rc)"
-printf '%s' "$out" | grep -q 'tier-a/abs_path' \
+grep -q 'tier-a/abs_path' <<< "$out" \
   && check ok "T2b: 見出しに tier 名が出る" || check ng "T2b: 見出しに tier 名が出る"
 
 # ---- (3) finding ありは skip されない ----
 out2="$(run "$ST2" --repo "$DIRTY")"; rc2=$?
 [ "$rc2" -eq 1 ] && check ok "T3: finding ありは台帳で skip されない" \
   || check ng "T3: finding ありは台帳で skip されない (rc=$rc2)"
-printf '%s' "$out2" | grep -q '台帳に走査済' && check ng "T3b: 台帳 skip と言わない" || check ok "T3b: 台帳 skip と言わない"
+grep -q '台帳に走査済' <<< "$out2" && check ng "T3b: 台帳 skip と言わない" || check ok "T3b: 台帳 skip と言わない"
 
 # ---- (4) 受理 file ----
 ST4="$T/state4"
@@ -93,16 +93,16 @@ out="$(run "$ST4B" --repo "$IPREPO")"; rc=$?
 ST5="$T/state5"
 run "$ST5" --repo "$CLEAN" >/dev/null 2>&1
 out="$(run "$ST5" --repo "$CLEAN")"
-printf '%s' "$out" | grep -q '台帳に走査済' && check ok "T5: 2 回目は台帳で skip" || check ng "T5: 2 回目は台帳で skip"
+grep -q '台帳に走査済' <<< "$out" && check ok "T5: 2 回目は台帳で skip" || check ng "T5: 2 回目は台帳で skip"
 out="$(run "$ST5" --repo "$CLEAN" --force)"
-printf '%s' "$out" | grep -q '台帳に走査済' && check ng "T5b: --force は skip しない" || check ok "T5b: --force は skip しない"
+grep -q '台帳に走査済' <<< "$out" && check ng "T5b: --force は skip しない" || check ok "T5b: --force は skip しない"
 
 # ---- (6) --all は marker つきだけを見る ----
 ST6="$T/state6"
 NOMARK="$(mk_repo nomark 'marker の無い repo')"
 rm -f "$NOMARK/.claude/public-repo.marker"
 out="$(run "$ST6" --all --root "$T")"
-printf '%s' "$out" | grep -q 'nomark' && check ng "T6: marker 無しは対象外" || check ok "T6: marker 無しは対象外"
+grep -q 'nomark' <<< "$out" && check ng "T6: marker 無しは対象外" || check ok "T6: marker 無しは対象外"
 
 # ---- (7) --max は 1 回で走査する数を区切る ----
 ST7="$T/state7"
@@ -112,14 +112,14 @@ mk_repo m3 'ふつうの文 3' >/dev/null
 out="$(run "$ST7" --all --root "$T" --max 2)"
 n="$(wc -l < "$ST7/public-tree-scan.tsv" 2>/dev/null | tr -d ' ')"
 [ "${n:-0}" -eq 2 ] && check ok "T7: --max 2 で 2 repo だけ走査" || check ng "T7: --max 2 で 2 repo だけ走査 (実際 ${n:-0})"
-printf '%s' "$out" | grep -q '中断' && check ok "T7b: 中断を明示する" || check ng "T7b: 中断を明示する"
+grep -q '中断' <<< "$out" && check ok "T7b: 中断を明示する" || check ng "T7b: 中断を明示する"
 
 # ---- (8) 受理一覧は隠し場所にならない ----
 ST8="$T/state8"
 printf 'THIS-TOKEN-IS-NOWHERE-IN-THE-TREE   # tree に無い文字列\n' > "$CLEAN/.claude/public-tree-accept.txt"
 out="$(run "$ST8" --repo "$CLEAN")"; rc=$?
 [ "$rc" -eq 1 ] && check ok "T8: tree に無い受理 token は finding" || check ng "T8: tree に無い受理 token は finding (rc=$rc)"
-printf '%s' "$out" | grep -q '新しい開示' && check ok "T8b: 理由を明示する" || check ng "T8b: 理由を明示する"
+grep -q '新しい開示' <<< "$out" && check ok "T8b: 理由を明示する" || check ng "T8b: 理由を明示する"
 rm -f "$CLEAN/.claude/public-tree-accept.txt"
 
 # ---- (9) finding ありの repo が予算を食い潰さない (= 未記録を先に回す) ----
@@ -137,7 +137,7 @@ for n in a_dirty z_fresh; do
 done
 printf '%s\t%s\t2026-01-01\t1\n' "$R9/a_dirty" deadbeef > "$ST9/public-tree-scan.tsv"
 out="$(run "$ST9" --all --root "$R9" --max 1)"
-printf '%s' "$out" | grep -q 'z_fresh' && check ok "T9: 未記録の repo を先に走査" || check ng "T9: 未記録の repo を先に走査"
+grep -q 'z_fresh' <<< "$out" && check ok "T9: 未記録の repo を先に走査" || check ng "T9: 未記録の repo を先に走査"
 
 # ---- (10) 走査済 repo でも受理一覧は検証される ----
 # gate は受理一覧を除外し、走査は台帳で skip する = 後から足した受理 entry を誰も見ない窓
@@ -146,7 +146,7 @@ run "$ST10" --repo "$CLEAN" >/dev/null 2>&1          # 先に clean として台
 printf 'NOT-IN-THE-TREE-EITHER   # 後から足した tree に無い token\n' > "$CLEAN/.claude/public-tree-accept.txt"
 out="$(run "$ST10" --repo "$CLEAN")"; rc=$?
 [ "$rc" -eq 1 ] && check ok "T10: 走査済でも受理一覧は検証される" || check ng "T10: 走査済でも受理一覧は検証される (rc=$rc: $out)"
-printf '%s' "$out" | grep -q '台帳に走査済' && check ng "T10b: skip で素通りしない" || check ok "T10b: skip で素通りしない"
+grep -q '台帳に走査済' <<< "$out" && check ng "T10b: skip で素通りしない" || check ok "T10b: skip で素通りしない"
 rm -f "$CLEAN/.claude/public-tree-accept.txt"
 
 # ---- (12) 台帳は repo ごとの最新の行で読む (2026-11-05): 古い 0 の後に finding を記録したら、
@@ -159,7 +159,7 @@ REC_PATH="$(awk -F'\t' 'NR == 1 { print $1 }' "$ST12/public-tree-scan.tsv" 2>/de
 { printf '%s\tdeadbeef\t2026-09-15\t0\n' "$REC_PATH"; cat "$ST12/public-tree-scan.tsv"; } > "$ST12/ledger.new" \
   && mv "$ST12/ledger.new" "$ST12/public-tree-scan.tsv"
 out="$(run "$ST12" --repo "$DIRTY")"; rc=$?
-printf '%s' "$out" | grep -q '台帳に走査済' \
+grep -q '台帳に走査済' <<< "$out" \
   && check ng "T12b: 最新の行が finding なら古い 0 で skip しない" || check ok "T12b: 最新の行が finding なら古い 0 で skip しない"
 
 # ---- (11) 照合器の対照 (2026-11-05): 個人層ありの走査では、 先頭に架空の非公開 repo 名を置いた大きな tree を
@@ -179,7 +179,7 @@ printf '%s\n' '\begin{document}' \
   '\end{document}' > "$MROOT11/mockpriv-paper/draft.tex"
 printf 'discover: %s .tex\n' "$MROOT11" > "$MOCK_LAYER/unpublished-sources.txt"
 out="$(XDG_CACHE_HOME="$T/uq-cache11" CLAUDE_PERSONAL_LAYER="$MOCK_LAYER" CLAUDE_STATE_DIR="$ST11" "$SELF" --repo "$CLEAN" 2>/dev/null)"; rc=$?
-printf '%s' "$out" | grep -q '照合器の対照が落ちた' \
+grep -q '照合器の対照が落ちた' <<< "$out" \
   && check ng "T11: 照合器は大きな入力でも一致を拾う (対照が落ちた: $out)" || check ok "T11: 照合器は大きな入力でも一致を拾う"
 grep -q "	0	ctl-df$" "$ST11/public-tree-scan.tsv" 2>/dev/null \
   && check ok "T11b: 対照が通り漏洩の段まで回った回は clean を 0 (印 ctl-df) で記録" \
@@ -193,7 +193,7 @@ grep -q "	0	ctl$" "$ST11C/public-tree-scan.tsv" 2>/dev/null \
 # 非公開 repo 名を先頭に置いた大きな tree は Tier C で finding になる (= 9/15 型の取りこぼしの再現)
 BIGLEAK="$(mk_repo bigleak "$(printf 'see mockpriv-foo for this\n'; awk 'BEGIN { for (i = 1; i <= 6000; i++) printf "line %d: filler\n", i }')")"
 out="$(CLAUDE_PERSONAL_LAYER="$MOCK_LAYER" CLAUDE_STATE_DIR="$ST11" "$SELF" --repo "$BIGLEAK" 2>/dev/null)"; rc=$?
-[ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q 'tier-c' \
+[ "$rc" -eq 1 ] && grep -q 'tier-c' <<< "$out" \
   && check ok "T11c: 大きな tree の非公開 repo 名を拾う" || check ng "T11c: 大きな tree の非公開 repo 名を拾う (rc=$rc: $out)"
 
 # ---- (13) agent の session から回しても漏洩の段まで届く (2026-11-05): 原稿の主張と権限規約の gate は agent の
@@ -205,7 +205,7 @@ printf '# CLAUDE.md\n\n規則の文書の例。\n' > "$RULEDOC/CLAUDE.md"
 git -C "$RULEDOC" add -A >/dev/null 2>&1
 git -C "$RULEDOC" -c user.email=t@example.com -c user.name=t commit -qm rule >/dev/null 2>&1
 out="$(CLAUDE_CODE_SESSION_ID=scan-test-session CLAUDE_STATE_DIR="$ST13" "$SELF" --repo "$RULEDOC" 2>/dev/null)"; rc=$?
-[ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q '0 finding' \
+[ "$rc" -eq 0 ] && grep -q '0 finding' <<< "$out" \
   && check ok "T13: agent の session から回しても漏洩の段まで届く" || check ng "T13: agent の session から回しても漏洩の段まで届く (rc=$rc: $out)"
 
 # ---- (14) 受理済みの Tier A の当たりがあっても Tier D〜F を回す (2026-11-09): runner が A〜C に当たりがあると
