@@ -68,6 +68,7 @@ OS: macOS / Linux / Windows (Git Bash・PowerShell) で同じに動く (標準 l
 """
 import argparse
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -443,12 +444,27 @@ SWITCH_MODEL = re.compile(r"モデル|メニュー|\bmodel\b|\bmenu\b|opus|sonne
 SWITCH_VERB = re.compile(r"切り?替[えわ]|切替|選[んび]|\bswitch(?:ing)?\b|\bchange\b|\bpick\b|\bselect\b", re.I | re.A)
 SWITCH_ASK = re.compile(r"ください|下さい|もらえ|いただけ|頂け|ほしい|欲しい|お願い|要り|必要|[ただ]ら|[てで]から|まで|次第|待ち|待[っつ]|"
                         r"後[にの、]|\bplease\b|\bonce\b|\bafter\b|\bthen\b|\bwait", re.I | re.A)
+SWITCH_NOT = re.compile(r"要りません|要らない|不要|必要(?:は|も)?(?:ありません|ない)|しなくて|\bno need\b", re.I | re.A)
 SWITCH_DONE = re.compile(r"(?:ました|した|済み(?:です)?|済)[\s*)）」]*$")
 THIS_WINDOW = re.compile(r"この窓|この session|頼み直|\bthis (?:window|session)\b", re.I | re.A)
 # 締めが始まった印 = この session を読む締めの道具を python で走らせた (名を grep・sed しただけ・--selftest は数えない)
-SWEEP_RUN = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:python[0-9.]*|py)\s+(?:-\S+\s+)*\S*(?:session-scripts-report|session-claims-report|"
-                       r"session-open-questions-report|session-fetched-docs-report|session-reply-knowledge-report|subagent-reports|"
-                       r"headless-worker-reports)\.py(?![^\n;&|]*--(?:selftest|help))")
+SWEEP_RUN = re.compile(r"(?:(?:^|[;&|\n])\s*|(?<![\w-])(?:python[0-9.]*|py)(?:\s+-\S+)*\s+)[\"']?(?:[^\s;&|]*/)?"
+                       r"(?P<tool>(?:session-(?:reply-knowledge|scripts|claims|open-questions|fetched-docs)-report|subagent-reports|"
+                       r"headless-worker-reports)\.py)(?![^\n;&|]*--(?:selftest|help))")
+# 道具の名を loop か関数に並べて回す形 (`for t in session-scripts-report …; do python3 $t.py`) = 名が command のどこかに在り、 python に
+# 渡す script の名そのものが変数 (`$S/foo.py` のような置き場所だけの変数は数えない)
+SWEEP_NAME = re.compile(r"(?:session-(?:reply-knowledge|scripts|claims|open-questions|fetched-docs)-report|subagent-reports|headless-worker-reports)")
+SCRIPT_IN_VAR = re.compile(r"(?<![\w-])python[0-9.]*(?:\s+-\S+)*\s+[\"']?(?:[^\s;&|]*/)?[^\s;&|/]*\$(?:\{?=?\w+\}?|[@*])[^\s/;&|]*(?=[\s;&|]|$)"
+                           r"(?![^\n;&|]*--(?:selftest|help))")
+# file を書いた・commit した印 (git は subcommand の位置だけ = 「git log --grep=push」「git config push.default」 は数えない)。 child-wrap-check.py も使う
+WRITE_TOOLS = frozenset(("Edit", "Write", "MultiEdit", "NotebookEdit"))
+GIT_WRITE = re.compile(r"\bgit(?:\s+-[Cc]\s+\S+|\s+--[\w-]+(?:=\S+)?)*\s+(?:commit|push)\b")
+# 締めを終えたと書いた文 (「締めました」 の後に「次は model を切り替えて」 と書いた返事を、 待ちと読まない)。 子・別の窓の締めの話と、
+# まだの話は数えない (子を締めてから自分の切り替えを頼む形がある = closing-sweep.md#wrap-close)
+CLOSED_SAID = re.compile(r"(?:締め|仕上げ|(?<!/)\bwrap)\s*(?:[をはがも]\s*(?:これで|すべて|全部|ぜんぶ)?\s*)?"
+                         r"(?:ました|終え(?:た|ました)|終わ(?:った|り)|済ませ(?:た|ました)|済み|済んだ|完了|終了)|"
+                         r"\b(?:closing|wrap(?:ped)?(?: up)?) (?:is )?(?:done|complete|finished)\b", re.I | re.A)
+CLOSED_NOT_MINE = re.compile(r"子|別の窓|前の窓|ほかの窓|まだ|頼み|渡し|\bchild", re.I | re.A)
 # 待ちの後の「締めてよい」 の一言。 切り替わっていれば短い合図でも読み、 切り替わっていなければ「この model のまま締めて」 だけを読む
 GO_SWITCHED = re.compile(r"切り?替|切替|[替変]えた|選んだ|このまま|opus|sonnet|haiku|fable|締め(?:て|よう|る)|仕上げ(?:て|よう)|\bwrap|"
                          r"\bswitch|^\s*(?:go\b|ok\b|はい|うん|よし|どうぞ|お願い|よろしく|続けて|進めて|やって|始めて)", re.I | re.A)
@@ -457,7 +473,26 @@ GO_SAME = re.compile(r"このまま(?!待)|締め(?:て|よう)|仕上げて|\bw
 
 def _asks_switch(text):
     return any(SWITCH_MODEL.search(s) and SWITCH_VERB.search(s) and SWITCH_ASK.search(s) and not SWITCH_DONE.search(s)
+               and not SWITCH_NOT.search(s)
                for s in re.split(r"[。\n！!？?]", text))
+
+
+def sweep_tool(cmd):
+    """command が走らせた締めの道具の file 名 (走らせていなければ "")。"""
+    m = SWEEP_RUN.search(cmd)
+    if m:
+        return m.group("tool")
+    m = SWEEP_NAME.search(cmd) if SCRIPT_IN_VAR.search(cmd) else None
+    return m.group(0) + ".py" if m else ""
+
+
+def _wrote(entry):
+    return any(b.get("name") in WRITE_TOOLS or (b.get("name") == "Bash" and GIT_WRITE.search(str((b.get("input") or {}).get("command", ""))))
+               for b in _tool_uses(entry))
+
+
+def _says_closed(text):
+    return any(CLOSED_SAID.search(s) and not CLOSED_NOT_MINE.search(s) for s in re.split(r"[。\n！!？?]", text))
 
 
 def _entry_model(entry):
@@ -486,7 +521,7 @@ def _switch_asks(entries):
 
 
 def _ran_sweep(entries):
-    return any(b.get("name") == "Bash" and SWEEP_RUN.search(str((b.get("input") or {}).get("command", "")))
+    return any(b.get("name") == "Bash" and sweep_tool(str((b.get("input") or {}).get("command", "")))
                for e in entries for b in _tool_uses(e))
 
 
@@ -516,7 +551,7 @@ def _passed_checks(entries):
 
 def _switch_wait(entries, marks):
     """最後の締めの印の後が、 model の切り替えを待って止まった形なら (最後に頼んだ行の位置, 頼んだ model)、 でなければ None。
-    頼む前に締めの道具を回していれば締めは始まっている = 待ちでない。 前の締めの印の後にも頼んでいて model がもう替わっているなら、
+    頼む前に締めの道具を回していれば締めは始まっている = 待ちでない。 「締めました」 と書いた後に頼む文も待ちでない (次の仕事の話)。 前の締めの印の後にも頼んでいて model がもう替わっているなら、
     替わった先の model がもう一度頼んでも待ちにしない (切り替えの済んだ窓が、 頼む文を書くだけで照合を外せないように)。"""
     asks = [a for a in _switch_asks(entries) if a[0] > marks[0]] if marks else []
     mine = [a for a in asks if a[0] > marks[-1]] if marks else []
@@ -524,11 +559,38 @@ def _switch_wait(entries, marks):
         return None
     model = mine[0][1]
     ask_at = [i for i, m in mine if m == model][-1]
-    if _ran_sweep(entries[marks[-1] + 1:ask_at]):
+    # 頼む文の後、 同じ turn で同じ model が書き進めていれば、 止まっていない (途中の文に切り替えの語があるだけ)
+    if any(_entry_model(e) == model and _wrote(e) for e in itertools.takewhile(lambda e: not _is_prompt(e), entries[ask_at + 1:])):
+        return None
+    before = entries[marks[-1] + 1:ask_at + 1]
+    if _ran_sweep(before) or any(_says_closed(_text(e)) for e in before if e.get("type") == "assistant"):
         return None
     if any(i < marks[-1] and m != model and not _passed_checks(entries[i:]) for i, m in asks):
         return None
     return ask_at, model
+
+
+def wrap_runs(entries):
+    """締めの回ごとの {"marks": [印の行の位置], "wait": 切り替えを頼んだ行の位置か None, "start": 締めが始まった行の位置か None} (古い順)。
+    待ちで止まったままの回は start が None = 締めていない。 待ちの後に締めの道具を回した回は、 その行が start (skill を起動し直さなくても
+    締め)。 1 つの起動が残す 2 つの印 (Skill tool の起動か /wrap の発言と、 差し込まれる skill の本文) は 1 回にまとめる。
+    子を畳んでよいかを見る道具 (child-wrap-check.py) がこの関数で「wrap の記録」 を数える。"""
+    runs = []
+    for i in _wrap_marks(entries):
+        body = _text(entries[i]).startswith("Base directory for this skill:")
+        if body and runs and not any(_is_prompt(e) for e in entries[runs[-1]["marks"][-1] + 1:i]):
+            runs[-1]["marks"].append(i)
+        else:
+            runs.append({"marks": [i], "wait": None, "start": i})
+    marks = []
+    for k, run in enumerate(runs):
+        marks += run["marks"]
+        end = runs[k + 1]["marks"][0] if k + 1 < len(runs) else len(entries)
+        wait = _switch_wait(entries[:end], marks)
+        if wait:
+            run["wait"] = wait[0]
+            run["start"] = next((j for j in range(wait[0] + 1, end) if _ran_sweep(entries[j:j + 1])), None)
+    return runs
 
 
 def _is_prompt(entry):
@@ -1191,6 +1253,41 @@ def selftest():
     expect("待ちの文が記録に未着なら Stop の入力の返事で読む",
            stop_check(_with_last_message([wrap, skill, by("fable", "", ("Read", {}))], ask)), None)
     expect("記録に在る返事は足さない", len(_with_last_message(wait, ask)), len(wait))
+    nxt = "物理の続きをするなら、 model のメニューで Fable に切り替えてください。"
+    for t in ("締めました。 " + nxt, "締めを終えました。 " + nxt, "仕上げは完了です。 " + nxt, "この窓の締めは終わりです。\n" + nxt):
+        expect("「締めました」 と書いた返事は待ちと数えない (差し戻す): " + t[:12], stop_check([wrap, skill, by("opus", t)]) is not None, True)
+    expect("途中の文で締めたと書き、 最後の返事で次の切り替えを頼んだ形も差し戻す",
+           stop_check([wrap, skill, by("opus", "締めました。", ("Bash", {"command": "git status"})), by("opus", nxt)]) is not None, True)
+    for t in ("子 2 つは締めて畳みました。 " + ask, "この窓の締めはまだ始めていません。 " + ask, "前の窓は締めました。 " + ask, "この窓の締めを頼まれましたが、 まず切り替えます。 " + ask,
+              "「仕上げて」 と締めの依頼を受け取りました。 " + ask):
+        expect("子・別の窓の締めと、 まだの話は待ちのまま: " + t[:14], stop_check([wrap, skill, by("fable", t)]), None)
+    expect("切り替えは要らないと書いた締めは待ちでない (差し戻す)", stop_check([wrap, skill, by("opus", "model の切り替えは要りません。")]) is not None, True)
+    edit = ("Edit", {"file_path": "/x"})
+    expect("途中の文で切り替えに触れ、 そのまま書き進めた締めは待ちでない (差し戻す)", stop_check(
+        [wrap, skill, by("opus", "Opus に切り替えてからの決まりです。"), by("opus", "", edit), by("opus", "commit しました")]) is not None, True)
+    expect("頼んだ後に親の窓が替えて、 同じ turn を別の model が続けた形は待ちのまま", stop_check(
+        [wrap, skill, by("fable", ask), by("opus", "", edit), by("opus", "切り替えて頼み直すよう送りました")]), None)
+    expect("書いてから頼んで止まった turn は待ち", stop_check([wrap, skill, by("fable", "", edit), by("fable", ask)]), None)
+    # 締めの回の数え上げ (wrap_runs): 待ちで止まったままの回は締めていない
+    def runs_of(entries):
+        return [(r["marks"], r["wait"], r["start"]) for r in wrap_runs(entries)]
+    expect("wrap_runs: 待ちのない締め = 印の行から (2 つの印は 1 回)", runs_of([wrap, skill, by("opus", "締めた")]), [([0, 1], None, 0)])
+    expect("wrap_runs: 待ちで止まったまま = 始まっていない", runs_of(wait + [peer("受け取りました"), by("fable", "了解")]), [([0, 1], 2, None)])
+    expect("wrap_runs: 待ちの後に締めの道具を回した = その行から", runs_of(after + [listing, by("opus", "締めた")]), [([0, 1], 2, 4)])
+    expect("wrap_runs: 待ちの後に skill を起動し直した = 2 回目を数える",
+           runs_of(wait + [peer("切り替えました。 wrap skill を"), skill, by("opus", "締めた")]), [([0, 1], 2, None), ([4], None, 4)])
+    expect("SWEEP_RUN: python・頭の command の起動だけ (読むだけ・--selftest・heredoc の中の名は数えない)", [bool(SWEEP_RUN.search(c)) for c in (
+        "cd /w && python3 scripts/session-scripts-report.py 1234abcd", "./scripts/session-claims-report.py 1234abcd",
+        "timeout 60 python3 -I ~/x/subagent-reports.py 1", 'S=/w; python3 "$S"/session-claims-report.py 1', "grep -n x scripts/session-claims-report.py",
+        "python3 - <<'EOF'\nprint('session-claims-report.py')\nEOF", "python3 scripts/subagent-reports.py --selftest")],
+        [True, True, True, True, False, False, False])
+    expect("sweep_tool: 名を loop・関数に並べて回す形も起動 (置き場所だけの変数・--selftest の loop は数えない)", [bool(sweep_tool(c)) for c in (
+        'for t in session-scripts-report session-claims-report; do python3 $t.py 1234abcd > $P/$t.txt; done',
+        'for t in "session-scripts-report.py 1234abcd" "subagent-reports.py 1234abcd"; do python3 scripts/${=t}; done',
+        'r() { n="$1"; shift; python3 "scripts/$n.py" "$@"; }; r session-claims-report 1234abcd',
+        'r() { n=$1; shift; python3 "$@" > $n.txt; }; r claims scripts/session-claims-report.py 1234abcd',
+        "grep -n x scripts/session-claims-report.py; python3 $S/other.py", "for t in session-scripts-report; do python3 $t.py --selftest; done",
+        "for t in foo bar; do python3 $t.py; done")], [True, True, True, True, False, False, False])
     expect("決まりを述べただけで頼んでいない返事は待ちでない (差し戻す)", stop_check([wrap, skill, by(
         "opus", "決まりでは Fable の窓は Opus に切り替えます。 この窓は Opus なので、 締めは終わりです。")]) is not None, True)
     expect("道具を回した締めの差し戻しも turn に一度だけ", stop_check(after + [listing, by("opus", "締めた"), own_fb, by("opus", "書き足した")]), None)
