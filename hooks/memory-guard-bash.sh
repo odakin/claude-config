@@ -50,7 +50,7 @@ fi
 
 # 書き込みパターン: > redirect, tee, cp, mv
 WRITE_PATTERN='(>|tee |cp |mv ).*/\.claude(-[^/ ]+)?/projects/.*/memory/'
-if ! echo "$COMMAND" | grep -qE "$WRITE_PATTERN"; then
+if ! grep -qE "$WRITE_PATTERN" <<< "$COMMAND"; then
     exit 0
 fi
 
@@ -62,7 +62,7 @@ if [[ "$NON_MEMORY_MD_WRITES" -eq 0 ]]; then
 fi
 
 # Escape hatch: command 文字列に "machine-local" を含む
-if echo "$COMMAND" | grep -q "machine-local"; then
+if grep -q "machine-local" <<< "$COMMAND"; then
     exit 0
 fi
 

@@ -61,7 +61,7 @@ fi
 [[ "$FILE_PATH" == */MEMORY.md ]] && exit 0
 
 # Escape hatch: content に machine-local marker があれば通過
-if echo "$CONTENT" | grep -q "machine-local:"; then
+if grep -q "machine-local:" <<< "$CONTENT"; then
     exit 0
 fi
 

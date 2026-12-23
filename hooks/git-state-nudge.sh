@@ -501,17 +501,17 @@ if [ -d "$CC_DIR/.git" ]; then
       CHANGED="$(git -C "$CC_DIR" diff --name-only "$CC_LAST" "$CC_HEAD" 2>/dev/null || echo '')"
       ACTION_NEEDED=0
 
-      if printf '%s' "$CHANGED" | grep -qE '^setup\.sh' 2>/dev/null; then
+      if grep -qE '^setup\.sh' 2>/dev/null <<< "$CHANGED"; then
         printf '  ⚠ setup.sh changed → re-run: `cd ~/Claude/claude-config && ./setup.sh`\n'
         ACTION_NEEDED=1
       fi
-      if printf '%s' "$CHANGED" | grep -qE '^hooks/' 2>/dev/null; then
+      if grep -qE '^hooks/' 2>/dev/null <<< "$CHANGED"; then
         printf '  ℹ hooks/ source updated (auto-live via symlink, no restart)\n'
       fi
-      if printf '%s' "$CHANGED" | grep -qE '^conventions/' 2>/dev/null; then
+      if grep -qE '^conventions/' 2>/dev/null <<< "$CHANGED"; then
         printf '  ℹ conventions/ updated — read git log above for impact\n'
       fi
-      if printf '%s' "$CHANGED" | grep -qE '^CONVENTIONS\.md$' 2>/dev/null; then
+      if grep -qE '^CONVENTIONS\.md$' 2>/dev/null <<< "$CHANGED"; then
         printf '  ℹ CONVENTIONS.md updated — read git log above for impact\n'
       fi
       # If setup.sh changed, also imply potential settings.json reshape

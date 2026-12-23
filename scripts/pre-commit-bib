@@ -125,7 +125,7 @@ if [[ -f "$DGT_ENGINE" ]] && command -v python3 >/dev/null 2>&1; then
     dgt_rc=0
     dgt_out="$(python3 "$DGT_ENGINE" --staged 2>&1)" || dgt_rc=$?
     [[ -n "$dgt_out" ]] && printf '%s\n' "$dgt_out" >&2
-    if [[ $dgt_rc -eq 1 ]] && printf '%s' "$dgt_out" | grep -q 'check-degenerate-text:'; then
+    if [[ $dgt_rc -eq 1 ]] && grep -q 'check-degenerate-text:' <<< "$dgt_out"; then
         exit 1
     fi
 fi
@@ -141,10 +141,10 @@ if [[ -f "$UMV_ENGINE" ]] && command -v python3 >/dev/null 2>&1; then
     umv_rc=0
     umv_out="$(python3 "$UMV_ENGINE" --staged 2>&1)" || umv_rc=$?
     [[ -n "$umv_out" ]] && printf '%s\n' "$umv_out" >&2
-    if [[ $umv_rc -eq 1 ]] && printf '%s' "$umv_out" | grep -q 'check-unbraced-multibyte-var: BLOCK'; then
+    if [[ $umv_rc -eq 1 ]] && grep -q 'check-unbraced-multibyte-var: BLOCK' <<< "$umv_out"; then
         exit 1
     fi
-    if [[ $umv_rc -ne 0 ]] && ! printf '%s' "$umv_out" | grep -q 'check-unbraced-multibyte-var:'; then
+    if [[ $umv_rc -ne 0 ]] && ! grep -q 'check-unbraced-multibyte-var:' <<< "$umv_out"; then
         echo "⚠️ pre-commit: 変数の直後の全角文字の検査が異常終了した (rc=${umv_rc}) — この commit では走っていない (commit は止めない)。 確認: python3 ${UMV_ENGINE} --selftest" >&2
     fi
 fi
@@ -194,10 +194,10 @@ if [[ -f "$SID_ENGINE" ]] && command -v python3 >/dev/null 2>&1; then
     sid_rc=0
     sid_out="$(python3 "$SID_ENGINE" --staged 2>&1)" || sid_rc=$?
     [[ -n "$sid_out" ]] && printf '%s\n' "$sid_out" >&2
-    if [[ $sid_rc -eq 1 ]] && printf '%s' "$sid_out" | grep -q 'check-student-identifiers: BLOCK'; then
+    if [[ $sid_rc -eq 1 ]] && grep -q 'check-student-identifiers: BLOCK' <<< "$sid_out"; then
         exit 1
     fi
-    if [[ $sid_rc -ne 0 ]] && ! printf '%s' "$sid_out" | grep -q 'check-student-identifiers:'; then
+    if [[ $sid_rc -ne 0 ]] && ! grep -q 'check-student-identifiers:' <<< "$sid_out"; then
         echo "⚠️ pre-commit: 学生の識別子の検査が異常終了した (rc=${sid_rc}) — この commit では走っていない (commit は止めない)。 確認: python3 ${SID_ENGINE} --selftest" >&2
     fi
 fi
@@ -212,7 +212,7 @@ if [[ -f "$SSH_ENGINE" ]] && command -v python3 >/dev/null 2>&1; then
     ssh_rc=0
     ssh_out="$(python3 "$SSH_ENGINE" --staged 2>&1)" || ssh_rc=$?
     [[ -n "$ssh_out" ]] && printf '%s\n' "$ssh_out" >&2
-    if [[ $ssh_rc -eq 1 ]] && printf '%s' "$ssh_out" | grep -q 'check-session-shape:'; then
+    if [[ $ssh_rc -eq 1 ]] && grep -q 'check-session-shape:' <<< "$ssh_out"; then
         exit 1
     fi
 fi
@@ -227,7 +227,7 @@ if [[ -f "$HG_ENGINE" ]] && command -v python3 >/dev/null 2>&1; then
     hg_rc=0
     hg_out="$(python3 "$HG_ENGINE" --staged 2>&1)" || hg_rc=$?
     [[ -n "$hg_out" ]] && printf '%s\n' "$hg_out" >&2
-    if [[ $hg_rc -eq 1 ]] && printf '%s' "$hg_out" | grep -q 'check-history-growth: BLOCK'; then
+    if [[ $hg_rc -eq 1 ]] && grep -q 'check-history-growth: BLOCK' <<< "$hg_out"; then
         exit 1
     fi
 fi
@@ -243,7 +243,7 @@ if [[ -f "$TSR_ENGINE" ]] && command -v python3 >/dev/null 2>&1; then
     tsr_rc=0
     tsr_out="$(python3 "$TSR_ENGINE" --staged 2>&1)" || tsr_rc=$?
     [[ -n "$tsr_out" ]] && printf '%s\n' "$tsr_out" >&2
-    if [[ $tsr_rc -ne 0 && $tsr_rc -ne 1 ]] && ! printf '%s' "$tsr_out" | grep -q 'check-text-section-refs:'; then
+    if [[ $tsr_rc -ne 0 && $tsr_rc -ne 1 ]] && ! grep -q 'check-text-section-refs:' <<< "$tsr_out"; then
         echo "⚠️ pre-commit: 文中の節参照の検査が異常終了した (rc=${tsr_rc}) — この commit では走っていない (commit は止めない)。 確認: python3 ${TSR_ENGINE} --selftest" >&2
     fi
 fi

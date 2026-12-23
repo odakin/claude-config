@@ -41,7 +41,7 @@ check_staged_conflict_markers() {
         | git check-attr --stdin filter 2>/dev/null | sed -n 's/: filter: git-crypt$//p')"
     while IFS= read -r f; do
         [ -n "$f" ] || continue
-        if [ -n "$crypt_paths" ] && printf '%s\n' "$crypt_paths" | grep -qxF -- "$f"; then
+        if [ -n "$crypt_paths" ] && grep -qxF -- "$f" <<< "$crypt_paths"; then
             hits="$(git cat-file --filters ":$f" 2>/dev/null | grep -nIE '^(<{7}|>{7}) ' || true)"
         else
             hits="$(git show ":$f" 2>/dev/null | grep -nIE '^(<{7}|>{7}) ' || true)"

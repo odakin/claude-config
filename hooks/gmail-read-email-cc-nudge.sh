@@ -53,8 +53,8 @@ esac
 # 見るのはヘッダの段 (最初の空行まで) だけ。 本文の「Cc: ○○様」 の行 (宛名の直下に Cc を書く流儀) は
 # ヘッダの Cc ではない = それを Cc と読むと、 まさにこの罠の場面で黙る (実測の出力で確かめた)
 HEADERS="$(printf '%s\n' "$RESP" | awk 'NF == 0 { exit } { print }')"
-printf '%s\n' "$HEADERS" | grep -qiE '^To:[[:space:]]' || exit 0
-printf '%s\n' "$HEADERS" | grep -qiE '^Cc:[[:space:]]' && exit 0
+grep -qiE '^To:[[:space:]]' <<< "$HEADERS" || exit 0
+grep -qiE '^Cc:[[:space:]]' <<< "$HEADERS" && exit 0
 
 ACCOUNT="$(printf '%s' "$TOOL_NAME" | sed -nE 's/^mcp__gmail-([A-Za-z0-9_]+)__read_email$/\1/p')"
 READER="${GMAIL_CC_NUDGE_READER:-$HOME/Claude/gmail-mcp-config/scripts/account-direct.py}"

@@ -94,8 +94,8 @@ fi
 
 # (b)-(d) 高信号 zero-pattern (= 大文字小文字無視、 word boundary は緩く)
 if [ "$IS_ZERO" = 0 ]; then
-  if printf '%s' "$TOOL_RESPONSE" | grep -qiE \
-      'no (messages|threads|results|events|emails) found|^0 (results|matches|messages|threads)|found 0 (results|matches|messages|threads|emails|events)|"(messages|threads|events|results)":[[:space:]]*\[[[:space:]]*\]|該当なし|^0 件|^0件|empty result|no matching|"resultSizeEstimate":[[:space:]]*0\b'; then
+  if grep -qiE \
+      'no (messages|threads|results|events|emails) found|^0 (results|matches|messages|threads)|found 0 (results|matches|messages|threads|emails|events)|"(messages|threads|events|results)":[[:space:]]*\[[[:space:]]*\]|該当なし|^0 件|^0件|empty result|no matching|"resultSizeEstimate":[[:space:]]*0\b' <<< "$TOOL_RESPONSE"; then
     IS_ZERO=1
   fi
 fi

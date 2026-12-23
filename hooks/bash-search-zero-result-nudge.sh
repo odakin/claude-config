@@ -282,13 +282,13 @@ if [ -z "$FIRED" ]; then
     # (a) grep 系の再帰 flag (= grep 語直後から flag token 列を walk して r/R 入り token を探す。
     #     pattern 引数中の "-r" 文字列や別 command の -rf との誤結合を防ぐため、
     #     dash-flag token の連なりの中だけを見る)
-    if printf '%s' "$COMMAND" | grep -qE '(^|[[:space:];&|(])(grep|egrep|fgrep)[[:space:]]+((-[a-zA-Z]+|--[a-z-]+)[[:space:]]+)*(-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)([[:space:]]|$)'; then
+    if grep -qE '(^|[[:space:];&|(])(grep|egrep|fgrep)[[:space:]]+((-[a-zA-Z]+|--[a-z-]+)[[:space:]]+)*(-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)([[:space:]]|$)' <<< "$COMMAND"; then
       A_STRUCT=1
     # (b) git grep (= repo tree 検索)
-    elif printf '%s' "$COMMAND" | grep -qE '(^|[[:space:];&|(])git[[:space:]]+grep[[:space:]]'; then
+    elif grep -qE '(^|[[:space:];&|(])git[[:space:]]+grep[[:space:]]' <<< "$COMMAND"; then
       A_STRUCT=1
     # (c) find + 検索述語
-    elif printf '%s' "$COMMAND" | grep -qE '(^|[[:space:];&|(])find[[:space:]][^|]*-(iname|name|path|regex)[[:space:]]'; then
+    elif grep -qE '(^|[[:space:];&|(])find[[:space:]][^|]*-(iname|name|path|regex)[[:space:]]' <<< "$COMMAND"; then
       A_STRUCT=1
     fi
   fi
@@ -299,7 +299,7 @@ if [ -z "$FIRED" ]; then
   # source / doc / test / log を読む度に FP。 2026-09-12 に実発生) ので、 行頭 anchor
   # と phrase 直後のコロンまで要求して error 行だけを拾う。
   GLOB_NULL=0
-  if printf '%s' "$RESPONSE" | grep -qE '^[^[:space:]]*:[[:space:]]?no matches found: '; then
+  if grep -qE '^[^[:space:]]*:[[:space:]]?no matches found: ' <<< "$RESPONSE"; then
     GLOB_NULL=1
   fi
   if [ "$GLOB_NULL" = 1 ]; then
