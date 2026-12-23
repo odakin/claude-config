@@ -858,6 +858,7 @@ orientation 直後の silent stall (session は running のまま・活動 times
   5. **方針を書いた子は、 確認の後の実装もそのまま受けられる** ([`policy-before-implementation.md#proposer-implements`](policy-before-implementation.md#proposer-implements)) = 方針の材料 (読んだもの・捨てた案) が子の会話に残っていて、 実装の段がそこから始まる。 subagent に方針を書かせると、 実装の段の受け手は材料を報告からしか読めない (1)。
 
   代償 = 別の session の message や自動の知らせで始まった turn では (e) を起こせず、 user が押す card になる ([#chip-in-event-turns](#chip-in-event-turns))。 そのときも subagent に潰さず、 掲示板の request を出してから card にする (依頼が掲示板に残り、 押されて起きた worker がそれを claim する)。 user が窓を見る必要の無い機械的な仕事なら、 (d) の背景の CLI session も自分で締めを回せる (締めの手順を hand-off 文に書く。 user の一覧には出ない = [#worker-surface-visibility](#worker-surface-visibility))。
+- <a id="idle-window-before-new"></a>**新しい窓を起こす前に、 いま開いている子の中に、 要る model で、 その仕事の中身を知っていて、 手の空いた窓が在るかを先に見る** — 在れば、 そこに頼む (新しい窓は、 同じ物を一から読む分だけ時間と使用量を使い、 本人の一覧の窓も増える)。 user が直接話して仕事を進めている窓は、 止まって見えても空いていない = 数えない ([#owner-driven-window-no-funnel](#owner-driven-window-no-funnel))。 そういう窓しか無いときは、 その窓に頼むか新しく起こすかを user に 1 問で聞く。 新しい窓にするのは、 中身を知らないことが条件の仕事 (盲検、 書いた者でない目が要る検収)、 いまの子の仕事と並べて進める仕事、 手の空いた窓の残りの文脈では足りない仕事のとき。 起こす案を出すときに、 どれに当たるかを 1 句で添える (実測: 同じ model の対話の窓が 2 つ空いているのに、 もう 1 つを起こす card を出し、 空いている窓に頼めばよいと本人に言われた)。
 - <a id="subagent-work-on-record"></a>**subagent に回す小さな照合 (返答書の批判役・検算・別の目の判定) も、 依頼と判定は記録に残す** — 掲示板 (§13) を使っていれば、 依頼を `request --surface agent` で出し、 subagent にその宛先で `claim`・`submit` させ、 依頼元が `accept` / `revise` する。 掲示板の無い repo では、 依頼の全文 (渡した file の名と指示の文) と判定の全文を、 その作業の記録の file に書く。 理由:
   1. **subagent の依頼の文と返事は、 依頼元の会話記録の中にしか無い** = 検収する側 (振り分け役・user・後の session) は、 照合を本当に回したか・何を渡したか・判定が何だったかを読めない。 掲示板の役割 id で claim・submit させた subagent の照合は、 依頼・引き受け・提出・受け取りが 1 つの thread にそろって残った (実測)。 照合を頼む依頼書と repo の手順が「批判役を立てる」 とだけ書いて記録の置き場を書かないと、 残るかは書き手しだいになる。
   2. **渡したものが読めると、 混ぜてはいけない物を混ぜていないかを確かめられる** = 批判役・盲検の目に書き手の方針のメモを渡していないかを、 依頼の全文で照らせる ([cold-eyes-isolation.md](../../ai-collaboration/conventions/cold-eyes-isolation.md))。
@@ -1426,6 +1427,8 @@ const v = await agent(`${args.previous} を Read で全部読み、 label が re
 原稿を書く session を一度に 1 つに絞っていると、 番を持たない session に著者の答えが届く。 発言はその場で guard に記録し、 当てる文を作業ノートに全文で残して push し、 原稿には番が戻ってから当てる。 記録を適用まで待たない理由 = guard が引ける本人の発言は記録の時点で最新の 1 つだけ ([`agent-rule-ownership.md#approval`](agent-rule-ownership.md#approval)) で、 待つ間に本人が別のことを言うと引けなくなる。 待つ間に番の持ち主が同じ file を変えるので、 当てるときは file を読み直し、 当てた後にノートの文が file に逐語で入ったかを script で確かめる (編集の tool の成功は、 承認した文と同じことの確認にならない)。
 
 <a id="writer-turn-table"></a>**書き手が 2 つ以上あるときは、 番の表を最初に file に書く** — 順番を message で継ぎ足すと、 依頼元自身の伝え方が食い違う (実測)。 表 (何を・誰が・どの順で) を repo の plan に書いて SESSION から指し、 番を動かすときは表を直してから掲示板と message で出す。 「いま止まっているのは誰で、 誰の番か」 に表から答えられる形にする。 受け取りの文で次の作業に触れるときは、 「合図を待つ」 か「いま始める」 かを言い切る (実測: 受け取りの記録の未来形の 1 文を合図待ちと読んで、 worker が止まった)。
+
+<a id="all-waiting-on-one-job"></a>**長い仕事 1 本の結果を、 全員で待つ形にしない** — 待ち始める前に、 残りの仕事を「その結果で変わるもの」 と「変わらないもの」 に分け、 変わらないもの (別の節の直し、 差分の作り方、 記録、 次の便の案) を手の空いた子に配る。 待っている 1 本が窓の一覧に出ない所 (ターミナルの欄・背景・別の機械) で動いているなら、 待ち始める turn に、 どこで見られるか・いつごろ終わる見込みか・その間に何が進むかを本人に言う。 言わないと、 本人の画面では全部の窓が止まって見える (実測: 判定の窓 1 つをターミナルで待つ間、 ほかの子が全部止まっていて、 全員止まっていると本人に指摘された)。
 
 ## <a id="parallel-drafting"></a>17. 何人かの worker を並べて書かせる前に、 何の誤りを減らすために並べるかを書く
 
