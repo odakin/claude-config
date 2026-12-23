@@ -13,6 +13,7 @@
 
 使い方:
     from gmail_read import load_account_creds, build_service, service_for, thread_messages, thread_of_message, walk_text
+    heads = header_map(msg)          # ヘッダを名前で引く dict (大文字・小文字を区別しない = Outlook の「CC:」 も Cc で引ける)
     svc = build_service(load_account_creds(Path.home() / ".gmail-mcp", "alias"))
     svc = service_for(Path.home() / ".gmail-mcp", "alias", label="my-detector")   # 失敗は stderr に 1 行、 None (検出器向け)
     msgs = thread_messages(svc, thread_id, full=True)   # None = 引けなかった (404 / auth / 一時失敗)。 下書きは除く
@@ -102,6 +103,66 @@ def service_for(creds_dir: Path, account: str, label: str | None = None, raise_e
             raise
         print(f"⚠️  {label or 'gmail_read'}: {account} 認証失敗 ({e})", file=sys.stderr)
         return None
+
+
+class HeaderMap(dict):
+    """ヘッダの {名前: 値}。 引くときの名前は大文字・小文字を区別しない (届いたままの綴りは key に残る = 列挙・JSON 化に使える)。
+
+    なぜ: ヘッダの名前は大文字・小文字を区別しない決まりで、 送り手によって綴りが違う (Outlook は「CC:」)。 素の dict に入れて
+    `.get("Cc")` で引くと空が返り、 Cc の宛先を黙って見落とす (実測: 「Cc から外れていた」 と誤って伝えた)。
+    ヘッダを名前で引く道具は、 自前の内包表記で dict を作らずにこれ (か `header_map(msg)`) を使う。
+    同じ名前が 2 回来たら後の値が勝つ (Received など、 全部が要るものは payload の headers を直に読む)。"""
+
+    def __init__(self, items=()):
+        super().__init__()
+        self._real: dict[str, str] = {}
+        for k, v in (items.items() if isinstance(items, dict) else items):
+            self[k] = v
+
+    def __setitem__(self, name, value):
+        name = str(name)
+        old = self._real.get(name.lower())
+        if old is not None and old != name:
+            super().__delitem__(old)
+        self._real[name.lower()] = name
+        super().__setitem__(name, value)
+
+    def __getitem__(self, name):
+        return super().__getitem__(self._real[str(name).lower()])
+
+    def __delitem__(self, name):
+        super().__delitem__(self._real.pop(str(name).lower()))
+
+    def __contains__(self, name):
+        return str(name).lower() in self._real
+
+    def get(self, name, default=None):
+        return self[name] if name in self else default
+
+    def setdefault(self, name, default=None):
+        if name not in self:
+            self[name] = default
+        return self[name]
+
+    def pop(self, name, *default):
+        if name not in self and default:
+            return default[0]
+        value = self[name]
+        del self[name]
+        return value
+
+    def update(self, other=(), **kw):
+        for k, v in [*(other.items() if isinstance(other, dict) else other), *kw.items()]:
+            self[k] = v
+
+    def copy(self):
+        return HeaderMap(self)
+
+
+def header_map(msg: dict) -> HeaderMap:
+    """messages.get の応答 (か、 その payload) から HeaderMap を作る。"""
+    payload = msg.get("payload") if isinstance(msg.get("payload"), dict) else msg
+    return HeaderMap((h.get("name", ""), h.get("value", "")) for h in (payload or {}).get("headers", []) or [])
 
 
 def header(msg: dict, name: str) -> str:
@@ -340,6 +401,22 @@ def selftest() -> int:
            [m["id"] for m in normalize_messages(raw_d, full=False)] == ["s"]
            and [(m["id"], m["labels"]) for m in normalize_messages(raw_d, full=False, include_drafts=True)]
            == [("s", ["SENT"]), ("d", ["DRAFT"])])
+    outlook = {"payload": {"headers": [{"name": "From", "value": "A <a@x>"}, {"name": "CC", "value": "C <c@x>"},
+                                       {"name": "subject", "value": "s"}]}}
+    hm = header_map(outlook)
+    expect("header_map: 綴りの違う名前 (CC・subject) を Cc・Subject で引ける・無い名前は既定・in も区別しない",
+           hm.get("Cc") == "C <c@x>" and hm["Subject"] == "s" and hm.get("To", "-") == "-" and "cC" in hm and "To" not in hm
+           and {h["name"]: h["value"] for h in outlook["payload"]["headers"]}.get("Cc") is None)
+    expect("header_map: 列挙と JSON は届いたままの綴り・payload をじかに渡してもよい",
+           list(hm) == ["From", "CC", "subject"] and json.loads(json.dumps(hm)) == dict(hm)
+           and header_map(outlook["payload"]) == hm)
+    hm2 = hm.copy()
+    hm2["Cc"] = "D"
+    hm2.setdefault("FROM", "zzz")
+    hm2.update({"date": "d"})
+    expect("header_map: 同じ名前の別の綴りで書くと置き換わる (2 つに増えない)・setdefault と update も同じ・元は変わらない",
+           [k for k in hm2 if k.lower() == "cc"] == ["Cc"] and hm2["cc"] == "D" and hm2["From"] == "A <a@x>"
+           and hm2.pop("DATE") == "d" and "date" not in hm2 and hm["cc"] == "C <c@x>")
     mixed = {"mimeType": "multipart/mixed", "parts": [
         {"mimeType": "multipart/related", "parts": [
             {"mimeType": "text/html", "body": {"data": b64("<p>本文</p>")}},

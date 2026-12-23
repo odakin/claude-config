@@ -196,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
             for m in ([] if a.no_list else rest):
                 md = svc.users().messages().get(userId="me", id=m["id"], format="metadata",
                                                 metadataHeaders=["From", "Subject", "Date"]).execute()
-                h = {x["name"]: x["value"] for x in md["payload"]["headers"]}
+                h = gr.header_map(md)  # 名前の大文字・小文字を区別しない
                 print(f"   ? thr={m['threadId']} {h.get('Date', '')[:16]} | {h.get('From', '')[:26]} | {h.get('Subject', '')[:64]}")
                 if m["threadId"] not in seen:
                     seen.add(m["threadId"])
