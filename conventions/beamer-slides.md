@@ -131,7 +131,7 @@ for i, p in enumerate(d):
 議論や講演の間に、 同期フォルダの PDF を開いたまま何度も直すときの順番。 組めない版・直していない頁の動いた版を、 相手の前で開かせないため。
 
 1. **別の dir で組む** (tex・macro・`build.sh` を写す)。 repo の PDF と同期フォルダの写しは、 確かめが済むまで前の版のまま。
-2. **前の版と頁ごとに画素で比べる** = [`../scripts/pdf-render-equal.py`](../scripts/pdf-render-equal.py)。 違う頁が、 直した頁と、 番号の動いた頁だけなのを見る。 頁を足した・外したときは頁の対応がずれるので、 題で組にして比べる。
+2. **前の版と頁ごとに画素で比べる** = [`../scripts/pdf-render-equal.py`](../scripts/pdf-render-equal.py)。 違う頁が、 直した頁と、 番号の動いた頁だけなのを見る。 頁を足した・外したときは `--align` を付ける = 頁を中身で対応させ、 足した頁・外した頁・変わった頁 (変わった語つき)・番号だけが動いた頁に分けて出す。 組み直した頁は「外した + 足した」 と出るので、 語を目で読む。
 3. **頁は label で指す**。 `\begin{frame}{題}\label{pg:x}` と `page~\pageref{pg:x}`。 beamer の `\pageref` は frame の番号を返すので、 どの frame も 1 枚で `noframenumbering` を使わなければ、 印字の番号とも PDF の枚数とも同じになる (実測)。 手で打った「page 7」 は、 頁を足す・外すたびに黙って古くなる。 組んだ後は、 PDF の文字から「page N」 と「next page」 を拾い、 指す先の頁の題と並べて読む = 番号が合っていても、 指した頁の中身が変わって文が古くなっていることがある (実測: 表を組み直した後も、 前の表の行を指す文が別の頁に残っていた)。
 4. **差し替え、 写しが元と同じかを `cmp` で見る**。 同期の道具は、 別の回が走っている間は写さずに終わる ([`latex.md#built-pdf-phone-sync`](latex.md#built-pdf-phone-sync))。
 5. **版ごとに tex を commit し、 版の表に 1 行足す** (写しにあった時間・commit・枚数・前の版との違い)。 PDF は版ごとには commit しない ([`repo-history-growth.md#generated-binaries`](repo-history-growth.md#generated-binaries))。 どの版を使ったかが後で分かっても、 commit の tex から組み直せる。 組み直した PDF の sha256 は、 組んだ時刻が入るので前と同じにならない = 文字と頁の画像で比べる。

@@ -254,7 +254,8 @@ Lessons from preparing and delivering a 2026 conference talk, kept separate from
     symbols the deck already has, and say what each new parameter and index is.
   - **When one symbol is questioned, look at all the others in the deck the same way,** not only at that one.
   - **Before the deck goes out, take each slide alone** and list the nonstandard symbols that have neither a definition
-    on that slide nor a note there saying which slide defines them. Make the list again for the corrected version.
+    on that slide nor a note there saying which slide defines them. Make the list again for the corrected version:
+    rebuilding a table or moving a definition can drop the note that said where its symbols are defined (measured).
   - **Whoever inserts a slide drafted by someone else returns it before inserting it** if it has a symbol with neither
     a definition nor such a note, two symbols for one quantity, or one letter with two meanings. A remark sent after the
     insertion leaves the slide in front of the audience as it is (measured).
