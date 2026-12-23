@@ -204,7 +204,7 @@
       "name": "候補の名だけの照らしを外す",
       "pairs": [
         [
-          "    return name_write(roots, command)\n",
+          "    return name_write(roots, command) or any_write(roots, command)\n",
           "    return None\n"
         ]
       ],
@@ -255,6 +255,55 @@
       ],
       "expect_fail": [
         "候補の名を含んでも止めない: 在る file の候補でない"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "どの名にも当たる語を見ない",
+      "pairs": [
+        [
+          "    return name_write(roots, command) or any_write(roots, command)\n",
+          "    return name_write(roots, command)\n"
+        ]
+      ],
+      "expect_fail": [
+        "どの名にも当たる語は、 検収中の提出が無くても止める"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "どの名にも当たる語を、 末尾の形 1 つだけで照らす",
+      "pairs": [
+        [
+          "for s in (\".py\", \".sh\", \".md\", \".json\"))\n",
+          "for s in (\".py\",))\n"
+        ],
+        [
+          "        for one in ANY_NAMES:\n",
+          "        for one in (\"a.py\", \"a.sh\", \"a.md\", \"a.json\"):\n"
+        ]
+      ],
+      "expect_fail": [
+        "どの名にも当たる語を末尾の形ごとに照らす"
+      ],
+      "requires": [
+        "{spec_dir}/../../ai-collaboration/board/board_candidates.py"
+      ]
+    },
+    {
+      "name": "作り物の候補を、 作業ルートの外に置いて照らす",
+      "pairs": [
+        [
+          "    for d in sorted({Path(root).resolve().parent / ANY_DIR for root in roots}):\n",
+          "    for d in [NOWHERE]:\n"
+        ]
+      ],
+      "expect_fail": [
+        "作業ルートの下を名指す絶対 path の glob も止める"
       ],
       "requires": [
         "{spec_dir}/../../ai-collaboration/board/board_candidates.py"

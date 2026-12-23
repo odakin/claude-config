@@ -24,11 +24,13 @@ hook からは module として読む: approve_edit_form(command, background) / 
 検収所の窓の印: 掲示板の道具が、 検収役の役 id で投稿した窓ごとに `<state dir>/<native id>.json`
   ({"roots": {<掲示板の root>: [<役 id>…]}}) を書く (board.py の mark_review_desk)。 印の無い窓では hook は何も読まない。
   state dir = 環境変数 REVIEW_DESK_STATE_DIR、 既定 ~/.claude/state/review-desk。
-止める範囲 (desk_write) は 2 つ。 (1) 候補の平らな名 (`<repo>__<dir>__<file>`) を「書いた」 と数えられる形の command は、 検収中か
+止める範囲 (desk_write) は 3 つ。 (1) 候補の平らな名 (`<repo>__<dir>__<file>`) を「書いた」 と数えられる形の command は、 検収中か
   どうかに依らず止める = 同じ file の候補は次の提出でも同じ名で、 守りの道具は dir の分からない語を名だけで照らす (実測: 前の
   検収で値を比べただけの command が、 後の依頼の承認を無効にした)。 (2) 番がその窓の役に在る提出 (検収待ち) の、 検収係の承認で当てる候補は全部 (引き受けの前も = 守りの道具は候補の側を会話記録の
   全部で数える)、 当てる file はその窓がその依頼を引き受けた後だけ (守りの道具は対象の側を引き受けの後だけ数える)。 守りの道具が
-  止めない file と本人に残した file は、 承認に回らないので入れない (approvable)。
+  止めない file と本人に残した file は、 承認に回らないので入れない (approvable)。 (3) どの file の名にも当たる語を持つ command
+  (輪の `case … in` の最後の枝の `*)`・`cp dir/*.py …`・逆斜線や [ ] を含む sed の型 = any_write)。 守りの道具はこれを、 まだ出ていない
+  候補にも書いたと数える = 1 回打つと、 その窓は後のどの承認も当てる段で断られる (実測: CI を待つ輪の `*)` 1 つ)。
 正本 = ai-collaboration/board/CONTRACT.md#edit-approval、 conventions/agent-rule-ownership.md#reviewer-delegation。
 OS: macOS / Linux / Windows (Git Bash) で同じ (標準 library だけ、 git が要る)。
 """
@@ -51,6 +53,9 @@ SCOPE_DAYS = 45  # これより長く動いていない thread の提出は見�
 NATIVE_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 FLAT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*__[A-Za-z0-9_.-]*[A-Za-z0-9_]")
 NOWHERE = Path("/nowhere")  # 名だけで数えられるかを照らす時の、 どこにも無い dir
+ANY_DIR = "zq-no-such-dir"  # まだ出ていない候補の代わりに照らす、 作り物の置き場と名 (末尾の形ごとに 1 つ)
+ANY_NAMES = tuple(f"zq-repo__zq-dir__zq-file{s}" for s in (".py", ".sh", ".md", ".json"))
+ANY_SIDE = "どの候補の名でも"
 OK_MARK = re.compile(r"\[desk-write-ok:\s*[^\]\s][^\]]*\]")
 _GUARD = None
 
@@ -359,9 +364,22 @@ def name_write(roots: dict, command: str) -> dict | None:
     return None
 
 
+def any_write(roots: dict, command: str) -> dict | None:
+    """command が、 まだ出ていない候補でも「書いた」 と数えられる形か (止める範囲の 3)。 掲示板の隣の、 どこにも無い dir に置いた
+    作り物の候補の名で照らす (候補の置き場は掲示板と同じ作業ルートの下 = 作業ルートを名指す絶対 path の glob も同じ答えになる)。"""
+    g = guard()
+    for d in sorted({Path(root).resolve().parent / ANY_DIR for root in roots}):
+        for n in ANY_NAMES:
+            if g.shell_writes(command, [d / n], []):
+                words = [t for kind, t, _ in g._shell_tokens(command) or [] if kind == "w" and g._involves(t, [d / n], [], {d})]
+                return {"request": "", "file": "", "side": ANY_SIDE, "words": list(dict.fromkeys(words))[:3]}
+    return None
+
+
 def desk_write(native: str, command: str) -> dict | None:
     """検収所の窓で、 その command が検収中の候補か当てる file、 か候補の名を「書いた」 と数えられるなら {request, file, side}、 でなければ
-    None。 数え方 = 守りの道具の shell_writes (reviewer_wrote_target が Bash の呼び出しに使う関数)。"""
+    None。 まだ出ていない候補でも数えられる command は side が ANY_SIDE で、 words に当たった語が入る。
+    数え方 = 守りの道具の shell_writes (reviewer_wrote_target が Bash の呼び出しに使う関数)。"""
     if not command.strip() or OK_MARK.search(command):
         return None
     roots = desk_roots(native)
@@ -375,7 +393,7 @@ def desk_write(native: str, command: str) -> dict | None:
                 return {"request": x["request"], "file": cand, "side": "候補"}
             if x["picked"] and g.shell_writes(command, [Path(target).resolve(strict=False), c], [rel]):
                 return {"request": x["request"], "file": target, "side": "当てる file"}
-    return name_write(roots, command)
+    return name_write(roots, command) or any_write(roots, command)
 
 
 # 止めた文に書く、 通る打ち方 (selftest が 1 つずつ desk_write に通す)。 {cand} {target} {copy} は試験が置く
@@ -390,7 +408,31 @@ READ_FORMS = (
 )
 
 
+# どの名にも当たる語で止めた文に書く、 代わりの打ち方 (selftest が 1 つずつ desk_write に通す)
+ANY_INSTEAD = (
+    "for i in 1 2 3; do gh run list | grep -q in_progress || break; sleep 20; done",
+    "bash /tmp/review-loop.sh",
+    "grep -n '^## ' /tmp/notes.md",
+    "sed -n '10,40p' /tmp/notes.md",
+    "find /tmp/tree -type f | grep '/round2/'",
+    "ls /tmp/tree",
+)
+
+
+def any_write_message(hit: dict) -> str:
+    words = "・".join(f"`{w if len(w) <= 60 else w[:60] + '…'}`" for w in hit.get("words") or [])
+    return ("この command には、 どの file の名にも当たる語が在る" + (f" ({words})" if words else "") + " = 打つと、 守りの道具は"
+            "「この窓が候補を書いた」 と数え、 この窓はこの先どの file の承認 (approve-edit) も当てる段で断られる (戻す手は無い)。\n"
+            "  当たる語になりやすい形: `case … in` の枝の `*)`・`*.py)`、 書く形の command に渡す `*.py`、 逆斜線・[ ]・* を含む sed /"
+            " awk の型、 変数と一緒に書いた find の -name / -path。\n"
+            "  代わりの形: " + " / ".join(f"`{c}`" for c in ANY_INSTEAD) + "\n"
+            "  長い輪と、 型を使う読み取りは、 script の file に書いて `bash <その file の絶対 path>` だけを打つ。\n"
+            "  この窓でもう承認を書かないなら、 command に注釈 `# [desk-write-ok: <理由>]` を付けて打つ。")
+
+
 def desk_write_message(hit: dict) -> str:
+    if hit["side"] == ANY_SIDE:
+        return any_write_message(hit)
     head = (f"検収中の提出 ({hit['request']}) の{hit['side']}を、 この窓が「書いた」 と数えられる形の command = 打つと、 この窓の承認"
             f" (approve-edit) が当てる段で断られる: {hit['file']}\n" if hit["request"] else
             f"候補の名 {hit['file']} を、 この窓が「書いた」 と数えられる形の command = 同じ file の候補は次の提出でも同じ名なので、"
@@ -614,6 +656,23 @@ def selftest() -> int:
                            ("repo でない名", by_func.replace(cand.name, "nowhere__hooks__check.sh")),
                            ("理由つき", by_func + " # [desk-write-ok: 承認を書かない]")):
             check_(desk_write(native, other) is None, f"候補の名を含んでも止めない: {why}")
+        # まだ出ていない候補でも数えられる語 (実測の形 5 = CI を待つ輪の `*)`)
+        wait = 'for i in 1 2 3; do a=$(gh run list); case "$a" in *in_progress*) sleep 20;; *) break;; esac; done'
+        counted = any(g.shell_writes(wait, [NOWHERE / n], []) for n in ANY_NAMES)
+        hit = desk_write(native, wait)
+        check_(bool(hit) == counted, f"待つ輪の枝の `*)` は、 守りの道具が数えるときだけ止める {counted} {hit}")
+        broad = "python3 /tmp/x.py *.py"
+        hit = desk_write(native, broad)
+        check_(hit and hit["side"] == ANY_SIDE and hit["words"] == ["*.py"], f"どの名にも当たる語は、 検収中の提出が無くても止める {hit}")
+        said = desk_write_message(hit) if hit else ""
+        check_("`*.py`" in said and "この先どの file の承認" in said, "どの名にも当たる語で止めた文が、 原因の語とその先に起きることを書く")
+        for one in ANY_NAMES:
+            check_(desk_write(native, f"python3 /tmp/x.py *{Path(one).suffix}") is not None, f"どの名にも当たる語を末尾の形ごとに照らす {one}")
+        check_(desk_write(native, f"python3 /tmp/x.py {base}/*/x.md") is not None, "作業ルートの下を名指す絶対 path の glob も止める")
+        for form in ANY_INSTEAD:
+            check_(desk_write(native, form) is None and form in said, f"代わりの形は通り、 止めた文に出ている {form}")
+        check_(desk_write(worker, broad) is None, "印の無い窓は、 どの名にも当たる語でも止めない")
+        check_(desk_write(native, broad + " # [desk-write-ok: 承認を書かない]") is None, "どの名にも当たる語でも、 理由つきの印は通す")
         free = cdir / "work__notes.md"
         (work / "notes.md").write_text("a\n", encoding="utf-8")
         free.write_text("b\n", encoding="utf-8")
