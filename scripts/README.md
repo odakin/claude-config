@@ -205,6 +205,7 @@
 - **[discord-org-build.py](discord-org-build.py)** — 組織図 YAML (部 → 課 → 係 + persona 名) から Discord server の器を冪等に作る (stdlib + PyYAML)。
 - **[discord-post.py](discord-post.py)** — canonical Discord Bot API poster (stdlib only).
 - **[discord-private-channel.py](discord-private-channel.py)** — bot に、 指定した人と bot 自身だけが見える非公開の text channel を server に作らせる。 --selftest 内蔵。
+- **[discord-search.py](discord-search.py)** — bot の居る Discord server の全 channel と thread から、 日付の窓と正規表現で投稿を探す (読むだけ)。
 - **[doc-text-diff.py](doc-text-diff.py)** — 同じ文書の 2 つの版 (docx / pdf / md / txt の任意の組) の文字の差を出す — 改訂版を verbatim で取り込む前後の照合用。--selftest 内蔵 (network 不要)。
 - **[docx-to-pdf.sh](docx-to-pdf.sh)** — Word docx/doc → PDF 変換（macOS 既定 Word 忠実版 → --pages で Pages → 非 macOS LibreOffice、Word 経路は事前 grant 済み staging dir 経由で sandbox dialog を回避、office-automation.md#docx-to-pdf-pages）
 - **[docx_decl_patch.py](docx_decl_patch.py)** — python-docx の Document.save() を auto-patch し XML 宣言を Word 形式(double-quote+CRLF)で書く（厳格 Word の「破損」回避、 save 時 source 修正・lazy import hook、 office-automation.md#docx-checkbox-content-control）

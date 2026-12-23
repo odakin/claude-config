@@ -73,10 +73,14 @@ invite URL の `permissions=` bitfield は **bot 専用 role の guild-level 権
 
 `Missing Access` は「bot がその server に居ない」 と「server には居るが、 channel が非公開で bot (の role) が channel の許可に無い」 の両方で返る。 直し方が違うので、 人に頼む前にどちらかを決める:
 
-- **見分け方**: bot が在席する guild ごとに `GET /guilds/{guild}/channels` (+ `/threads/active`) を引き、 channel id を探す。 この一覧は bot が開けない非公開 channel も名前つきで返す (実測) = 見つかれば後者、 どの guild にも無ければ前者。 [`scripts/discord-post.py`](../scripts/discord-post.py) は 50001 のときこれを自動で引いて `located:` の 1 行を出す (`--check` / `--recent` / 送信のどれでも)
+- **見分け方**: bot が在席する guild ごとに `GET /guilds/{guild}/channels` (+ `/threads/active`) を引き、 channel id を探す。 見つかれば後者。 ⚠️ **見つからなくても前者とは言えない**: この一覧は、 bot に見えない非公開 channel を名前ごと外して返す (実測。 同じ server の 2 つの bot の一覧が、 互いに見えない channel の分だけ違った。 前は名前つきで返っていた)。 見つからないときは、 channel の link (`discord.com/channels/<server>/<channel>`) の server の id が `GET /users/@me/guilds` に在るかで決める = 在れば後者。 [`scripts/discord-post.py`](../scripts/discord-post.py) は 50001 のとき一覧を自動で引いて `located:` の 1 行を出す (`--check` / `--recent` / 送信のどれでも)
 - **後者 (非公開 channel)**: server admin が channel の「編集 → 権限」 で bot か bot の role を足す (上の追加手順)。 **招待リンクを送ってもらっても効かない**
 - **前者 (server に居ない)**: OAuth2 の authorize URL (`discord.com/api/oauth2/authorize?client_id=…&scope=bot&permissions=…`) で server に入れる。 ⚠️ **`discord.gg/<code>` の招待リンクで bot は参加できない** (招待の受理 〔`POST /invites/{code}`〕 は user 用で、 bot は使えない)。 人が招待リンクを渡してきたら、 リンクの行き先を `GET /invites/{code}` (認証なし) で確かめ、 bot が既にその server に居るなら後者の手順を頼む
 - 文面の見本 (人に頼むとき): 「その channel は非公開で、 bot はサーバーには居るが channel に入れない。 channel の編集 → 権限 → メンバーまたはロールを追加 で bot を足して、 『チャンネルを見る』『メッセージを送信』『メッセージ履歴を読む』 を許可してほしい」
+
+### <a id="search-all-channels"></a>「Discord のどこかに出ていたか」 を 1 回で探す
+
+使い捨ての走査を書かず、 [`scripts/discord-search.py`](../scripts/discord-search.py) `--token-file … --from <日付> --match '<正規表現>'` で、 bot の居る server の全 channel と開いた thread を日付の窓で探す (読むだけ。 閉じた公開 thread は `--archived`)。 終わりの行に、 見た数・読めなかった channel・見ていない所が出る。 0 件のときは、 その行の範囲と一緒に「無かった」 と書く = bot に見えない非公開 channel は一覧に名前も出ないので、 「読めない 0」 は全部見た証拠にならない ([上の節](#missing-access-triage))。
 
 ## 複数 channel から data を fetch するときの error handling
 

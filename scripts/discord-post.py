@@ -103,7 +103,7 @@ HINTS = {
     "50007": "Cannot send messages to this user (DMs closed or no mutual guild).",
     "50001": "Missing Access: the bot cannot see that channel = either it is not in the "
              "server, or the channel is private and the bot (or its role) is not in the "
-             "channel's permissions. See the 'located:' line for which.",
+             "channel's permissions. See the 'located:' line for how to tell them apart.",
     "50013": "Missing Permissions: bot lacks Send Messages in that channel.",
     "40005": "Request entity too large: attachment exceeds channel file size cap "
              "(default 25 MB unboosted; higher on boosted server).",
@@ -232,7 +232,7 @@ def _format_channels(chans, threads=None):
 
     行 = id | type 番号 = 名前 | #名前 | parent=<id> (#親の名前)。 並びは画面に近い順
     (親の無いもの → その下の子、 それぞれ position 順。 thread は親 channel の直後)。
-    この一覧は bot が開けない非公開 channel も名前つきで返す (実測) = 読めるかは別に --check で。
+    この一覧には bot に見えない非公開 channel が出ない (実測。 前は名前つきで返っていた) = 出ないことは、 無いことの証拠にならない。
     純関数 (selftest 用に API と分ける)。"""
     items = list(chans or []) + list(threads or [])
     by_id = {c.get("id"): c for c in items}
@@ -294,14 +294,18 @@ def _locate_line(channel_id, found, n_guilds):
                 f"'{guild.get('name')}' ({guild.get('id')}) = the bot is in this server but "
                 f"cannot see this channel (private). A server admin adds the bot or its role "
                 f"in the channel's Edit Channel > Permissions. An invite link does not help.")
-    return (f"located: channel {channel_id} is not in any of this bot's {n_guilds} server(s) "
-            f"= the bot is not in that server (add it with the OAuth2 authorize URL; "
-            f"discord.gg invite links cannot add a bot), or the id is not a channel id.")
+    return (f"located: channel {channel_id} is not in the channel list of any of this bot's {n_guilds} "
+            f"server(s) = either a private channel this bot cannot see (Discord leaves those out of the "
+            f"list) or a server this bot is not in. Compare the server id in the channel's link "
+            f"(discord.com/channels/<server>/<channel>) with --guilds: if it is listed, a server admin adds "
+            f"the bot or its role in the channel's Edit Channel > Permissions; if not, add the bot with the "
+            f"OAuth2 authorize URL (discord.gg invite links cannot add a bot).")
 
 
 def _locate_channel(token, channel_id):
     """bot の在席 guild を全部見て channel_id の所在を返す (read-only GET だけ)。
-    GET /guilds/{g}/channels は bot が開けない private channel も名前つきで返す (実測)。"""
+    GET /guilds/{g}/channels は bot に見えない private channel を返さない (実測) = 見つからないときは
+    「server に居ない」 と「居るが channel が見えない」 の両方がありうる (_locate_line がそう書く)。"""
     guilds, err = _get_retry(f"{API}/users/@me/guilds", token)
     if err or not isinstance(guilds, list):
         return None, 0
@@ -803,10 +807,10 @@ def selftest():
           "private" in _locate_line("c2", found, 2)
           and "Permissions" in _locate_line("c2", found, 2)
           and "invite link does not help" in _locate_line("c2", found, 2))
-    check("locate: absent -> not in any server + authorize URL",
-          _find_channel("c9", lst) is None
-          and "not in any of this bot's 2" in _locate_line("c9", None, 2)
-          and "authorize URL" in _locate_line("c9", None, 2))
+    absent = _locate_line("c9", None, 2)   # the list leaves out hidden channels (measured), so absence never means "not in the server"
+    check("locate: absent -> names both cases and how to tell them apart",
+          _find_channel("c9", lst) is None and "any of this bot's 2" in absent and "either a private channel" in absent
+          and "--guilds" in absent and "Permissions" in absent and "authorize URL" in absent)
     # --message: author, server nickname, mentions, content comparison
     msg = {"id": "m1", "channel_id": "c2", "timestamp": "2026-01-01T00:00:00.000+00:00",
            "author": {"id": "u1", "username": "x1", "global_name": "X"},
