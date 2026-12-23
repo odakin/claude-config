@@ -272,6 +272,14 @@ python3 scripts/latexdiff-old-refs.py DIFF.tex <その dir>/<原稿>.aux    # �
 
 **対処**: float の source を、 参照する段落より前 (頁の前半に来る位置) へ移す。 参照文 (`\cref{tab:…} collects …`) は末尾のままでよい。 `[h]` / `[H]` より安定で、 組版後に「Table 1 の頁 < References の頁」 を PDF text で機械確認する。 流れた float が何枚もあるときは、 流れた図そのものでなく、 その手前で頁の上を塞いでいる表や図を 1 段落前へ動かすと、 後ろが全部戻ることがある (実測: 流れた図を前へ動かしても変わらず、 `\clearpage` は頁が 1 つ増え、 手前の表を 1 段落前へ動かした形だけが、 頁数を変えずに全部を節の中に収めた)。 1 つずつ組んで、 頁数と各 float の頁を比べて選ぶ。
 
+## <a id="float-cuts-sentence"></a>頁の頭に出た表・図が、 頁をまたぐ文の途中に入る
+
+**症状**: `[htbp]` の表の source が頁の境の近くの段落の中にあると、 表は次の頁の上端に置かれ、 前の頁から続く文の途中に入る (読み手は文の途中で表をまたぐ)。 頁数もはみ出しも変わらないので、 log と頁数では見えない。
+
+**対処**: 表の source を節の最後の段落の後 (段落の境) に置く。 1 段落前や後ろへ動かしても同じ所に出ることがある (実測)。 [#float-drift-after-insert](#float-drift-after-insert) の「参照する段落より前へ」 は付録の表が文献表へ流れるのを防ぐ形で、 防ぐ壊れ方が違う。 どちらの形でも、 組んだ後に下の確かめをする。
+
+**確かめ方**: 組むたびに頁ごとの文字の層 (`pdftotext -f N -l N -layout`) で、 各頁の末尾の行と、 表の caption の前後の行が文の切れ目かを見る。 機械の目印 = caption の直前の行が文末の句読点で終わらず、 caption の後の本文が小文字で始まる。 2 段組は `-layout` で左右の段が混ざるので、 段ごとに切り出してから見る。
+
 ## <a id="figures-in-body-references-last"></a>本文の図を本文の中に置き、 文献表を付録の後ろに置く — `placeins` の section option と `[tbp]`
 
 **症状**: 本文の `[t]` の図が、 付録と文献表の後ろの最後の数頁にまとめて出る (実測: 本文の図 5 枚のうち 3 枚)。
@@ -321,7 +329,7 @@ python3 scripts/latexdiff-old-refs.py DIFF.tex <その dir>/<原稿>.aux    # �
 - source: 本文の行が変わっていないことを `git diff` で見る (変わるのは前付け・preamble・文献の指定だけのはず)。 数値を照合する script があれば回す。
 - PDF: 頁割りが動くので、 頁ごとに比べる道具 ([`scripts/pdf-rebuild-compare.py`](../scripts/pdf-rebuild-compare.py)) は全頁に差を出す。 全文を英字だけの語にし、 本文の語の多重集合で比べる (数式・頁番号・図の位置の揺れが消える)。 行末のハイフンは pdftotext が自分で繋ぐことがあり、 繋ぎ方が版ごとに揺れる = PyMuPDF で全文を取り、 行の中でも a-b と書く複合語は分けたまま、 複合語でない分割は 2 つの文書のどちらかに繋いだ語があるときに繋ぐ (実測: pdftotext の全文を語の列で比べると差が数百か所に出て、 この形にすると差は上の class が変える印字だけになった)。
 - 文献の並び (= 引用の番号) は、 前後の `.bbl` の `\bibitem` の順を diff で比べる。
-- <a id="prose-pass-pdf-word-diff"></a>**英文だけを直した候補 (「今 → 案」 の組を写しに当てたもの) の PDF は、 変わるはずの語そのもので確かめる** — 組ごとに、 案の語の多重集合から今の語の多重集合を引き (数式・`\cite`・`\ref` のキーを落とし、 英字だけの語にする)、 全部の組で足し合わせた増減が、 PDF の本文の語の増減とちょうど一致するかを見る。 一致すれば、 組の外で文が動いていない。 語が余れば、 その語の周りが組の外で変わっている。 題・要旨の組は、 本文の始まりの見出しより前 (前付け) で同じように比べる。
+- <a id="prose-pass-pdf-word-diff"></a>**英文だけを直した候補 (「今 → 案」 の組を写しに当てたもの) の PDF は、 変わるはずの語そのもので確かめる** — 組ごとに、 案の語の多重集合から今の語の多重集合を引き (数式・`\cite`・`\ref` のキーを落とし、 英字だけの語にする)、 全部の組で足し合わせた増減が、 PDF の本文の語の増減とちょうど一致するかを見る。 一致すれば、 組の外で文が動いていない。 語が余れば、 その語の周りが組の外で変わっている。 題・要旨の組は、 本文の始まりの見出しより前 (前付け) で同じように比べる。 別法: source の行を数式・macro・引用で切り、 残った平文の断片を出力の文字の層で探す (行末のハイフンは両方の扱いで試す) = 出力に出ていない source の行を名指せる。
   数字と数式の記号 (英字・空白・句読点・ハイフンを除いた字) の多重集合は、 頁番号と目次の頁番号を除けば前後で同じになる。 頁割りが動けば、 目次の頁番号と最後の頁番号だけが動く (実測)。
   <a id="numbered-display-shift"></a>番号つきの display を足す・消す・別の場所へ動かす組を含む候補では、 その間の式番号が 1 つずつずれ、 本文の参照の番号もずれるので、 この多重集合は同じにならない。 基準の側の本文の式番号 `(N)` を、 ずれの範囲 (`.aux` の label→番号を前後で比べて決める = [`#symbol-width-repagination`](#symbol-width-repagination) の道具) で読み替えてから比べる。 外部文献の式番号 (`Eq. (N) of Ref. [k]`) は読み替えない = 読み替えると、 その番号だけが違いとして残る (実測)。 行の多重集合で比べると、 頁送りで並びの入れ替わった脚注・表・段落は違いに出ず、 残るのは足した・消した行と読み替えで残った番号だけになる (実測)。
   語の取り方は上の行と同じ (PyMuPDF)。 PyMuPDF を前提にする比べ方は、 無ければ比べずに止める = PyMuPDF の無い python で黙って pdftotext に落ちる道具があり、 行割りの動いた所で語がつながる・割れる差 (wavepacket ↔ wave packet、 数式の隣の 2 文字がつながる) が出て、 本文が変わっていないのに一致しなかった (実測)。
@@ -987,7 +995,7 @@ for y0, y1, s in sorted((b[1], b[3], b[4][:40]) for b in p.get_text("blocks") if
 \suppressfloats[t]   % この頁の上には float を置かない
 ```
 
-- 図をその図を使う節の直後に `[ht]` で置くと、 説明の途中で図が次の頁の頭に飛ばず、 読む流れに沿う。 図がその節の近くに出たかは組んで確かめる。
+- 図をその図を使う節の直後に `[ht]` で置くと、 説明の途中で図が次の頁の頭に飛ばず、 読む流れに沿う。 図がその節の近くに出たかと、 頁をまたぐ文を切っていないかは、 組んで確かめる ([#float-cuts-sentence](#float-cuts-sentence))。
 
 ## <a id="supplement-in-same-pdf"></a>Supplemental Material は、 まず同じ PDF の文献表の後に置く
 
@@ -998,6 +1006,10 @@ for y0, y1, s in sorted((b[1], b[3], b[4][:40]) for b in p.get_text("blocks") if
 - **移し方**: 移設は verbatim で、 行の対応を機械で照合する ([`paper-audit.md#relocation-rebinding-sweep`](paper-audit.md#relocation-rebinding-sweep)、 [`scripts/verify-verbatim-move.py`](../scripts/verify-verbatim-move.py))。 付録に残す式が、 移した block の中でだけ定義された記号を使っていないかも見る ([`paper-audit.md#orphaned-definition-after-move`](paper-audit.md#orphaned-definition-after-move))。 付録の側には「入力 (定義) と出力 (結果・限界)」 を残し、 補足への案内を 1 文置く。
 - **量の目安** (実測): 導出と検算が主な付録は 4 分の 1 ほどに縮む。 定義と結果が主で散文の注意書きが多い付録は、 移設だけでは 2〜3 割しか縮まない。 そこから先は文を詰める書き直しで、 著者の通読が要る。
 
+## <a id="hand-over-tex-standalone"></a>人に渡す .tex は、 そのまま組める文書にし、 渡す前に自分で組む
+
+共著者や依頼元に .tex を渡すとき、 差し込み用の断片 (節だけ・付録だけ) を渡さない。 断片を作ったときも、 渡すのは断片を差し込んだ文書の方にする。 組めるだけでは足りない: 文献表と、 別の原稿への参照 (xr) も入った状態で組み、 `??` と `[?]` が 0 なのを PDF の文字で見てから渡す (実測: 断片は「組めない」、 次に渡した版は「参照が入らない」 と、 2 度戻った)。 断片だけを頼まれたときは、 断片と、 それを差し込んだ文書の両方を渡す。
+
 ## <a id="companion-paper-split"></a>原稿の一部を別論文 (companion paper) に分ける
 
 付録や補足が独立の論文として立つと判断したとき、 同じ repo で 2 本を並べて組む形。 移設そのものの規律は [`paper-audit.md#relocation-rebinding-sweep`](paper-audit.md#relocation-rebinding-sweep) (verbatim-first) に従い、 ここは文書をまたぐときに増える作業を持つ。
@@ -1005,7 +1017,7 @@ for y0, y1, s in sorted((b[1], b[3], b[4][:40]) for b in p.get_text("blocks") if
 - **置き場所**: 別論文の source は本論文と同じ dir に置く。 preamble の macro・文献・bst・build の設定をそのまま共有でき、 path の glob で原稿の範囲を決める保護の設定 ([`manuscript-claim-ownership.md#mechanism`](manuscript-claim-ownership.md#mechanism)) も新しい file に自動で掛かる。 別の dir に置くと glob の外に出て、 保護が黙って外れる。
 - **名前に中身の範囲を入れない**: file 名と引用 key は、 移す範囲が広がっても変わらない語にする (`companion`、 `theory-paper` など)。 範囲の語で付けると、 範囲が広がった時点で改名と引用の付け替えが要る (実測)。
 - **手順**: (1) 移す前に [`scripts/latex-split-deps.py`](../scripts/latex-split-deps.py) で依存を出す (A = 残る側から移す側の label への参照、 B = 移す側から残る側への参照、 C = 移す側だけが使う引用、 D = 移す側の文で旧い入れ物を指す語)。 (2) 1 つめの commit で逐語に移し、 [`scripts/verify-verbatim-move.py`](../scripts/verify-verbatim-move.py) `--from <本論文> --to <別論文>` で照合する。 (3) 2 つめの commit で A・B・D を付け替える。 1 つの commit で移して付け替えると、 付け替えた行は道具に「移っていない」 と出て、 その行の逐語は道具で確かめられなくなる (実測)。
-- <a id="move-into-existing-manuscript"></a>**移す先が、 自分の preamble を持つ既にある原稿のとき**: 上の道具に `--into <移す先の main.tex>` を付け、 移す側が使う macro・環境を 2 つの preamble で比べる。 移す先に無いものは組めばエラーで分かるが、 **同じ名前で中身の違う macro はエラーにならず、 別の記号が印字される** (実測: 片方では部分空間の記号、 もう片方では数の集合の記号だった)。 定理の環境が通し番号か種類ごとの番号かも、 同じ一覧に出る。 最後に隔離した dir で、 移す側の block を移す先に入れて組む ([#scratch-build-dir](#scratch-build-dir))。 頁数の見込みは、 抜いた版と抜かない版を同じ場所で組み、 抜かない版が今の値と合うのを見てから引く。
+- <a id="move-into-existing-manuscript"></a>**移す先が、 自分の preamble を持つ既にある原稿のとき**: 上の道具に `--into <移す先の main.tex>` を付け、 移す側が使う macro・環境を 2 つの preamble で比べる。 移す先に無いものは組めばエラーで分かるが、 **同じ名前で中身の違う macro はエラーにならず、 別の記号が印字される** (実測: 片方では部分空間の記号、 もう片方では数の集合の記号だった)。 定理の環境が通し番号か種類ごとの番号かも、 同じ一覧に出る。 最後に隔離した dir で、 移す側の block を移す先に入れて組む ([#scratch-build-dir](#scratch-build-dir))。 頁数の見込みは、 抜いた版と抜かない版を同じ場所で組み、 抜かない版が今の値と合うのを見てから引く。 <a id="borrowed-labels-after-move"></a>**移す先が元の原稿を接頭辞なしの xr で読んでいるあいだは、 付け替え忘れた参照が未定義にならず、 元の原稿の番号で印字される。** 組んだ後に、 自分の file に label の無い `\ref`・`\eqref` を全部並べて 1 つずつ読む (実測: エラーも警告も 0 の版に残っていて、 多くは移した先の別の式と同じ番号だった)。
 - <a id="overlap-table"></a>**移す先に同じ中身が既に在るかの表を作るとき**: 単位ごとに「在る / 一部が在る / 無い」 の語を先に定義し、 埋めた後に**全部の行を定義に当て直す**。 見る所は 3 つ: 変数の範囲 (実数全体と正だけ、 など) が同じか / 特別な場合 (次元・次数) では同じ集合・同じ式になるものを「無い」 と書いていないか / いくつかの主張をまとめた命題の行が、 部品の行の判定と食い違わないか。 label・参照・引用した文の機械の照合は、 この分類を見ない (実測: 機械の照合は全部通り、 分類の行だけが検収で直った)。 証明が印字されているかも単位ごとの列に持つ (主張だけの命題は、 移しても移す先で証明が読めない)。 両方の原稿に在る式は数値で照らす = 規約の差 (規格化・符号) を読み替えた後にも残る食い違いは、 どちらかの誤りである (実測: 印字の誤りが見つかった)。
 - **本論文側 (A)**: 本文から移した付録への案内は、 別論文の引用に換える。 残る付録が移した付録の式を使っていたら、 まず本論文に残る同じ内容の式を探す (一般の式の特別な場合を、 別の付録や本文が既に書いていることが多い。 実測では 2 件とも見つかった)。 基本の定義を別論文の引用に頼らない。 付録を並べて紹介する文からも外す。
 - <a id="claims-left-behind-by-moved-proof"></a>**証明を移すと、 残る側の主張の文も変わる**: A が列挙するのは label の参照だけで、 主張を言う文は出ない。 移すと決めたら、 残る側の 5 つの場所を読む = 要旨 / 序論の主な結果 / まとめ / 展望の文 (「続編で発表する」 の言い方が、 本文の「証明は続編にある」 と強さが合うか) / 「導いた」「証明した」 の類の動詞で移した中身を指す本文の文。 序論だけを直す案を作ると、 同じ主張がほかの場所に残る (実測: 要旨に同じ主張の文、 展望に弱い言い方、 別の節に「導いた」 が残った)。 証明の行き先になる文献の項目は、 文献表の印字で見る = 題の無い続編を 2 本以上引いていると、 どれも同じ字で並び、 行き先を見分けられない (題の入れ方 = [#jhep-future-citation](#jhep-future-citation))。
@@ -1518,7 +1530,7 @@ curl -s https://api.crossref.org/works/10.1007/978-981-19-3079-9 | python3 -c "i
 - `\texorpdfstring` が未定義になる → 外した側で `\providecommand{\texorpdfstring}[2]{#1}`。 `\nameref` は `nameref` パッケージ単体で使える。
 - hyperref ありで組んでいた頃の索引 (`.ind`) に `\hyperpage{…}` が残り、 最初の組版が `Undefined control sequence` で止まる → `\providecommand{\hyperpage}[1]{#1}` を置く (latexmk は止まった回の後に索引を作り直さないことがある = 実測。 そのときは写しの `.ind` と `.fdb_latexmk` を消して組み直す)。
 - <a id="jsclasses-footnote-leading-space"></a>**jsclasses / ltjsclasses の脚注の頭に空白が残る**: このクラスは `\footnote{…}` の中身を引数でなく `{` からのかたまりとして読む (`\verb` を使えるように。 `\jsc@f@@t` が `\let` で `{` を取る) ので、 `\footnote{` の直後の改行が空白になり、 番号と本文の間が少し広がる。 hyperref は脚注を引数で読み直すので、 この空白を消していた (実測 = hyperref を外したら脚注のある頁だけ見た目が変わった)。 外した側で `\def\jsc@f@@t{\bgroup\aftergroup\jsc@@foot\afterassignment\ignorespaces\let\jsc@next}`。 hyperref ありとなしで段落の頭の node を書き出して比べると見つかる (`pre_linebreak_filter` で、 glue の subtype 13 = ソースの空白)。
-- **確かめ方**: 同じ原稿の写しから両方の版を組み、 頁の画素を比べる ([`compare-tex-builds.py --pixels`](../../ai-collaboration/scripts/compare-tex-builds.py)、 リンクの枠は描かれない)。 違いがリンクとしおりの有無だけかは PyMuPDF で数える (`sum(len(p.get_links()) for p in doc)`、 `len(doc.get_toc())`)。 PDF の byte を `/Link` で grep すると、 LuaTeX は object を圧縮した stream に入れるので 0 になる (実測)。 著者が原稿を書き進めている repo では、 時間をおいて組んだ 2 つの PDF の差に原稿の変更が混ざるので、 両方を同じ写しから続けて組む。
+- **確かめ方**: 同じ原稿の写しから両方の版を組み、 頁の画素を比べる ([`compare-tex-builds.py --pixels`](../../ai-collaboration/scripts/compare-tex-builds.py)、 リンクの枠は描かれない)。 違いがリンクとしおりの有無だけかは PyMuPDF で数える (`sum(len(p.get_links()) for p in doc)`、 `len(doc.get_toc())`)。 PDF の byte を `/Link` で grep すると、 LuaTeX は object を圧縮した stream に入れるので 0 になる (実測)。 リンクの枠 (`/Border`・`/C`) を数えるときも、 圧縮された object stream を先に展開してから数える。 著者が原稿を書き進めている repo では、 時間をおいて組んだ 2 つの PDF の差に原稿の変更が混ざるので、 両方を同じ写しから続けて組む。
 - <a id="hyperref-unlink-equations-only"></a>**全部は切らず、 式へのリンクだけ外す手**: しおりと章・図などへのリンクは残し、 式の番号だけをリンクにしない。 hyperref の `\Hy@setref@link#1#2#3#4#5#6\@nil#7` (引数 = 番号・頁・題・anchor・file、 `#7` = どれを出すか) を包み、 anchor 名 (`#4`) が `equation.` で始まるときは `#7{#1}{#2}{#3}{#4}{#5}` だけを出す。 anchor 名がほかの名前のときは、 元の macro に引数を括弧で包み直して渡す (包み直さないと 2 字以上の番号が割れる)。 `\eqref` だけを `\ref*` に直す形だと、 `\ref` で式を指した所が残る。 hyperref の内部の macro なので、 版を上げたら式のリンクの数を数え直す。 hyperref を外さないので、 上の 3 つの罠は出ない。
 
 ## <a id="pre-commit-hook"></a>pre-commit hook（Unicode→LaTeX 自動修正）
@@ -1903,6 +1915,7 @@ python3 scripts/latex-pdf-audit.py paper.pdf --log paper.log --render-dir review
 
 - 見つかったら source を複製して文献処理込みで組み直す (`latexmk` が bibtex まで回す。 pTeX 系 class なら `latexmk -pdfdvi -latex='platex -interaction=nonstopmode -halt-on-error %O %S' -e '$dvipdf=q/dvipdfmx %O -o %D %S/'`)
 - 組み直した版と前の版は、 空白を除いたテキストを比べ、 引用番号 (`[?]` ↔ `[1,2]`) を正規化すれば一致することを確かめる。 残る差が目次の頁番号だけなら本文は同じ (TeX の版が違うと頁割りが動く、 実測)
+- log が残っていない PDF の組版は、 文字の抽出の行の箱 (行ごとの右端) の度数分布で、 共通の右の余白からはみ出した行を拾える。 全幅の行が少ない頁 (文献の頁・最後の頁) には当てない (共通の右端の推定が外れる = 全幅の行の数に下限を置く)。 頁の最終行が字下げした全幅の行なら段落の最初の 1 行が、 頁の最初の行が字下げの無い短い行なら段落の最後の 1 行が取り残された印。 underfull の箱はこの方法では見つからない = 「測れない」 と書く。 盲検の draft では、 浮いた式番号も含め位置の事実だけを書く ([#align-split-tag-orphan](#align-split-tag-orphan)、 ai-collaboration の [`physics-verification-cycle.md#typesetting-severity-calibration`](../../ai-collaboration/conventions/physics-verification-cycle.md#typesetting-severity-calibration))
 - 配った先の file を差し替える手順は配布先による (Classroom の添付なら [`google-classroom-api.md#replace-attachment-in-place`](google-classroom-api.md#replace-attachment-in-place))
 
 ### <a id="visual-verification-intensity"></a>成果物の種類で視覚検査の強度を分ける
