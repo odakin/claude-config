@@ -4,6 +4,9 @@
 使い方:
   generate-dir-readme.py --dir <dir> --title <見出し> [--note <前置き>] [--describe NAME=説明 ...] [--cmd <再生成の command>] --write
   generate-dir-readme.py --dir <dir> ... --check      # 再生成せず比較、 drift があれば exit 1 (説明の欠けは exit 2)
+  generate-dir-readme.py --dir <dir> ... --check-staged   # pre-commit: これから入る中身 (index) だけで比べる。 この commit が
+                                                      # 索引をずらすなら exit 1 / HEAD から既にずれていた・dir に触らない = 0 /
+                                                      # 検査が走らなかった = 3。 逃げ道 = CLAUDE_GENERATED_DOCS_GUARD=0
   generate-dir-readme.py --selftest
 
 なぜ要るか: 手書きの README に script の詳細を書くと、 README が正本になって script 本体と二重に持つ
@@ -121,6 +124,83 @@ def render(d: Path, title: str, note: str, describe: dict, cmd: str, extract=Non
     return "\n".join(lines).rstrip() + "\n", missing
 
 
+def _snapshot(root: Path, rel: str, side: str, dst: Path) -> None:
+    """side ("index" か "HEAD") での rel 直下の file と、 subdir の README.md だけを dst に写す (作業ツリーは読まない)。"""
+    import subprocess
+    cmd = ["git", "ls-files", "-s", "-z", "--", rel] if side == "index" else ["git", "ls-tree", "-r", "-z", side, "--", rel]
+    out = subprocess.run(cmd, cwd=root, capture_output=True, check=True, timeout=60).stdout.decode("utf-8", "surrogateescape")
+    want = []
+    for rec in filter(None, out.split("\0")):
+        meta, path = rec.split("\t", 1)
+        f = meta.split()
+        mode, oid = (f[0], f[1]) if side == "index" else (f[0], f[2])
+        sub = path[len(rel) + 1:]
+        if mode == "160000":
+            continue
+        if "/" in sub:
+            (dst / sub.split("/", 1)[0]).mkdir(parents=True, exist_ok=True)
+            if sub.count("/") > 1 or not sub.endswith("/README.md"):
+                continue
+        want.append((sub, oid))
+    r = subprocess.run(["git", "cat-file", "--batch"], cwd=root, input="".join(o + "\n" for _, o in want).encode(),
+                       capture_output=True, check=True, timeout=60).stdout
+    i = 0
+    for sub, _ in want:
+        nl = r.index(b"\n", i)
+        size = int(r[i:nl].split()[2])
+        (dst / sub).write_bytes(r[nl + 1:nl + 1 + size])
+        i = nl + 1 + size + 1
+
+
+def _problems(root: Path, rel: str, side: str, dst: Path, title, note, describe, cmd) -> set:
+    dst.mkdir(parents=True)
+    _snapshot(root, rel, side, dst)
+    out, missing = render(dst, title, note, describe, cmd, tracked=None)
+    bad = {f"説明の 1 行目が無い: {n}" for n in missing}
+    readme = dst / "README.md"
+    if not missing and (readme.read_text(encoding="utf-8", errors="replace") if readme.exists() else "") != out:
+        bad.add("README.md が、 これから入る file の冒頭の説明と合わない")
+    return bad
+
+
+def check_staged(d: Path, title, note, describe, cmd) -> int:
+    """pre-commit 用。 並列の窓の未 commit の file に左右されず、 CI (clone した木) と同じ答えになる。"""
+    import os
+    import subprocess
+    if os.environ.get("CLAUDE_GENERATED_DOCS_GUARD") == "0":
+        return 0
+    try:
+        # hook の中の GIT_DIR・GIT_INDEX_FILE は repo の根からの相対 path のことがある = 必ず根で git を呼ぶ
+        inside = d.is_relative_to(Path.cwd().resolve())
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=30,
+                             cwd=None if inside else d, check=True).stdout.strip()
+        root = Path(top).resolve()
+        rel = d.relative_to(root).as_posix()
+        touched = subprocess.run(["git", "diff", "--cached", "--name-only", "-z", "--", rel], cwd=root,
+                                 capture_output=True, timeout=30, check=True).stdout
+        if not touched:
+            return 0
+        with tempfile.TemporaryDirectory() as td:
+            now = _problems(root, rel, "index", Path(td) / "index", title, note, describe, cmd)
+            old = set()
+            if now and subprocess.run(["git", "rev-parse", "-q", "--verify", "HEAD"], cwd=root,
+                                      capture_output=True).returncode == 0:
+                old = _problems(root, rel, "HEAD", Path(td) / "head", title, note, describe, cmd)
+    except Exception as e:  # noqa: BLE001  (検査の故障で commit を止めない)
+        print(f"generate-dir-readme.py: staged の検査が走らなかった ({type(e).__name__}: {e})", file=sys.stderr)
+        return 3
+    new = sorted(now - old)
+    if not new:
+        if now:
+            print(f"⚠️ {rel}/README.md の索引は HEAD から既にずれている (この commit のせいではない): " + " / ".join(sorted(now)))
+        return 0
+    print(f"❌ GENERATED-DOCS: この commit は {rel}/ の索引をずらす (push すると CI が赤くなる): " + " / ".join(new))
+    print(f"   → 新しい file は git add してから {cmd} --write を打ち、 {rel}/README.md を同じ commit に入れる")
+    print("   作業ツリーでは合っているのに出るなら、 並列の窓の未 commit の説明が README.md に混ざっている = その窓の commit を待って"
+          "作り直す。 待てないときだけ CLAUDE_GENERATED_DOCS_GUARD=0")
+    return 1
+
+
 def selftest() -> int:
     ok = True
 
@@ -162,6 +242,57 @@ def selftest() -> int:
         check(_unregistered_names(d) == ["new.py"], "登録していない新しい file を出す (ignore された file と dotfile は出さない)")
         subprocess.run(["git", "-C", str(d), "add", "new.py"], check=True)
         check(_unregistered_names(d) == [], "git add した後は出ない")
+    with tempfile.TemporaryDirectory() as t:
+        import os
+        import subprocess
+        root = Path(t).resolve()
+        d = root / "tools"
+        (d / "sub").mkdir(parents=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k != "CLAUDE_GENERATED_DOCS_GUARD"}
+        env.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+
+        def git(*a):
+            subprocess.run(["git", *a], cwd=root, check=True, env=env, capture_output=True)
+
+        def staged():
+            r = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--dir", str(d), "--title", "T", "--cmd", "gen",
+                                "--check-staged"], cwd=root, env=env, capture_output=True, text=True)
+            return r.returncode, r.stdout + r.stderr
+
+        def write():
+            d.joinpath("README.md").write_text(render(d, "T", "", {}, "gen", tracked=None)[0], encoding="utf-8")
+
+        git("init", "-q")
+        (d / "sub" / "README.md").write_text("# sub\n\nsub の説明\n", encoding="utf-8")
+        (d / "sub" / "deep.py").write_text("x = 1\n", encoding="utf-8")
+        (d / "a.py").write_text('"""a — 一つめ"""\n', encoding="utf-8")
+        write()
+        git("add", "-A")
+        check(staged()[0] == 0, "--check-staged: 最初の commit でも、 合っていれば通る")
+        git("commit", "-qm", "0")
+        (d / "a.py").write_text('"""a — 言い直した"""\n', encoding="utf-8")
+        check(staged()[0] == 0, "--check-staged: stage していない変更では鳴らない")
+        git("add", "tools/a.py")
+        rc, out = staged()
+        check(rc == 1 and "GENERATED-DOCS" in out, "--check-staged: 説明だけを直した commit を exit 1")
+        write()
+        check(staged()[0] == 1, "--check-staged: 作り直した索引を stage し忘れても exit 1")
+        git("add", "-A")
+        check(staged()[0] == 0, "--check-staged: 索引を同じ commit に入れれば通る")
+        git("commit", "-qm", "1")
+        (d / "b.py").write_text("x = 1\n", encoding="utf-8")
+        git("add", "-A")
+        rc, out = staged()
+        check(rc == 1 and "b.py" in out, "--check-staged: 説明の無い新しい file を名指して exit 1")
+        git("commit", "-qm", "drift")
+        (d / "a.py").write_text('"""a — 言い直した"""\ny = 2\n', encoding="utf-8")
+        git("add", "-A")
+        rc, out = staged()
+        check(rc == 0 and "既に" in out, "--check-staged: HEAD から在るずれでは止めず 1 行出す")
+        git("commit", "-qm", "more")
+        (root / "other.txt").write_text("x\n", encoding="utf-8")
+        git("add", "-A")
+        check(staged() == (0, ""), "--check-staged: dir に触らない commit では黙る")
     return 0 if ok else 1
 
 
@@ -175,6 +306,7 @@ def main() -> int:
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--write", action="store_true")
     g.add_argument("--check", action="store_true")
+    g.add_argument("--check-staged", action="store_true")
     g.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
@@ -186,6 +318,8 @@ def main() -> int:
     for kv in a.describe:
         k, _, v = kv.partition("=")
         describe[k.strip()] = v.strip()
+    if a.check_staged:
+        return check_staged(d, a.title, a.note, describe, a.cmd)
     out, missing = render(d, a.title, a.note, describe, a.cmd)
     unregistered = _unregistered_names(d)
     if unregistered:
