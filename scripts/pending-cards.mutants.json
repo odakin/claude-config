@@ -1,146 +1,193 @@
 {
-  "_comment": "pending-cards.py の selftest に歯があることを、 card を起こすかを 1 か所だけで聞く判定と文を 1 つずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。 述語の側 = pending_cards.mutants.json",
+  "_comment": "pending-cards.py の selftest に歯があることを、 流れた card を取り下げて箱で聞かせる判定と文を 1 つずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。 述語の側 = pending_cards.mutants.json",
   "target": "pending-cards.py",
   "run": "python3 {} --selftest",
   "fail_marker": "FAIL ",
   "pass_marker": "ok   ",
   "mutants": [
     {
-      "name": "card がそばに在る turn の文で、 箱で起こすかを聞かせる (直す前の形)",
+      "name": "取り下げを同じ turn に何度も求める",
       "pairs": [
         [
-          "    return (f\"締めの箱を出すなら、 要約の 1 文目を「押されていない card が {n} 枚あります」 にする。 箱の問いは別件に空け、 \"\n",
-          "    return (f\"締めの箱を出すなら、 要約の 1 文目を「押されていない card が {n} 枚あります」 にし、 問いを\"\n            f\"「待っている card {n} 枚を起こしますか？」 + ボタン「起こして」「あとで」 にする。 \"\n"
+          "    res[\"due\"] = [] if asked_withdraw else flowed\n",
+          "    res[\"due\"] = flowed\n"
         ]
       ],
       "expect_fail": [
-        "card 1 枚の止める文: 起こす方法は「押す」 だけ",
-        "card 2 枚の止める文: 「押すか「全部起こして」」",
-        "出し直しの指示も、 箱で起こすかを聞かせない"
+        "取り下げが通らない card → 取り下げを求め続けず"
       ],
       "expect_pass": [
-        "流れたまま残る turn (1 枚) → 箱で聞かせ",
-        "起こす文は、 もう押された card を起こし直さず 1 行だけ返させる"
+        "流れた (後の返事の量) → 取り下げさせ"
       ]
     },
     {
-      "name": "箱で聞いていても、 箱で聞けと知らせる",
+      "name": "箱で聞いているかを確かめない (直す前の形)",
       "pairs": [
         [
-          "if stuck and not asks and not",
-          "if stuck and not"
+          "            res[\"ask\"] = jobs\n",
+          "            res[\"ask\"] = []\n"
         ]
       ],
       "expect_fail": [
-        "流れたまま残る turn で箱が聞いている → 黙る"
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる",
+        "知らせだけの turn が続く (2 回目) → 毎回、 箱で聞かせる",
+        "箱が空いた次の turn"
       ],
       "expect_pass": [
-        "流れたまま残る turn (1 枚) → 箱で聞かせ"
+        "流れた (後の返事の量) → 取り下げさせ",
+        "出した直後に自動の知らせで始まった turn"
       ]
     },
     {
-      "name": "箱で聞けの知らせを毎回出す",
+      "name": "箱が別件のときの 1 行を認めない",
       "pairs": [
         [
-          "not asks and not pc.feedback_rows(entries, pc.STUCK_HEAD, start)",
-          "not asks"
+          "        busy = bool(ask) and not pc.asks_about(ask, names)\n",
+          "        busy = False\n"
         ]
       ],
       "expect_fail": [
-        "箱で聞かせる知らせは同じ turn に 1 回だけ"
+        "箱が別件で、 1 行を書いた → 黙る"
       ],
       "expect_pass": [
-        "流れたまま残る turn (1 枚) → 箱で聞かせ"
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
+      ]
+    },
+    {
+      "name": "箱が空でも、 1 行が在れば黙る",
+      "pairs": [
+        [
+          "        busy = bool(ask) and not pc.asks_about(ask, names)\n",
+          "        busy = not pc.asks_about(ask, names)\n"
+        ]
+      ],
+      "expect_fail": [
+        "箱が空いた次の turn"
+      ],
+      "expect_pass": [
+        "知らせだけの turn が続く (1 回目) → 毎回、 箱で聞かせる"
+      ]
+    },
+    {
+      "name": "最終発話の無い turn では聞かせない",
+      "pairs": [
+        [
+          "    if jobs:\n",
+          "    if jobs and final.strip():\n"
+        ]
+      ],
+      "expect_fail": [
+        "最終発話の無い知らせの turn でも、 箱で聞かせる"
+      ],
+      "expect_pass": [
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
+      ]
+    },
+    {
+      "name": "箱で聞けの知らせに上限を置かない",
+      "pairs": [
+        [
+          "        if not ok and told(pc.ASK_HEAD) < MAX_FEEDBACK:\n",
+          "        if not ok:\n"
+        ]
+      ],
+      "expect_fail": [
+        "箱で聞かせる知らせは同じ turn に 2 回まで"
+      ],
+      "expect_pass": [
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
+      ]
+    },
+    {
+      "name": "本人の「起こして」 を読まない",
+      "pairs": [
+        [
+          "    if said is not None:\n",
+          "    if False:\n"
+        ]
+      ],
+      "expect_fail": [
+        "「起こして」 と答えたのに起きていない → 起こさせ"
+      ],
+      "expect_pass": [
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
+      ]
+    },
+    {
+      "name": "断られた後に card を出させない",
+      "pairs": [
+        [
+          "if n < 2]",
+          "if n < 1]"
+        ]
+      ],
+      "expect_fail": [
+        "起こすのを断られた → 同じ入力の card を出させる"
+      ],
+      "expect_pass": [
+        "「起こして」 と答えたのに起きていない → 起こさせ"
+      ]
+    },
+    {
+      "name": "待つ仕事が無いのに箱が聞く形を見ない",
+      "pairs": [
+        [
+          "        res[\"double\"] = True\n",
+          "        res[\"double\"] = False\n"
+        ]
+      ],
+      "expect_fail": [
+        "出した turn の箱で起こすかを聞いた → 箱の問いを外させる",
+        "押した直後の turn の箱が聞いている → 外させる",
+        "起こした仕事を箱がまた聞いた → 外させる"
+      ],
+      "expect_pass": [
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
       ]
     },
     {
       "name": "箱の問いを外せの知らせを毎回出す",
       "pairs": [
         [
-          " and not pc.feedback_rows(entries, pc.DOUBLE_HEAD, start))",
-          ")"
+          " and not told(pc.DOUBLE_HEAD):\n",
+          ":\n"
         ]
       ],
       "expect_fail": [
         "箱の問いを外す知らせは同じ turn に 1 回だけ"
       ],
       "expect_pass": [
-        "出し直した後に箱で起こすかを聞いた → 続きの Stop でも外させる"
+        "出した turn の箱で起こすかを聞いた → 箱の問いを外させる"
       ]
     },
     {
-      "name": "最初の Stop で、 箱でも聞いた形を見ない",
+      "name": "写しを card のままの形で渡す",
       "pairs": [
         [
-          "    res[\"double\"] = bool(active) and asks\n",
-          "    res[\"double\"] = False\n"
+          "        inp[\"initiation\"] = \"user_asked\"\n",
+          "        inp[\"initiation\"] = \"own_initiative\"\n"
         ]
       ],
       "expect_fail": [
-        "card がこの turn に出ていて、 箱でも起こすかを聞いた → 箱の問いを外させる"
+        "元の入力の写し = 「起こして」 の turn でそのまま渡せる形"
       ],
       "expect_pass": [
-        "出し直した後に箱で起こすかを聞いた → 続きの Stop でも外させる"
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
       ]
     },
     {
-      "name": "続きの Stop で、 箱でも聞いた形を見ない",
+      "name": "流れていない card の文で、 箱で起こすかを聞かせる",
       "pairs": [
         [
-          "res[\"double\"] = bool(asks and active and not stuck and not",
-          "res[\"double\"] = bool(0 and not"
+          "枚あります」 にする。 箱の問いは別件に空け、 \"\n",
+          "枚あります」 にし、 「待っている card を起こしますか？」 と聞く。 \"\n"
         ]
       ],
       "expect_fail": [
-        "出し直した後に箱で起こすかを聞いた → 続きの Stop でも外させる"
+        "card 1 枚の止める文: 起こす方法は「押す」 だけ"
       ],
       "expect_pass": [
-        "card がこの turn に出ていて、 箱でも起こすかを聞いた → 箱の問いを外させる"
-      ]
-    },
-    {
-      "name": "一番下に出せなかった card でも、 箱の問いを外させる",
-      "pairs": [
-        [
-          "bool(asks and active and not stuck and",
-          "bool(asks and active and"
-        ]
-      ],
-      "expect_fail": [
-        "流れたまま残る turn で箱が聞いている → 黙る"
-      ],
-      "expect_pass": [
-        "出し直した後に箱で起こすかを聞いた → 続きの Stop でも外させる"
-      ]
-    },
-    {
-      "name": "混じった turn で、 そばの card も一番下に出せなかった側に入れる",
-      "pairs": [
-        [
-          "[ch for ch in r[\"active\"] if ch not in r[\"stuck\"]]",
-          "[]"
-        ]
-      ],
-      "expect_fail": [
-        "そばの card と流れた card が混じる"
-      ],
-      "expect_pass": [
-        "流れたまま残る turn (1 枚) → 箱で聞かせ"
-      ]
-    },
-    {
-      "name": "card の無い依頼にも proposal_id を渡させる",
-      "pairs": [
-        [
-          "if ch[\"status\"] == \"withdrawn\"]",
-          "if ch[\"status\"] == \"none\"]"
-        ]
-      ],
-      "expect_fail": [
-        "出し直しが 2 回断られた"
-      ],
-      "expect_pass": [
-        "流れたまま残る turn (1 枚) → 箱で聞かせ"
+        "出した直後に自動の知らせで始まった turn"
       ]
     },
     {
@@ -155,7 +202,22 @@
         "起こす文は、 もう押された card を起こし直さず 1 行だけ返させる"
       ],
       "expect_pass": [
-        "card 1 枚の止める文: 起こす方法は「押す」 だけ"
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
+      ]
+    },
+    {
+      "name": "取り下げと箱を同じ応答に並べない 1 文を落とす",
+      "pairs": [
+        [
+          "        \"   取り下げと箱を同じ応答に並べない (",
+          "        \"   ("
+        ]
+      ],
+      "expect_fail": [
+        "流れた (後の返事の量) → 取り下げさせ"
+      ],
+      "expect_pass": [
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
       ]
     }
   ]

@@ -1,122 +1,222 @@
 {
-  "_comment": "lib/pending_cards.py の述語 (一番下に出せなかった card・断られた出し直し・箱の問いの読み分け・点呼の行) を 1 つずつ外した mutant で、 pending-cards.py の selftest が落ちることを確かめる spec (check-foil-teeth.py が読む)。 文と判定の側 = pending-cards.mutants.json",
+  "_comment": "lib/pending_cards.py の述語 (流れたと数える線・答えを待っている仕事・短い答えの結び先・箱の問いの読み分け) を 1 つずつ外した mutant で、 pending-cards.py の selftest が落ちることを確かめる spec (check-foil-teeth.py が読む)。 文と判定の側 = pending-cards.mutants.json",
   "target": "lib/pending_cards.py",
   "run": "python3 -c \"import runpy, pending_cards; runpy.run_path('{spec_dir}/pending-cards.py', run_name='__main__')\" --selftest",
   "fail_marker": "FAIL ",
   "pass_marker": "ok   ",
   "mutants": [
     {
-      "name": "点呼の行を、 押すと箱の言い方が混じる前の形に戻す",
+      "name": "出した直後 (3 分) でも箱に回す",
       "pairs": [
         [
-          "press = \"押すと始まります\" if len(near) == 1 else \"押すか「全部起こして」 で始まります\"",
-          "press = \"押すか「起こして」 の一言で起こします\""
+          "now - c[\"ts\"] < FLOW_MIN_SECONDS:",
+          "now - c[\"ts\"] < 0:"
         ]
       ],
       "expect_fail": [
-        "card 1 枚の止める文: 起こす方法は「押す」 だけ",
-        "card 2 枚の止める文: 「押すか「全部起こして」」",
-        "そばの card と流れた card が混じる"
+        "出して 3 分たっていない → 量が積もっても"
       ],
       "expect_pass": [
-        "card がこの turn に出ていて、 箱でも起こすかを聞いた → 箱の問いを外させる",
-        "「あとで」 と答えた card → 出し直さず、 箱でも聞かせない"
+        "流れた (後の返事の量) → 取り下げさせ",
+        "出した turn の中で後ろに長く積もっても"
       ]
     },
     {
-      "name": "上に流れたまま残る card を見ない",
+      "name": "後の返事の量を見ない",
       "pairs": [
         [
-          "    return reissue_due(entries, chs) + [ch",
-          "    return [ch"
+          "    if n >= FLOW_CHARS:\n",
+          "    if n >= 10 ** 9:\n"
         ]
       ],
       "expect_fail": [
-        "流れたまま残る turn (1 枚) → 箱で聞かせ",
-        "流れたまま残る turn (2 枚)",
-        "出し直しの差し戻しが出ないまま続きの Stop に来た",
-        "そばの card と流れた card が混じる"
+        "流れた (後の返事の量) → 取り下げさせ"
       ],
       "expect_pass": [
-        "出し直しが 2 回断られた",
-        "card がこの turn に出ていて、 箱でも起こすかを聞いた → 箱の問いを外させる"
+        "流れた (出してからの時間)",
+        "流れた (card の後に本人が話した)"
       ]
     },
     {
-      "name": "出し直しが断られた card を見ない",
+      "name": "出してからの時間を見ない",
       "pairs": [
         [
-          ">= REFUSED_MAX]",
-          ">= 99]"
+          "now - c[\"ts\"] >= FLOW_SECONDS:",
+          "now - c[\"ts\"] >= 10 ** 9:"
         ]
       ],
       "expect_fail": [
-        "出し直しが 2 回断られた"
+        "流れた (出してからの時間)"
       ],
       "expect_pass": [
-        "出し直しが 1 回断られた",
-        "流れたまま残る turn (1 枚) → 箱で聞かせ"
+        "流れた (後の返事の量) → 取り下げさせ",
+        "流れた (card の後に本人が話した)"
       ]
     },
     {
-      "name": "1 回断られただけで箱に回す",
+      "name": "card の後の本人の発言を見ない",
       "pairs": [
         [
-          "REFUSED_MAX = 2 ",
-          "REFUSED_MAX = 1 "
-        ]
-      ],
-      "expect_fail": [
-        "出し直しが 1 回断られた"
-      ],
-      "expect_pass": [
-        "流れたまま残る turn (1 枚) → 箱で聞かせ"
-      ]
-    },
-    {
-      "name": "別件の問いも card の問いと読む",
-      "pairs": [
-        [
-          "(?:card|カード)(?!に).*(?:起こし|押し)(?:て|ます)",
-          "ますか|ですか"
-        ]
-      ],
-      "expect_fail": [
-        "箱の問いが別件 → 外させない",
-        "箱の問いの読み分け"
-      ],
-      "expect_pass": [
-        "card がこの turn に出ていて、 箱でも起こすかを聞いた → 箱の問いを外させる"
-      ]
-    },
-    {
-      "name": "一番下に出せなかった card の行にも「押す」 を書く",
-      "pairs": [
-        [
-          "        tail = box\n",
-          "        tail = press + box\n"
-        ]
-      ],
-      "expect_fail": [
-        "流れたまま残る turn (1 枚) → 箱で聞かせ"
-      ],
-      "expect_pass": [
-        "card 1 枚の止める文: 起こす方法は「押す」 だけ"
-      ]
-    },
-    {
-      "name": "card を経ずに直接起こしたものも断られたと数える",
-      "pairs": [
-        [
-          " and not text.lstrip().startswith(\"Started session\")",
+          "    if any(o > c[\"row\"] for o in owners):\n        return \"card の後に本人が話した\"\n",
           ""
         ]
       ],
       "expect_fail": [
-        "取り下げた後に直接起こした → 断られた回数に数えない"
+        "流れた (card の後に本人が話した)"
       ],
       "expect_pass": [
-        "出し直しが 2 回断られた"
+        "流れた (後の返事の量) → 取り下げさせ",
+        "流れた (出してからの時間)"
+      ]
+    },
+    {
+      "name": "今の turn に出した card も流れたと数える",
+      "pairs": [
+        [
+          "if ch[\"status\"] != \"pending\" or c[\"row\"] >= current_turn_start(entries):",
+          "if ch[\"status\"] != \"pending\":"
+        ]
+      ],
+      "expect_fail": [
+        "出した turn の中で後ろに長く積もっても"
+      ],
+      "expect_pass": [
+        "流れた (後の返事の量) → 取り下げさせ"
+      ]
+    },
+    {
+      "name": "わざと取り下げた印 ([聞かない]) を見ない",
+      "pairs": [
+        [
+          "    if SKIP_MARK in reason:\n        return False\n",
+          ""
+        ]
+      ],
+      "expect_fail": [
+        "わざと取り下げた ([聞かない]) → 聞かせない"
+      ],
+      "expect_pass": [
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
+      ]
+    },
+    {
+      "name": "差し戻しが名指した取り下げを、 印が無ければ数えない",
+      "pairs": [
+        [
+          "    return any(r < row and c[\"task_id\"] in _text_of(entries[r]) for r in flow_rows)\n",
+          "    return False\n"
+        ]
+      ],
+      "expect_fail": [
+        "reason の印を書き忘れても"
+      ],
+      "expect_pass": [
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
+      ]
+    },
+    {
+      "name": "直接起こした仕事を始まったと数えない",
+      "pairs": [
+        [
+          "or tid in board_done or c[\"direct_start\"]:",
+          "or tid in board_done:"
+        ]
+      ],
+      "expect_fail": [
+        "箱の「起こして」 で起こした turn → 黙る"
+      ],
+      "expect_pass": [
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
+      ]
+    },
+    {
+      "name": "別件の問いへの「あとで」 も card の答えにする",
+      "pairs": [
+        [
+          " and _answer_covers(entries, o, group, names) for o in later_rows",
+          " for o in later_rows"
+        ]
+      ],
+      "expect_fail": [
+        "別件の問いへの「あとで」 → 待っている仕事の答えにしない"
+      ],
+      "expect_pass": [
+        "箱の「あとで」 → 黙る"
+      ]
+    },
+    {
+      "name": "名前を挙げた問いへの「起こして」 を、 ほかの card にも掛ける",
+      "pairs": [
+        [
+          "    if short_name(group[-1][\"title\"])[:12] in ask:\n",
+          "    if True:\n"
+        ]
+      ],
+      "expect_fail": [
+        "箱が名前を挙げて聞いた「起こして」 → その仕事だけを起こさせる"
+      ],
+      "expect_pass": [
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
+      ]
+    },
+    {
+      "name": "断られた直後にも聞き直す",
+      "pairs": [
+        [
+          "    return bool(late) and refused_tries(entries, ch, late[0] - 1) > 0\n",
+          "    return False\n"
+        ]
+      ],
+      "expect_fail": [
+        "断られた直後の turn → まだ聞き直さない"
+      ],
+      "expect_pass": [
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
+      ]
+    },
+    {
+      "name": "直接起こした後に残った card を見ない",
+      "pairs": [
+        [
+          "if not c.get(\"direct_start\") and (not pressed_rows",
+          "if (not pressed_rows"
+        ]
+      ],
+      "expect_fail": [
+        "card を残したまま直接起こした → 残った card を取り下げさせる"
+      ],
+      "expect_pass": [
+        "押された後に出た同じ依頼の card → 取り下げさせ"
+      ]
+    },
+    {
+      "name": "待っている依頼を見張りに拾い直させる",
+      "pairs": [
+        [
+          "    ids |= {ch[\"request_id\"] for ch in waiting_chains(chains(entries, now, use_app_records, cs=cs))}\n",
+          ""
+        ]
+      ],
+      "expect_fail": [
+        "取り下げて答えを待っている依頼は、 見張りが拾い直さない側"
+      ],
+      "expect_pass": [
+        "押されていない card の request id を引く"
+      ]
+    },
+    {
+      "name": "一部の仕事だけを聞く箱で足りたことにする",
+      "pairs": [
+        [
+          "    return bool(hit) and (len(hit) == len(names) or not every)\n",
+          "    return bool(hit)\n"
+        ]
+      ],
+      "expect_fail": [
+        "2 件待っているのに 1 件だけ聞く箱 → 2 件とも聞かせる"
+      ],
+      "expect_pass": [
+        "取り下げたのに箱で聞いていない → 続きの Stop で聞かせる"
       ]
     }
   ]

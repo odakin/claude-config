@@ -1,12 +1,12 @@
-"""pending_cards.py — この session が出した card (`start_session` の提案) を、 同じ依頼の出し直しを 1 本に結んで数え、 押されていないもの・前の turn に出したまま返事の上に流れたもの (一番下に出し直す card) を会話記録と desktop app の記録から引く部品 (点呼と出し直しの Stop hook と、 card を出した依頼を拾い直す見張りが、 同じ述語で読む)
+"""pending_cards.py — この session が出した card (`start_session` の提案) を同じ依頼ごとに結び、 押されていないもの・返事の上に流れたもの (取り下げて締めの箱で聞く card)・取り下げて箱の答えを待っているものを、 会話記録と desktop app の記録から引く部品 (点呼の Stop hook と、 card を出した依頼を拾い直す見張りが、 同じ述語で読む)
 
 なぜ (正本 = conventions/multi-session-coordination.md#pending-card-rollcall):
   自動の知らせや別の session の message で始まった turn では worker を直接起こせず、 card しか出せない。 card は
-  出した時点の会話の中にだけ描かれ、 その後に返事が積もると最新の返事から上に流れて見えなくなる (実測)。 だから
-  押されていない card は turn の終わりごとに取り下げて一番下に出し直し、 点呼の 1 行も書く。 card が一番下に在れば
-  本人は押すだけで起こせるので、 締めの箱では起こすかを聞かない (同じことを 2 か所で聞くと、 2 つめの答えは、 もう
-  始まった窓への空振りになる = 実測)。 箱で聞くのは、 一番下に出せなかった card だけ。
-  本人が「あとで」 と言った card と、 最初に出してから 7 日を過ぎた card は出し直さない。
+  出した時点の会話の中にだけ描かれ、 その後に返事が積もると最新の返事から上に流れて見えなくなる (実測)。 一番下に
+  出し直しても、 その後の返事と追記でまた流れる。 画面の下に固定で出るのは締めの箱 (wrap_up) だけ。 だから、 流れた card は
+  取り下げ、 締めの箱で「始めますか？」 と聞く。 取り下げてから聞くので、 押せる所はいつも 1 つ = 同じことを 2 か所で
+  聞かない (2 か所で聞くと、 2 つめの答えはもう始まった窓への空振りになる = 実測)。
+  出した直後 (まだ流れていない card) と、 押した直後・箱で「起こして」 と答えた直後には聞かない。
 
 述語:
   - card = `start_session` (旧 `spawn_task`) の結果の `Proposed "<題>" (task_id: task_…)`。 題・時刻・元の入力・
@@ -26,16 +26,22 @@
   - 掲示板で引き受け済み = card の hand-off 文が名指す request に、 誰かの claim・submit・accept・abandoned・done が
     在る (最後が release なら戻る)。 掲示板は `<base>/*/events` と `<base>/*/board/events` (`<base>` = この repo の親)
     か env PENDING_CARDS_BOARD_ROOTS (`:` 区切り)。
-  - 鎖の状態 = started (どれかの card が押された・掲示板で引き受け済み) / withdrawn (最後の card が取り下げ) /
-    expired (最初の card から 7 日) / later (最初の card の後に本人が「あとで」) / pending (それ以外 = 点呼に載せる)。
-  - 出し直す鎖 = pending で、 最後の card が今の turn より前の turn に出たもの。 今の turn = 最後の turn を始めた
-    user の行から (tool_result を運ぶ行と Stop hook の差し戻しは turn を始めない)。
-  - 取り下げたまま = 点呼の差し戻し (REISSUE_HEAD を含む Stop hook の差し戻し) がその card の id を名指した後に
-    取り下げ、 同じ鎖の新しい card が無い鎖 (出し直しを落とした)。
-  - 一番下に出せなかった鎖 (箱で聞く) = 続きの Stop (どれかの hook の差し戻しの後の Stop) の時点で、 前の turn の card が
-    上に流れたまま残っている鎖 (取り下げが通らなかった・差し戻しに従わなかった・差し戻しが出なかった) と、 取り下げた後の
-    出し直しが REFUSED_MAX 回断られた鎖。 わざと取り下げた鎖 (出し直しを試していない) は入らない。
-  - 箱が card を起こすかを聞いている = 今の turn の最後の `wrap_up` の ask が BOX_ASKS_CARD に当たる。
+  - 鎖の状態 = started (どれかの card が押された・同じ依頼を直接起こした・掲示板で引き受け済み) / waiting (流れたので
+    取り下げ、 箱の答えを待っている) / withdrawn (わざと取り下げた) / expired (最初の card から 7 日) / later (最初の card の
+    後に本人が「あとで」) / pending (それ以外 = 点呼に載せる)。
+  - 流れた card (flow_reason) = 今の turn より前の turn に出した押されていない card のうち、 出してから FLOW_MIN_SECONDS を
+    過ぎ、 (1) その後に本人が話した (2) その後の返事の字数が FLOW_CHARS 以上 (3) 出してから FLOW_SECONDS 以上、 のどれか。
+    今の turn に出した card と、 出して間もない card は、 後ろにどれだけ積もっても流れたと数えない (出した直後の
+    2 度聞きを避ける)。 今の turn = 最後の turn を始めた user の行から
+    (tool_result を運ぶ行と Stop hook の差し戻しは turn を始めない)。
+    線の根拠 = 押された card の記録: 9 割は出してから 8 分余り・後ろの返事 1,100 字ほどまでに押され、 1,500 字を越えてから
+    押されたのは数 % (実測)。 量と時間の線はその外側に引く = 押そうとしている間に引っ込めない。
+  - waiting = 点呼の差し戻し (FLOW_HEAD の段) が名指した card を取り下げたか、 取り下げの reason に ASK_MARK を書いたもの。
+    reason に SKIP_MARK (`[聞かない]`) が在れば withdrawn (別の窓に頼み直したなど、 わざと取り下げた)。
+  - 本人の「起こして」 (said_start) = 今の turn の本人の発言が START_WORDS の形で、 その前の箱が別件を聞いていないもの。
+    「あとで」 も同じく、 直前の箱が別件を聞いていたなら card への答えと数えない。
+  - 箱が card の件を聞いている (asks_about) = 今の turn の最後の `wrap_up` の ask が「始めますか・起こしますか・押しますか」 の
+    形で、 「待っている仕事」 か card の語か、 鎖の仕事の名前を含む。
   - 2 人目になる card = 同じ鎖の card が押された後に出た、 まだ押されていない card (取り下げの結果を読む前に出し直し、
     取り下げが押されていた返事だった形)。 題か prompt に `[再起票]` があれば数えない (本人が 2 つ目を求めた)。
   - 本人の発言 = user の行のうち `origin.kind == "human"` (自動の知らせ = task-notification・別の session の message
@@ -132,19 +138,29 @@ TASK_ID = re.compile(r"task_[0-9a-zA-Z]+")
 REQUEST = re.compile(r"request `(\d{8}T\d{6}Z-[a-z]+-[0-9a-f]{6})`")
 EXPIRE_SECONDS = 7 * 86400
 ROLLCALL_MARK = "🃏 押されていない card"
-REISSUE_HEAD = "🔁 押されていない card を一番下に出し直す"
-STUCK_HEAD = "🗳 一番下に出せなかった card は、 締めの箱で起こすかを聞く"
+WAITING_MARK = "🃏 待っている仕事"
+FLOW_HEAD = "⬆️ 返事の上に流れた card を取り下げて、 締めの箱で聞く"
+ASK_HEAD = "🗳 待っている仕事を、 締めの箱で聞く"
 DOUBLE_HEAD = "🗳 締めの箱から、 card を起こすかの問いを外す"
-REFUSED_MAX = 2   # 取り下げた後の出し直しがこの回数断られたら、 出し直しを求めるのをやめて箱で聞く
-# 箱の問いが「card を起こすか・押すか」 か。 「…を card にして起こしますか」 (やり方の問い) は card の後の「に」 で外す。
-# 過去の箱の問いを流して、 当たる形と当たらない形を確かめた。 card の語の無い問い (「甲の worker を起こしますか」) は、 card を
-# 経ずに起こす問いと区別できないので見ない
-BOX_ASKS_CARD = re.compile(r"(?:card|カード)(?!に).*(?:起こし|押し)(?:て|ます)", re.I | re.S)
+START_HEAD = "▶️ 本人が「起こして」 と答えた仕事を起こす"
+ASK_MARK = "[箱で聞く]"
+SKIP_MARK = "[聞かない]"
+FLOW_CHARS = 1500     # 冒頭の「流れた card」 の線 (押された card の記録から引いた)
+FLOW_SECONDS = 600
+FLOW_MIN_SECONDS = 180   # 出した直後 = この間は、 流れていても箱に回さない (押された card の 4 分の 3 がこの間に押されていた)
+# 箱の問いが「card を起こすか・押すか・待っている仕事を始めるか」 か。 「…を card にして起こしますか」 (やり方の問い) は card の
+# 後の「に」 で外す。 過去の箱の問いを流して、 当たる形と当たらない形を確かめた。 card の語も仕事の名前も無い問い
+# (「甲の worker を起こしますか」) は、 card を経ずに起こす問いと区別できないので見ない
+ASK_VERB = re.compile(r"(?:始め|起こし|押し)(?:て|ます)")
+ASK_GENERIC = re.compile(r"(?:card|カード)(?!に).*(?:始め|起こし|押し)(?:て|ます)|待っている仕事", re.I | re.S)
+START_WORDS = re.compile(r"(?:(?:card|カード|仕事)を?)?(?:\d+(?:枚|件)とも|全部|ぜんぶ|両方)?を?(?:起こして|始めて|はじめて|起こす|始める)(?:ください)?",
+                         re.I)
 OVERRIDE = "[再起票]"
 LATER_WORDS = {"あとで", "あとで押す", "後で", "後で押す", "あとでおす"}
 SESSION_TOOLS = ("start_session", "spawn_task")
 DISMISS_TOOLS = ("dismiss_task",)
 BOX_TOOLS = ("wrap_up",)
+STARTED_REPLY = "Started session"   # card を経ずに直接起こした start_session の返事の書き出し
 
 
 def _blocks(e: dict) -> list:
@@ -365,6 +381,8 @@ def cards(entries: list[dict], now: float | None = None, use_app_records: bool =
     closed: set[str] = set()
     app_expired: set[str] = set()
     edited: set[str] = set()
+    reasons: dict[str, str] = {}
+    direct: list[tuple[int, str]] = []
     for i, e in enumerate(entries):
         if e.get("type") == "assistant":
             for b in _blocks(e):
@@ -390,8 +408,11 @@ def cards(entries: list[dict], now: float | None = None, use_app_records: bool =
                 pid = inp.get("proposal_id")
                 if pid and not b.get("is_error") and "error" not in text[:200].lower():
                     started.add(str(pid))
+                elif not pid and not b.get("is_error") and text.lstrip().startswith(STARTED_REPLY):
+                    direct.append((i, _key(str(inp.get("prompt") or ""), str(inp.get("title") or ""))))
             elif name.endswith(DISMISS_TOOLS):
                 tid = str(inp.get("task_id") or "")
+                reasons[tid] = str(inp.get("reason") or "")
                 kind = stamp_kind(e) if len(results) == 1 and TASK_ID.fullmatch(tid) else ""
                 if kind:   # 構造化した結果を先に読み、 文はもう無い側の期限切れの区別にだけ使う
                     if kind == "withdrawn":
@@ -428,7 +449,9 @@ def cards(entries: list[dict], now: float | None = None, use_app_records: bool =
     for tid, c in found.items():
         c["pressed"] = tid in started
         c["withdrawn_row"] = withdrawn.get(tid)
-        if tid in started or tid in board_done:
+        c["withdraw_reason"] = reasons.get(tid, "")
+        c["direct_start"] = any(r > c["row"] and k == c["key"] for r, k in direct)
+        if tid in started or tid in board_done or c["direct_start"]:
             c["status"] = "started"
         elif tid in withdrawn:
             c["status"] = "withdrawn"
@@ -445,16 +468,76 @@ def cards(entries: list[dict], now: float | None = None, use_app_records: bool =
     return out
 
 
+def _box_asks(entries: list[dict], lo: int, hi: int) -> list[str]:
+    """行 lo から hi の手前までの締めの箱 (wrap_up) の問いを、 出した順に (問いの無い箱は "")。"""
+    out = []
+    for e in entries[max(lo, 0):hi]:
+        if e.get("type") != "assistant":
+            continue
+        for b in _blocks(e):
+            if isinstance(b, dict) and b.get("type") == "tool_use" and str(b.get("name") or "").endswith(BOX_TOOLS):
+                inp = b.get("input") if isinstance(b.get("input"), dict) else {}
+                out.append(str(inp.get("ask") or ""))
+    return out
+
+
+def asks_about(ask: str, names: list[str], every: bool = False) -> bool:
+    """箱の問いが、 card の件 (「待っている仕事」・card の語・仕事の名前) を起こすかを聞いているか。 every = 名前で聞くなら
+    全部の仕事の名前を含むこと。"""
+    if not ask or not ASK_VERB.search(ask):
+        return False
+    if ASK_GENERIC.search(ask):
+        return True
+    hit = [n for n in names if n and n[:12] in ask]
+    return bool(hit) and (len(hit) == len(names) or not every)
+
+
+def _answer_covers(entries: list[dict], row: int, group: list[dict], names: list[str]) -> bool:
+    """本人の短い答え (row = 「起こして」「あとで」) が、 この依頼の card に掛かるか。 直前の箱の問いで決める: 問いの無い箱 =
+    点呼の行への答えなので全部 / 別件の問い = 掛からない / 仕事の名前を挙げた問い = その仕事だけ / 「待っている仕事」 = その時に
+    取り下げてあった仕事だけ (そばに在る card には掛けない) / card の語の問い = 全部。"""
+    asks = _box_asks(entries, 0, row)
+    ask = asks[-1] if asks else ""
+    if not ask or re.search("全部|ぜんぶ", _owner_words(entries[row])):
+        return _box_was_ours(entries, row, names)
+    if not asks_about(ask, names):
+        return False
+    if short_name(group[-1]["title"])[:12] in ask:
+        return True
+    if "待っている仕事" in ask:
+        return any(c.get("withdrawn_row") is not None and c["withdrawn_row"] < row for c in group)
+    return bool(ASK_GENERIC.search(ask))
+
+
+def _box_was_ours(entries: list[dict], row: int, names: list[str]) -> bool:
+    """本人の発言 (row) の前の最後の箱が、 別件を聞いていなかったか (問いが無いか、 card の件を聞いていた)。"""
+    asks = _box_asks(entries, 0, row)
+    return not asks or not asks[-1] or asks_about(asks[-1], names)
+
+
+def _asked_withdrawal(entries: list[dict], c: dict, flow_rows: list[int]) -> bool:
+    """箱で聞くために取り下げた card か (わざと取り下げたのでなく)。"""
+    reason = c.get("withdraw_reason") or ""
+    if SKIP_MARK in reason:
+        return False
+    if ASK_MARK in reason:
+        return True
+    row = c.get("withdrawn_row")
+    return any(r < row and c["task_id"] in _text_of(entries[r]) for r in flow_rows)
+
+
 def chains(entries: list[dict], now: float | None = None, use_app_records: bool = True,
            app_until: float | None = None, cs: list[dict] | None = None) -> list[dict]:
     """同じ依頼の card を 1 本に結んだ鎖の一覧。 各要素 = {key, name, request_id, cards (出した順), latest,
-    origin_ts, status}。 status = started / withdrawn / closed / expired / later / edited / pending。"""
+    origin_ts, status}。 status = started / withdrawn / waiting / closed / expired / later / edited / pending。"""
     now = time.time() if now is None else now
     cs = cards(entries, now, use_app_records, app_until) if cs is None else cs
     by: dict[str, list[dict]] = {}
     for c in cs:
         by.setdefault(c["key"], []).append(c)
+    names = [short_name(c["title"]) for c in cs]
     later_rows = [o for o in owner_rows(entries) if _owner_words(entries[o]) in LATER_WORDS]
+    flow_rows = feedback_rows(entries, FLOW_HEAD)
     out = []
     for key, group in by.items():
         group.sort(key=lambda c: c["row"])
@@ -462,14 +545,16 @@ def chains(entries: list[dict], now: float | None = None, use_app_records: bool 
         origin = first["ts"] or 0.0
         if any(c["status"] == "started" for c in group):
             st = "started"
-        elif latest["status"] == "withdrawn":
+        elif latest["status"] == "withdrawn" and not _asked_withdrawal(entries, latest, flow_rows):
             st = "withdrawn"
         elif latest["status"] == "closed":
             st = "closed"
         elif latest["status"] == "expired" or (origin and now - origin > EXPIRE_SECONDS):
             st = "expired"
-        elif any(o > first["row"] for o in later_rows):
+        elif any(o > first["row"] and _answer_covers(entries, o, group, names) for o in later_rows):
             st = "later"
+        elif latest["status"] == "withdrawn":
+            st = "waiting"
         elif latest["status"] == "edited":
             st = "edited"
         else:
@@ -491,27 +576,50 @@ def edited_chains(chs: list[dict]) -> list[dict]:
     return [ch for ch in chs if ch["status"] == "edited"]
 
 
-def reissue_due(entries: list[dict], chs: list[dict]) -> list[dict]:
-    """一番下に出し直す鎖 = 点呼に載せる鎖のうち、 最後の card が今の turn より前の turn に出たもの (編集された card は除く)。"""
-    start = current_turn_start(entries)
-    return [ch for ch in chs if ch["status"] == "pending" and ch["latest"]["row"] < start]
+def flow_reason(entries: list[dict], ch: dict, now: float, owners: list[int]) -> str:
+    """最後の card が返事の上に流れたなら、 その理由 ("" = まだ流れていない)。 今の turn に出した card は数えない。"""
+    c = ch["latest"]
+    if ch["status"] != "pending" or c["row"] >= current_turn_start(entries):
+        return ""
+    if c["ts"] and now - c["ts"] < FLOW_MIN_SECONDS:
+        return ""
+    if any(o > c["row"] for o in owners):
+        return "card の後に本人が話した"
+    n = chars_after(entries, c["row"])
+    if n >= FLOW_CHARS:
+        return f"card の後に返事が {n} 字積もった"
+    if c["ts"] and now - c["ts"] >= FLOW_SECONDS:
+        return f"出してから {int((now - c['ts']) // 60)} 分たった"
+    return ""
+
+
+def chars_after(entries: list[dict], row: int) -> int:
+    """行 row より後の、 本人に見える返事の字数。"""
+    return sum(len(b.get("text") or "") for e in entries[row + 1:] if e.get("type") == "assistant"
+               for b in _blocks(e) if isinstance(b, dict) and b.get("type") == "text")
+
+
+def waiting_chains(chs: list[dict]) -> list[dict]:
+    """取り下げて箱の答えを待っている鎖。"""
+    return [ch for ch in chs if ch["status"] == "waiting"]
 
 
 def to_withdraw(ch: dict) -> list[dict]:
-    """出し直すときに取り下げる card (その鎖の、 押されていない・取り下げていない・期限の内の card 全部)。"""
+    """取り下げる card (その鎖の、 押されていない・取り下げていない・期限の内の card 全部)。"""
     return [c for c in ch["cards"] if c["status"] == "pending"]
 
 
 def second_worker_cards(chs: list[dict], now: float | None = None) -> list[dict]:
-    """押すと同じ依頼の 2 人目になる card = 同じ鎖の card が押された後に出た、 押されていない card。"""
+    """押すと同じ依頼の 2 人目になる card = 同じ鎖の card が押された後に出た押されていない card と、 同じ依頼を直接起こした
+    (proposal_id を渡さずに start_session した) 後も残っている card。"""
     now = time.time() if now is None else now
     out = []
     for ch in chs:
         pressed_rows = [c["row"] for c in ch["cards"] if c.get("pressed")]
-        if not pressed_rows:
-            continue
         for c in ch["cards"]:
-            if c.get("pressed") or c.get("withdrawn_row") is not None or c["row"] < min(pressed_rows):
+            if c.get("pressed") or c.get("withdrawn_row") is not None:
+                continue
+            if not c.get("direct_start") and (not pressed_rows or c["row"] < min(pressed_rows)):
                 continue
             if c.get("status") in ("closed", "expired"):
                 continue    # 本人が閉じた・app に無い・期限切れ = もう押せない (取り下げを求め続けない)
@@ -529,80 +637,59 @@ def feedback_rows(entries: list[dict], head: str, since: int = -1) -> list[int]:
     return [i for i, e in enumerate(entries) if i > since and _is_stop_feedback(e) and head in _text_of(e)]
 
 
-def reissue_feedback_rows(entries: list[dict], since: int = -1) -> list[int]:
-    """点呼の差し戻し (この hook が出した出し直しの指示) の行。"""
-    return feedback_rows(entries, REISSUE_HEAD, since)
-
-
-def dropped_chains(entries: list[dict], chs: list[dict], now: float | None = None) -> list[dict]:
-    """出し直しを落とした鎖 = 今の turn の点呼の差し戻しが名指した card を取り下げ、 同じ鎖の新しい card が無いもの。"""
-    now = time.time() if now is None else now
+def said_start(entries: list[dict], names: list[str], owners: list[int]) -> int | None:
+    """今の turn に本人が「起こして」 と答えた行 (card の件への答えと読めるものだけ)。 無ければ None。"""
     start = current_turn_start(entries)
-    fb = reissue_feedback_rows(entries, start)
-    if not fb:
-        return []
-    named: dict[str, int] = {}
-    for r in fb:
-        for t in TASK_ID.findall(_text_of(entries[r])):
-            named.setdefault(t, r)
-    out = []
-    for ch in chs:
-        if ch["status"] != "withdrawn":
-            continue
-        last = ch["latest"]
-        r = named.get(last["task_id"])
-        if r is not None and last.get("withdrawn_row") is not None and last["withdrawn_row"] > r:
-            if not (ch["origin_ts"] and now - ch["origin_ts"] > EXPIRE_SECONDS):
-                out.append(ch)
-    return out
+    for o in reversed([o for o in owners if o >= start]):
+        words = re.sub(r"[\s「」。、!！.]", "", _owner_words(entries[o]))
+        if START_WORDS.fullmatch(words) and _box_was_ours(entries, o, names):
+            return o
+    return None
 
 
-def refused_reissues(entries: list[dict], ch: dict) -> int:
-    """最後の card を取り下げた後に、 同じ依頼の card を出そうとして出なかった回数 (app か hook が断った。 card を経ずに
-    直接起こした「Started session」 は数えない)。"""
-    row = ch["latest"].get("withdrawn_row")
-    if row is None:
-        return 0
+def refused_tries(entries: list[dict], ch: dict, since: int) -> int:
+    """行 since より後に、 この依頼を起こそう・card を出そうとして、 どちらも出なかった回数 (app か hook が断った)。"""
+    ids = {c["task_id"] for c in ch["cards"]}
     tried: set[str] = set()
     n = 0
-    for e in entries[row + 1:]:
+    for e in entries[since + 1:]:
         for b in _blocks(e):
             if not isinstance(b, dict):
                 continue
             if b.get("type") == "tool_use" and str(b.get("name") or "").endswith(SESSION_TOOLS):
                 inp = b.get("input") if isinstance(b.get("input"), dict) else {}
-                if not inp.get("proposal_id") and _key(str(inp.get("prompt") or ""), str(inp.get("title") or "")) == ch["key"]:
+                if inp.get("proposal_id") in ids or (not inp.get("proposal_id") and ch["key"] == _key(
+                        str(inp.get("prompt") or ""), str(inp.get("title") or ""))):
                     tried.add(str(b.get("id")))
             elif b.get("type") == "tool_result" and str(b.get("tool_use_id")) in tried:
                 text = _result_text(b)
-                if not PROPOSED.search(text) and not text.lstrip().startswith("Started session"):
+                if not PROPOSED.search(text) and not text.lstrip().startswith(STARTED_REPLY):
                     n += 1
     return n
 
 
-def stuck_chains(entries: list[dict], chs: list[dict], now: float | None = None) -> list[dict]:
-    """一番下に出せなかった鎖 (続きの Stop で読む) = 前の turn の card が上に流れたまま残るものと、 出し直しが断られたもの。"""
-    return reissue_due(entries, chs) + [ch for ch in dropped_chains(entries, chs, now)
-                                        if refused_reissues(entries, ch) >= REFUSED_MAX]
+def just_refused(entries: list[dict], ch: dict, now: float) -> bool:
+    """「起こして」 と答えた仕事を起こそうとして断られてから、 FLOW_SECONDS たっていないか (直後に同じ問いを出さない)。"""
+    row = ch["latest"].get("withdrawn_row")
+    if row is None:
+        return False
+    late = [i for i, e in enumerate(entries) if i > row and _ts(e) and now - _ts(e) < FLOW_SECONDS]
+    return bool(late) and refused_tries(entries, ch, late[0] - 1) > 0
 
 
-def box_asks_card(entries: list[dict]) -> bool:
-    """今の turn の最後の締めの箱 (wrap_up) が、 card を起こすかを聞いているか。"""
-    ask = ""
-    for e in entries[max(current_turn_start(entries), 0):]:
-        if e.get("type") != "assistant":
-            continue
-        for b in _blocks(e):
-            if isinstance(b, dict) and b.get("type") == "tool_use" and str(b.get("name") or "").endswith(BOX_TOOLS):
-                inp = b.get("input") if isinstance(b.get("input"), dict) else {}
-                ask = str(inp.get("ask") or "")
-    return bool(BOX_ASKS_CARD.search(ask))
+def box_ask(entries: list[dict]) -> str:
+    """今の turn の最後の締めの箱の問い (箱が無い・問いが無いなら "")。"""
+    asks = _box_asks(entries, current_turn_start(entries), len(entries))
+    return asks[-1] if asks else ""
 
 
 def pending_request_ids(entries: list[dict], now: float | None = None, use_app_records: bool = True) -> set[str]:
-    """押されていない card の hand-off 文が名指す掲示板の request id (見張りが拾い直さない依頼)。"""
-    return {c["request_id"] for c in cards(entries, now, use_app_records)
-            if c["status"] in ("pending", "edited") and c.get("request_id")}
+    """押されていない card と、 取り下げて箱の答えを待っている card の hand-off 文が名指す掲示板の request id (起こす手配は
+    本人の答えを待っている = 見張りが拾い直さない依頼)。"""
+    cs = cards(entries, now, use_app_records)
+    ids = {c["request_id"] for c in cs if c["status"] in ("pending", "edited")}
+    ids |= {ch["request_id"] for ch in waiting_chains(chains(entries, now, use_app_records, cs=cs))}
+    return {r for r in ids if r}
 
 
 def request_thread(rid: str) -> str | None:
@@ -624,26 +711,28 @@ def pending_threads(entries: list[dict], now: float | None = None, use_app_recor
     return out
 
 
-def rollcall_line(near: list[dict], stuck: list[dict] | None = None) -> str:
-    """点呼の 1 行。 起こす方法は card 1 枚につき 1 か所だけに書く: near (返事のそばに在る) = この行、 stuck (一番下に
-    出せなかった) = 締めの箱。"""
-    def names(chs):
-        return "・".join(ch["name"] for ch in chs)
-    stuck = stuck or []
-    press = "押すと始まります" if len(near) == 1 else "押すか「全部起こして」 で始まります"
-    box = "一番下に出せなかったので、 起こすかは下の箱で聞きます"
-    if not stuck:
-        tail = press
-    elif not near:
-        tail = box
-    else:
-        tail = f"{names(near)} は{press}。 {names(stuck)} は{box}"
-    return f"{ROLLCALL_MARK} {len(near) + len(stuck)} 枚: {names(list(near) + list(stuck))} — {tail}"
+def rollcall_line(near: list[dict]) -> str:
+    """まだ流れていない card の点呼の 1 行 (起こす方法は「押す」 だけ)。"""
+    tail = "押すと始まります" if len(near) == 1 else "押すか「全部起こして」 で始まります"
+    return f"{ROLLCALL_MARK} {len(near)} 枚: {'・'.join(ch['name'] for ch in near)} — {tail}"
 
 
-def has_rollcall(text: str, n: int) -> bool:
+def waiting_line(waiting: list[dict]) -> str:
+    """箱の問いが別件で埋まった turn に、 返事の終わりに書く 1 行 (箱で聞ける turn には書かない = 聞く所は 1 か所)。"""
+    return f"{WAITING_MARK} {len(waiting)} 件: {'・'.join(ch['name'] for ch in waiting)} — 「起こして」 の一言で始まります"
+
+
+def waiting_ask(waiting: list[dict]) -> str:
+    """箱の問い (wrap_up の ask は 100 字まで)。"""
+    if len(waiting) == 1:
+        return f"{waiting[0]['name'][:90]}を始めますか？"
+    ask = f"待っている仕事 {len(waiting)} 件 ({'・'.join(ch['name'] for ch in waiting)}) を始めますか？"
+    return ask if len(ask) <= 100 else f"待っている仕事 {len(waiting)} 件を始めますか？"
+
+
+def has_rollcall(text: str, n: int, mark: str = ROLLCALL_MARK, unit: str = "枚") -> bool:
     for line in (text or "").splitlines():
-        if ROLLCALL_MARK in line and re.search(rf"(?<!\d){n}\s*枚", line):
+        if mark in line and re.search(rf"(?<!\d){n}\s*{unit}", line):
             return True
     return False
 
