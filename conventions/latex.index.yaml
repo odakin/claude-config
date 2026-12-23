@@ -118,6 +118,9 @@ sections:
   - id: bst-misc-without-year
     level: 2
     title: "JHEP.bst の `@misc` は、 年を外すと題を引用符とピリオドで閉じる — 未発表のノートで年が 2 回出るときの直し方"
+  - id: bst-article-without-journal
+    level: 2
+    title: "JHEP.bst は、 `journal` の無い `@article` の番号と年を黙って捨てる — 報告書 (設計報告書・yellow report など) の書誌"
   - id: figure-table-shared-counter
     level: 2
     title: "図と表を 1 本の通し番号にする (jsclasses・ltjsbook)"
