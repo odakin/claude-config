@@ -124,6 +124,8 @@ for i, p in enumerate(d):
 
 記号も見る: 頁を 1 枚ずつ、 その頁に定義も、 どの頁に定義があるかの一言も無い記号が残っていないか、 書き下せば収まる略号が無いか (規則と確かめ方の正本 = [`giving-talks.md#slide-symbols`](giving-talks.md#slide-symbols))。 これも組版の error に出ない。
 
+頁の番号も見る: 番号が 2 桁になる、 位置や囲みの幅を変えると、 番号が囲みや罫線の下に入ることがある。 隠れた番号も PDF の文字としては拾えるので、 文字を拾って「番号が在る」 と確かめても出ない (実測)。 全頁の番号の隅だけを切り出して 1 枚に並べて見るか、 番号の字の箱に他の字・図形が重ならないかを座標で調べる (PyMuPDF の `get_text("words")` と `get_drawings()`。 隠れのある版で検査が落ちるのを 1 回見る)。
+
 全頁を 1 枚に並べて見る = [`../scripts/pdf-contact-sheet.py`](../scripts/pdf-contact-sheet.py) `deck.pdf --cols 3` (頁をまたぐ揃い = 題の行数・余白・色の配分と、 どの頁がはみ出したかが一度に見える。 図の PDF の束も `figures/*.pdf` で並べられる。 透明な図は `--bg` の色の上)。 1 枚の一覧で気になった頁だけを上の snippet で大きく出す。 図の中の文字の大きさは一覧では判断しない = 原寸の頁で見る ([`matplotlib-figure-qa.md#draw-at-placed-size`](matplotlib-figure-qa.md#draw-at-placed-size))。
 
 ### <a id="replace-deck-in-use"></a>使っている最中のデッキを直して差し替える (実測)
