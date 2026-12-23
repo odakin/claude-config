@@ -4191,6 +4191,23 @@ instance = ai-collaboration `board/board_asks.py` の問いの段の最後の行
 
 ---
 
+## <a id="ci-only-check-misses-the-writer"></a>28. CI だけが回す検査は、 書いた者に届かない — 同じ答えになる形にして、 書いた者の commit で回す
+
+並列の session が push し続ける repo では、 CI の赤は書いた session でなく、 後から push した session の赤として見える。 書いた側は緑だと思って先へ進み、 後の側は自分の変更と関係が無いので直さない。 赤が続く間は、 新しく壊れた別の検査も同じ赤の中に隠れる (実測: 長く続いた赤を数えると、 ほとんどが同じ 4 種類のずれだった = 節の無い所を指す link・索引の作り直し忘れ・試験の宣言と code のずれ・承知の一覧に無い行。 どれも commit の時に分かるのに、 commit では警告だけか、 何も出なかった)。
+
+commit の段へ移すときの形 (どれか 1 つでも欠けると、 関係のない窓を止めるか、 CI と違う答えを出す):
+
+1. **作業ツリーでなく、 これから入る中身 (index) で判定する** — 並列の窓の未 commit の file が混ざると、 作業ツリーでは赤いのに CI では緑、 またはその逆になる。 index の中身を一時 dir に組んで、 CI と同じ検査をそのまま当てるのが簡単で確か。
+2. **この commit が作ったずれだけを止める** — HEAD に当てた答えと比べ、 前から在るずれは 1 行の警告にする。 前からのずれで止めると、 直す人でない窓が全部止まり、 逃げ道が習慣になる。
+3. **「違反」 と「検査が走らなかった」 の終了値を分ける** — 違反だけを止め、 故障は 1 行出して通す。 分けないと、 検査の故障で全部の repo の commit が止まる。 呼ぶ側は終了値と一緒に検査の見出しの行も見る (script が落ちた時の終了値 1 を違反と読まない)。
+4. **関わる file が無い commit では何もしない** — 検査ごとに 0.1 秒前後に収まるので、 段を足しても commit は重くならない。
+5. **承知の一覧で通すなら、 一覧は commit 済みの版で読む** — 手元に書いただけの承知で通すと、 一覧を push し忘れた回に CI だけが赤くなる = 元の形に戻る。
+6. **CI の側は残す** — hook の無い機械・逃げ道を使った commit・前から在るずれは、 CI だけが見る。
+
+**見分け方**: 赤い回を直した session と、 赤を作った session が違うことが続く。 直近の赤い回を 40 回ほど取って、 落ちた検査の名を数えると、 移すべきものが上から並ぶ。
+
+instance = `scripts/check-md-anchors.py --staged` / `scripts/generate-tree.py --check-staged` / `scripts/generate-dir-readme.py --check-staged` / `scripts/check-foil-teeth.py --staged` / `scripts/check-py-escapes.py --staged`。 近い原則 = 赤が新しい赤を隠す ([`debugging-discipline.md#red-hides-new-reds`](../conventions/debugging-discipline.md#red-hides-new-reds))。
+
 ## <a id="changelog"></a>変更履歴
 
 | 日付 | 変更 | 動機 |
@@ -4316,3 +4333,4 @@ instance = ai-collaboration `board/board_asks.py` の問いの段の最後の行
 | 2026-12-22 | §21.4 新設「規則の後に書かれた文も反対の既定を作る — 観察を書き添える commit が、 既定を決めてしまう」 (#later-text-contrary-default)、 §27 に「自分で書く理由の欄は、 理由を持っている失敗を止めない」 (#self-written-reason-is-not-a-gate) | 1 回の実験の都合を書き添えた commit が反対の既定まで決め、 一般の規則と名指しの手順の両方を読んだ agent が名指しの方に従った (実測)。 原因の見立ては「取り残し」 で、 文が入った時を引くと規則より後だった |
 | 2026-12-23 | §8.100 新設「正本と参照が揃っていても、 その層の観客の入口から辿れるとは限らない」 (#reachable-from-every-entry) | 正本・参照・生成した一覧が揃っていたのに、 個人層を持たない人の入口からはどの規約にも行き当たらなかった (実測)。 検査は「在る・切れていない」 までで、 観客の入口を外から試していなかった。 instance = conventions/INDEX.md / scripts/entry-reach-trial.py |
 | 2026-12-23 | §8.102 新設「短い答えを誘う合図は、 食い違いが見つからないことでなく、 一致の証拠で出す」 (#cue-on-proof-of-agreement) | 打ち消しの語だけを食い違いと数え、 おすすめが別のことを先にする問いにも「はい」 と誘った (検収で見つかった、 実測)。 instance = ai-collaboration board/board_asks.py |
+| 2026-12-24 | §28 新設「CI だけが回す検査は、 書いた者に届かない」 (#ci-only-check-misses-the-writer) | 長く続いた CI の赤のほとんどが、 commit の時に分かる 4 種類のずれだった (実測)。 書いた session は知らないまま進み、 後の session の赤として見えていた。 instance = check-md-anchors.py / generate-tree.py / generate-dir-readme.py / check-foil-teeth.py / check-py-escapes.py の --staged |

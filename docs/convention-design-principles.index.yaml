@@ -1065,6 +1065,10 @@ sections:
     legacy: "27"
     level: 2
     title: "27. 本人が載せると決めた物の道は、 検査そのものに持たせる — 「検査を全部外す」 だけの逃げ道は、 それを禁じる守りと組むと道が無くなる"
+  - id: ci-only-check-misses-the-writer
+    legacy: "28"
+    level: 2
+    title: "28. CI だけが回す検査は、 書いた者に届かない — 同じ答えになる形にして、 書いた者の commit で回す"
   - id: changelog
     level: 2
     title: "変更履歴"
