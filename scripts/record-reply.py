@@ -41,7 +41,14 @@ Gmail の読み = lib/gmail_read.py。
 使い方 (shim が option を足す):
   record-reply.py <対象> [--todo <id>] [--account <alias>] [--next "<次の一手>"] [--status <enum>]
                   [--summary "<3 行まで>"] [--slug <romaji>|--id <entry id>] [--ledger-for-new <name>] [--no-todo]
-                  [--replaces <鍵>] [--apply]
+                  [--summary-append "<1 行>"] [--replaces <鍵>] [--apply]
+  要約に足す (`--summary-append`): 中身のある要約の末尾に 1 行だけ足す (前の行は変えない)。 項目を持たない知らせの thread に
+  後の便が来たとき、 その中身を書く口 (`--summary` は空の要約しか埋めない)。 `--summary` と一緒には使わない。
+  相手の返事を待っていた項目 (`--reply-status "<待ちの status>=<次の status>"` を shim が渡したとき): 記録する最新の message が
+  相手発で、 項目の status が待ちのままなら、 `--status` を渡さない限り次の status に移す (= 番がこちらに移ったのに、 待ちの一覧にも
+  こちらの返事を待つ人の一覧にも出ない形を止める。 まだ相手を待つなら `--status <待ち>` と書く)。
+  添付の置き場 (`--refuse-temp-dir on` を shim が渡したとき): `--attachments-saved` が一時の dir (/tmp・/var/folders・scratchpad)
+  なら止める = その path が entry に残り、 後で開けない。
   現在地の鍵 (`--require-replaces on` を shim が渡したとき): 現在地のある項目を書く `--apply` は、 dry-run が見せる
   「上書きの鍵 = --replaces <8 桁>」 を求める。 鍵が無い・読んだ後に現在地が変わった = 書かずに exit 1、 ✗ の 1 行に
   今の現在地を全文出す (= 記憶から --next を書いて、 別の session が先に記録した手順を消す lost update を止める。 実測は
@@ -67,7 +74,8 @@ selftest (= 偽の Gmail + 2 台帳の fixture、 API に触らない): t1 legac
   返事でない message (新規・追送・転送) は --ctx-new-out / --ctx-new-in / t15 --relabel (相手の引き直し・下書きの
   行を外して印を戻す・Gmail に無い id は残す・他の field は不変・冪等) / t16 現在地を作る thread = 今回記録する最新を持つ thread /
   t17 途中で止まったらこの実行の書き込みを全部戻す / t18 1 つの entry に複数 thread の行 (別 thread の行が今回より
-  前 / 後の日付) = 索引は全行の日付順・印は全行の最新・既存の行を落とさない / t19 閉じた子の thread を辿る /
+  前 / 後の日付) = 索引は全行の日付順・印は全行の最新・既存の行を落とさない / t25 相手の返事で待ちの項目の status を移す・
+  要約に 1 行足す・一時の dir の添付を断る / t19 閉じた子の thread を辿る /
   t20 現在地の鍵 (鍵なし・古い鍵は止めて ✗ の行に現在地、 正しい鍵なら書く、 既定 off・空の現在地は止めない) /
   t21 空の要約 (印だけの要約は --summary で埋まる、 中身のある要約・inline の要約は変えない、 dry-run は知らせるだけ) /
   t22 結ぶ項目の決定欄 (`--decided-field`) を dry-run に全文出す・送った便を承認した本人の答え (`--asks-ledger` = 問いの台帳) が
@@ -160,6 +168,8 @@ class Config:
     attachment_save_hint: str = ""           # 添付を保存する command の形 ({account} / {mid} を埋める。 shim が渡す。 空 = 道具の名を出さない)
     same_sender_days: int = 0                # > 0 = 記録する thread の相手から届いた未記録の受信を、 受信箱のこの日数で並べる (lib/same_sender.py)
     same_sender_own_domains: tuple[str, ...] = ()   # 相手の照合で domain で引かない本人の所属 (shim が渡す)
+    reply_status: tuple[str, str] | None = None     # (待ちの status, 相手の返事を記録したら移す status)。 None = 移さない
+    refuse_temp_dir: bool = False                   # True = --attachments-saved の一時の dir を断る
 
     def tzinfo(self):
         if self.tz == "local":
@@ -421,6 +431,65 @@ def fill_summary_text(text: str, entry_id: str, summary: str) -> str:
     return "\n".join(lines)
 
 
+def append_summary_text(text: str, entry_id: str, line: str) -> str:
+    """既存の entry の要約の末尾に 1 行足す (純関数)。 前の行は 1 字も変えない (1 行の値は block に直して中身を保つ)。
+    空の要約 (印だけ) は fill_summary_text と同じに置き換える。 同じ行が在れば何もしない。"""
+    line = " ".join(line.split())
+    lines = text.split("\n")
+    b = find_block(lines, entry_id)
+    if not b or not line:
+        return text
+    sp = field_span(lines, b[0], b[1], "summary")
+    if not sp:
+        return fill_summary_text(text, entry_id, line)
+    raw = "\n".join(l[2:] if l.startswith("  ") else l for l in lines[sp[0]:sp[1]])
+    try:
+        old = str((_yaml_safe_load(raw) or {}).get("summary") or "")
+    except Exception:
+        return text
+    if old.strip() in ("", SUMMARY_PLACEHOLDER):
+        return fill_summary_text(text, entry_id, line)
+    if line in (l.strip() for l in old.splitlines()):
+        return text
+    if lines[sp[0]].split(":", 1)[1].strip() in ("|", "|-"):
+        end = sp[1]
+        while end > sp[0] + 1 and not lines[end - 1].strip():
+            end -= 1
+        lines[end:end] = [f"    {line}"]
+    else:
+        lines[sp[0]:sp[1]] = ["  summary: |"] + [f"    {l}" for l in old.strip().splitlines()] + [f"    {line}"]
+    return "\n".join(lines)
+
+
+TEMP_DIR_RE = re.compile(r"^(?:/private)?/(?:tmp|var/folders)(?:/|$)|/scratchpad(?:/|$)")
+
+
+def temp_dir_refusal(cfg: Config, d: Path) -> str | None:
+    """添付の保存先が一時の dir なら止める理由 (純関数)。 なぜ (実測): 一時の dir を渡した記録 3 件は、 その path がそのまま
+    entry に残り、 後で開けず手で直した。"""
+    if not cfg.refuse_temp_dir or not TEMP_DIR_RE.search(str(d)):
+        return None
+    return (f"--attachments-saved {d} は一時の dir = 後で消えて、 記録の path が開けなくなる。 最後の置き場 (案件の dir) に移して"
+            "から、 その dir を渡す (名前を付け替えてもよい = 中身の sha256 で照らす、 exit 1)")
+
+
+def status_after_reply(cfg: Config, todo: dict | None, plans: list[dict], given: str | None) -> str | None:
+    """相手の返事を記録するとき、 待ちのままの項目を移す先の status (純関数)。 移さないなら None。
+
+    なぜ (実測): 返事を記録しても status が待ちのまま残り、 こちらが返していないことが、 待ちの一覧 (相手が黙っている) にも
+    こちらの返事を待つ人の一覧にも出ず、 2 週間見落とした。 `--status` を渡した記録はその値が勝つ (まだ相手を待つなら待ちと書く)。"""
+    if given or not cfg.reply_status or not todo or not plans:
+        return None
+    waiting, after = cfg.reply_status
+    if str(todo.get("status") or "").strip() != waiting:
+        return None
+    p = context_plan(plans)
+    rec = [m for m in p["msgs"] if m["id"] in p["record"]]
+    if not rec or owner_from(rec[-1].get("from", ""), cfg.owner_tokens):
+        return None
+    return after
+
+
 def find_block(lines: list[str], entry_id: str) -> tuple[int, int] | None:
     starts = [i for i, l in enumerate(lines) if l.startswith("- id:")]
     for k, i in enumerate(starts):
@@ -546,7 +615,9 @@ def update_entry_text(cfg: Config, text: str, entry_id: str, msgs: list[dict], r
         edits.append((ins, ins, insert_lines))
     if todo_id and todo_id not in harvest_todo_refs(entry):
         rsp = field_span(lines, s, e, "related_todo")
-        if rsp:
+        if rsp and isinstance(entry.get("related_todo"), str):   # 1 行の文字列の欄は list に直してから足す (そのまま足すと YAML が壊れる)
+            edits.append((rsp[0], rsp[1], ["  related_todo:", f'    - {yaml_str(entry["related_todo"])}', f'    - "{todo_id}"']))
+        elif rsp:
             edits.append((rsp[1], rsp[1], [f'    - "{todo_id}"']))
         else:
             pos = None
@@ -951,6 +1022,9 @@ def attachments_decision(cfg: Config, args, atts: list[dict], fetch=None) -> tup
     d = Path(saved).expanduser()
     if not d.is_absolute():
         d = Path.cwd() / d if (Path.cwd() / d).is_dir() else cfg.root / d
+    temp = temp_dir_refusal(cfg, d)
+    if temp:
+        return None, temp, notes
     located = attachment_record.locate_in_dir(atts, d, fetch)
     missing = list(dict.fromkeys(str(a.get("filename") or "?") for a, s in zip(atts, located) if s is None))
     if missing:
@@ -1017,6 +1091,8 @@ def apply_plan(cfg: Config, p: dict, ledger: Ledger, todo_id: str | None, args, 
         new_text = update_entry_text(cfg, text, entry["id"], msgs, rec_ids, todo_id, add_thread=True, tid=tid)
         if args.summary and summary_is_empty(entry):
             new_text = fill_summary_text(new_text, entry["id"], args.summary)
+        if getattr(args, "summary_append", None):
+            new_text = append_summary_text(new_text, entry["id"], args.summary_append)
         if p.get("att_value"):
             new_text = set_attachments_text(new_text, entry["id"], p["att_value"])
         if new_text != text:
@@ -1030,7 +1106,8 @@ def apply_plan(cfg: Config, p: dict, ledger: Ledger, todo_id: str | None, args, 
         y, mo = int(c["id"][:4]), int(c["id"][5:7])
         text = c["path"].read_text(encoding="utf-8") if c["path"].exists() else cfg.month_header.format(year=y, month=mo) + "\n"
         n_before = len([x for x in (_yaml_safe_load(text) or []) if isinstance(x, dict)])
-        entry_text = render_new_entry(cfg, c["id"], msgs, rec_ids, p["account"], [todo_id] if todo_id else [], args.summary or "", tid,
+        entry_text = render_new_entry(cfg, c["id"], msgs, rec_ids, p["account"], [todo_id] if todo_id else [],
+                                      args.summary or getattr(args, "summary_append", None) or "", tid,
                                       attachments=p.get("att_value") or "")
         write_verified(c["path"], append_entry_text(text, entry_text),
                        _verify_inbox(c["id"], n_before, True, set(rec_ids), p.get("att_value")))
@@ -1214,6 +1291,9 @@ def run_record(cfg: Config, args, ledger: Ledger, gmail, today: str, out=print) 
         return 1
     if args.summary and len(args.summary.strip().splitlines()) > SUMMARY_MAX_LINES:
         out(f"⚠️ summary が {SUMMARY_MAX_LINES} 行を超えている = 事実は案件の正本か項目の notes へ、 entry は pointer に")
+    if args.summary and getattr(args, "summary_append", None):
+        out("--summary と --summary-append は片方だけ (exit 1)")
+        return 1
     pairs, todo_from_target, notes = resolve_target(cfg, args.target, ledger, gmail, args.account)
     todo_id = args.todo or todo_from_target
     for n in notes:
@@ -1246,12 +1326,15 @@ def run_record(cfg: Config, args, ledger: Ledger, gmail, today: str, out=print) 
         if p["home"]:
             if not summary_is_empty(p["home"][2]):
                 if args.summary:
-                    out("  ℹ️ home の要約には中身がある = --summary は使わない (変えるのは空の要約と新規 entry だけ)")
+                    out("  ℹ️ home の要約には中身がある = --summary は使わない (変えるのは空の要約と新規 entry だけ。"
+                        " 後の便の中身を書くなら --summary-append \"<1 行>\")")
+                elif getattr(args, "summary_append", None):
+                    out(f"  (--apply で home の要約の末尾に足す = {' '.join(args.summary_append.split())})")
             elif args.summary:
                 out("  (home の要約は空 = --apply で --summary の文を入れる)")
             else:
                 out("  ℹ️ home の要約が空 = --summary \"<3 行まで>\" を付けると埋まる")
-        elif p["create"] and not args.summary:
+        elif p["create"] and not (args.summary or getattr(args, "summary_append", None)):
             out(f"  ⚠️ --summary が無い = 新規 entry の要約は「{SUMMARY_PLACEHOLDER}」 のまま残る")
         plans.append(p)
     if not plans:
@@ -1273,6 +1356,14 @@ def run_record(cfg: Config, args, ledger: Ledger, gmail, today: str, out=print) 
             + (dec.replace("\n", "\n  ") if dec else "(無し)"))
         for g in approval_gaps(cfg, todo_id, ledger, plans):
             out(g)
+        moved = None if args.no_todo else status_after_reply(cfg, ledger.todos[todo_id][2], plans, args.status)
+        if moved:
+            out(f"  📥 相手の返事を記録する = status を {cfg.reply_status[0]} → {moved} に移す"
+                f" (まだ相手を待つなら --status {cfg.reply_status[0]} と書く)")
+            left = str((ledger.todos[todo_id][2] or {}).get("awaiting") or "").strip()
+            if left:
+                out(f"     awaiting 欄「{left}」 が残る = 相手の番が終わったなら消す (yaml-set-top-keys.py … --drop awaiting)")
+            args.status = moved
     ss_lines = same_sender_report(cfg, plans, ledger, gmail)
     if ss_lines:
         out("")
@@ -2378,6 +2469,65 @@ def _selftest() -> int:
         out_lines.clear()
         run_record(Config(**{**vars(cfg_s), "same_sender_days": 0}), ns_s, Ledger(cfg_s), _GmS(threads_s), "2026-09-22", pr)
         check(not any("🔎" in ln for ln in out_lines), "t24 same_sender_days = 0 (既定) なら出さない")
+
+        # t25 相手の返事で待ちの項目の status を移す / 要約に 1 行足す / 一時の dir の添付を断る (2026-12-23)
+        r_tid, r2 = "abcd000000000001", "abcd000000000002"
+        thr_r = {("acct-a", r_tid): [msg(r_tid, T, OW, subj="Ask", to=CP), msg(r2, T + 60000, CP, subj="Re: Ask", to=OW)]}
+        (td / "lr25" / "inbox").mkdir(parents=True)
+        (td / "lr25" / "todo").mkdir()
+        rt = td / "lr25" / "todo" / "2030-07-01-r.yaml"
+        ib = td / "lr25" / "inbox" / "2026-09.yaml"
+
+        def fresh(status: str, summ: str) -> None:
+            rt.write_text(f'id: "2030-07-01-r"\ntask: "r"\nstatus: {status}\nawaiting: "CP (返事)"\nemail_ref: "threadId:{r_tid}"\n', encoding="utf-8")
+            ib.write_text(f'- id: "2026-09-20-r-sent"\n  threadId: "{r_tid}"\n  messageId: "{r_tid}"\n{summ}  related_todo: "2030-07-01-r"\n', encoding="utf-8")
+        cfg_r = Config(root=td, ledgers=["lr25"], accounts=("acct-a",), owner_tokens=("owner@",), tz="UTC", cache_dir=td / "cache",
+                       reply_status=("waiting", "doing"))
+        base_r = dict(target="2030-07-01-r", todo=None, account=None, next="answer", status=None, summary=None, slug=None, id=None,
+                      ledger_for_new=None, no_todo=False, apply=True, replaces=None, attachments_saved=None, attachments_skip=None,
+                      summary_append=None)
+
+        def go(cfg_x, **kw):
+            out_lines.clear()
+            rc = run_record(cfg_x, argparse.Namespace(**{**base_r, **kw}), Ledger(cfg_x), FakeGmail(thr_r), "2026-09-22", pr)
+            return rc, _yaml_safe_load(rt.read_text(encoding="utf-8")), _yaml_safe_load(ib.read_text(encoding="utf-8"))[0], "\n".join(out_lines)
+        summ_b = "  summary: |\n    前の要約\n"
+        fresh("waiting", summ_b)
+        rc, t_r, e_r, text = go(cfg_r)
+        check(rc == 0 and t_r["status"] == "doing" and "waiting → doing" in text and "awaiting 欄「CP (返事)」" in text,
+              "t25 待ちの項目に相手の返事を記録すると status が移り、 残る awaiting を知らせる")
+        fresh("waiting", summ_b)
+        rc, t_r, _, text = go(cfg_r, status="waiting")
+        check(rc == 0 and t_r["status"] == "waiting" and "→ doing" not in text, "t25 --status を渡せばその値が勝つ (まだ相手を待つ)")
+        fresh("open", summ_b)
+        rc, t_r, _, _ = go(cfg_r)
+        rc2, t_n, _, _ = (fresh("waiting", summ_b), go(Config(**{**vars(cfg_r), "reply_status": None})))[1]
+        check(t_r["status"] == "open" and rc2 == 0 and t_n["status"] == "waiting", "t25 待ちでない項目・設定の無い台帳は移さない")
+        thr_r[("acct-a", r_tid)].append(msg("abcd000000000003", T + 90000, OW, subj="Re: Ask", to=CP))
+        fresh("waiting", summ_b)
+        rc, t_r, _, _ = go(cfg_r)
+        check(rc == 0 and t_r["status"] == "waiting", "t25 最新が自分の返事なら待ちのまま")
+        thr_r[("acct-a", r_tid)].pop()
+        fresh("open", summ_b)
+        rc, _, e_r, _ = go(cfg_r, no_todo=True, next=None, summary_append="後の便:  会場が  変わった")
+        check(rc == 0 and e_r["summary"].splitlines() == ["前の要約", "後の便: 会場が 変わった"] and e_r.get("recorded_upto"),
+              "t25 --summary-append は要約の末尾に 1 行足し、 前の行を変えない")
+        rc, _, e_r, _ = go(cfg_r, no_todo=True, next=None, summary_append="後の便: 会場が 変わった")
+        check(rc == 0 and len(e_r["summary"].splitlines()) == 2, "t25 同じ行は 2 度足さない")
+        fresh("open", '  summary: "1 行の: 要約"\n')
+        rc, _, e_r, _ = go(cfg_r, no_todo=True, next=None, summary_append="次の行")
+        check(rc == 0 and e_r["summary"].splitlines() == ["1 行の: 要約", "次の行"], "t25 1 行の要約は block に直して足す")
+        ib_other = ib.read_text(encoding="utf-8").replace('related_todo: "2030-07-01-r"', 'related_todo: "2030-07-09-other"')
+        fresh("open", summ_b)
+        ib.write_text(ib_other, encoding="utf-8")
+        rc, _, e_r, _ = go(cfg_r)
+        check(rc == 0 and e_r["related_todo"] == ["2030-07-09-other", "2030-07-01-r"], "t25 1 行の文字列で書いた related_todo にも、 壊さずに足す")
+        check(go(cfg_r, summary="x", summary_append="y")[0] == 1, "t25 --summary と --summary-append は一緒に使えない")
+        cfg_t2 = Config(root=td, ledgers=["lr25"], refuse_temp_dir=True)
+        ns_t2 = argparse.Namespace(attachments_saved="/private/tmp/x/scratchpad/a", attachments_skip=None)
+        check("一時の dir" in (attachments_decision(cfg_t2, ns_t2, [{"filename": "a.pdf"}])[1] or "")
+              and temp_dir_refusal(cfg_t2, Path("/work/docs/case")) is None
+              and temp_dir_refusal(cfg_r, Path("/tmp/a")) is None, "t25 一時の dir の添付は断る (設定の無い台帳は断らない)")
     finally:
         shutil.rmtree(td, ignore_errors=True)
     print(f"selftest: {'ALL PASS' if not fails else f'FAIL {fails}'}")
@@ -2402,8 +2552,15 @@ def build_config(args) -> Config:
                  asks_ledger=Path(args.asks_ledger).expanduser() if getattr(args, "asks_ledger", None) else None,
                  attachment_save_hint=getattr(args, "attachment_save_hint", None) or "",
                  same_sender_days=int(getattr(args, "same_sender_days", 0) or 0),
-                 same_sender_own_domains=tuple(getattr(args, "same_sender_own_domain", None) or ()))
+                 same_sender_own_domains=tuple(getattr(args, "same_sender_own_domain", None) or ()),
+                 reply_status=_pair(getattr(args, "reply_status", None)),
+                 refuse_temp_dir=str(getattr(args, "refuse_temp_dir", "") or "").strip().lower() in ("on", "1", "true", "yes"))
     return cfg
+
+
+def _pair(v: str | None) -> tuple[str, str] | None:
+    a, _, b = (v or "").partition("=")
+    return (a.strip(), b.strip()) if a.strip() and b.strip() else None
 
 
 def main(argv=None) -> int:
@@ -2414,6 +2571,7 @@ def main(argv=None) -> int:
     ap.add_argument("--next", help="次の一手だけ 1 行 (項目の status_context の「→ 次:」 の後ろに入る。 日付・相手・件名は道具が前に付ける = 自分で書くと二重になる)")
     ap.add_argument("--status", help="項目の status (enum を渡していれば検査)")
     ap.add_argument("--summary", help="新規 entry の summary (3 行まで)。 既存の entry では要約が空のとき (= --summary 無しで作った印だけ) だけ埋める = 中身のある要約は変えない")
+    ap.add_argument("--summary-append", help="中身のある要約の末尾に 1 行足す (前の行は変えない。 項目を持たない thread に後の便が来たとき)")
     ap.add_argument("--slug", help="新規 entry の id の中央 (romaji)。 末尾の -sent / -received は道具が付ける (slug の末尾に付けて渡しても外して付け直す)")
     ap.add_argument("--id", help="新規 entry の id (完全指定)")
     ap.add_argument("--ledger-for-new", help="新規 entry を置く台帳 (既定 = 項目の台帳、 無ければ最初の台帳)")
@@ -2455,6 +2613,8 @@ def main(argv=None) -> int:
     ap.add_argument("--month-header", default="# {year}-{month:02d} mail ledger")
     ap.add_argument("--attachment-save-hint", default="", help="添付を保存する command の形 ({account} / {mid} を埋めて dry-run に出す。 shim が渡す)")
     ap.add_argument("--require-replaces", default="off", help="on = 現在地のある項目を書く --apply に --replaces を求める (shim が渡す)")
+    ap.add_argument("--reply-status", default="", help="\"<待ちの status>=<次の status>\"。 相手の返事を記録するとき、 待ちのままの項目を移す (shim が渡す)")
+    ap.add_argument("--refuse-temp-dir", default="off", help="on = --attachments-saved の一時の dir を断る (shim が渡す)")
     ap.add_argument("--same-sender-days", type=int, default=0, help="> 0 = 記録する thread の相手から届いた未記録の受信を、"
                     " 同じ account の受信箱のこの日数で並べる (知らせるだけ。 0 = 出さない。 shim が渡す)")
     ap.add_argument("--same-sender-own-domain", action="append", help="相手の照合で domain で引かない本人の所属 (複数可。 shim が渡す)")

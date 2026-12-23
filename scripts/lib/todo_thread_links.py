@@ -47,12 +47,15 @@ GMAIL_ID_RE = re.compile(r"\b[0-9a-f]{16}\b")
 def harvest_todo_refs(entry: dict) -> list[str]:
     """inbox entry → この entry が link する TODO id の list (順序保持・重複なし。 cross_ref の TODO: と related_todo の両方)。"""
     out: list[str] = []
-    for cr in entry.get("cross_ref") or []:
+
+    def _items(v):   # list でなく 1 行の文字列で書いた欄も 1 件と読む (文字列をそのまま回すと 1 字ずつになり、 結び先が無いことになる)
+        return [v] if isinstance(v, str) else (v or [])
+    for cr in _items(entry.get("cross_ref")):
         if isinstance(cr, str):
             m = TODO_REF_RE.search(cr)
             if m:
                 out.append(m.group(1).strip())
-    for rt in entry.get("related_todo") or []:
+    for rt in _items(entry.get("related_todo")):
         if isinstance(rt, str) and rt.strip():
             m = TODO_REF_RE.search(rt)
             out.append(m.group(1).strip() if m else rt.strip())
