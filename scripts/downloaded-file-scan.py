@@ -102,7 +102,7 @@ EXT_KIND = {
     "json": {"text"}, "yaml": {"text"}, "yml": {"text"},
     "html": {"html", "xml", "text"}, "htm": {"html", "xml", "text"}, "xml": {"xml", "text", "svg", "html"},
     "gz": {"gzip"}, "tgz": {"gzip"}, "bz2": {"bzip2"}, "xz": {"xz"}, "7z": {"7z"}, "rar": {"rar"},
-    "tar": {"tar"}, "pkg": {"xar"},
+    "tar": {"tar"}, "pkg": {"xar"}, "sqlite": {"sqlite"}, "sqlite3": {"sqlite"},
 }
 KIND_LABEL = {
     "pdf": "PDF", "zip": "zip", "ooxml": "Office (OOXML)", "ole2": "Office 旧形式 (OLE2)", "rtf": "RTF",
@@ -111,8 +111,11 @@ KIND_LABEL = {
     "script": "script (#!)", "gzip": "gzip", "bzip2": "bzip2", "xz": "xz", "7z": "7z", "rar": "rar",
     "tar": "tar", "dmg": "disk image (dmg)", "xar": "installer (xar/pkg)", "png": "PNG", "jpeg": "JPEG",
     "gif": "GIF", "webp": "WebP", "tiff": "TIFF", "heic": "HEIC", "svg": "SVG", "html": "HTML",
-    "xml": "XML", "text": "text", "empty": "空", "unknown": "不明",
+    "xml": "XML", "text": "text", "empty": "空", "sqlite": "SQLite の database", "unknown": "不明",
 }
+# 種類の名しか分からない形 = 判定が「要確認なし」 でも、 中身を見ていないことを記録の行に残す
+# (実測: SQLite の file が「不明」 とだけ出て、 何を見ていないのかが記録から読めなかった)
+UNREAD_KINDS = {"sqlite": "SQLite の表と文", "unknown": "種類の分からない file の中身"}
 
 
 # ---------------------------------------------------------------- 種類
@@ -138,6 +141,8 @@ def sniff(head: bytes, tail: bytes = b"") -> str:
         return "script"
     if b"%PDF-" in head[:1024]:
         return "pdf"
+    if head.startswith(b"SQLite format 3\x00"):
+        return "sqlite"
     if head.startswith(b"xar!"):
         return "xar"
     if head.startswith(b"\x1f\x8b"):
@@ -714,6 +719,8 @@ def scan_file(path: str, clamscan: str | None) -> Result:
             inspect_textlike(res, "", res.kind, f.read(4 * 1024 ** 2))
     elif res.kind in ("gzip", "bzip2", "xz", "7z", "rar", "tar"):
         res.add("incomplete", f"{KIND_LABEL[res.kind]} の中身は見ていない (展開してから中身を検査する)")
+    elif res.kind in UNREAD_KINDS:
+        res.add("note", UNREAD_KINDS[res.kind] + "は見ていない (先頭の bytes = " + " ".join(f"{b:02x}" for b in head[:8]) + ")")
     res.clamav = clamav_scan(path, clamscan)
     if res.clamav[0] == "found":
         res.add("red", f"ClamAV が検出: {res.clamav[1]}")
@@ -857,6 +864,8 @@ def record_line(res: Result, today: str | None = None) -> str:
     for t in (_pdf_text(res.pdf), _zip_text(res.zip)):
         if t:
             parts.append(t)
+    if res.kind in UNREAD_KINDS:
+        parts.append(UNREAD_KINDS[res.kind] + "は見ていない")
     cs, detail = res.clamav
     parts.append({"clean": "署名 scan = 該当なし (ClamAV)", "found": f"署名 scan = 検出 ({detail})",
                   "missing": "署名 scan 未実施 (ClamAV なし)", "error": f"署名 scan 失敗 ({detail})"}[cs])
@@ -1350,6 +1359,15 @@ def selftest() -> int:
         print("種類と来歴:")
         check(sniff(b"%PDF-1.7\n") == "pdf", "PDF の magic")
         check(sniff(b"MZ\x90\x00") == "pe", "PE の magic")
+        check(sniff(b"SQLite format 3\x00\x10\x00\x01\x01") == "sqlite", "SQLite の magic")
+        for name, body, words in (("a.sqlite3", b"SQLite format 3\x00" + b"\x00" * 600, "SQLite の表と文は見ていない"),
+                                  ("b.bin", b"\x01\x00\x02\x00" * 200, "種類の分からない file の中身は見ていない")):
+            p_ = os.path.join(tempfile.mkdtemp(prefix="dfs-"), name)
+            with open(p_, "wb") as f_:
+                f_.write(body)
+            r_ = scan_file(p_, None)
+            shutil.rmtree(os.path.dirname(p_))
+            check(words in record_line(r_) and r_.verdict == "clean", f"{name}: 記録の行に、 見ていない中身を書く (判定は変えない)")
         check(sniff(b"<!DOCTYPE html><html>") == "html", "HTML の text")
         q = parse_quarantine(b"0281;6ad84f59;Brave;1611789E-2FC6")
         check(bool(q and q["download"] and q["agent"] == "Brave" and q["event"]), "quarantine: browser の取得 = 印あり")
