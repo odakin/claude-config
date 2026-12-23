@@ -16,9 +16,13 @@
   暗号化 zip を保存したが、 パスワードが未着で開いていない:
                  "保存済み: <名前> → <保存先> (暗号化 zip・未展開 = パスワードの便を待つ)"
   保存しない:    "保存しない (<理由>): <名前>, <名前>"
+  開かずに記録した (無人の書き手):
+                 "未保存 (<誰がなぜ開いていないか>): <名前>, <名前>"
+                 = 保存すると決めたのでも、 しないと決めたのでもない。 拾った人が開くまで読み手が出し続ける
   添付が無い:    欄を書かない (既存の台帳には "なし" と書いた entry もある = state_of が読む)
 
 state_of (欄の値 → 状態):
+  pending = "未保存" で始まる部分がある (= 開いた人がいない。 " / " で継ぎ足した値は、 1 つでも残っていれば pending)
   absent  = 欄が無い (道具が書く前の記録。 添付があったかは他の手がかり = 要約の語・Gmail で見る)
   none    = "なし" / "無し" / "none" / 空
   skipped = "保存しない" で始まる
@@ -38,6 +42,8 @@ from pathlib import Path
 
 SAVED = "保存済み"
 SKIPPED = "保存しない"
+PENDING = "未保存"
+JOIN = " / "   # 別の message の添付の値を継ぎ足すときの区切り (書き手 = record-reply.set_attachments_text)
 LOCKED_MARK = "暗号化 zip・未展開 = パスワードの便を待つ"
 NONE_VALUES = {"", "なし", "無し", "none", "None", "n/a"}
 MENTION_RE = re.compile(r"添付|別紙|別便|zip|ZIP|パスワード|パスワ-ド|attach|enclosed|password", re.IGNORECASE)
@@ -48,9 +54,11 @@ def _names(atts: list[dict]) -> str:
 
 
 def value_for(atts: list[dict], saved_dir: str | None = None, skip_reason: str | None = None, locked: bool = False,
-              saved_as: list[str | None] | None = None) -> str:
-    """atts (= gmail_read.attachment_parts の dict 列) の記録の値。 saved_dir か skip_reason のどちらか 1 つ。
+              saved_as: list[str | None] | None = None, pending_reason: str | None = None) -> str:
+    """atts (= gmail_read.attachment_parts の dict 列) の記録の値。 saved_dir / skip_reason / pending_reason のどれか 1 つ。
     saved_as (= locate_in_dir の結果) で名前の違う添付は「(<届いた名前> は <保存した名前> の名で)」 を付ける。"""
+    if pending_reason is not None:
+        return f"{PENDING} ({pending_reason.strip()}): {_names(atts)}"
     if skip_reason is not None:
         return f"{SKIPPED} ({skip_reason.strip()}): {_names(atts)}"
     v = f"{SAVED}: {_names(atts)} → {saved_dir}"
@@ -72,6 +80,8 @@ def state_of(value) -> str:
     s = str(value).strip()
     if s in NONE_VALUES:
         return "none"
+    if any(part.strip().startswith(PENDING) for part in s.split(JOIN)):
+        return "pending"   # 継ぎ足した値の一部でも開いていなければ、 ほかが保存済みでも開いていない
     if s.startswith(SKIPPED):
         return "skipped"
     if "未展開" in s:
@@ -171,6 +181,13 @@ def selftest() -> int:
     expect("value_for: 保存しない", v_skip == "保存しない (同じ資料を別便で受領済み): 案内.zip, 別紙.pdf")
     expect("state_of: 書いた値を書いたとおりに読む (round-trip)",
            (state_of(v_saved), state_of(v_locked), state_of(v_skip)) == ("saved", "locked", "skipped"))
+    v_pend = value_for(atts, pending_reason="無人の当番は開いていない")
+    expect("value_for: 開かずに記録した (理由・名前)、 state_of は pending",
+           v_pend == "未保存 (無人の当番は開いていない): 案内.zip, 別紙.pdf" and state_of(v_pend) == "pending")
+    expect("state_of: 継ぎ足した値は、 1 つでも未保存が残っていれば pending (前後どちらでも)・未保存の語が文の中にあるだけなら別",
+           (state_of(v_saved + JOIN + v_pend), state_of(v_pend + JOIN + v_saved), state_of(v_skip + JOIN + v_pend),
+            state_of(v_saved + JOIN + v_skip), state_of("a.pdf (= 未保存の別紙は無い)"))
+           == ("pending", "pending", "pending", "saved", "noted"))
     expect("state_of: 既存の手書きの形 (なし / 名前 → 置き場所 / 名前だけ) と欄が無い",
            (state_of("なし"), state_of("a.zip (2 本) → grant/x/"), state_of("a.xlsx (= 参考)"), state_of(None))
            == ("none", "saved", "noted", "absent"))

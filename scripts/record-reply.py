@@ -85,7 +85,8 @@ selftest (= 偽の Gmail + 2 台帳の fixture、 API に触らない): t1 legac
   dry-run は名前・大きさ・暗号化 zip か (zip を読むだけで保存しない) と保存の command (`--attachment-save-hint`、 shim が渡す) を出し、
   `--apply` は `--attachments-saved <dir>` (添付が全部 dir に在る = 名前で照らし、 名前で無ければ Gmail から読んだ中身の sha256 を
   dir の直下の file と照らす。 付け替えた名前は entry に書く) か `--attachments-skip '<理由>'` を求める。 結果は entry の
-  `attachments:` (書式 = lib/attachment_record.py)。 署名の画像のような本文に埋めた画像は添付に数えない (lib/gmail_read.attachment_parts)。
+  `attachments:` (書式 = lib/attachment_record.py)。 添付を開かない決まりの無人の書き手は `--attachments-pending '<理由>'` =
+  「未保存」 と書いて記録し、 check-unsaved-attachments.py が拾う人に出し続ける (「保存しない」 と書くと網から外れる)。 署名の画像のような本文に埋めた画像は添付に数えない (lib/gmail_read.attachment_parts)。
 下書き: Gmail は未送信の下書きも thread の message として返す。 lib/gmail_read が既定で除く (= 記録しない・返事の
   判定に入れない)。 下書きを記録してしまった既存の行は --relabel が外す。
 """
@@ -896,13 +897,22 @@ def attachments_decision(cfg: Config, args, atts: list[dict], fetch=None) -> tup
     """(entry の attachments: に書く値, --apply を止める理由, 知らせ)。 添付つきの message を記録する --apply は、
     保存した dir (--attachments-saved) か保存しない理由 (--attachments-skip) を求める。 保存先は名前で照らし、
     名前で見つからない添付は fetch (= attachment_fetcher) が返す中身の sha256 で照らす (attachment_record.locate_in_dir)。
+    添付を開かない決まりの無人の書き手だけは「未保存」 (--attachments-pending) で記録する = 止めの文には出さない
+    (開ける人がここに逃げない。 逃げても網が出し続ける)。
 
     なぜ (実測): 本文が「詳細は添付」 の便を、 要約に「添付にある」 と書くだけで記録し、 添付 (暗号化 zip、 パスワードは
     別便) を開かなかった。 当日の事実 (服装・担当) を本人が尋ねたとき、 記録のどこにも無かった。 止めを道具に置くのは、
     規則の文だけでは記録の turn に添付が目に入らないため (dry-run が添付を見せていなかった)。"""
     saved = getattr(args, "attachments_saved", None)
     skip = getattr(args, "attachments_skip", None)
+    pending = getattr(args, "attachments_pending", None)
     notes: list[str] = []
+    if pending is not None and (saved or skip is not None):
+        return None, "--attachments-pending は --attachments-saved / --attachments-skip と一緒に使わない (exit 1)", notes
+    if pending is not None:   # 無人の書き手は添付の有無を知らずに毎回渡す = 添付が無ければ何も書かない・知らせない
+        if not pending.strip():
+            return None, "--attachments-pending には、 誰がなぜ開いていないかを書く (exit 1)", notes
+        return (attachment_record.value_for(atts, pending_reason=pending) if atts else None), None, notes
     if not atts:
         if saved or skip is not None:
             notes.append("ℹ️ この記録で入る message に添付は無い = --attachments-saved / --attachments-skip は使わない")
@@ -934,7 +944,8 @@ def attachments_decision(cfg: Config, args, atts: list[dict], fetch=None) -> tup
 
 
 def set_attachments_text(text: str, entry_id: str, value: str) -> str:
-    """entry の attachments: を書く (純関数)。 欄が無い・「なし」・「未展開」 なら置き換え、 人が書いた別の値があれば後ろに足す。"""
+    """entry の attachments: を書く (純関数)。 欄が無い・「なし」・「未展開」 なら置き換え、 人が書いた別の値があれば後ろに足す。
+    「未保存」 は別の message の添付の印 = 置き換えずに足す (前の「未保存」 も、 書く値が「未保存」 のときの前の「未展開」 も残す)。"""
     lines = text.split("\n")
     b = find_block(lines, entry_id)
     if not b:
@@ -947,10 +958,12 @@ def set_attachments_text(text: str, entry_id: str, value: str) -> str:
             old = (_yaml_safe_load("\n".join(l[2:] if l.startswith("  ") else l for l in lines[sp[0]:sp[1]])) or {}).get("attachments")
         except Exception:
             old = None
-        if str(old or "") == value or (value in str(old or "") and attachment_record.state_of(old) != "locked"):
+        old_state = attachment_record.state_of(old)
+        if str(old or "") == value or (value in str(old or "") and old_state != "locked"):
             return text
-        if attachment_record.state_of(old) not in ("absent", "none", "locked"):
-            new_line = f"  attachments: {yaml_str(str(old).strip() + ' / ' + value)}"
+        if old_state not in ("absent", "none", "locked") or (
+                old_state == "locked" and attachment_record.state_of(value) == "pending"):
+            new_line = f"  attachments: {yaml_str(str(old).strip() + attachment_record.JOIN + value)}"
         lines[sp[0]:sp[1]] = [new_line]
     else:
         pos = next((fs[1] for fs in (field_span(lines, s, e, f) for f in ("category",)) if fs), None)
@@ -2235,6 +2248,23 @@ def _selftest() -> int:
         e_none = _yaml_safe_load(set_attachments_text(hand.replace('"a.xlsx (= 参考)"', "なし"), "x1", "保存済み: b.pdf → d/"))[0]
         check(e_hand["attachments"] == "a.xlsx (= 参考) / 保存済み: b.pdf → d/" and e_none["attachments"] == "保存済み: b.pdf → d/",
               "t23 人が書いた値の後ろには足し、 「なし」 は置き換える")
+        # 無人の書き手 (添付を開かない決まり) = 「未保存」 と書いて記録する。 「保存しない」 ではない (網が出し続ける)
+        fresh23 = txt23.replace("  attachments: " + yaml_str(e23["attachments"]) + "\n", "")
+        ns_p = {**vars(ns_t), "attachments_pending": "無人の当番は開いていない"}
+        val_p, ref_p, notes_p = attachments_decision(cfg_t, argparse.Namespace(**ns_p), att_msg["attachments"])
+        check(ref_p is None and notes_p == [] and val_p == "未保存 (無人の当番は開いていない): 案内.zip, 別紙.pdf"
+              and attachment_record.state_of(val_p) == "pending"
+              and attachments_decision(cfg_t, argparse.Namespace(**ns_p), []) == (None, None, [])
+              and attachments_decision(cfg_t, argparse.Namespace(**{**ns_p, "attachments_pending": " "}), att_msg["attachments"])[1]
+              and attachments_decision(cfg_t, argparse.Namespace(**{**ns_p, "attachments_skip": "x"}), att_msg["attachments"])[1],
+              "t23 --attachments-pending: 「未保存」 と書いて通す。 添付が無ければ何も書かない、 理由が空・ほかの口と一緒なら止まる")
+        p_new = _yaml_safe_load(set_attachments_text(fresh23, "2026-09-22-t-thread-received", val_p))[-1]["attachments"]
+        p_lock = _yaml_safe_load(set_attachments_text(txt23, "2026-09-22-t-thread-received", "未保存 (x): c.pdf"))[-1]["attachments"]
+        p_then = _yaml_safe_load(set_attachments_text(set_attachments_text(fresh23, "2026-09-22-t-thread-received", val_p),
+                                                      "2026-09-22-t-thread-received", "保存済み: c.pdf → d/"))[-1]["attachments"]
+        check(p_new == val_p and p_lock == e23["attachments"] + " / 未保存 (x): c.pdf" and p_then == val_p + " / 保存済み: c.pdf → d/"
+              and attachment_record.state_of(p_then) == "pending",
+              "t23 未保存の印は別の message の値で消えない (後ろに足す)・未展開の印を未保存で上書きしない")
         check(not attachments_decision(cfg_t, argparse.Namespace(attachments_saved=None, attachments_skip=None), [])[1]
               and attachments_decision(cfg_t, argparse.Namespace(attachments_saved=str(sd), attachments_skip="x"),
                                        [{"filename": "a"}])[1] is not None
@@ -2345,6 +2375,7 @@ def main(argv=None) -> int:
     ap.add_argument("--no-todo", action="store_true")
     ap.add_argument("--attachments-saved", metavar="DIR", help="この記録で入る message の添付を開いて保存した dir (添付が全部そこに在るかを、 名前で、 名前で無ければ中身の sha256 で確かめ、 entry の attachments: に書く)")
     ap.add_argument("--attachments-skip", metavar="REASON", help="添付を保存しない理由 (entry の attachments: に「保存しない (<理由>)」 と書く)")
+    ap.add_argument("--attachments-pending", metavar="REASON", help="添付を開かない決まりの無人の書き手用: entry の attachments: に「未保存 (<理由>)」 と書いて記録する (check-unsaved-attachments.py が、 拾った人が開いて直すまで出す。 添付が無ければ何も書かない)")
     ap.add_argument("--replaces", help="上書きする現在地の鍵 (dry-run が「上書きの鍵」 として見せる 8 桁)。 読んだ後に現在地が変わっていたら --apply を止める")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--check", action="store_true")

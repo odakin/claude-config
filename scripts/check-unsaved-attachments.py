@@ -18,9 +18,13 @@
     を threadId に持つ entry と、 related_todo でその項目を名指す entry
   出す (🔴) = entry の attachments: の状態 (attachment_record.state_of) が
     locked (暗号化 zip が未展開)、 または
+    pending (無人の書き手が開かずに記録した = 「未保存」)、 または
     absent (欄が無い) で、 添付の写し (--cache、 --refresh-cache が Gmail で作る = message id → 添付の名前の列) がその entry の
       message に添付があると言うか、 写しに entry の message が無く要約・件名に添付の語がある (attachment_record.mentions_attachment)
   出さない = saved / skipped / none / noted、 または写しが entry の全 message を「添付なし」 と言う
+  pending だけは日付の窓を掛けない = 開いた項目に結ばれていれば期限が遠くても無くても、 どの項目にも結ばれていなくても出す
+    (誰も開いていないので、 添付の中に近い期限が書いてあるかも分からない。 無人の書き手は、 求めの無い便を項目を立てずに
+    記録する = 項目に結ばれた便だけを見ると、 開いていない添付が誰にも出ない)。 閉じた項目にだけ結ばれた便は出さない
 
 mode:
   (既定) --list    全件 (1 件 2 行)
@@ -184,6 +188,8 @@ def entry_finding(e: dict, cache: dict) -> dict | None:
     st = attachment_record.state_of(e.get("attachments"))
     if st == "locked":
         return {"kind": "locked", "names": [], "why": "暗号化 zip が未展開 (パスワードの便を待つ)"}
+    if st == "pending":
+        return {"kind": "pending", "names": [], "why": "添付を開かずに記録した (attachments: が「未保存」)"}
     if st != "absent":
         return None
     mids = inbound_messages(e)
@@ -211,19 +217,26 @@ def findings(todos: list[dict], entries: list[dict], events: list[dict], cache: 
              window_days: int = 7, out_categories: set[str] | None = None) -> list[dict]:
     inbox_by_id, inverse = build_index(entries)
     end = today + timedelta(days=window_days)
+    pending = [e for e in entries if attachment_record.state_of(e.get("attachments")) == "pending"]
+    linked: set[str] = set()   # 開いた項目に結ばれた pending の便 (下で、 どの項目にも結ばれていない便と分ける)
     out = []
     for t in todos:
         near = [(d, why) for d, why in todo_dates(t, events, today) if today <= d <= end]
-        if not near:
-            continue
-        for e in entries_of(t, entries, inbox_by_id, inverse):
+        # 窓の外の項目は pending の便だけを見る (= 日付の窓を掛けない状態)
+        for e in entries_of(t, entries if near else pending, inbox_by_id, inverse) if near or pending else []:
             if not entry_inbound(e, out_categories or set()):
                 continue
             f = entry_finding(e, cache)
             if f:
                 out.append(dict(f, todo=t["id"], ledger=t["_ledger"], entry=e["id"], subject=str(e.get("subject") or ""),
-                                on=near[0][0], via=near[0][1]))
-    return sorted(out, key=lambda x: (x["on"], x["todo"], x["entry"]))
+                                on=near[0][0] if near else None, via=near[0][1] if near else ""))
+                linked.add(e["id"])
+    for e in pending:
+        if e["id"] in linked or harvest_todo_refs(e) or not entry_inbound(e, out_categories or set()):
+            continue   # 項目を名指す便は、 上に出ていなければ項目が閉じている = 閉じた人が読んだと読む
+        out.append(dict(entry_finding(e, cache) or {}, todo="", ledger=str(e.get("_ledger") or ""), entry=e["id"],
+                        subject=str(e.get("subject") or ""), on=None, via=""))
+    return sorted(out, key=lambda x: (x["on"] is None, x["on"] or date.max, x["todo"], x["entry"]))
 
 
 def sweep(todos: list[dict], entries: list[dict], events: list[dict], today: date,
@@ -250,6 +263,10 @@ def _masked(f: dict, words: list[str]) -> bool:
     return any(w and w in blob for w in words)
 
 
+def _todo_label(todo: str) -> str:
+    return f"TODO {todo}" if todo else "結ばれた項目なし"
+
+
 def digest_rows(fs: list[dict], max_rows: int = 3, mask_words: list[str] | None = None, tool: str = "") -> list[str]:
     if not fs:
         return []
@@ -258,7 +275,8 @@ def digest_rows(fs: list[dict], max_rows: int = 3, mask_words: list[str] | None 
     hidden = len(fs) - len(shown)
     rows = []
     for f in shown[:max_rows]:
-        rows.append(f"  🔴 📎 保存していない添付 {f['on'].strftime('%m/%d')} ({f['via']}) TODO {f['todo']} ← 便 {f['entry']}: {f['why']}")
+        when = f" {f['on'].strftime('%m/%d')} ({f['via']})" if f["on"] else ""
+        rows.append(f"  🔴 📎 保存していない添付{when} {_todo_label(f['todo'])} ← 便 {f['entry']}: {f['why']}")
     rest = len(shown) - len(rows)
     if rest > 0:
         rows.append(f"  🔴 📎 ほかに保存していない添付 {rest} 件")
@@ -362,6 +380,25 @@ def _selftest() -> int:
           and findings([todo], [mixed], ev, {"aaaa000000000001": [], "aaaa000000000002": ["返事の別紙.pdf"]}, today)[0]["names"]
           == ["返事の別紙.pdf"],
           "自分が送った message の添付は数えず、 相手から届いた message の添付だけを数える")
+    # 未保存 (無人の書き手が開かずに記録した) = 日付の窓を掛けない・どの項目にも結ばれていない便も出す・閉じた項目だけなら出さない
+    e_pend = dict(e_unsaved, summary="当日の段取り", attachments="未保存 (無人の当番は開いていない): 案内.zip")
+    far = findings([todo], [e_pend], [], {}, today)
+    check(findings([todo], [e_pend], ev, {}, today)[0]["on"] == date(2030, 11, 21)
+          and len(far) == 1 and far[0]["kind"] == "pending" and far[0]["on"] is None and far[0]["todo"] == "2030-08-01-duty"
+          and findings([todo], [e_unsaved], [], {}, today) == [],
+          "未保存の便は、 項目の期限が窓の外でも出す (欄の無い便は今までどおり窓の中だけ)")
+    free = dict(e_pend, id="2030-11-12-info-received", threadId="cccc000000000009", messageId="cccc000000000009",
+                messages=["mid:cccc000000000009 2030-11-12 09:00 ← 団体"], related_todo=None)
+    fr = findings([todo], [free, e_pend], ev, {}, today)
+    check([(f["entry"], f["todo"]) for f in fr] == [("2030-11-10-notice-received", "2030-08-01-duty"), ("2030-11-12-info-received", "")]
+          and findings([], [free], [], {}, today)[0]["todo"] == ""
+          and findings([], [e_pend], [], {}, today) == []
+          and findings([], [dict(free, attachments="保存しない (雛形): 案内.zip")], [], {}, today) == [],
+          "未保存の便は、 どの項目にも結ばれていなくても出す (日付のある行が先)・閉じた項目だけに結ばれた便と「保存しない」 は出さない")
+    fr_rows = digest_rows(fr)
+    check("11/21" in fr_rows[0] and fr_rows[1].startswith("  🔴 📎 保存していない添付 結ばれた項目なし ← 便 2030-11-12-info-received")
+          and "案内.zip" not in " ".join(fr_rows) and digest_rows(fr, mask_words=["info"])[-1] == "  🔴 📎 伏せた項目に保存していない添付 1 件",
+          "digest の行: 日付も項目も無い便・添付の名前は出さない・伏せる語は便の id にも効く")
     multi = [{"date": "2030-11-14", "end_date": "2030-11-16", "title": "連日", "notes": "2030-08-01-duty"}]
     check(findings([dict(todo, deadline=None)], [e_unsaved], multi, {}, today)[0]["on"] == today, "今日に掛かる複数日の予定は今日")
     rows = digest_rows(fs, tool="check-unsaved-attachments.py")
@@ -447,7 +484,7 @@ def main(argv=None) -> int:
                              sweep_too=args.all)
     if args.sweep:
         rows = sweep(todos, entries, events, today, outc, load_cache(cache_path))
-        print(f"# 保存していない添付がある便 × 開いた項目 = {len(rows)} 件 (近い日の順。 [gmail] = 写しが添付ありと言う / [mention] = 写しが無く要約・件名に添付の語 / [locked] = 暗号化 zip が未展開)")
+        print(f"# 保存していない添付がある便 × 開いた項目 = {len(rows)} 件 (近い日の順。 [gmail] = 写しが添付ありと言う / [mention] = 写しが無く要約・件名に添付の語 / [locked] = 暗号化 zip が未展開 / [pending] = 開かずに記録した)")
         for r in rows:
             masked = _masked({"todo": r["todo"], "entry": r["entry"], "subject": r["subject"]}, args.mask_word)
             on = r["on"].isoformat() if r["on"] else "日付なし"
@@ -461,12 +498,14 @@ def main(argv=None) -> int:
         for line in digest_rows(fs, args.max_rows, args.mask_word, args.tool_name):
             print(line)
         return 0
-    print(f"# 保存していない添付 (開いた項目 × {args.window_days} 日以内の予定・期限) = {len(fs)} 件")
+    print(f"# 保存していない添付 (開いた項目 × {args.window_days} 日以内の予定・期限、 「未保存」 と記録した便は日付を問わない) = {len(fs)} 件")
     for f in fs:
+        when = f"{f['on'].isoformat()} {f['via']}" if f["on"] else "日付なし"
         if _masked(f, args.mask_word):
-            print(f"- {f['on'].isoformat()} (伏せた項目)")
+            print(f"- {f['on'].isoformat() if f['on'] else '日付なし'} (伏せた項目)")
             continue
-        print(f"- {f['on'].isoformat()} {f['via']} TODO {f['ledger']}:{f['todo']}\n    ← 便 {f['entry']} 「{f['subject'][:50]}」: {f['why']}"
+        label = _todo_label(f"{f['ledger']}:{f['todo']}" if f["todo"] else "")
+        print(f"- {when} {label}\n    ← 便 {f['entry']} 「{f['subject'][:50]}」: {f['why']}"
               + (f" ({', '.join(f['names'])})" if f["names"] else ""))
     return 0
 
