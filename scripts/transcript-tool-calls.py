@@ -57,6 +57,11 @@ def find_transcripts(session, projects_dir=None):
     return [Path(p) for r in roots for p in sorted(glob.glob(str(r / pat)))]
 
 
+# API へ送った文脈の控え (実測: 前の呼び出しと結果をもう 1 度載せる = 長い窓の Bash を 1.2 倍に数えた。 正本 =
+# conventions/hook-authoring.md#transcript-request-copy-lines)
+COPY_TYPES = {"api-request-blob"}
+
+
 def tool_calls(lines, tool_re):
     """記録の行 (JSON 文字列) から、 tool 名が tool_re に当たる呼び出しを結果と対にして、 PostToolUse の入力の dict で返す (記録の順)。
     結果の無い呼び出し (途中で止まった) は出さない。"""
@@ -69,6 +74,8 @@ def tool_calls(lines, tool_re):
         except (ValueError, TypeError):
             continue
         session_id = session_id or e.get("sessionId")
+        if e.get("type") in COPY_TYPES:
+            continue
         content = (e.get("message") or {}).get("content")
         if not isinstance(content, list):
             continue
@@ -96,6 +103,9 @@ def selftest():
         {"sessionId": "s1", "message": {"content": [{"type": "tool_use", "id": "u3", "name": "mcp__x__read_email",
                                                       "input": {"messageId": "m3"}}]}},
         "not json",
+        {"type": "api-request-blob", "sessionId": "s1", "message": {"content": [
+            {"type": "tool_use", "id": "u1", "name": "mcp__x__read_email", "input": {"messageId": "copy"}},
+            {"type": "tool_result", "tool_use_id": "u1", "content": "copy"}]}},
     ]
     lines = [r if isinstance(r, str) else json.dumps(r) for r in rows]
     got = tool_calls(lines, r"__read_email$")
