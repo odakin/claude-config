@@ -21,6 +21,13 @@
     python3 check-md-anchors.py --list              # 壊れている参照元を全部出す
     python3 check-md-anchors.py --quiet             # 緑のときは何も言わない
     python3 check-md-anchors.py --suggest           # 壊れた anchor ごとに近い実在 anchor と、 その anchor を持つ別 file を出す
+    cd <repo> && python3 check-md-anchors.py --staged   # pre-commit: この commit で新しく切れる `#anchor` だけを、 staged の中身で見る
+
+`--staged` が見るもの = (1) staged の .md の link で、 着地先の file に anchor が無いもの (HEAD の版から既に切れていた link は
+数えない) / (2) この commit が .md から消した anchor を、 同じ repo の別の .md が指しているもの。 staged の file の中身は index から、
+ほかの file は作業ツリーから読む。 終了値 1 = 新しく切れた (止める) / 3 = 検査が走らなかった (止めない)。 逃げ道 =
+CLAUDE_MD_ANCHORS_GUARD=0。 (実測: 記録の repo の CI の赤の大半が、 よその文書の節を同じ file の中の `#` で指した下書きの commit で、
+書いた窓は気づかず、 後の窓の push が赤くなっていた)
 
 走査する .md = roots の下の全部から、 自分の repo の git が ignore する file (追跡の外の候補の写し・作業の dir) を
 除いたもの (`iter_markdown_sources`、 fix-md-links も同じ列挙を使う。 追跡されている file は ignore の規則に当たっても見る)。
@@ -33,10 +40,13 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+from git_blob import read_blob  # noqa: E402  (index / HEAD の中身を、 git-crypt の path も平文で読む)
 try:
     from importlib import import_module
     _cir = import_module("check-inbound-refs".replace("-", "_"))  # type: ignore
@@ -280,6 +290,105 @@ def scan(base: Path, repos: list[str]) -> tuple[dict[str, list[str]], int]:
     return broken, checked
 
 
+def _blob(repo: Path, spec: str) -> str | None:
+    rc, data = read_blob(spec, cwd=str(repo))
+    return data.decode("utf-8", "replace") if rc == 0 else None
+
+
+def _git_z(repo: Path, *args: str) -> list[str]:
+    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True)
+    if r.returncode not in (0, 1):      # git grep: 1 = no match
+        raise RuntimeError(f"git {args[0]}: {r.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    return [n for n in r.stdout.decode("utf-8", "surrogateescape").split("\0") if n]
+
+
+def broken_in(src: Path, text: str, anchors) -> dict[str, tuple[Path, str]]:
+    """{link target as written: (landing file, fragment)} of the links of one file whose anchor is missing."""
+    out = {}
+    for m in LINK.finditer(live_markdown(text)):
+        path_part, _suffix, frag = split_target(m.group(1))
+        if not frag or not is_checkable_fragment(frag, path_part):
+            continue
+        try:
+            dest = resolve(src, path_part).resolve()
+            if dest.suffix != ".md" or not (dest == src.resolve() or dest.exists()) or is_locked(dest):
+                continue
+        except OSError:
+            continue
+        if frag not in anchors(dest):
+            out[f"{path_part}#{frag}"] = (dest, frag)
+    return out
+
+
+def scan_staged(repo: Path) -> tuple[list, list]:
+    """([(source, link, landing file)], [(source, link)]): links this commit writes broken, and links of other
+    files to an anchor this commit removes. Both against the content about to be committed."""
+    names = [n for n in _git_z(repo, "diff", "--cached", "-z", "--name-only", "--diff-filter=ACMR") if n.endswith(".md")]
+    now, removed = {}, {}
+    for n in names:
+        text = _blob(repo, f":{n}")
+        if text is not None and not text.startswith("\0GITCRYPT"):
+            now[(repo / n).resolve()] = (n, text)
+
+    def anchors(dest: Path) -> set:
+        return anchors_in_text(now[dest][1]) if dest in now else anchors_of(dest)
+
+    new = []
+    for path, (n, text) in now.items():
+        broken = broken_in(repo / n, text, anchors)
+        old = _blob(repo, f"HEAD:{n}")
+        if old is not None:
+            gone = anchors_in_text(old) - anchors_in_text(text)
+            if gone:
+                removed[path] = gone
+            if broken:      # a link that was broken before this commit is not this commit's
+                was = broken_in(repo / n, old, lambda d: anchors_in_text(old) if d == path else anchors_of(d))
+                broken = {k: v for k, v in broken.items() if k not in was}
+        new += [(n, k, rel_to(repo, dest)) for k, (dest, _) in broken.items()]
+    orphaned = []
+    frags = sorted({f for g in removed.values() for f in g})
+    for i in range(0, len(frags), 200):
+        pats = [x for f in frags[i:i + 200] for x in ("-e", "#" + f)]
+        for n in _git_z(repo, "grep", "-l", "-z", "-F", *pats, "--", "*.md"):
+            src = repo / n
+            if src.resolve() in now:
+                continue        # its own links were judged above
+            try:
+                text = src.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for k, (dest, frag) in broken_in(src, text, anchors).items():
+                if frag in removed.get(dest, ()):
+                    orphaned.append((n, k))
+    return new, sorted(set(orphaned))
+
+
+def staged_main() -> int:
+    """exit 1 = this commit breaks an anchor link; 3 = the check did not run (the hooks do not block on it)."""
+    if os.environ.get("CLAUDE_MD_ANCHORS_GUARD") == "0":
+        return 0
+    try:
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True).stdout.strip()
+        new, orphaned = scan_staged(Path(top or ".").resolve())
+    except Exception as e:                                   # noqa: BLE001
+        print(f"[check-md-anchors] the staged check did not run, commit NOT blocked: {e!r}")
+        return 3
+    if not new and not orphaned:
+        return 0
+    if new:
+        print(f"[check-md-anchors] {len(new)} link(s) in staged markdown name an anchor their landing file does not have:")
+        for n, k, dest in new:
+            where = "this file has no such anchor: name the file it is in, as path#anchor" if k.startswith("#") else dest
+            print(f"  {n}  ::  {k}   ({where})")
+    if orphaned:
+        print(f"[check-md-anchors] this commit removes anchor(s) that {len(orphaned)} link(s) in other files still name:")
+        for n, k in orphaned:
+            print(f"  {n}  ::  {k}")
+    print("fix the link (an example is not a link inside backticks or a code fence), or keep the old id with "
+          "<a id=\"...\"></a>; closest anchors: check-md-anchors.py --base . --suggest. Bypass: CLAUDE_MD_ANCHORS_GUARD=0")
+    return 1
+
+
 def anchor_index(base: Path) -> dict[str, list[Path]]:
     """anchor -> every real .md file under base that defines it (for "the section lives elsewhere")."""
     idx: dict[str, list[Path]] = {}
@@ -311,6 +420,53 @@ def suggest(base: Path, key: str, srcs: list[str], idx: dict[str, list[Path]]) -
     if not out:
         out.append("no candidate: the section may be gone; read the landing file's git log")
     return out
+
+
+def selftest_staged(check) -> None:
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        repo = Path(td).resolve() / "r"
+        other = Path(td).resolve() / "other"
+        (repo / "sub").mkdir(parents=True)
+        other.mkdir()
+
+        def g(*a):
+            subprocess.run(["git", "-C", str(repo), "-c", "user.email=t@example.com", "-c", "user.name=t", "-c",
+                            "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *a], check=True, capture_output=True)
+
+        def put(rel, text, add=True):
+            (repo / rel).write_text(text, encoding="utf-8")
+            if add:
+                g("add", rel)
+            _cache.clear()
+
+        g("init", "-q")
+        (other / "o.md").write_text("## There\n", encoding="utf-8")
+        put("a.md", "## Kept\n## Going away\n[old](#never-was)\n")
+        put("sub/b.md", "[x](../a.md#going-away)\n[y](../a.md#kept)\n")
+        g("commit", "-qm", "1")
+        put("sub/c.md", "[self](#kept)\n[ok](../a.md#kept)\n[ok2](../../other/o.md#there)\n[bad](../../other/o.md#here)\n`[ex](#example)`\n")
+        new, orphaned = scan_staged(repo)
+        check("--staged: a new file's link to a section of another doc, written as #x, is caught; a real one is not",
+              [(n, k) for n, k, _ in new] == [("sub/c.md", "#kept"), ("sub/c.md", "../../other/o.md#here")] and not orphaned)
+        put("sub/c.md", "[ok](../a.md#kept)\n", add=False)
+        check("--staged reads the index: a working-tree fix that is not staged still fails  [foil]", len(scan_staged(repo)[0]) == 2)
+        g("add", "sub/c.md")
+        check("--staged passes once the fix is staged", scan_staged(repo) == ([], []))
+        put("a.md", "## Kept\nmore\n## Going away\n[old](#never-was)\n")
+        check("--staged: a link that was already broken in HEAD is not this commit's", scan_staged(repo) == ([], []))
+        put("a.md", "## Kept\n## Renamed\n[old](#never-was)\n[n](#renamed)\n")
+        check("--staged: a removed heading that another file names is reported with that file",
+              scan_staged(repo) == ([], [("sub/b.md", "../a.md#going-away")]))
+        put("a.md", "## Kept\n<a id=\"going-away\"></a>\n## Renamed\n")
+        check("--staged: keeping the old id passes", scan_staged(repo) == ([], []))
+        me = str(Path(__file__).resolve())
+        put("sub/c.md", "[self](#kept)\n")
+        runs = [subprocess.run([sys.executable, me, "--staged"], cwd=repo, capture_output=True, text=True,
+                               env={**os.environ, **e}) for e in ({}, {"CLAUDE_MD_ANCHORS_GUARD": "0"})]
+        check("--staged exits 1 with the finding, 0 under the escape env",
+              [r.returncode for r in runs] == [1, 0] and "do not have" not in runs[0].stdout
+              and "sub/c.md  ::  #kept" in runs[0].stdout and runs[1].stdout == "")
 
 
 def selftest() -> int:
@@ -453,7 +609,6 @@ def selftest() -> int:
         check("a plaintext file next to it is still checked", any(k.endswith("plain.md#gone") for k in broken))
 
     # files git ignores in their own repo are not scanned; a TRACKED file under an ignored pattern still is
-    import subprocess
     saved = {k: os.environ.get(k) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")}
     os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")   # no personal excludes file
     try:
@@ -497,6 +652,7 @@ def selftest() -> int:
           gh_slug("sync-shared-style.py — shared-style-targets.yaml → paper-style-l2.md")
           == "sync-shared-stylepy--shared-style-targetsyaml--paper-style-l2md")
 
+    selftest_staged(check)
     print("\nALL PASS" if ok else "\nFAILED")
     return 0 if ok else 1
 
@@ -509,10 +665,13 @@ def main() -> int:
     p.add_argument("--suggest", action="store_true",
                    help="under each break, print the closest real anchors and files that define it")
     p.add_argument("--quiet", action="store_true")
+    p.add_argument("--staged", action="store_true", help="pre-commit: only the #anchor links this commit breaks (exit 1)")
     p.add_argument("--selftest", action="store_true")
     a = p.parse_args()
     if a.selftest:
         return selftest()
+    if a.staged:
+        return staged_main()
 
     broken, checked = scan(a.base, a.repo)
     if LOCKED_REFS:       # declared even under --quiet: an unchecked link is not a green one

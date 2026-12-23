@@ -168,7 +168,7 @@ def moved_candidate(src: Path, path_part: str, git: Git) -> str | None:
 
 
 def link_resolver(real_dir: Path, git: Git):
-    """exists(relative link) for a file in real_dir. In a linked worktree, a target that leaves the
+    """where(relative link) -> its path if it exists, else None, for a file in real_dir. In a linked worktree, a target that leaves the
     worktree (`../other-repo/x.md`) is looked up at the same place relative to the main checkout, where
     the sibling repos are: the worktree sits deeper, so the link did not resolve there and the depth
     search found the sibling at a worktree-only depth (measured: a correct link was refused as 'depth').
@@ -176,12 +176,13 @@ def link_resolver(real_dir: Path, git: Git):
     root = git.root(real_dir)
     main = git.main_checkout(root) if root is not None else None
     if main is None:
-        return lambda rel: _exists(real_dir / rel)
+        return lambda rel: (real_dir / rel) if _exists(real_dir / rel) else None
 
-    def there(rel: str) -> bool:
+    def there(rel: str) -> Path | None:
         p = os.path.normpath(real_dir / rel)
         r = os.path.relpath(p, root)
-        return _exists(Path(os.path.normpath(main / r)) if Path(r).parts[:1] == ("..",) else Path(p))
+        q = Path(os.path.normpath(main / r)) if Path(r).parts[:1] == ("..",) else Path(p)
+        return q if _exists(q) else None
     return there
 
 
@@ -201,7 +202,15 @@ def classify(src: Path, path_part: str, git: Git) -> tuple[str, str | None]:
         return "not-a-path", None
     core_dec = re.sub(r"^(?:\.\./|\./)+", "", dec)
     core_raw = re.sub(r"^(?:\.\./|\./)+", "", path_part)
-    hits = [k for k in range(MAX_DEPTH + 1) if core_dec and there("../" * k + core_dec)]
+    # Two depths that land on ONE real file (a symlink above the repo to a file inside it) are one answer. Counted as
+    # two, the link was "ambiguous" on the machine that has the symlink and passed the commit, and was "depth" for the
+    # CI's --strict, where the symlink does not exist (measured).
+    hits, reals = [], set()
+    for k in range(MAX_DEPTH + 1) if core_dec else ():
+        p = there("../" * k + core_dec)
+        if p is not None and p.resolve() not in reals:
+            reals.add(p.resolve())
+            hits.append(k)
     # A target with no extension is a path only if it resolves at some depth or is an explicit
     # directory (`dir/`). Otherwise it is prose: `(2)`, `(通知)`, and mail subjects that carry a
     # date slash like `(通知:7/18締切)` all look like `a/b` but are not paths (2026-09-13: 16 such
@@ -618,6 +627,13 @@ def selftest() -> int:
                             capture_output=True, text=True)
         check("--files --fix rewrites only that file", st.read_text() == "[s](../DESIGN.md)\n"
               and "CHANGED" in r4.stdout)
+        # a symlink above the repo to a file inside it: the same real file at two depths is one answer
+        os.symlink(repo / "DESIGN.md", repo.parent / "DESIGN.md")
+        (repo / "SESSION-archive" / "deep").mkdir()
+        dp = repo / "SESSION-archive" / "deep" / "x.md"
+        dp.write_text("[s](../DESIGN.md)\n", encoding="utf-8")
+        check("two depths that reach one real file through a symlink above the repo are 'depth', not 'ambiguous'",
+              classify(dp, "../DESIGN.md", Git(False)) == ("depth", "../../DESIGN.md"))
         r5 = subprocess.run([sys.executable, me, "--files", str(st), "no/such/file.md"], cwd=repo,
                             capture_output=True, text=True)
         check("--files with a path that does not exist exits 2 and names it (not \"0 missing\")",

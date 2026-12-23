@@ -57,6 +57,10 @@ conventions/*.md) が無いものを 1 行で出す (知らせるだけ = 別の
 Usage:
   generate-tree.py --write      # 6 生成物を再生成 (in place)
   generate-tree.py --check      # 再生成せず比較、 drift・索引の大きさ・入口の行の欠けがあれば exit 1 (源の validation error は exit 2)
+  generate-tree.py --check-staged   # pre-commit: これから入る commit の中身 (index) だけを写して同じ検査を回す。 この commit が
+                                # 生成物をずらすなら exit 1 / HEAD から既にずれていた・ずれていない = 0 / 検査が走らなかった = 3。
+                                # 作業ツリーを読まないので、 並列の窓の未 commit の file に左右されない (CI と同じ答えになる)。
+                                # 逃げ道 = CLAUDE_GENERATED_DOCS_GUARD=0
   generate-tree.py --selftest   # hermetic fixture (tempdir) による回帰テスト
 
 public-safe / stdlib only / macOS・Linux 両対応 (CI から呼ばれる)。
@@ -661,6 +665,46 @@ def run(root: Path, check: bool) -> int:
     return 1 if (check and (drift or unreachable)) else 0
 
 
+def _tree_problems(root: Path, tree: str, tmp: Path):
+    """tree ("index" / "HEAD") の中身を tmp に写し、 ずれている生成物の名と源の誤りの set を返す。"""
+    import os
+    import subprocess
+    tmp.mkdir()
+    if tree == "index":
+        subprocess.run(["git", "-C", str(root), "checkout-index", "-a", "-f", f"--prefix={tmp}{os.sep}"], check=True, capture_output=True)
+    else:
+        tar = subprocess.run(["git", "-C", str(root), "archive", "HEAD"], check=True, capture_output=True).stdout
+        subprocess.run(["tar", "-x", "-C", str(tmp)], input=tar, check=True, capture_output=True)
+    outputs, errors, unreachable = build_outputs(tmp)
+    bad = {str(p.relative_to(tmp)) for p, new in outputs.items()
+           if (p.read_text(encoding="utf-8") if p.exists() else "") != new}
+    return bad | {f"源の誤り: {e}" for e in errors} | {f"入口: {u}" for u in unreachable}
+
+
+def check_staged(root: Path) -> int:
+    import os
+    import tempfile
+    if os.environ.get("CLAUDE_GENERATED_DOCS_GUARD") == "0":
+        return 0
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            now = _tree_problems(root, "index", Path(td) / "index")
+            new = sorted(now - _tree_problems(root, "HEAD", Path(td) / "head")) if now else []
+    except Exception as e:  # noqa: BLE001  (検査の故障で commit を止めない)
+        print(f"generate-tree.py: staged の検査が走らなかった ({type(e).__name__}: {e})", file=sys.stderr)
+        return 3
+    if not now:
+        return 0
+    if not new:
+        print("⚠️ 生成物は HEAD から既にずれている (この commit のせいではない): " + ", ".join(sorted(now)))
+        return 0
+    print("❌ GENERATED-DOCS: この commit は、 生成した索引を源とずらす (push すると CI が赤くなる): " + ", ".join(new))
+    print("   → python3 scripts/generate-tree.py --write (新しい file は先に git add) を打ち、 上の file を同じ commit に入れる")
+    print("   作業ツリーでは合っているのに出るなら、 並列の窓が add だけした file が索引に混ざっている = その commit を待って打ち直す。"
+          " 待てないときだけ CLAUDE_GENERATED_DOCS_GUARD=0")
+    return 1
+
+
 def selftest() -> int:
     import shutil
     import tempfile
@@ -838,6 +882,23 @@ def selftest() -> int:
             subprocess.run(["git", "add", "scripts/untracked.sh"], cwd=tmp, check=True, env=env, capture_output=True)
             check(unregistered_sources(tmp) == [], "git add した後は出ない")
             check(run(tmp, check=True) == 2, "git add した瞬間に源へ入る (header 説明無し → exit 2)")
+
+            # 8) --check-staged = これから入る中身 (index) だけを見る
+            def git(*a):
+                subprocess.run(["git", *a], cwd=tmp, check=True, env=env, capture_output=True)
+            check(check_staged(tmp) == 1, "--check-staged: 説明の無い script を足す commit を exit 1")
+            (tmp / "scripts" / "untracked.sh").write_text("#!/bin/bash\n# untracked.sh — 後から足した説明\necho x\n", encoding="utf-8")
+            check(check_staged(tmp) == 1, "--check-staged: 作業ツリーだけ直しても、 stage していなければ exit 1")
+            git("add", "scripts/untracked.sh")
+            check(check_staged(tmp) == 1, "--check-staged: 索引を作り直していない commit を exit 1")
+            run(tmp, check=False)
+            check(check_staged(tmp) == 1, "--check-staged: 作り直した索引を stage し忘れても exit 1")
+            git("commit", "-qm", "drift")
+            (tmp / "CONVENTIONS.md").write_text((tmp / "CONVENTIONS.md").read_text(encoding="utf-8") + "\n余談\n", encoding="utf-8")
+            git("add", "CONVENTIONS.md")
+            check(check_staged(tmp) == 0, "--check-staged: HEAD から既にずれていれば、 後の commit は止めない")
+            git("add", "-A")
+            check(check_staged(tmp) == 0, "--check-staged: 作り直した索引を入れた commit は通る")
         else:
             print("  (skip: git が使えない環境のため tracked-source check を省略)")
     finally:
@@ -855,9 +916,11 @@ def main():
         sys.exit(run(root, check=False))
     if args == ["--check"]:
         sys.exit(run(root, check=True))
+    if args == ["--check-staged"]:
+        sys.exit(check_staged(root))
     if args == ["--selftest"]:
         sys.exit(selftest())
-    print(__doc__.split("Usage:")[1] if "Usage:" in (__doc__ or "") else "usage: --write | --check | --selftest")
+    print(__doc__.split("Usage:")[1] if "Usage:" in (__doc__ or "") else "usage: --write | --check | --check-staged | --selftest")
     sys.exit(64)
 
 
