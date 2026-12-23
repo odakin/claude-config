@@ -128,6 +128,8 @@ CD_RE = re.compile(r"(?:^|&&|;|\n)\s*cd\s+(?:\"([^\"\n]+)\"|'([^'\n]+)'|([^\s'\"
 # 同じ command の中の `NAME=<value>` / `export NAME=<value>` (cat > の書き先の $NAME を展開するため)
 ASSIGN_RE = re.compile(r"(?:^|&&|;|\n)\s*(?:export\s+)?([A-Za-z_]\w*)=(['\"]?)([^\s'\";&|<>`]*)\2(?=\s|;|&&|\n|$)")
 VAR_RE = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
+# どの command の heredoc でも、 本文は shell の行ではない (下の _outside_heredocs)
+ANY_HEREDOC_RE = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2\s*(?:\n|$)", re.S)
 
 
 def _utf8_stdout():
@@ -202,11 +204,23 @@ def _subst(p, env):
     return VAR_RE.sub(lambda m: env.get(m.group(1) or m.group(2), m.group(0)), p)
 
 
+def _outside_heredocs(cmd, pos):
+    """cmd[:pos] のうち、 閉じた heredoc の本文を同じ長さの空白に替えたもの (pos がその本文の中なら替えない)。
+    実測: `python3 - "$S" <<'EOF'` に流した code の `S=sys.argv[1]` を shell の代入と読み、 その後の `$S/x.sh` を
+    `<cwd>/sys.argv[1]/x.sh` と出した。 file に書く script の本文の `cd` も、 外の command の cwd を動かさない。"""
+    out = cmd
+    for m in ANY_HEREDOC_RE.finditer(cmd):
+        a, b = m.span(3)
+        if not a <= pos <= b:
+            out = out[:a] + " " * (b - a) + out[b:]
+    return out[:pos]
+
+
 def _vars_at(cmd, pos):
     """cmd の pos より前で代入した変数 (順に当てる、 値の中の既知の変数も展開する)。 $HOME は代入が無くても展開する
     (実測: `cd "$HOME/…" && …` の後の相対 path を `<cwd>/$HOME/…` と読み、 在る PDF を何十件も「もう無い」 と出した)。"""
     env = {"HOME": os.path.expanduser("~")}
-    for m in ASSIGN_RE.finditer(cmd[:pos]):
+    for m in ASSIGN_RE.finditer(_outside_heredocs(cmd, pos)):
         env[m.group(1)] = _subst(m.group(3), env)
     return env
 
@@ -214,7 +228,7 @@ def _vars_at(cmd, pos):
 def _cwd_at(cmd, pos, cwd):
     """cmd の pos より前にある `cd <dir>` を順に当てた cwd。 cd 先の変数は同じ command で先に代入したものを展開し、
     展開できない変数は path に残す (file_status が「もう無い」 でなく ⚠️ と出す)。 `cd $(…)` は辿らない。"""
-    for m in CD_RE.finditer(cmd[:pos]):
+    for m in CD_RE.finditer(_outside_heredocs(cmd, pos)):
         target = m.group(1) or m.group(2) or m.group(3)
         cwd = _expand(_subst(target, _vars_at(cmd, m.start())), cwd)
     return cwd
@@ -673,6 +687,11 @@ def selftest():
         cd_cmd = 'D=/a; cd "$D/b"; cat > f'
         check(_cwd_at(cd_cmd, cd_cmd.index("cat >"), "/x") == "/a/b", "cd 先の変数も同じ command の代入で展開する")
         check(_cwd_at("cd $(mktemp -d); cat > f", 18, "/x") == "/x", "cd $(…) は辿らない")
+        hd_cmd = "S=/a/b\npython3 - \"$S\" <<'EOF'\nimport sys\nS=sys.argv[1]\ncd /z\nEOF\ncat > $S/x.sh"
+        check(_subst("$S/x.sh", _vars_at(hd_cmd, hd_cmd.index("cat >"))) == "/a/b/x.sh" and
+              _cwd_at(hd_cmd, hd_cmd.index("cat >"), "/x") == "/x", "heredoc の本文の代入と cd は shell のものと読まない")
+        in_cmd = "bash <<'EOF'\nD=/q\ncd $D\ncat > f\nEOF\n"
+        check(_cwd_at(in_cmd, in_cmd.index("cat >"), "/x") == "/q", "heredoc の本文の中の path には、 その本文の代入と cd を当てる")
         home_cmd = 'cd "$HOME/a b"; cat > f'
         check(_cwd_at(home_cmd, home_cmd.index("cat >"), "/x") == os.path.expanduser("~/a b") and
               _subst("$HOME/z", _vars_at("HOME=/h; cat", 9)) == "/h/z", "cd 先の $HOME は代入が無くても展開する (代入があればその値)")
