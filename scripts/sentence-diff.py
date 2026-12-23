@@ -3,7 +3,7 @@
 """sentence-diff.py — 1 行が数千字の文書 (規約の箇条・表の行) の変更を、 文ごとに「消えた文・増えた文」 で出す。--selftest 内蔵 (network 不要)。
 
 なぜ要るか: 行の差分は、 1 文を足しただけでも数千字の行を 2 本並べる = 何が変わったかを人も agent も読み取れない。
-`git diff --word-diff-regex` は環境によって日本語を byte で切る (conventions/latex.md#git-word-diff-regex-bytes)。
+`git diff --word-diff-regex` は環境によって日本語を byte で切る (conventions/shell-multibyte-truncation.md#git-word-diff-regex-bytes)。
 この道具は文の終わり (。 と、 空白の前の . ! ?) と改行で切り、 前後の多重集合の差を取る = 動いただけの文は出ない。
 
 使い方:
