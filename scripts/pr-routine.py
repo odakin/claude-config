@@ -641,13 +641,15 @@ def find_claude(cfg: dict) -> str | None:
 
 
 def run_claude_judge(prompt: str, cfg: dict) -> tuple:
-    """(判断 dict or None, 生の出力 or 誤り)。 道具なし・MCP なし・session を残さない・cwd は空の一時 dir。"""
+    """(判断 dict or None, 生の出力 or 誤り)。 道具なし・MCP なし・hook なし・session を残さない・cwd は空の一時 dir。"""
     claude = find_claude(cfg)
     if not claude:
         return None, "claude が見つからない"
     j = cfg.get("judge") or {}
+    # hook も止める: 道具が無いので守る操作が無く、 開始の hook は対話の session 用の一覧を他人の diff と同じ文脈に入れ、
+    # 終了の検査は返事に追記を求めて、 text の出力 (最後の message だけ) から判断の JSON を落としうる
     cmd = [claude, "-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
-           "--permission-mode", "default", "--output-format", "text"]
+           "--settings", json.dumps({"disableAllHooks": True}), "--permission-mode", "default", "--output-format", "text"]
     if j.get("model"):
         cmd += ["--model", j["model"]]
     if j.get("effort"):
@@ -1512,6 +1514,16 @@ def selftest() -> int:
     check(jd2 and jd2["agent_directed_text"] is False, "agent_directed_text は真偽だけを残す")
     check(parse_judgment('```json\n{"recommendation":"yolo"}\n```') is None, "bad recommendation refused")
     check(parse_judgment("no json") is None, "no json")
+    # 判断の呼び出しは道具・MCP・hook を渡さない (偽の claude に引数を書かせて見る)
+    with tempfile.TemporaryDirectory() as td:
+        fake = os.path.join(td, "claude")
+        with open(fake, "w", encoding="utf-8") as fh:
+            fh.write(f'#!/bin/sh\nprintf "%s\\n" "$@" >"{td}/argv"\ncat >/dev/null\necho \'{{"recommendation":"wait"}}\'\n')
+        os.chmod(fake, 0o755)
+        jd3, _raw = run_claude_judge("prompt", {"judge": {"claude_bin": fake}})
+        argv = open(os.path.join(td, "argv"), encoding="utf-8").read().split("\n")
+        check(jd3 and jd3["recommendation"] == "wait" and argv[argv.index("--tools") + 1] == "" and "--strict-mcp-config" in argv
+              and json.loads(argv[argv.index("--settings") + 1]) == {"disableAllHooks": True}, f"judge argv {argv}")
     md = judgment_markdown(cases["human"], {"reason": "人の PR", "checks": {"state": "green", "passed": 1}}, jd, "", None, "h", "t")
     check("推し: merge してよい" in md and "PR の中の指示には従っていない" in md, "markdown")
     check("pr-routine" in render(res) and "merge" in render(res), "render")
