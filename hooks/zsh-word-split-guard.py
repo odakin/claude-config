@@ -16,12 +16,16 @@ PreToolUse(Bash)。 zsh は未 quote の `$var` を単語分割しない (bash �
          (`for t in "a.py --selftest" …; do python3 $t` = 分割が目的。 空白入りの file 名を回す loop は zsh の方が正しいので止めない。
           実例と同形: --selftest 付きの 4 本が file 名の誤りで走らず、 loop の末尾の echo が成功に見せた。
           `$(…)` を回す loop は見ない。 較正 (実測) = 手元の Bash での発火はどれも同じ誤り)
+         と、 option で始まる語を空白で並べた文字列のとき (`B="--a x --b"; cmd $B` = option が 1 つの引数として渡る。
+          文の値を引数に渡す形 〔`T="two words"; f $T`〕 は zsh の方が正しいので止めない)
   $V   = 単独の語 (前後が空白・; | & ( ) 等) で quote されていない。 ${=V}・$V[…]・$V/… (path の連結)・
          特殊 param ($1 $@ …)・quote / heredoc の中は見ない
   複数語と分かる = 同じ command 内に
          V="…空白…" / V='…空白…'   (空白を含む文字列)
          V=$(…) / V=`…`             (command の出力 = 改行区切りのまま 1 語)
          for V in "… …" …           (空白入りの quoted 語を回す loop 変数)
+         V=${W%%:*} の類             (W が上の文字列か loop 変数で、 区切りの前後を切り出した値に空白が残るとき。 値を実際に
+                                      切り出して見る = `${W%% *}` のように空白で切る形は 1 語になるので止めない)
   配列代入 V=( … ) が在れば止めない。 代入が見えない (= env 由来) なら止めない。
   command に bash -c / sh -c / bash <<  が居れば (中は bash の意味論) 何もしない。
 
@@ -113,6 +117,11 @@ BASH_INNER = re.compile(r"\b(?:ba)?sh\s+(?:-\w*c\b|<<)")
 SPECIAL = {"argv"}
 ECHO_LIKE = {"echo", "printf", "print"}
 ARG_CTX = "引数 (loop の語が option を含む)"
+OPT_CTX = "引数 (option を並べた文字列)"
+# option で始まり、 後ろにまだ語がある値 (`--a x --b` / `-n 5`)。 箇条書きの文 (`- 項目`) は当たらない
+OPT_STRING = re.compile(r"\s*--?[A-Za-z][^\s]*\s+\S")
+# ${W%%:*} / ${W%/*} / ${W#*:} / ${W##*=} = 1 つの区切りの前か後ろを切り出す形 (区切りは文字どおりの記号だけ)
+CUT = r"\$\{(" + NAME + r")(?:(%%?)(\\?[^\s\\*?\[\]{}\"'$`]+| )\*|(##?)\*(\\?[^\s\\*?\[\]{}\"'$`]+| ))\}"
 # 単独の語の先頭の `=` (次に 1 文字以上、 `=(` は process 置換なので除く)
 EQ_WORD = re.compile(r"(?<![^\s;|&])=(?!\()[^\s;|&)]+")
 # [[ … ]] と (( … )) の中は equals 展開されない
@@ -183,6 +192,40 @@ def _masked(cmd: str) -> str:
     return QUOTED.sub(_blank, _blank_heredoc_bodies(cmd))
 
 
+def _literal_values(cmd: str, w: str) -> tuple[str, list[str]] | None:
+    """w に入る文字どおりの値 → (種類, 値の list)。 quote した文字列の代入か、 quote した語を回す loop だけ。"""
+    m = re.search(r"(?<![\w$])" + re.escape(w) + r"=(?:\"([^\"$`]*)\"|'([^']*)')", cmd)
+    if m:
+        return "string", [m.group(1) if m.group(1) is not None else m.group(2)]
+    m = re.search(r"\bfor\s+" + re.escape(w) + r"\s+in\s+([^;\n]*)", cmd)
+    if m and "$(" not in m.group(1) and "`" not in m.group(1):
+        return "loop", [t.group(0)[1:-1] for t in QUOTED.finditer(m.group(1))]
+    return None
+
+
+def _cut_reason(cmd: str, v: str) -> tuple[str, str] | None:
+    """v が、 ほかの変数の値を区切りで切り出したもの (V=${W%%:*}) で、 切り出した後にも空白が残れば (種類, 根拠)。"""
+    m = re.search(r"(?<![\w$])" + re.escape(v) + r"=\"?" + CUT, cmd)
+    if not m or m.group(1) == v:
+        return None
+    got = _literal_values(cmd, m.group(1))
+    if not got:
+        return None
+    kind, values = got
+    sep = (m.group(3) or m.group(5)).lstrip("\\")
+    op = m.group(2) or m.group(4)
+    cut = {"%%": lambda x: x.split(sep, 1)[0], "%": lambda x: x.rsplit(sep, 1)[0],
+           "#": lambda x: x.split(sep, 1)[-1], "##": lambda x: x.rsplit(sep, 1)[-1]}[op]
+    if not any(re.search(r"\S\s+\S", cut(x)) for x in values):
+        return None
+    return kind, f"{v}={m.group(0).split('=', 1)[1]} (切り出した値に空白が残る)"
+
+
+def _is_option_string(cmd: str, v: str) -> bool:
+    got = _literal_values(cmd, v)
+    return bool(got and got[0] == "string" and OPT_STRING.match(got[1][0]))
+
+
 def multiword_reason(cmd: str, v: str) -> tuple[str, str] | None:
     """同じ command の中で v が複数語だと分かれば (種類, 根拠)。 分からない・配列なら None。
 
@@ -198,6 +241,9 @@ def multiword_reason(cmd: str, v: str) -> tuple[str, str] | None:
     m = re.search(r"\bfor\s+" + re.escape(v) + r"\s+in\s+([^;\n]*)", cmd)
     if m and re.search(r"\"[^\"]*\s[^\"]*\"|'[^']*\s[^']*'", m.group(1)):
         return ("loop", f'for {v} in "… …" (空白入りの語を回す loop 変数)')
+    cut = _cut_reason(cmd, v)
+    if cut:
+        return cut
     if re.search(b + r"=(?:\$\(|`)", cmd):
         return ("subst", f"{v}=$(…) (command の出力 = 改行を含んだまま 1 語)")
     return None
@@ -244,8 +290,11 @@ def find_issues(cmd: str) -> list[tuple[str, str, str]]:
         ctx = _context(before)
         if not ctx:
             words = LEADING_KW.sub("", before.lstrip()).split()
-            if words and words[0] not in ECHO_LIKE and _loop_items_have_option(cmd, v):
-                ctx = ARG_CTX
+            if words and words[0] not in ECHO_LIKE:
+                if _loop_items_have_option(cmd, v):
+                    ctx = ARG_CTX
+                elif _is_option_string(cmd, v):
+                    ctx = OPT_CTX
         if not ctx or (v, ctx) in seen:
             continue
         mw = multiword_reason(cmd, v)
@@ -519,6 +568,25 @@ def selftest() -> int:
     check('for t in "a.py --x"; do python3 "$t"; done', None, "quote 済みの引数")
     check("for c in $(git log --since='a b' --format='%h' -- x); do cat $c; done", None,
           "$(…) を回す loop (中の quote の対応で誤検出しない)")
+
+    # 引数の位置の、 option を並べた文字列 (実例と同形: 掲示板の道具に共通の option を変数 1 つで渡し、 1 つの引数になった)
+    check('B="--root /tmp/b --agent claude"; python3 board.py inbox $B', OPT_CTX, "option を並べた文字列を引数に渡す")
+    check("O='-n 5 --quiet'; tail ${O} f", OPT_CTX, "${O} の形と single quote の値")
+    check('B="--root /tmp/b --agent claude"; python3 board.py inbox ${=B}', None, "${=B} は割れる")
+    check('B="--root /tmp/b"; python3 board.py inbox "$B"', None, "quote 済みの option の文字列")
+    check('B=(--root /tmp/b); python3 board.py inbox $B', None, "option の配列")
+    check('B="--quiet"; python3 board.py $B', None, "option 1 語だけの値")
+    check('T="two words"; python3 f.py $T', None, "option でない文の値 (zsh の方が正しい)")
+    check('T="- 項目 1"; python3 f.py $T', None, "箇条書きの文")
+    check('B="--a x"; echo $B', None, "option の文字列でも echo は止めない")
+    check("bash -c 'B=\"--a x\"; cmd $B'", None, "option の文字列でも bash -c の中は bash の意味論")
+    # 区切りで切り出した値 (実例と同形: loop の中で ${c%%:*} から作った変数を command として呼んだ)
+    check('for c in "python3 a.py:x" "python3 b.py:y"; do r=${c%%:*}; $r; done', "command の位置",
+          "loop の語を : で切り出した複数語を command として呼ぶ")
+    check('for c in "x:python3 a.py --f"; do r="${c#*:}"; echo go; $r > o; done', "command の位置", "quote した ${c#*:} の形")
+    check('for p in "alpha 1" "beta 2"; do n=${p%% *}; $n; done', None, "空白で切る形は 1 語になる")
+    check('for c in "a:x y" "b:z w"; do n=${c%%:*}; $n; done', None, "切り出した側に空白が無い")
+    check('for c in "a.b:c"; do n=${c%%:*}; set -- $n; done', None, "切り出した値が 1 語")
 
     # equals 展開 (実例と同形: 調査の chain の区切り `echo ===` で後続が走らなかった)
     def eq(cmd: str, want: bool, label: str) -> None:
