@@ -37,6 +37,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from ffmpeg_graph import graph_args  # noqa: E402  (graph を file で渡す option は ffmpeg の版で違う)
+
 AWC = Path(__file__).resolve().parent / "audio-window-check.py"
 STEP = 0.1
 XFADE = 0.1
@@ -123,12 +126,9 @@ def render(src: Path, segs: list[tuple[float, float]], out: Path) -> None:
         chain.append(f"[{prev}][s{k}]acrossfade=d={XFADE}[{nxt}]")
         prev = nxt
     graph = ";".join(parts + chain)
-    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
-        f.write(graph)
-        script = f.name
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src), "-filter_complex_script", script,
-                    "-map", "[o]", "-c:a", "flac", str(out)], check=True)
-    Path(script).unlink(missing_ok=True)
+    with graph_args(graph) as ga:
+        subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src), *ga,
+                        "-map", "[o]", "-c:a", "flac", str(out)], check=True)
 
 
 def hms(t: float) -> str:
@@ -151,7 +151,23 @@ def selftest() -> None:
     assert plan(g, 5.0, trigger=14.0) == [] and plan(g, 5.0, trigger=12.0) == [(4.5, 12.5)]  # 縮め始める長さ
     g2 = find_gaps(lv, -45, 0.1)                           # blip を許さないと物音で間が割れる
     assert len(g2) == 3, g2
-    print("✅ selftest: 物音を挟んだ間の検出・縮める区間・時刻の写像")
+    msg = "✅ selftest: 物音を挟んだ間の検出・縮める区間・時刻の写像"
+    try:                                                   # ffmpeg があれば、 音 2 秒 + 静けさ 12 秒 + 音 2 秒を実際に縮めて長さを確かめる
+        with tempfile.TemporaryDirectory() as d:
+            src, out = Path(d) / "gap.flac", Path(d) / "short.flac"
+            subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i",
+                            "aevalsrc='if(between(t,2,14),0,0.3*sin(2*PI*440*t))':d=16:s=48000", "-c:a", "flac", str(src)], check=True)
+            awc = _awc()
+            dur = awc.duration(src)
+            r = plan(find_gaps(awc.series(src, 0.0, dur, STEP, "RMS_level"), -60.0, 0.2), 5.0)
+            assert len(r) == 1 and abs((r[0][1] - r[0][0]) - 7.0) < 0.3, r  # 12 秒の間 → 5 秒
+            render(src, kept_segments(r, dur), out)
+            want = dur - (r[0][1] - r[0][0]) - XFADE
+            assert abs(awc.duration(out) - want) < 0.05, (awc.duration(out), want)
+        msg += " + ffmpeg で縮めた長さ"
+    except FileNotFoundError:
+        msg += " (ffmpeg が無いので縮める試験は飛ばした)"
+    print(msg)
 
 
 def main() -> int:

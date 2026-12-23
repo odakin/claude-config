@@ -581,6 +581,7 @@
 - **[lib/detached_commit.py](lib/detached_commit.py)** — 1 つの file の新しい中身を、 作業 tree・index・HEAD に触らずに upstream の先端の上に commit して push する部品
 - **[lib/dialogue_record.py](lib/dialogue_record.py)** — 研究の対話係の提出を受けた後、 研究の現在地が project の記録に写ったかを掲示板の event と git から判定する部品。
 - **[lib/docx_paragraphs.py](lib/docx_paragraphs.py)** — docx の XML (word/document.xml ほか) を段落に切る共有の部品。 自己終了の空段落 `<w:p .../>` を 1 段落として数え、 textbox の中の段落を外の段落と重ねない。
+- **[lib/ffmpeg_graph.py](lib/ffmpeg_graph.py)** — 長い filter graph を file で ffmpeg に渡す引数を、 入っている ffmpeg の版に合わせて選ぶ (古い版 = -filter_complex_script、 無い版 = -/filter_complex)
 - **[lib/find-personal-layer.sh](lib/find-personal-layer.sh)** — `.claude-personal-layer` marker 検出 (setup.sh Step 5a と sync、 foreign user は空を返す)
 - **[lib/git_blob.py](lib/git_blob.py)** — git の blob を worktree に出したときの中身で読む helper (git-crypt で暗号化される path も平文で)。
 - **[lib/git_crypt_paths.py](lib/git_crypt_paths.py)** — staged の path のうち git-crypt で暗号化される path を判定する (pre-commit の警告が見本を伏せるため)。

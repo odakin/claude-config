@@ -40,6 +40,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from ffmpeg_graph import graph_args  # noqa: E402  (graph を file で渡す option は ffmpeg の版で違う)
+
 XFADE = 0.1
 
 
@@ -168,14 +171,9 @@ def render(src: Path, keeps: list[tuple[float, float]], out: Path, xfade: float 
         chain.append(f"[{prev}][s{k}]acrossfade=d={xfade}:c1=tri:c2=tri[{nxt}]")
         prev = nxt
     graph = ";".join(parts + chain)
-    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
-        f.write(graph)
-        script = f.name
-    try:
+    with graph_args(graph) as ga:
         subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src),
-                        "-filter_complex_script", script, "-map", f"[{prev}]", *codec_args(out), str(out)], check=True)
-    finally:
-        Path(script).unlink(missing_ok=True)
+                        *ga, "-map", f"[{prev}]", *codec_args(out), str(out)], check=True)
 
 
 def hms(t: float) -> str:
