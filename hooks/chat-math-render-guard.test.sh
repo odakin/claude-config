@@ -46,10 +46,10 @@ assert() {
   local label="$1" expect="$2" input="$3" needle="${4:-}"
   local out actual=0
   out="$(printf '%s' "$input" | python3 "$HOOK" 2>&1)" || true
-  if printf '%s' "$out" | grep -qF '"decision"' && printf '%s' "$out" | grep -qF 'chat-math-render-guard'; then
+  if grep -qF '"decision"' <<< "$out" && grep -qF 'chat-math-render-guard' <<< "$out"; then
     actual=1
   fi
-  if [ "$actual" = "$expect" ] && { [ -z "$needle" ] || printf '%s' "$out" | grep -qF -- "$needle"; }; then
+  if [ "$actual" = "$expect" ] && { [ -z "$needle" ] || grep -qF -- "$needle" <<< "$out"; }; then
     pass=$((pass+1)); results+=("✅ $label")
   else
     fail=$((fail+1)); results+=("❌ $label (expect=$expect actual=$actual needle=${needle:-}) :: $(printf '%s' "$out" | head -c 300)")

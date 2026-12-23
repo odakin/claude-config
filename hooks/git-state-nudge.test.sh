@@ -101,7 +101,7 @@ run_hook() { # <repo dir> [command string]
 assert_out() { # <label> <repo> <grep pattern (期待出力)>
   local label="$1" dir="$2" pat="$3" out
   out="$(run_hook "$dir")"
-  if printf '%s' "$out" | grep -q "$pat"; then
+  if grep -q "$pat" <<< "$out"; then
     pass=$((pass+1)); results+=("✅ $label")
   else
     fail=$((fail+1)); results+=("❌ $label (pattern '$pat' not in output: ${out:0:120})")
@@ -132,7 +132,7 @@ echo "=== case 2: just-committed ==="
 printf 'wip\n' >> "$FRESH/file.md"
 git_quiet "$FRESH" commit -am "fresh work"
 out="$(run_hook "$FRESH")"
-if printf '%s' "$out" | grep -q "just committed"; then
+if grep -q "just committed" <<< "$out"; then
   pass=$((pass+1)); results+=("✅ T7: commit 直後 (age<60s) → push reminder 発火")
 else
   fail=$((fail+1)); results+=("❌ T7: push reminder 不発 (got: ${out:0:120})")
@@ -145,7 +145,7 @@ echo "=== multi-repo follow (git -C literal path) ==="
 BEHIND2="$BASE/behind2"; git clone -q "$REMOTE" "$BEHIND2"; setup_ident "$BEHIND2"
 git_quiet "$BEHIND2" reset --hard HEAD~1
 out="$(run_hook "$BASE" "git -C $BEHIND2 log --oneline")"
-if printf '%s' "$out" | grep -q '\[git -C\].*behind2\|behind2.*first time'; then
+if grep -q '\[git -C\].*behind2\|behind2.*first time' <<< "$out"; then
   pass=$((pass+1)); results+=("✅ T9: git -C literal path の repo も検査される")
 else
   fail=$((fail+1)); results+=("❌ T9: git -C follow 不発 (got: ${out:0:120})")

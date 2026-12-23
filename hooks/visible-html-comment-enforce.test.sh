@@ -36,8 +36,8 @@ assert() {
   local label="$1" expect="$2" input="$3" needle="${4:-}"
   local out actual=0
   out="$(printf '%s' "$input" | CLAUDE_CONFIG_ROOT="${ROOT_OVERRIDE:-$REPO}" "$HOOK" 2>&1)" || true
-  printf '%s' "$out" | grep -qF '"decision"' && actual=1
-  if [ "$actual" = "$expect" ] && { [ -z "$needle" ] || printf '%s' "$out" | grep -qF -- "$needle"; }; then
+  grep -qF '"decision"' <<< "$out" && actual=1
+  if [ "$actual" = "$expect" ] && { [ -z "$needle" ] || grep -qF -- "$needle" <<< "$out"; }; then
     pass=$((pass+1)); results+=("✅ $label")
   else
     fail=$((fail+1)); results+=("❌ $label (expect=$expect actual=$actual needle=$needle out=${out:0:200})")
@@ -80,7 +80,7 @@ ROOT_OVERRIDE="$TMP/empty-root" assert "C4: 部品の不在 = silent" 0 "$(mkpay
 mkdir -p "$TMP/dot-claude-hooks"
 ln -s "$HOOK" "$TMP/dot-claude-hooks/visible-html-comment-enforce.py"
 out="$(mkpayload "$TMP/c.jsonl" | env -u CLAUDE_CONFIG_ROOT "$TMP/dot-claude-hooks/visible-html-comment-enforce.py" 2>&1)" || true
-printf '%s' "$out" | grep -qF '"decision"' && { pass=$((pass+1)); results+=("✅ C5: symlink 経由で部品を見つけて fire"); } \
+grep -qF '"decision"' <<< "$out" && { pass=$((pass+1)); results+=("✅ C5: symlink 経由で部品を見つけて fire"); } \
   || { fail=$((fail+1)); results+=("❌ C5: symlink 経由で fire しない (${out:0:120})"); }
 
 echo

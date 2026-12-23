@@ -93,7 +93,7 @@ assert() { # <label> <expect 0|1> <file> [force]
   local label="$1" expect="$2" file="$3" force="${4:-0}"
   local out actual=0
   out="$(run_hook "$file" "$force")"
-  printf '%s' "$out" | grep -q 'stale-read' && actual=1
+  grep -q 'stale-read' <<< "$out" && actual=1
   if [ "$actual" = "$expect" ]; then
     pass=$((pass+1)); results+=("✅ $label")
   else

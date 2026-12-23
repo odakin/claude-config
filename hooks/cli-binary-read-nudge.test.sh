@@ -17,7 +17,7 @@ ev() { python3 -c 'import json,sys; print(json.dumps({"session_id": sys.argv[1],
 
 READ_CMD='strings ~/.local/share/claude/versions/2.1.309 | grep remote-control'
 out="$(run "$(ev s1 "$READ_CMD")")"
-if printf '%s' "$out" | grep -q 'claude-app-bundle.py' && printf '%s' "$out" | grep -q '"hookEventName": "PreToolUse"'; then
+if grep -q 'claude-app-bundle.py' <<< "$out" && grep -q '"hookEventName": "PreToolUse"' <<< "$out"; then
   ok "T1 本体の binary を strings で読む command で鳴る"
 else ng "T1: ${out:-silent}"; fi
 

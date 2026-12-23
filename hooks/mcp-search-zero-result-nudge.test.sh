@@ -28,7 +28,7 @@ assert_fire() {
   out="$(printf '%s' "$input" | "$HOOK" 2>/dev/null)" || true
   exit_code=$?
   local actual=0
-  if printf '%s' "$out" | grep -qE '🛑 MCP search 0 件'; then actual=1; fi
+  if grep -qE '🛑 MCP search 0 件' <<< "$out"; then actual=1; fi
   if [ "$actual" = "$expect" ] && [ "$exit_code" = 0 ]; then
     pass=$((pass+1)); results+=("✅ $label")
   else
@@ -81,7 +81,7 @@ assert_fire "A13: get_thread (targeted, not search) → silent" 0 \
 
 # === FORCE bypass ===
 out="$(printf '%s' '{"tool_name":"Bash","tool_response":"foo"}' | MCP_ZERO_NUDGE_FORCE=1 "$HOOK" 2>/dev/null)" || true
-if printf '%s' "$out" | grep -qE '🛑 MCP search 0 件'; then
+if grep -qE '🛑 MCP search 0 件' <<< "$out"; then
   pass=$((pass+1)); results+=("✅ A14: FORCE bypass fires on any tool")
 else
   fail=$((fail+1)); results+=("❌ A14: FORCE bypass failed")
@@ -198,7 +198,7 @@ print(json.dumps({"tool_name": d["tool"], "tool_response": d["response"]}))
 ' 2>/dev/null || echo "{}")"
 
     out="$(printf '%s' "$payload" | "$HOOK" 2>/dev/null)" || true
-    if printf '%s' "$out" | grep -qE '🛑 MCP search 0 件'; then
+    if grep -qE '🛑 MCP search 0 件' <<< "$out"; then
       fired=$((fired+1))
     else
       missed=$((missed+1))

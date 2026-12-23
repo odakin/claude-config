@@ -39,7 +39,7 @@ assert_fire() {
   out="$(printf '%s' "$input" | "$HOOK" 2>/dev/null)" || true
   exit_code=$?
   local actual=0
-  if printf '%s' "$out" | grep -qE '⚠️ MCP search'; then actual=1; fi
+  if grep -qE '⚠️ MCP search' <<< "$out"; then actual=1; fi
   if [ "$actual" = "$expect" ] && [ "$exit_code" = 0 ]; then
     pass=$((pass+1)); results+=("✅ $label")
   else
@@ -89,7 +89,7 @@ assert_fire "A9: malformed JSON → silent" 0 'not-json-at-all'
 
 # A10. FORCE bypass で arbitrary tool でも FIRE
 out="$(printf '%s' '{"tool_name":"Bash"}' | MCP_SCOPE_REMINDER_FORCE=1 "$HOOK" 2>/dev/null)" || true
-if printf '%s' "$out" | grep -qE '⚠️ MCP search'; then
+if grep -qE '⚠️ MCP search' <<< "$out"; then
   pass=$((pass+1)); results+=("✅ A10: FORCE bypass on Bash")
 else
   fail=$((fail+1)); results+=("❌ A10: FORCE bypass failed to fire")
@@ -159,7 +159,7 @@ PYEOF
       tool_name="$(printf '%s' "$case_input" | python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d["tool"])' 2>/dev/null || echo "?")"
       payload="$(printf '%s' "$case_input" | python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d["input_json"])' 2>/dev/null || echo "{}")"
       out="$(printf '%s' "$payload" | "$HOOK" 2>/dev/null)" || true
-      if printf '%s' "$out" | grep -qE '⚠️ MCP search'; then
+      if grep -qE '⚠️ MCP search' <<< "$out"; then
         fired=$((fired+1))
       else
         missed=$((missed+1))

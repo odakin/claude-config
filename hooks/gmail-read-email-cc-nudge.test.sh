@@ -31,8 +31,8 @@ check() {  # $1 = label / $2 = 期待 (fire|silent) / $3 = 出力に含むべき
   local out
   out="$(printf '%s' "$4" | bash "$HOOK" 2>/dev/null)"
   local got=silent
-  printf '%s' "$out" | grep -q 'read_email は Cc を出さない' && got=fire
-  if [ "$got" = "$2" ] && { [ -z "${3:-}" ] || printf '%s' "$out" | grep -qF -- "$3"; }; then
+  grep -q 'read_email は Cc を出さない' <<< "$out" && got=fire
+  if [ "$got" = "$2" ] && { [ -z "${3:-}" ] || grep -qF -- "$3" <<< "$out"; }; then
     pass=$((pass+1)); echo "✅ $1"
   else
     fail=$((fail+1)); echo "❌ $1 (期待 $2 / 実際 $got)"; printf '%s\n' "$out" | sed 's/^/    /'
