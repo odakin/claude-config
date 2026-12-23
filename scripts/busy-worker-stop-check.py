@@ -33,7 +33,8 @@ Why (実測): 見え方や model を直すために、 動いている worker �
     書いていない) は通す。 本人がこの窓で、 親の最後の message より後に wrap を省くと言っていれば (NO_WRAP =「wrap なしで」
     「締めは要らない」 など) 1 回目から通す。 本人の「閉じていい」「畳んで」 (CLOSE_WORD) は本人の側の理由だけを通し、 wrap の
     記録の無いことは通さない (実測: 親の本人への問いが「wrap の記録が無い」 を落とし、 本人の「畳んで」 が理由の欠けた問いへの
-    答えになった。 止めたのは app の別の理由だった)。
+    答えになった。 止めたのは app の別の理由だった)。 通した archive の打ち直し (hook が入力に書き足したので app が同じ呼び出しを
+    もう 1 度求める) は、 子の状態が変わらず 10 分以内なら 1 回目に数え直さない (実測: 止め・通し・「打ち直せ」 が交互に続いた)。
   - mcp の stop_session / archive_session は、 上の全部より先に、 相手がこの session の起こした session (自分・その子孫・
     起こした控え) かを見る (scripts/session-launch-check.py の touch_check = model・effort の切り替えと同じ判定。 起こしていない
     session は、 本人がこの窓の直近 3 回の発言でその session の id・題を出したときだけ通す。 規約 =
@@ -423,6 +424,22 @@ def busy_archive_text(busy: list[dict], target: str) -> str:
             f" 規約 = {CHILD_RULE}")
 
 
+REISSUE_S = 600  # a passed archive typed again within this, with nothing changed at the child, is the same operation
+
+
+def let_through(st: dict, key: str, mark: str) -> None:
+    st.pop(key, None)
+    st["passed:" + key] = [mark, time.time()]
+
+
+def reissued(st: dict, key: str, mark: str) -> bool:
+    """This archive was let through a moment ago for the same state of the child: the app asks for the same call again when
+    a hook wrote into its input ("gave no verdict … issue the call once more"). Measured: the second call was counted as a
+    first try and stopped again, and the two answers alternated until the window gave up."""
+    p = st.get("passed:" + key)
+    return isinstance(p, list) and len(p) == 2 and p[0] == mark and 0 <= time.time() - p[1] < REISSUE_S
+
+
 def owner_check(inp: dict, ids: list[str]) -> tuple[int, str]:
     """archive_session of an idle child that still owes the person (an ask left open, or the person talking with it
     after the parent's last message): stopped once, passes after the person speaks in this window, and passes at once
@@ -447,8 +464,11 @@ def owner_check(inp: dict, ids: list[str]) -> tuple[int, str]:
             save_state(sid, st)
         return wrap_check(inp, ids, cw)  # the person's word covers the person's side, not a missing wrap
     h_ts, _ = last_human(inp.get("transcript_path") or "")
+    mark = str(hold.get("since") or "")
+    if reissued(st, key, mark):
+        return wrap_check(inp, ids, cw)
     if st.get(key) and h_ts and h_ts > st[key]:
-        st.pop(key, None)
+        let_through(st, key, mark)
         save_state(sid, st)
         return wrap_check(inp, ids, cw)
     st.setdefault(key, time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()))
@@ -521,8 +541,10 @@ def wrap_check(inp: dict, ids: list[str], cw) -> tuple[int, str]:
         return 0, ""
     sid, key, mark = inp.get("session_id") or "", "wrap:" + ids[0], hold.get("key") or since
     st = load_state(sid)
+    if reissued(st, key, mark):
+        return 0, ""
     if st.get(key) == mark:  # the same state as at the first stop = the second try passes
-        st.pop(key, None)
+        let_through(st, key, mark)
         save_state(sid, st)
         return 0, ""
     st[key] = mark
@@ -686,6 +708,11 @@ def selftest() -> int:
         rc, _ = run("mcp__ccd_session_mgmt__archive_session", {"session_id": idle_local}, sid="L9")
         ok("after the person answered in this window → passes", rc == 0)
         arch = "mcp__ccd_session_mgmt__archive_session"
+        transcript(("2026-01-01T00:00:00.000Z", "x"))
+        first = run(arch, {"session_id": idle_local}, sid="L9b")[0]
+        transcript(("2026-01-01T00:00:00.000Z", "x"), ("2099-01-01T00:00:00.000Z", "それはもういいです"))
+        ok("... answered in words that do not say fold: passes, and the same call again right after passes too",
+           (first, run(arch, {"session_id": idle_local}, sid="L9b")[0], run(arch, {"session_id": idle_local}, sid="L9b")[0]) == (2, 0, 0))
         transcript(("2026-01-01T01:05:00.000Z", "閉じていいよ。ここもおわったら wrap して閉じて"))
         rc, _ = run(arch, {"session_id": idle_local}, sid="L10")
         ok("the person said 「閉じていいよ」 in this window after the child's reason started → passes at the first try", rc == 0)
@@ -764,6 +791,17 @@ def selftest() -> int:
            rc == 2 and "wrap の記録が無い" in txt and cw_mod.WRAP_ASK_TEXT in txt)
         rc, _ = run(arch, {"session_id": nw_local}, sid=parent_cli)
         ok("R6: the second archive of the same child → passes", rc == 0)
+
+        def aged() -> None:  # as if every archive let through had been long ago
+            d = load_state(parent_cli)
+            save_state(parent_cli, {k: [v[0], v[1] - REISSUE_S - 1] if k.startswith("passed:") else v for k, v in d.items()})
+        rc, _ = run(arch, {"session_id": nw_local}, sid=parent_cli)
+        ok("R6: the same call again right after it was let through (the app asks for that) → passes", rc == 0)
+        aged()
+        rc, _ = run(arch, {"session_id": nw_local}, sid=parent_cli)
+        ok("R6: ... long after it → blocked once, as a first try", rc == 2)
+        run(arch, {"session_id": nw_local}, sid=parent_cli)
+        aged()
         transcript(("2026-01-01T01:20:00.000Z", "wrap なしで畳んで"))
         rc, _ = run(arch, {"session_id": nw_local}, sid=parent_cli)
         ok("R6: the person said 「wrap なしで」 after the parent's last message → passes at the first try", rc == 0)
@@ -798,6 +836,7 @@ def selftest() -> int:
             "畳んで", "wrap して閉じて", "wrap skill で仕上げて", "なに、ここもwrapせずに閉じてたの？", "wrap しないで閉じるのはやめて",
             "wrap なしで畳むのはダメ", "wrap せずに閉じないで", "仕上げずに閉じたのはなぜ？", "wrap は要らないとは言ってない",
             "なんで wrap なしで畳んで、 と言ったの")))
+        aged()
         transcript(("2026-01-01T01:20:00.000Z", "なに、ここもwrapせずに閉じてたの？"))
         rc, _ = run(arch, {"session_id": nw_local}, sid=parent_cli)
         ok("R6: the person's complaint 「…wrapせずに閉じてたの？」 does not pass the missing wrap", rc == 2)
