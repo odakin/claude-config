@@ -172,6 +172,7 @@
 - **[codex-plain-wrap.mutants.json](codex-plain-wrap.mutants.json)** — codex-thread-close.py の締めの記録の読み方 (残りが在っても締めは回す = 確かめの終了値 3、 依頼を 2 つ持つ窓の確かめ、 手で書いた締めの文の空白、 記号の無い wrap、 締めの後の掲示板の仕事) の試験に歯があることを、 直しを 1 つずつ外した mutant で確かめる spec (check-foil-teeth.py が読む)。
 - **[codex-start-text-notice.mutants.json](codex-start-text-notice.mutants.json)** — codex-start-text-notice.py の foil の歯 (直しの一部を外した mutant で、 その部分を見る check だけが落ちるか): 環境の文を本人の発言に数えない・畳んだ窓と副窓を外す・前の文を書く道具では送らない・承認の記録が無ければ確かめたことにしない・送りの失敗を送ったと読まない。
 - **[codex-start-text-notice.py](codex-start-text-notice.py)** — 前の版の起動文で始まった Codex の窓に、 置き換わった文を起動文と同じ経路で知らせ、 窓が自分で確かめる口を渡す (scan / notice / check)。 --selftest。
+- **[codex-thread-close-snapshot.mutants.json](codex-thread-close-snapshot.mutants.json)** — codex-thread-close.py が、 event の file を持たない掲示板の写しを thread 0 件と読まない (窓に残る仕事を見落とさない) ことの試験 (test_codex_close_snapshot.py) が、 その箇所を外した版で落ちるか (unittest の FAIL 行で読む)
 - **[codex-thread-close.mutants.json](codex-thread-close.mutants.json)** — codex-thread-close.py の selftest の掲示板の foil に歯があることを、 次の依頼の読み方の直しの一部を外した mutant 8 本で確かめる (7・8 本目 = 作業ツリーの現物の処置の門) spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[codex-thread-close.py](codex-thread-close.py)** — 仕事を終えた Codex のチャット (thread) を、 wrap させてから archive する (指揮役が使う)。 判定 (list / check)・wrap の依頼・wrap の turn の待ち・archive・戻し (unarchive)。 --selftest。
 - **[codex-window-section.mutants.json](codex-window-section.mutants.json)** — codex-window-section.py (Codex の窓を区画に置く道具) の要所 (末尾へ入る 2 手・上に残った窓を追わない・閉じた窓を数えない・畳む区画では入るだけ・show の読めない時) を 1 か所ずつ外した mutant で、 selftest の該当 check が落ち、 隣の check は通り続けることを確かめる spec (check-foil-teeth.py が読む)。
@@ -478,6 +479,7 @@
 - **[test-worker-safety-stop.py](test-worker-safety-stop.py)** — synthetic regression checks for refusal handling and duplicate guidance.
 - **[test_codex_close_one_pass.py](test_codex_close_one_pass.py)** — codex-thread-close.py が、 終わった Codex の窓を 1 回の締めで閉じられるかの試験: 窓の残りでないもの (名が出ただけの依頼・別の窓の差分・親の締めの頼みの直後の時計) を残す理由に数えず、 本物の残りは今までどおり残す。 合成の記録と一時の git だけ。
 - **[test_codex_close_settlement.py](test_codex_close_settlement.py)** — Regression cases for a review handoff, worker reassignment and a delivered shared-file row.
+- **[test_codex_close_snapshot.py](test_codex_close_snapshot.py)** — A board snapshot that holds no event files (ai-collaboration board_transport.board_at) must read as the same threads as one
 - **[test_codex_mail_install.py](test_codex_mail_install.py)** — Installer tests run only below temporary directories, never real Codex home.
 - **[test_codex_worker_contract.py](test_codex_worker_contract.py)** — record-context boundaries and scoped observations (--selftest, --against OLD_HOOK).
 - **[test_codex_wrap_tell.py](test_codex_wrap_tell.py)** — codex-thread-close.py の tell (頼んだ締めの終わりを、 頼んだ Codex の窓に知らせる) と、 名札の頭 8 字から窓を 1 つに決める判定の試験。 合成の記録だけで、 本物の窓にも送り先にも触らない。

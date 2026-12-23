@@ -1,0 +1,74 @@
+{
+  "_comment": "codex-thread-close.py が、 event の file を持たない掲示板の写しを thread 0 件と読まない (窓に残る仕事を見落とさない) ことの試験 (test_codex_close_snapshot.py) が、 その箇所を外した版で落ちるか (unittest の FAIL 行で読む)",
+  "target": "codex-thread-close.py",
+  "run": "env AI_COLLABORATION_DIR={spec_dir}/../../ai-collaboration python3 test_codex_close_snapshot.py -v",
+  "fail_marker": "FAIL: ",
+  "pass_marker": "test_",
+  "mutants": [
+    {
+      "name": "写しの印 (.pack) を見ない (file が無い = 0 件と読む)",
+      "pairs": [
+        [
+          "    if (root / PACKED).is_file():\n        try:\n            rows = _packed_events(root)",
+          "    if False:\n        try:\n            rows = _packed_events(root)"
+        ]
+      ],
+      "expect_fail": [
+        "test_an_unreadable_event_is_marked_or_refused_in_both_forms",
+        "test_an_engine_older_than_the_snapshot_is_an_error",
+        "test_a_board_that_cannot_be_read_is_an_error"
+      ],
+      "expect_pass": [
+        "test_a_board_without_an_event_has_no_threads"
+      ]
+    },
+    {
+      "name": "読めない dir を strict でも 0 件と読む",
+      "pairs": [
+        [
+          "    if strict and not base.is_dir():",
+          "    if False:"
+        ]
+      ],
+      "expect_fail": [
+        "test_a_board_that_cannot_be_read_is_an_error"
+      ],
+      "expect_pass": [
+        "test_a_snapshot_without_files_reads_as_the_same_threads",
+        "test_a_board_without_an_event_has_no_threads"
+      ]
+    },
+    {
+      "name": "写しを掲示板の root に数えない (掲示板の照合をしない扱いになる)",
+      "pairs": [
+        [
+          " or (Path(p) / PACKED).is_file():",
+          ":"
+        ]
+      ],
+      "expect_fail": [
+        "test_a_snapshot_without_files_reads_as_the_same_threads"
+      ],
+      "expect_pass": [
+        "test_an_unreadable_event_is_marked_or_refused_in_both_forms",
+        "test_a_board_that_cannot_be_read_is_an_error"
+      ]
+    },
+    {
+      "name": "読めない event を黙って落とす",
+      "pairs": [
+        [
+          "            complete = len(evs) == len(found)",
+          "            complete = True"
+        ]
+      ],
+      "expect_fail": [
+        "test_an_unreadable_event_is_marked_or_refused_in_both_forms"
+      ],
+      "expect_pass": [
+        "test_a_snapshot_without_files_reads_as_the_same_threads",
+        "test_a_board_without_an_event_has_no_threads"
+      ]
+    }
+  ]
+}

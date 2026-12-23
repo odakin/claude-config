@@ -806,31 +806,67 @@ def board_roots(args_roots) -> list[Path]:
     out = []
     for r in raw:
         for p in sorted(glob.glob(os.path.expanduser(r))) or [os.path.expanduser(r)]:
-            if (Path(p) / "events").is_dir():
+            if (Path(p) / "events").is_dir() or (Path(p) / PACKED).is_file():
                 out.append(Path(p))
     return out
+
+
+PACKED = ".pack"  # board_transport.PACK_FILE: a synchronized snapshot that holds no event files, only where to read them
+
+
+def _packed_events(root: Path) -> list:
+    """[(path below the board, event or None when unreadable)] of such a snapshot, through the board's own engine."""
+    directory = str(board_engine_path().resolve().parent)
+    sys.path.insert(0, directory)
+    try:
+        import board_transport
+        return board_transport.events_at(root)
+    finally:
+        sys.path.remove(directory)
+
+
+def _thread_events(root: Path, strict: bool):
+    """(thread directory, [(file name, event or None when unreadable)]) of one board, by path. A board that cannot be read
+    is an error, not a board without threads: no thread reads as "nothing is open", and a window with work left would close."""
+    base = root / "events"
+    if (root / PACKED).is_file():
+        try:
+            rows = _packed_events(root)
+        except Exception as e:  # whatever the engine meets (absent, older than the snapshot, no pack and no files)
+            raise ValueError(f"cannot read board events at {root}: {type(e).__name__}: {e}") from e
+        threads: dict = {}
+        for path, event in rows:
+            parts = path.split("/")
+            if len(parts) == 4:  # events/<project>/<thread>/<file>
+                threads.setdefault(base / parts[1] / parts[2], []).append((parts[3], event))
+        yield from sorted(threads.items())
+        return
+    if strict and not base.is_dir():
+        # A board without an event has board.json and no events/; a snapshot (.base) then still lists its files (.order).
+        if not (root / "board.json").is_file() or ((root / ".base").is_file() and not (root / ".order").is_file()):
+            raise ValueError(f"no board events to read at {root}")
+    for d in sorted(base.glob("*/*")):
+        if not d.is_dir():
+            continue
+        found = []
+        for f in sorted(d.glob("*.json")):
+            try:
+                event = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                event = None
+            found.append((f.name, event if isinstance(event, dict) else None))
+        yield d, found
 
 
 def board_threads(roots, *, strict=False) -> list[dict]:
     """[{root, dir, events}] — each board thread's events in time order."""
     out = []
     for root in roots:
-        for d in sorted((root / "events").glob("*/*")):
-            if not d.is_dir():
-                continue
-            evs = []
-            complete = True
-            for f in sorted(d.glob("*.json")):
-                try:
-                    event = json.loads(f.read_text(encoding="utf-8"))
-                    if not isinstance(event, dict):
-                        raise ValueError("unreadable event")
-                    evs.append(event)
-                except (OSError, ValueError):
-                    complete = False
-                    if strict:
-                        raise ValueError(f"cannot read board event: {f.name}") from None
-                    continue
+        for d, found in _thread_events(Path(root), strict):
+            evs = [event for _, event in found if event is not None]
+            complete = len(evs) == len(found)
+            if strict and not complete:
+                raise ValueError("cannot read board event: " + next(name for name, event in found if event is None))
             if evs or not complete:
                 # a request before what was written in the same second (board_workflow.request_first; the fallback reads this)
                 evs.sort(key=lambda e: (e.get("created_at") or "", e.get("kind") != "request", e.get("event_id") or ""))
