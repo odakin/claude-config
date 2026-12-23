@@ -5,7 +5,7 @@ summary: 用事から引く短い索引 (scripts/generate-tree.py の生成物)
 -->
 # 用事から引く規約の索引
 
-規約 159 本を 1 行ずつ、 file 名 — いつ読むか、 で並べる。 用事に合う行があれば、 その規約 (この file と同じ dir) を開いてから始める。
+規約 160 本を 1 行ずつ、 file 名 — いつ読むか、 で並べる。 用事に合う行があれば、 その規約 (この file と同じ dir) を開いてから始める。
 行末の「ほか」 = 読む場面がほかにもある。 合う行が見当たらないときは、 全部の場面と要約を用事の語で引く: `grep -n '<用事の語>' README.md` (この file と同じ dir)。
 この file は `scripts/generate-tree.py --write` が各規約の冒頭の `when` から作る (手で直さない)。
 
@@ -61,6 +61,7 @@ summary: 用事から引く短い索引 (scripts/generate-tree.py の生成物)
 - `office-automation-principles.md` — 新しい様式・slug の無い罠に当たったとき (考え方の原則編)
 - `office-automation.md` — 研究費/教務/学術様式の xlsx/docx を機械で fill するとき (罠の症例集)
 - `office-files.md` — Office file (Excel/Word/PDF/PowerPoint) 仕事に入るとき最初に開く入口
+- `personal-import-food.md` — 海外の食品を個人用に買って日本へ送ってもらう前 (届出・検疫・税がかかるか) (ほか)
 - `photographed-document-transcription.md` — スキャナを通していない「撮っただけ」 の紙 (手書きの提出物・ノート・書類) を大量にモデルで読んで構造化するとき (ほか)
 - `podcast-audio-finishing.md` — 収録を配信用の音声ファイルに仕上げるとき (ジングルを付ける・音量を揃える・書き出す) (ほか)
 - `podcast-distribution.md` — ポッドキャストを RSS で各配信先 (Spotify / Apple Podcasts / Amazon Music / YouTube) に登録するとき (ほか)
