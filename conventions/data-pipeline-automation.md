@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: 下流自動化 (build / mirror / template render) を伴うデータ管理をするとき
+when: 下流自動化 (build / mirror / template render) を伴うデータ管理をするとき + 別の道具が書く写し (cache) を読む見張りを作る・直すとき (#reader-path-vs-writer) + 止まっていた見張りが何を見逃したかを数えるとき (#count-what-broken-watch-missed)
 category: infra
 summary: データ単一ソース化・#cross-ledger-join (= 金額の正本と「何の支払いか」 の正本を分け read-only join で突合、 判定は category でなく相手先 alias = 外部 service の自動分類誤りが浮く)・forward-only schema migration・judgment-required placeholder pattern・script input validation・自動化機構の validity 検証 (= reproduce by script)・#targeted-dirty-gate = 無人 engine の dirty gate は SoT source repo では read/write path に絞る (blanket は無関係 dirt で publish を silent block、 path 限定 commit + 多層 gate 整合とセット)・埋め込み import の fail-open guard は SystemExit も吸収 (= 子の import-時 sys.exit が except Exception を素通りして監視 script が silent 死する罠) を bundle
 -->
@@ -222,6 +222,20 @@ local build (= PDF/.tex 生成) と external publish (= 別リポへ mirror、 P
 ### Why
 
 自動化機構を作っただけでは「動く」 が「正しい」 とは限らない。 過去手書き出力との完全一致は最も強い validity 証明 (= 「人間の OK judgement を script が再現できる」 = trust の根拠)。
+
+### <a id="reader-path-vs-writer"></a>Pattern: 別の道具が書く写しを読む見張りは、 読む場所を書き手の定義と突き合わせる
+
+- 壊れ方 (実測): 出力を作業 dir 相対に書く道具を別の dir で 1 回走らせると、 残りの写しがもっともらしい場所にできる。 読み手がその場所を文字で持つと、 file は在り、 形も正しく、 その日のうちは新しいので、 作った日の試しは通る。 誰も書き直さないので、 次の日から古い中身を読み続ける。
+- 書き方: 読み手の selftest で、 読む path が書き手の定数と同じかを確かめる (書き手を読み込めないときも落とす)。
+- 試し方: 動いたことだけでなく、 **その入力からしか出ない finding を 1 つ出す** (使い捨ての写しに 1 件足して流す)。 入力が 2 つある見張り (予定と期限など) は、 片方が死んでも、 もう片方の finding が出続けるので動いて見える。
+- 「写しが古い」「読めない」 の知らせは、 見つけた物の行と同じ段に混ぜず、 道具が動いていない段に出す ([`hook-authoring.md#tool-fault-rows`](hook-authoring.md#tool-fault-rows))。
+
+### <a id="count-what-broken-watch-missed"></a>Pattern: 止まっていた見張りが何を見逃したかは、 止まっていた日々の台帳に正しい入力と壊れた入力を並べて流して数える
+
+- 直した後の一覧が直す前と同じでも、 見逃しが無かったことにはならない (止まっていた間の項目は、 日が過ぎて今の一覧に出ない)。
+- 台帳の git の履歴から日ごとの版を組み直し、 同じ述語を正しい入力と壊れた入力で回して差を取る。 暗号化した台帳のまとめ読みの罠 = [`hook-authoring.md#blob-read-git-crypt`](hook-authoring.md#blob-read-git-crypt)、 復号した写しは repo の外に置いて終わったら消す。
+- 途中の数 (見た項目・結ばれた記録・当たった数・壊れた側でも出た数) を一緒に出す。 差が 0 や 1 桁のとき、 これが無いと数え方の空振りと区別できない。
+- 見逃した 1 件ずつは、 記録の欄でなく実物の所在を引いてから報告する (欄が空なだけで、 実物は保存されていることがある、 実測)。 その日の版が残っていないので今の中身で代えた入力は、 見えない範囲として書く。
 
 ### Pattern: judgment-required content の save back と validity 検証は相補
 

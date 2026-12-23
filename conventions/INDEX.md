@@ -163,7 +163,7 @@ summary: 用事から引く短い索引 (scripts/generate-tree.py の生成物)
 - `batch-text-edits.md` — 同一 file に 3 箇所以上の text 置換をまとめて当てるとき (ほか)
 - `calendar-conflict-detection.md` — 予定の重なり (ダブルブッキング) を機械で先に警告する仕組みを作る・直すとき (ほか)
 - `confidential-repo-boundary.md` — 機密を持つ repo と remote を持つ repo の境界を機械で守るとき — 暗号化を入れる前 (ほか)
-- `data-pipeline-automation.md` — 下流自動化 (build / mirror / template render) を伴うデータ管理をするとき
+- `data-pipeline-automation.md` — 下流自動化 (build / mirror / template render) を伴うデータ管理をするとき (ほか)
 - `debugging-discipline.md` — bug fix を提案する前 (ほか)
 - `discord-bot.md` — Discord Bot を運用・実装するとき (ほか)
 - `downloaded-file-scan.md` — ネットから落とした file (browser で取得した PDF・zip・Office・script、 メールの添付、 curl / wget の取得物) を repo や作業 dir に取り込む前 (ほか)
