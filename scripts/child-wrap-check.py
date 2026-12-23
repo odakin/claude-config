@@ -2581,7 +2581,8 @@ def close_plan(target: str = "", roots: list[str] | None = None) -> dict:
     if own_why:
         blockers.append(own_why)
     if bg is None:
-        blockers.append("背景の作業を数えられなかった (`python3 ~/Claude/claude-config/scripts/lib/session_background_tasks.py self` で数え直す)")
+        blockers.append(f"背景の作業を数えられなかった: {sbt.why_uncountable(prec['cli_id'])}"
+                        " (`python3 ~/Claude/claude-config/scripts/lib/session_background_tasks.py self` で数え直す)")
     elif bg:
         blockers.append(sbt.headline(bg) + ": " + " / ".join(sbt.describe(t) for t in bg))
     if commits:

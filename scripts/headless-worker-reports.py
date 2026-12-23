@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""headless-worker-reports.py — ある session が Bash から起こした worker (headless の `claude -p` / `codex exec` と、 Codex アプリに出る起動の道具 `codex-app-launch.py start|continue`) を会話記録から数え上げ、 worker の作業 dir に残った成果物 (HANDOFF・結果・教訓候補・script) を読み出す。--selftest 内蔵。
+"""headless-worker-reports.py — ある session が Bash から起こした worker (headless の `claude -p` / `codex exec` と、 背景の CLI の session `claude --bg` と、 Codex アプリに出る起動の道具 `codex-app-launch.py start|continue`) を会話記録から数え上げ、 worker の作業 dir に残った成果物 (HANDOFF・結果・教訓候補・script) を読み出す。--selftest 内蔵。
 
 用途: Agent tool の subagent は subagent-reports.py、 掲示板と token の子は各々の道具で引けるが、
 Bash から直接起動した worker (封じた sandbox の盲検 reviewer など) はどの口にも現れない。
@@ -37,6 +37,13 @@ Codex アプリに出る起動 (scripts/codex-app-launch.py、 手元の共有 C
     と、 command の文字列に `codex-app-launch.py start|continue` が出るだけの tool call は文字列候補。
   - 記録の約束は自動では注入されない (注入 hook は claude -p / codex exec だけを書き換える) = 起動文 file の MARKER か
     作業 dir の AGENTS.md / CLAUDE.md の記載を見る。 掲示板の worker の報告は掲示板の submit。
+
+背景の CLI の session (`claude --bg …`。 掲示板の起動の `--launch` も同じ形で起こす):
+  - 起動と数える tool call = 実行位置に `claude … --bg` があるもの、 と、 実行位置の board.py の出力に起動の行
+    (`backgrounded · <id>`) があるもの。 id = その行 (無ければ「id 不明」 = 起動が止まったか、 出力を切った)。
+  - worker の会話記録 = 起動の設定フォルダ (CLAUDE_CONFIG_DIR、 無ければ全部の設定フォルダ) の projects から id で引く。
+    出すもの = 最後の返事 (--max-chars)・書いた file・締めの記録 (wrap の skill の起動) の有無。 掲示板の依頼なら提出も読む。
+  - 実測: この形を数えなかった版は、 何本も起こした session に「0 件」 と出した。
 
 usage:
   headless-worker-reports.py <session id の先頭> [--max-chars N] [--projects-dir DIR ...]
@@ -102,6 +109,7 @@ APP_STARTED_RE = re.compile(r"→ Codex の仕事を起こした: thread " + _TH
 APP_CONTINUED_RE = re.compile(r"→ thread " + _THREAD + r" に次の turn を送った")
 BOARD_STARTED_RE = re.compile(r"→ 起動した: Codex thread " + _THREAD + r" \(([^,)]*), model (\S+) / effort ([^\s,)]+)")
 PERSISTED_RE = re.compile(r"Full output saved to: (\S+\.txt)")
+BG_STARTED_RE = re.compile(r"^(?:→ 起動した: )?backgrounded · ([0-9a-f]{8})(?:\s|$)")
 # A copy of the request sent to the API repeats earlier tool calls and results, without a timestamp and with the
 # command in its wire form (measured: a `cd <dir> &&` the harness had prefixed), so its hash differs from the
 # recorded command: read as a record it counts a tool call twice and finds no receipt for the copy.
@@ -257,6 +265,12 @@ def app_launch_call(argv):
     return argv[i + 1], argv[i + 2:]
 
 
+def bg_launch_call(argv):
+    """`claude … --bg …` at an executable position → its words, else None."""
+    words = [w for w in argv if isinstance(w, str)]
+    return words if words and Path(words[0]).name == "claude" and "--bg" in words[1:] else None
+
+
 def board_call(argv) -> bool:
     """board.py (the board engine or its forwarder) at an executable position."""
     i = script_index(argv)
@@ -272,9 +286,13 @@ def result_text(block: dict) -> str:
 
 def app_markers(text: str) -> dict:
     """The launcher's lines (start / continue, in output order) and the board's launch lines in one tool result."""
-    found = {"launcher": [], "board": []}
+    found = {"launcher": [], "board": [], "bg": []}
     for line in text.splitlines():
         s = line.strip()
+        m = BG_STARTED_RE.match(s)
+        if m:
+            found["bg"].append(m.group(1))
+            continue
         m = APP_STARTED_RE.search(s)
         if m:
             found["launcher"].append({"sub": "start", "thread": m.group(1), "model": m.group(2), "effort": m.group(3)})
@@ -306,7 +324,7 @@ def tool_outputs(transcript: Path) -> dict:
     out = {}
     with transcript.open(encoding="utf-8", errors="replace") as fh:
         for line in fh:
-            if '"tool_result"' not in line or ("thread" not in line and "persisted-output" not in line):
+            if '"tool_result"' not in line or not any(w in line for w in ("thread", "persisted-output", "backgrounded")):
                 continue
             try:
                 obj = json.loads(line)
@@ -328,7 +346,7 @@ def tool_outputs(transcript: Path) -> dict:
                     except OSError:
                         pass
                 found = app_markers(text)
-                if found["launcher"] or found["board"]:
+                if any(found.values()):
                     out.setdefault(b["tool_use_id"], found)
     return out
 
@@ -438,6 +456,55 @@ def app_launches(obj: dict, cmd: str, sid: str, tool_id: str, apps: list, board:
     return rows
 
 
+def bg_launches(obj: dict, cmd: str, sid: str, tool_id: str, calls: list, board: bool, found) -> list[dict]:
+    """The background CLI sessions one tool call started: `claude --bg` at an executable position (its id from the output),
+    and board.py whose output carries the started line. The started line without either = a text candidate."""
+    ids = list((found or {}).get("bg") or [])
+    cds = re.findall(r"(?:^|[\s;&|(])cd\s+((?:\"[^\"]+\"|'[^']+'|[^\s;&|]+))", cmd)
+    cfg = re.search(r"CLAUDE_CONFIG_DIR=(\S+)", cmd)
+    base = {"ts": obj.get("timestamp"), "kind": "claude-bg", "marker": MARKER in cmd, "runner": False, "parent_session": sid,
+            "tool_use_id": tool_id, "receipt": None, "via": "cli", "detection": "execution",
+            "cwd": expand(cds[-1]) if cds else (Path(obj["cwd"]) if obj.get("cwd") else None),
+            "config": expand(os.path.expandvars(cfg.group(1).strip("\"'"))) if cfg else None,
+            "command_sha256": hashlib.sha256(cmd.encode("utf-8", errors="surrogatepass")).hexdigest()}
+    rows = [dict(base, worker_session=ids.pop(0) if ids else None, model=option_value(words, "--model"),
+                 effort=option_value(words, "--effort")) for words in calls]
+    if board:
+        rows += [dict(base, via="board", worker_session=i, model=None, effort=None) for i in ids]
+    elif not rows and ids:
+        rows.append(dict(base, detection="text", worker_session=None, model=None, effort=None))
+    return [dict(r, launch_index=f"bg-{j}") for j, r in enumerate(rows)]
+
+
+def bg_report(path: Path, max_chars: int) -> list[str]:
+    """What a background session left: its last reply, the files it wrote, whether it closed with the wrap skill."""
+    last, files, wrapped = "", [], False
+    with path.open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if '"assistant"' not in line:
+                continue
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if obj.get("type") != "assistant":
+                continue
+            for b in (obj.get("message") or {}).get("content") or []:
+                if not isinstance(b, dict):
+                    continue
+                inp = b.get("input") or {}
+                if b.get("type") == "text" and (b.get("text") or "").strip():
+                    last = b["text"].strip()
+                elif b.get("name") in ("Write", "Edit", "MultiEdit") and inp.get("file_path") not in files:
+                    files.append(inp.get("file_path"))
+                elif b.get("name") == "Skill" and str(inp.get("skill", "")).split(":")[-1] in ("wrap", "wrap-close"):
+                    wrapped = True
+    cut = last if max_chars == 0 else last[:max_chars]
+    return [f"   書いた file ({len(files)}): " + (" / ".join(str(f) for f in files) or "なし (Bash で書いた分は数えない)"),
+            "   締め (wrap の skill の起動): " + ("在る" if wrapped else "無い = 知見が上がっていないことがある"),
+            f"   ---- 最後の返事 ({len(last)} 字{'' if cut == last else f'、 先頭 {max_chars} 字'})", cut or "(返事なし)"]
+
+
 def launches(transcript: Path) -> list[dict]:
     out = []
     outputs = tool_outputs(transcript)
@@ -458,7 +525,7 @@ def launches(transcript: Path) -> list[dict]:
                 cmd = str((b.get("input") or {}).get("command", ""))
                 sid = str(obj.get('sessionId') or obj.get('session_id') or transcript.stem)
                 tool_id = b.get('id') if isinstance(b.get('id'), str) else ''
-                parsed, apps, board = [], [], False
+                parsed, apps, board, bgs = [], [], False, []
                 try:
                     engine = receipt_engine()
                     receipts = engine.read_receipts(engine.receipt_root(transcript), sid, tool_id, cmd)
@@ -470,6 +537,10 @@ def launches(transcript: Path) -> list[dict]:
                             if app:
                                 apps.append(app)
                                 continue
+                            bg = bg_launch_call(argv)
+                            if bg:
+                                bgs.append(bg)
+                                continue
                             board = board or board_call(argv)
                             runner = False
                             if argv and argv[0] and Path(argv[0]).name.startswith('python') and len(argv) > 2:
@@ -479,10 +550,11 @@ def launches(transcript: Path) -> list[dict]:
                             if kind:
                                 parsed.append((kind, argv, runner))
                     except ValueError:
-                        parsed, apps, board = [], [], False
+                        parsed, apps, board, bgs = [], [], False, []
                 except Exception:
                     receipts = []  # Legacy inspection stays available; no receipt means unverified.
                 out.extend(app_launches(obj, cmd, sid, tool_id, apps, board, outputs.get(tool_id)))
+                out.extend(bg_launches(obj, cmd, sid, tool_id, bgs, board, outputs.get(tool_id)))
                 m = LAUNCH_RE.search(cmd)
                 if not m and not receipts and not parsed:
                     continue
@@ -573,6 +645,9 @@ def worker_transcripts(launch: dict) -> list[Path]:
             except OSError:
                 pass
         return out
+    if launch.get("kind") == "claude-bg":
+        roots = [launch["config"] / "projects"] if launch.get("config") else projects_dirs()
+        return sorted(p for r in roots for p in r.glob(f"*/{launch['worker_session']}*.jsonl")) if launch.get("worker_session") else []
     cwd = launch["cwd"]
     worker_id = launch.get('worker_session')
     issued = (launch.get('receipt') or {}).get('issued_ns')
@@ -600,6 +675,16 @@ def report(launch: dict, n: int, max_chars: int) -> None:
         print(f"   tool call: {launch.get('tool_use_id') or 'ID なし'}")
         return
     cwd = launch["cwd"]
+    if launch.get("kind") == "claude-bg":
+        ts = worker_transcripts(launch)
+        print(f"== 起動 {n}: {launch['ts']}  claude --bg  id={launch['worker_session'] or '不明 (起動が止まったか、 出力を切った)'}"
+              f"  model指定={launch['model'] or '未特定'}  effort指定={launch['effort'] or '未特定'}"
+              + ("  (掲示板 board.py が起こした = 掲示板の提出も読む)" if launch.get("via") == "board" else ""))
+        print(f"   作業 dir: {cwd or '不明'}")
+        print(f"   worker の会話記録 ({len(ts)}): " + (", ".join(map(str, ts)) or "見つからない (別の設定フォルダか、 記録が消えた)"))
+        for path in ts:
+            print("\n".join(bg_report(path, max_chars)))
+        return
     if app:
         print(f"== 起動 {n}: {launch['ts']}  codex-app {launch['sub']}  thread={launch['thread'] or '不明'}"
               f"  model={launch['model'] or '未特定'}  effort={launch['effort'] or '未特定'}")
@@ -680,7 +765,8 @@ def run(session: str, dirs: list[Path], max_chars: int) -> int:
     print(f"見た記録: {', '.join(str(f) for f in files)}")
     count = sum(l.get('detection') != 'text' for l in uniq)
     apps = sum(l.get('detection') != 'text' and l.get('kind') == 'codex-app' for l in uniq)
-    print(f"headless・Codex アプリの起動候補: {count} 件 (うち Codex アプリ {apps} 件) / 文字列候補: {len(uniq) - count} 件 (session {session})")
+    bgs = sum(l.get('detection') != 'text' and l.get('kind') == 'claude-bg' for l in uniq)
+    print(f"headless・Codex アプリ・背景の CLI の起動候補: {count} 件 (うち Codex アプリ {apps} 件" + (f"、 背景の CLI {bgs} 件" if bgs else "") + f") / 文字列候補: {len(uniq) - count} 件 (session {session})")
     for i, l in enumerate(uniq, 1):
         report(l, i, max_chars)
     if ROLLOUT_UNREADABLE:
@@ -998,6 +1084,54 @@ def followup_regression(repo, case=None):
     return 0
 
 
+def bg_launch_regression() -> None:
+    """Background CLI sessions: `claude --bg`, the board starting one, a start whose output has no id, and lookalikes."""
+    import contextlib
+    import io
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        w = tmp / "wcfg" / "projects" / "-x"
+        w.mkdir(parents=True)
+
+        def said(*blocks):
+            return json.dumps({"type": "assistant", "message": {"content": list(blocks)}}, ensure_ascii=False) + "\n"
+        (w / "aaaa1111-0000-4000-8000-000000000000.jsonl").write_text(
+            said({"type": "text", "text": "途中の返事"}) + said({"type": "tool_use", "name": "Write", "input": {"file_path": "/r/out.md"}})
+            + said({"type": "tool_use", "name": "Skill", "input": {"skill": "wrap"}}) + said({"type": "text", "text": "最後の報告です"}))
+        (w / "bbbb2222-0000-4000-8000-000000000000.jsonl").write_text(said({"type": "text", "text": "提出しました"}))
+        rows, n = [], 0
+
+        def call(cmd, out):
+            nonlocal n
+            n += 1
+            rows.append(json.dumps({"type": "assistant", "timestamp": f"T{n}", "cwd": str(tmp), "sessionId": "abcd1234-x", "message": {"content": [
+                {"type": "tool_use", "id": f"t{n}", "name": "Bash", "input": {"command": cmd}}]}}, ensure_ascii=False))
+            rows.append(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{n}", "content": out}]}},
+                                   ensure_ascii=False))
+        cfg = f"CLAUDE_CONFIG_DIR={tmp}/wcfg "
+        call(cfg + "claude --bg --model opus --effort xhigh --name desk \"$(cat /x/hand.txt)\"", "backgrounded · aaaa1111 · desk\n  claude agents   list sessions")
+        call(cfg + "python3 /b/board.py request --launch --root /b", "posted e1\n→ 起動した: backgrounded · bbbb2222\n    claude attach bbbb2222")
+        call("claude --bg --model opus go", "error: not logged in")
+        call("git commit -m 'mention claude --bg in text'", "ok")
+        call("grep backgrounded log.txt", "backgrounded · cccc3333 · x")
+        proj = tmp / "cfg" / "projects" / "p"
+        proj.mkdir(parents=True)
+        (proj / "abcd1234-x.jsonl").write_text("\n".join(rows) + "\n")
+        ls = [l for l in launches(proj / "abcd1234-x.jsonl") if l["kind"] == "claude-bg"]
+        assert [(l["ts"], l["worker_session"], l["detection"], l["via"]) for l in ls] == [
+            ("T1", "aaaa1111", "execution", "cli"), ("T2", "bbbb2222", "execution", "board"), ("T3", None, "execution", "cli"),
+            ("T5", None, "text", "cli")], ls
+        assert (ls[0]["model"], ls[0]["effort"], ls[0]["config"]) == ("opus", "xhigh", tmp / "wcfg")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert run("abcd1234", [tmp / "cfg" / "projects"], 0) == 0
+        text = buf.getvalue()
+        assert "起動候補: 3 件 (うち Codex アプリ 0 件、 背景の CLI 3 件)" in text, text
+        assert "最後の報告です" in text and "途中の返事" not in text and "/r/out.md" in text and "提出しました" in text
+        assert text.count("締め (wrap の skill の起動): 在る") == 1 and text.count("締め (wrap の skill の起動): 無い") == 1
+        assert "id=不明" in text and "cccc3333" not in text
+
+
 def app_launch_regression() -> None:
     """Codex app launches: the launcher's start / continue, the board running it, and lookalikes that are not launches."""
     import contextlib
@@ -1255,6 +1389,7 @@ def selftest() -> int:
         assert run("zzzz", [tmp / "cfg" / "projects"], 0) == 1
         sandbox_regression(tmp)
     app_launch_regression()
+    bg_launch_regression()
     compressed_rollout_regression()
     receipt_regression(Path(__file__).resolve().parents[1])
     followup_regression(Path(__file__).resolve().parents[1])

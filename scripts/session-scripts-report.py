@@ -23,7 +23,7 @@ script は subagent-reports.py、 headless の worker の script は headless-wo
   1 の file → ✅ commit 済み (作業ツリーとの差なし) / 🟡 repo の中だが未 commit・未追跡 / ⚠️ repo の外 (一時 dir・scratchpad) / ❌ もう無い /
      🔀 元の path に無いが同じ名前の追跡済み file がある (実測: session の途中で folder を改名し、 commit 済みの file を「もう無い」 と出した。 別の file の同名かもしれないので読んで確かめる)
   2 の code → 特徴的な行 (長い行から最大 4 本) を、 session が触った repo (記録の path から導く。 --all-repos で作業ルートの全部) の
-     追跡済み file から `git grep -F` で探す。 半分以上が同じ file にあれば ✅ (その file)、 1 本だけなら 🔸 一部一致 (書き直した版か)、
+     追跡済み file から探し、 一番当たった file に code の行の 8 割以上が在れば ✅ (その file)、 足りなければ 🔸 一部一致 (書き直した版か、 決まり文句だけが同じ別の file)、
      無ければ ⚠️ 未保存。
   ⚠️ のものは 1 本ずつ決める (closing-sweep.md#placement の script の行): 出力を記録・note・規約の根拠に使ったなら、 その記録の
   隣に file として残す (1 回きりでも)。 根拠に使っていないなら置かず、 報告に「置かない」 と理由を書く。
@@ -295,11 +295,29 @@ def is_script_path(path, body=""):
     return Path(path).suffix.lower() in SCRIPT_EXT or body.lstrip().startswith("#!")
 
 
+def code_lines(body):
+    """code の行 (20 字より短い行・注記・print / echo を除く、 重複なし) を長い順に。"""
+    lines = {ln.strip() for ln in body.splitlines()}
+    return sorted((ln for ln in lines if len(ln) >= 20 and not ln.startswith(("#", "//", "print(", "echo "))), key=lambda ln: (-len(ln), ln))
+
+
 def distinctive_lines(body, k=4):
-    lines = [ln.strip() for ln in body.splitlines()]
-    cand = [ln for ln in lines if len(ln) >= 20 and not ln.startswith(("#", "//", "print(", "echo "))]
-    cand = sorted(set(cand), key=len, reverse=True)
-    return cand[:k]
+    return code_lines(body)[:k]
+
+
+SAVED_SHARE = 0.8    # code の行のうちこの割合が同じ file に在れば「保存済み」
+
+
+def saved_share(body, key, repos):
+    """body の code の行のうち、 key ("repo:path") の file に在る (数, 全部)。 読めなければ (0, 全部)。"""
+    lines, (name, rel) = code_lines(body), key.split(":", 1)
+    root = next((r for r in repos if os.path.basename(r) == name), None)
+    try:
+        with open(os.path.join(root or "", rel), "rb") as fh:
+            data = fh.read()
+    except (OSError, TypeError):
+        return 0, len(lines)
+    return sum(ln.encode() in data for ln in lines), len(lines)
 
 
 DATA_EXT = (".json", ".jsonl", ".csv", ".tsv", ".svg")    # code の保存先にならない data
@@ -332,10 +350,15 @@ def search_saved(body, repos, where=None):
             hits.setdefault(key, set()).add(ln)
     if not hits:
         return "⚠️", "未保存 (探した repo: " + (", ".join(sorted(os.path.basename(r) for r in repos)) or "なし") + ")"
-    best, got = max(hits.items(), key=lambda kv: len(kv[1]))
-    if len(got) * 2 >= len(lines):
-        return "✅", "保存先 = " + best + " (特徴的な行 " + str(len(got)) + "/" + str(len(lines)) + ")"
-    return "🔸", "一部一致 = " + best + " (" + str(len(got)) + "/" + str(len(lines)) + "、 書き直した版か確かめる)"
+    # 長い行だけでは、 どの script にも出る決まり文句で別の file に当たる (実測: 会話記録を読む code の決まり文句 2 行で無関係な file を
+    # 「保存済み」 と出し、 根拠の code を置かずに締めを終えうる形だった) = 一番当たった file に、 code の行の大半が在るかまで見る
+    top = max(len(v) for v in hits.values())
+    share = {key: saved_share(body, key, repos) for key in sorted(k for k, v in hits.items() if len(v) == top)[:8]}
+    best = max(share, key=lambda k: share[k][0])
+    n, total = share[best]
+    if n >= SAVED_SHARE * total:
+        return "✅", "保存先 = " + best + " (code の行 " + str(n) + "/" + str(total) + ")"
+    return "🔸", "一部一致 = " + best + " (code の行 " + str(n) + "/" + str(total) + "、 書き直した版か、 決まり文句だけが同じ別の file かを確かめる)"
 
 
 def touched_repos(calls, root):
@@ -719,6 +742,10 @@ def selftest():
         check(mark == "🔀" and "moved/renamed.py" in why, "folder を改名した file は ❌ でなく 🔀 + 新しい path")
         check(search_saved(unsaved_body, [repo])[0] == "⚠️", "どこにも無い code は ⚠️")
         check(search_saved(saved_body, [repo])[0] == "✅", "commit 済みの file と同じ code は ✅")
+        stock = "\n".join(ln for ln in saved_body.splitlines() if len(ln.strip()) >= 20)
+        other = stock + "\n" + "\n".join("value_%02d = compute_something_new(%d)" % (i, i) for i in range(12))
+        check(search_saved(other, [repo])[0] == "🔸", "長い決まり文句だけが同じ別の code は ✅ にしない")
+        check(saved_share(saved_body, "x:y", [repo])[0] == 0, "読めない file は 0 行と数える")
         both = saved_lines([saved_body, unsaved_body], [repo])
         check([search_saved(b, [repo], both) for b in (saved_body, unsaved_body)] ==
               [search_saved(b, [repo]) for b in (saved_body, unsaved_body)], "まとめて探しても 1 本ずつ探したときと同じ答え")

@@ -385,6 +385,25 @@ def _session_row(target: str) -> dict | None:
     return rows[0] if len(rows) == 1 else None
 
 
+def why_uncountable(target: str = "") -> str:
+    """Why list_tasks returned None, as one sentence naming the cause (measured: three causes shared one line, and a
+    window closing itself could not tell which of them it had to fix)."""
+    t = (target or "").strip()
+    t = (os.environ.get("CLAUDE_CODE_SESSION_ID") or "") if t == "self" else t
+    if not t:
+        return "session の id が分からない (環境変数 CLAUDE_CODE_SESSION_ID が無い) = 完全な id を渡す"
+    try:
+        rows = [r for r in sm.resolve(t) if r.get("pid")]
+    except Exception as exc:
+        return f"動いている窓の一覧 (registry) を読めない ({type(exc).__name__})"
+    if not rows:
+        return "動いている窓の一覧 (registry) に、 この session の process が無い = 窓は終わっているか、 別の機械に在る"
+    if len(rows) > 1:
+        return (f"同じ id に当たる process が {len(rows)} つある (pid " + "・".join(str(r["pid"]) for r in rows)
+                + ") = どれか 1 つに決まらない。 要らない方が終わっているかを ps で見る")
+    return "ps か lsof が使えない" if _ps() is None else "数え直すと数えられる (読んだ瞬間だけ読めなかった)"
+
+
 def list_tasks(target: str = "", *, row: dict | None = None, path: str | None = None, procs: dict | None = None,
                files: dict | None = None, now: float | None = None, me: int | None = None,
                stdin: dict | None = None) -> list[dict] | None:
@@ -507,7 +526,7 @@ def main(argv: list[str]) -> int:
         return 2
     rows = list_tasks(args[0])
     if rows is None:
-        print(f"⚠️ {args[0]} の背景の作業を数えられない (live の registry に pid が無い・1 つに決まらない、 または ps が無い) = 「無い」 とは言えない")
+        print(f"⚠️ {args[0]} の背景の作業を数えられない: {why_uncountable(args[0])}。 「無い」 とは言えない")
         return 2
     if "--json" in argv:
         print(json.dumps(rows, ensure_ascii=False, indent=1))
@@ -693,6 +712,23 @@ def selftest() -> int:
            "bstop005" in {t["id"] for t in tasks_at(tr, began)} and "bstop005" not in {t["id"] for t in tasks_at(tr, ended)}
            and tasks_at(tr, "2025-01-01T00:00:00") == [])
         ok("replay: a subagent's task is read too", any(t["by"] == "subagent abcdef12" for t in tasks_at(tr, "2026-01-01T23:00:00")))
+    # why nothing could be counted: each cause has its own sentence, and two processes under one id are named
+    real, sid = sm.resolve, os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+    try:
+        ok("why: no session id → says so", "CLAUDE_CODE_SESSION_ID" in why_uncountable("self"))
+        sm.resolve = lambda t: [{"pid": None, "status": "(not live)"}]
+        ok("why: no process for the session → the window ended or runs elsewhere", "process が無い" in why_uncountable("abcd1234"))
+        sm.resolve = lambda t: [{"pid": 11}, {"pid": 22}]
+        ok("why: two processes under one id → both pids named", "11・22" in why_uncountable("abcd1234"))
+
+        def broken(t):
+            raise OSError("x")
+        sm.resolve = broken
+        ok("why: an unreadable registry → says so", "読めない" in why_uncountable("abcd1234"))
+    finally:
+        sm.resolve = real
+        if sid is not None:
+            os.environ["CLAUDE_CODE_SESSION_ID"] = sid
     print(("selftest: FAIL " + ", ".join(fails)) if fails else "selftest: all pass")
     return 1 if fails else 0
 

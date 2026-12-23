@@ -48,7 +48,9 @@ _spec = importlib.util.spec_from_file_location("ssr", HERE / "session-scripts-re
 ssr = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ssr)
 
-HAND = r"(手で|手計算|暗算|頭の中|by hand|mentally)"
+# 「手で打つ・回す・写す・付ける」 は道具の代わりに人の手で操作した話で、 検算の話ではない (実測: ある締めで出た行の全部がこの形だった)
+HAND = (r"(手で(?!は|も|\s*(?:打|叩|回|起こ|起動|写|付|足|組|貼|消|外|入れ|送|渡|止|選|押|開|閉|作|分け|並べ|引い|拾|切|戻|直|書き(?:込|足)|"
+        r"[^。、\n]{0,8}しない))|手計算|暗算|頭の中|by hand|mentally)")
 CHECK = r"(一致|再現|確か|確認|検算|照合|再導出|平方完成|verif|reproduc|check|agree)"
 INDEP = r"(独立検査|独立に再現|独立に再導出|独立の検算|independent(?:ly)?\s+(?:check|re-?deriv|verif))"
 EVIDENCE = r"(\.py\b|\.wls\b|\.nb\b|\.ipynb\b|\.m\b|script|スクリプト)"
@@ -203,10 +205,14 @@ def selftest():
         ("t27", "a.py", "ok = abs(mean[hit] - later) <= 2 * se[hit]"),
         ("t28", "Bash", "grep -n -E 'histor|later|subsequent' a.txt"),
         ("t29", "返事", "I will fix the caption later."),   # 英文の later は拾い続ける
+        ("t31", "返事", "数は手で打たず、 script の出力と照合する"),      # 手の操作は検算でない
+        ("t32", "返事", "締めの確認を手で回します"),
+        ("t33", "返事", "係数は手で確かめて一致した"),                      # 手の検算は拾い続ける
+        ("t34", "返事", "手で展開すると式 (3) を再現する"),
         ("t30", "返事", "- later: check the units"),
     ]
     got = sorted((k[:2], ts) for k, ts, _w, _l in scan(items))
-    expect("findings", got, [("A1", "t1"), ("A2", "t1"), ("A2", "t6"), ("B ", "t22"), ("B ", "t24"), ("B ", "t29"),
+    expect("findings", got, [("A1", "t1"), ("A1", "t33"), ("A1", "t34"), ("A2", "t1"), ("A2", "t6"), ("B ", "t22"), ("B ", "t24"), ("B ", "t29"),
                              ("B ", "t3"), ("B ", "t30"), ("B ", "t8"),
                              ("C ", "t10"), ("C ", "t11"), ("C ", "t13"), ("C ", "t15"), ("C ", "t18")])
     # end to end on a synthetic transcript
