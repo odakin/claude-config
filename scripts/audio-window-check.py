@@ -3,7 +3,8 @@
 
 長い録音を分けて仕上げるとき、 機械で確かめる所はいつも同じ 3 つ (判断の理由と壊れ方の正本 =
 conventions/audio-transcription.md#splitting-long-recordings / conventions/podcast-audio-finishing.md#listen-checklist):
-    edges     分けた part の頭と尾を whisper で起こし直す (= 切れ目の両側の確認。 前の part の尾と次の part の頭を並べて出す)
+    edges     分けた part の頭と尾を whisper で起こし直す (= 切れ目の両側の確認。 前の part の尾と次の part の頭を並べて出す。
+              1 本だけ渡すと、 その file の頭と尾 = 仕上げた 1 本の両端の確認)
     window    ある時刻の前後を whisper で起こす (= 切れ目の候補・聞き取れない語・削る断片の確認。 時刻は元の音声の秒で出す)
     envelope  ある時刻の前後の音量 (RMS dBFS) を細かい刻みで並べる (= 声と声の間の静けさの幅を見て、 切る位置を決める)
     peaks     山 (Peak dBFS) が閾値を超える区間を大きい順に並べる (= リミッターが強く効く所 = 歪みを聞く所を探す)
@@ -94,11 +95,11 @@ def cmd_edges(a) -> int:
     parts = [Path(p) for p in a.parts]
     for k, p in enumerate(parts):
         d = duration(p)
-        if k:
+        if k or len(parts) == 1:          # 1 本だけなら、 その file の頭と尾 (黙って何も出さずに終わらない)
             print(f"== {p.name} の頭 ({a.head} 秒)")
             for t, s in whisper(p, 0, a.head, a.lang, a.model):
                 print(f"  [{hms(t)}] {s}")
-        if k < len(parts) - 1:
+        if k < len(parts) - 1 or len(parts) == 1:
             print(f"== {p.name} の尾 ({a.tail} 秒、 長さ {hms(d)})")
             for t, s in whisper(p, d - a.tail, a.tail, a.lang, a.model):
                 print(f"  [{hms(t)}] {s}")
