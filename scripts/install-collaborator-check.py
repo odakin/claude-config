@@ -32,7 +32,7 @@ session 開始時に clone し、 あれば 20 時間に 1 回 fast-forward で�
 `.python-version` が無ければ `--python-version 3.13` で書く (無いままなら言う)。 `.venv/` を ignore に足す。 既に別の
 `tools/py` があれば置き換えず差分の扱いを言う (中身を見て置き換えるなら `--replace-python-wrapper`)。
 規約 = conventions/python-env.md
-`--item 'board board AI_COLLABORATION_DIR -- 掲示板の自分宛て'` = この repo の中の掲示板 (`board/`) で要注意の thread
+`--item 'board board AI_COLLABORATION_DIR -- 掲示板の対応待ち'` = この repo の中の掲示板 (`board/`) で要注意の thread
 (引受待ち・検収待ち・質問) を、 相手の session の冒頭に出す (engine = 隣の ai-collaboration、 手元の写しを読む。
 実測: 共同研究者側の session は engine を持つだけで掲示板を見ず、 依頼が止まったままだった)。
 
@@ -455,7 +455,7 @@ def selftest() -> int:
             CONF_HEADER
             + "repo claude-config https://github.com/odakin/claude-config CLAUDE_CONFIG_DIR -- 規約\n"
             + "file ~/.secrets/selftest-token CLAUDE_CODE_TOKEN_FILE -- token を置く\n"
-            + "board board ANTHROPIC_BOARD_DIR -- 掲示板の自分宛て\n"
+            + "board board ANTHROPIC_BOARD_DIR -- 掲示板の対応待ち\n"
             + f"repo toolrepo file://{remote} CLAUDE_PROJECT_DIR -- 道具\n"
             + "file ~/.secrets/selftest-token CLAUDE_AGENT_SDK_TOKEN_FILE -- token を置く\n")
         out_r = run(extra=dict(pathenv, CLAUDE_CONFIG_DIR=str(ccdir), CLAUDE_CODE_TOKEN_FILE=str(tok),
@@ -477,7 +477,7 @@ def selftest() -> int:
             + "repo claude-config https://github.com/odakin/claude-config CLAUDE_CONFIG_REPO_DIR -- 規約\n"
             + "file ~/.secrets/selftest-token CLAUDE_CODEX_TOKEN_FILE -- token を置く\n"
             + "file ~/.secrets/selftest-token CLAUDE_PID_FILE -- pid を置く\n"
-            + "board board AI_COLLABORATION_DIR -- 掲示板の自分宛て\n")
+            + "board board AI_COLLABORATION_DIR -- 掲示板の対応待ち\n")
         ok_env = dict(pathenv, CLAUDE_CONFIG_DIR=str(ccdir), CLAUDE_CONFIG_REPO_DIR="none")
         out_n = run("--all", extra=ok_env)
         if "⚠️" in out_n or "⏭ claude-config は使わない" not in out_n \
@@ -497,7 +497,7 @@ def selftest() -> int:
             "if mode == 'fail': sys.stderr.write('UnicodeEncodeError: cp932\\n'); sys.exit(1)\n"
             "print('掲示板: 要注意 1 thread — 記録:')\n"
             "print('📨 role-p-x 対応待ち [引受待ち] p/t-board — ' + ' '.join(a for a in sys.argv[1:] if a.startswith('--')))\n")
-        (repo / CONF).write_text(CONF_HEADER + "board board STUB_ENGINE_DIR -- 掲示板の自分宛て\n")
+        (repo / CONF).write_text(CONF_HEADER + "board board STUB_ENGINE_DIR -- 掲示板の対応待ち\n")
         benv = dict(pathenv, STUB_ENGINE_DIR=str(eng), COLLAB_CHECK_PYTHONS=sys.executable)
         out_b = run(extra=benv)
         if "p/t-board" not in out_b or "--sync-fallback" not in out_b or "claim か note を 1 行" not in out_b:

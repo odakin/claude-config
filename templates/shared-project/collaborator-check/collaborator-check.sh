@@ -19,8 +19,8 @@
 #     merge・rebase・stash はしない)。 URL は https:// か file:// だけ。
 #     別の場所に置いている人は環境変数にその path、 要らない人は none。 人に「隣に clone して」 と頼まない
 #     (人の記憶は carrier でない) ための項目 = 規約 conventions/shared-repo.md#collaborator-check
-#   board <board dir> [<engine の dir の環境変数>] -- <何か>   例: board board AI_COLLABORATION_DIR -- 掲示板の自分宛て
-#     この repo の中の掲示板 (<board dir>/board.json) で要注意の thread (引受待ち・検収待ち・質問) を session の冒頭に出す。
+#   board <board dir> [<engine の dir の環境変数>] -- <何か>   例: board board AI_COLLABORATION_DIR -- 掲示板の対応待ち
+#     この repo の中の掲示板 (<board dir>/board.json) で要注意の thread (引受待ち・検収待ち・質問) を、 だれの番かに依らず全部 session の冒頭に出す。
 #     engine = 環境変数の dir (既定 AI_COLLABORATION_DIR)、 無ければこの repo の隣の ai-collaboration (= 上の repo 行が clone する)。
 #     まず remote を読み (掲示板の投稿は main への commit = pull するまで手元に無い)、 読めなければ手元の写しを読んで 1 行添える。
 #     要注意が無ければ何も出さない。 **読めなかったときは黙らず ⚠️ を 1 行出す** (engine が無い・python 3 が無い・表示の script が
@@ -268,13 +268,13 @@ while IFS= read -r line || [ -n "$line" ]; do
         case "$missing" in
           *"❌ $(basename "$engine")"*) ;;
           *) missing="$missing
-  ⚠️ 掲示板の道具が無い ($start) = 掲示板の自分宛てを読めていない → .collaborator-check.conf の repo 行で隣に ai-collaboration を置く${how:+ ($how)}" ;;
+  ⚠️ 掲示板の道具が無い ($start) = 掲示板の対応待ちを読めていない → .collaborator-check.conf の repo 行で隣に ai-collaboration を置く${how:+ ($how)}" ;;
         esac
         continue
       fi
       if ! pick_python; then
         missing="$missing
-  ⚠️ 掲示板を読む python 3 が見つからない (python3・python・py -3 を試した。 Windows の Store の alias は使えない) = 掲示板の自分宛てを読めていない → python.org の installer か uv で Python 3 を入れる${how:+ ($how)}"
+  ⚠️ 掲示板を読む python 3 が見つからない (python3・python・py -3 を試した。 Windows の Store の alias は使えない) = 掲示板の対応待ちを読めていない → python.org の installer か uv で Python 3 を入れる${how:+ ($how)}"
         continue
       fi
       berr="${GITDIR:-${TMPDIR:-/tmp}}/collaborator-check.board.err"
@@ -287,7 +287,7 @@ while IFS= read -r line || [ -n "$line" ]; do
       fi
       if [ "$brc" -ne 0 ]; then
         missing="$missing
-  ⚠️ 掲示板を読めなかった (board-session-start.py が exit $brc: $(tail -n 1 "$berr" 2>/dev/null)) = 掲示板の自分宛てを読めていない → 次の session でも出るなら、 この行を依頼元に知らせる"
+  ⚠️ 掲示板を読めなかった (board-session-start.py が exit $brc: $(tail -n 1 "$berr" 2>/dev/null)) = 掲示板の対応待ちを読めていない → 次の session でも出るなら、 この行を依頼元に知らせる"
       fi
       rm -f "$berr" 2>/dev/null
       [ -n "$text" ] && boards="$boards
