@@ -114,7 +114,7 @@ def addressed_to(headers: dict, owner_addrs) -> tuple[bool, int, int]:
 
 
 def queue_candidate(msg: dict, owner_addrs, to_max: int = TO_MAX, require_to: bool = True,
-                    allow_cc: bool = True) -> tuple[dict | None, str]:
+                    allow_cc: bool = True, allow_automated: bool = False) -> tuple[dict | None, str]:
     """msg = {"id", "threadId", "label_ids", "headers", "internal_ms"} → (行列の候補 item | None, 落とした理由)。
 
     候補 = 送り主が人 ∧ 自分発でない ∧ 自分が To に居る ∧ To の人数 ≤ to_max。 記録済み・返信済みはここでは見ない。
@@ -125,7 +125,11 @@ def queue_candidate(msg: dict, owner_addrs, to_max: int = TO_MAX, require_to: bo
     なぜ: 「人が自分に宛てて書いた」 を To で定義すると、 人が書いた Bcc の一斉便 (催しの運営が参加者全員に送る依頼・催促) は
     受付の外に出て、 残る網は件名の語の列挙と引き出し式の一覧だけになる (実測 = 名前も語も無い Bcc の依頼と催促が受付にも
     一覧にも乗らなかった)。 量は account で大きく違う (個人の account では小さく、 組織の account では学内の一斉で多い = 実測)
-    ので、 宛先で絞るかは account ごとに決める (docs/convention-design-principles.md#broadcast-obligation-blind-spot)。"""
+    ので、 宛先で絞るかは account ごとに決める (docs/convention-design-principles.md#broadcast-obligation-blind-spot)。
+
+    allow_automated=True = 送り主が人でない mail (自動送信・配信の一斉便) も候補にする。 呼び出し側が別の証拠 (開いた項目の相手から
+    届いた、 など) で選んだ mail にだけ使い、 item に `mark` (名前の後の印) と `linked` (結ばれた項目の id) を付けて出す。
+    なぜ: 案件の相手が会社だと続報も一斉配信で届き、 「人から」 の条件と雑音の分類の両方で落ちて、 案件の記録が古いまま残る。"""
     headers = msg.get("headers") or {}
     frm = _hdr(headers, "from")
     from_addrs = _addrs(frm)
@@ -133,7 +137,7 @@ def queue_candidate(msg: dict, owner_addrs, to_max: int = TO_MAX, require_to: bo
     if any(a in owners for a in from_addrs):
         return None, "self"
     kind = sender_kind(headers, msg.get("label_ids") or ())
-    if kind != "human":
+    if kind != "human" and not allow_automated:
         return None, kind
     in_to, n_to, n_cc = addressed_to(headers, owners)
     if not in_to and require_to:
@@ -283,6 +287,11 @@ def _age_label(h: float, stable: bool = False, warn_h: float = WARN_H, crit_h: f
     return f"{int(h)}時間" if h < 48 else f"{int(h // 24)}日"
 
 
+def _name_mark(item: dict) -> str:
+    """名前の後の印: 呼び出し側が付けた `mark` が先、 無ければ一斉の印。"""
+    return item.get("mark") or (BROADCAST_MARK if item.get("broadcast") else "")
+
+
 def _row(item: dict, now: datetime, lv: str, stable: bool = False) -> str:
     today = now.astimezone(_JST).date()
     up, passed = deadline_state(item, today)
@@ -293,11 +302,12 @@ def _row(item: dict, now: datetime, lv: str, stable: bool = False) -> str:
     n = item.get("thread_msgs") or 1
     xn = f" ×{n}" if n > 1 else ""
     unread = "未読 " if item.get("unread") else ""
-    bc = BROADCAST_MARK if item.get("broadcast") else ""
+    bc = _name_mark(item)
+    link = f" 🔗 {', '.join(item['linked'][:2])}" if item.get("linked") else ""
     nt = item.get("note") or {}
     memo = f" 📝 {nt.get('kind', '')}: {nt['ask'][:40]}" if nt.get("ask") else ""
     return (f"  {mark} {unread}{_age_label(age_hours(item, now), stable)} {(item.get('from_disp') or '')[:20]}{bc}: {subj[:44]}{xn}"
-            f"{due}{unp}{memo}  [{item.get('account', '')}:{item.get('id', '')}]")
+            f"{due}{unp}{memo}{link}  [{item.get('account', '')}:{item.get('id', '')}]")
 
 
 def _sort_key(item: dict, now: datetime):
@@ -341,7 +351,7 @@ def render(items: list[dict], now: datetime, names_cap: int = FRESH_NAMES_CAP, s
     out += rows
     fresh = [it for lv, it in ranked if lv == "fresh"]
     if fresh:
-        names = [((it.get("from_disp") or "?")[:14] + (BROADCAST_MARK if it.get("broadcast") else "")
+        names = [((it.get("from_disp") or "?")[:14] + _name_mark(it)
                   + ("" if (it.get("subject") or "").strip() else " (件名なし)")) for it in fresh[:names_cap]]
         rest = f" ほか {len(fresh) - names_cap} 通" if len(fresh) > names_cap else ""
         out.append(f"  · {WARN_H} 時間以内 {len(fresh)} 通: " + " / ".join(names) + rest)
@@ -465,6 +475,17 @@ def _selftest() -> int:
     bc_rows = render([bc_old, bc_new], now)
     check("Hanako Otsu (一斉): " in bc_rows[1] and "Hanako Otsu (一斉)" in bc_rows[-1] and "(一斉)" not in rows[1],
           "表示: 一斉の印は 🚨 / ⚠️ の行と無印の名前の両方に付き、 印の無い item には付かない")
+    lk = render([dict(bc_old, mark="(項目の相手)", linked=["t-1", "t-2", "t-3"]), dict(bc_new, mark="(項目の相手)")], now)
+    check("Hanako Otsu(項目の相手): " in lk[1] and " 🔗 t-1, t-2  [home:" in lk[1] and "Hanako Otsu(項目の相手)" in lk[-1]
+          and "(一斉)" not in "".join(lk) and "🔗" not in "".join(bc_rows),
+          "表示: 呼び出し側の印 (mark) は一斉の印の代わりに付き、 結ばれた項目 (linked) は行末の id の前に 2 つまで")
+    auto = {"id": "au", "threadId": "au", "label_ids": ["CATEGORY_PROMOTIONS"], "internal_ms": ms(1),
+            "headers": {"From": "Shop <info@example.com>", "To": "me@example.org", "Subject": "重要", "List-Unsubscribe": "<x>"}}
+    check(queue_candidate(auto, {"me@example.org"})[0] is None
+          and (queue_candidate(auto, {"me@example.org"}, allow_automated=True)[0] or {}).get("id") == "au"
+          and queue_candidate(dict(auto, headers=dict(auto["headers"], From="me@example.org")), {"me@example.org"},
+                              allow_automated=True) == (None, "self"),
+          "候補: 送り主が人でない mail は既定で落ち、 allow_automated を渡したときだけ入る (自分発は入らない)")
     st1 = render([dict(z, internal_ms=ms(1.5), account="work")], now, stable=True)
     st2 = render([dict(z, internal_ms=ms(1.9), account="work")], now, stable=True)
     check(st1[1] == st2[1] and "24時間以上" in st1[1]
