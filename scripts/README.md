@@ -436,6 +436,7 @@
 - **[selftest-on-old.py](selftest-on-old.py)** — 新しい版の selftest の関数を、 直す前の版 (git の rev) の module の中で回す = 新しい検査が直す前の実装で赤くなるかを、 file を書き換えずに見る。--selftest 内蔵。
 - **[send-text-shown-check.mutants.json](send-text-shown-check.mutants.json)** — send-text-shown-check.py が、 引用の形 (行の頭に「>」) で見せた全文を「出ていた」 と読み、 本文と違って見える形は読まないことの selftest が、 直した箇所を 1 つずつ外した版・緩めた版でそれぞれ落ちるか
 - **[send-text-shown-check.py](send-text-shown-check.py)** — 外に送る本文 (と添付の名前) が、 本人の直前の発言より前の Claude の返事に全文で出ていたかを会話記録で判定する (送信の門の hook が呼ぶ)。
+- **[sentence-diff.py](sentence-diff.py)** — 1 行が数千字の文書 (規約の箇条・表の行) の変更を、 文ごとに「消えた文・増えた文」 で出す。--selftest 内蔵 (network 不要)。
 - **[session-claims-report.py](session-claims-report.py)** — ある session が返事と記録に書いた「根拠の無い検算の主張」 と「先送り」 を会話記録から並べる。--selftest 内蔵。
 - **[session-fetched-docs-report.py](session-fetched-docs-report.py)** — ある session が取得して読んだ原典 (論文・資料の PDF) を会話記録から並べ、 repo に保存したかを出す。--selftest 内蔵。
 - **[session-launch-check.mutants.json](session-launch-check.mutants.json)** — session-launch-check.py の起動の見張り (--wait-first-turn)・set の後の 1 行・Stop の記録の foil の歯 (修正の一部を外した mutant で、 その部分を見る check だけが落ちるか)、 worker の窓の Stop (起こした session へ 1 行) と card の台帳。
