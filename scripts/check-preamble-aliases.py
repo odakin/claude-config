@@ -274,21 +274,26 @@ def read_group(s, i):
     return None, i
 
 
+# \newcommand, \renewcommand, \providecommand (there is no \providenewcommand)
+NEWCOMMAND = r"(?:(?:re)?new|provide)command"
+
+
 def find_def_aliases(text):
     """Names that a repo uses as a stand-in for \\newcommand (\\let\\nc\\newcommand ...)."""
     names = set()
-    for m in re.finditer(r"\\let\s*\\([A-Za-z]+)\s*=?\s*\\(?:re|provide)?newcommand\b", text):
+    for m in re.finditer(r"\\let\s*\\([A-Za-z]+)\s*=?\s*\\" + NEWCOMMAND + r"\b", text):
         names.add(m.group(1))
-    for m in re.finditer(r"\\(?:re|provide)?newcommand\*?\s*\{\s*\\([A-Za-z]+)\s*\}\s*"
-                         r"\{\s*\\(?:re|provide)?newcommand\*?\s*\}", text):
+    for m in re.finditer(r"\\" + NEWCOMMAND + r"\*?\s*\{\s*\\([A-Za-z]+)\s*\}\s*"
+                         r"\{\s*\\" + NEWCOMMAND + r"\*?\s*\}", text):
         names.add(m.group(1))
     return names
 
 
 def parse_definitions(text):
-    """-> {macro name: body string}. Later definitions win (they are what TeX uses)."""
+    """-> {macro name: body string}. Later definitions win (they are what TeX uses), except that
+    \\providecommand does nothing for a name that already has a definition."""
     alias = find_def_aliases(text)
-    heads = ["(?:re|provide)?newcommand", "DeclareRobustCommand", "DeclareMathOperator"]
+    heads = [NEWCOMMAND, "DeclareRobustCommand", "DeclareMathOperator"]
     heads += [re.escape(a) for a in sorted(alias)]
     head_re = re.compile(
         r"\\(?:" + "|".join(heads) + r")\*?\s*"
@@ -297,6 +302,8 @@ def parse_definitions(text):
     defs = {}
     for m in head_re.finditer(text):
         name = m.group(1) or m.group(2)
+        if m.group(0).startswith("\\providecommand") and "\\" + name in defs:
+            continue
         body, _ = read_group(text, m.end())
         if body is not None:
             defs["\\" + name] = body
@@ -918,6 +925,14 @@ def selftest():
     want(r"$T_\tx{D}$", {"\\TD": 1}, "compound built from legitimate atoms")
     want(r"$T_\text{D}$", {"\\TD": 1},
          "compound reported once at full length, not as its \\tx part")
+
+    # --- \providecommand --------------------------------------------------- #
+    want(r"$\check A$", {"\\ck": 1}, "a macro defined by \\providecommand is read",
+         extra_pre="\\providecommand{\\ck}{\\check}\n")
+    want(r"$\check A$", {"\\ck": 1}, "a stand-in for \\providecommand is read",
+         extra_pre="\\let\\pc\\providecommand\n\\pc{\\ck}{\\check}\n")
+    want(r"$\hat A$ $\check A$", {"\\h": 1}, "\\providecommand does not replace an existing definition",
+         extra_pre="\\providecommand{\\h}{\\check}\n")
 
     # --- overlap: longest wins -------------------------------------------- #
     want(r"$\hat\rho_\S$", {"\\rhS": 1}, "compound bypass beats the atom pattern")
