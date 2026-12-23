@@ -12,6 +12,7 @@
 #   - 末尾に改行の無い message (= `git merge --no-edit` の形) でも trailer は件名と別段落
 #     (鳴る形 = 17・18・21)。 改行で終わる message と、 trailer を書かない経路は byte 単位で
 #     変えない (鳴らない形 = 19・20)
+#   - `-m` / `-F` の本文が空なら足さない = git が空の message で止める (22・24)、 editor と本文のある -m には足す (23)
 #   - e2e commit から %(trailers:key=...) で機械抽出できる
 
 set -u
@@ -433,6 +434,29 @@ if [ -n "$base" ] && ( unset CLAUDE_CONFIG_AGENT_SESSION CLAUDE_CODE_SESSION_ID 
     fi
 else
     echo "  ~ 21. SKIP: git merge failed in sandbox"
+fi
+
+# ---- 22-24. `-m` / `-F` の本文が空なら足さない (git が空の message で止める)。 editor の経路と本文のある -m には足す ----
+f="$WORK/m22"; printf '\n  \n' > "$f"; cp "$f" "$f.before"
+CLAUDE_CODE_SESSION_ID="$SID" bash "$RUNNER" "$f" message
+cmp -s "$f" "$f.before" && ok "22. 空白だけの -m / -F → 変化なし" || ng "22. 空白だけの -m / -F → 変化なし" "$(cat "$f")"
+
+f="$WORK/m23"; : > "$f"
+CLAUDE_CODE_SESSION_ID="$SID" CLAUDE_CONFIG_AGENT_MODEL="m" bash "$RUNNER" "$f" ""
+f2="$WORK/m23b"; printf 'subject\n' > "$f2"
+CLAUDE_CODE_SESSION_ID="$SID" CLAUDE_CONFIG_AGENT_MODEL="m" bash "$RUNNER" "$f2" message
+if grep -q "^Agent-Session: " "$f" && grep -q "^Agent-Session: " "$f2"; then
+    ok "23. foil: editor で書く commit (source が空) と、 本文のある -m には足す"
+else
+    ng "23. foil: editor で書く commit (source が空) と、 本文のある -m には足す" "$(cat "$f" "$f2")"
+fi
+
+before="$(git rev-parse HEAD)"
+err="$(CLAUDE_CODE_SESSION_ID="$SID" git commit --allow-empty -F /dev/null 2>&1)"; rc=$?
+if [ "$rc" -ne 0 ] && [ "$(git rev-parse HEAD)" = "$before" ] && grep -q "empty commit message" <<< "$err"; then
+    ok "24. e2e: hook ありの git commit -F /dev/null は、 空の message で止まる"
+else
+    ng "24. e2e: hook ありの git commit -F /dev/null は、 空の message で止まる" "rc=$rc $err"
 fi
 
 echo ""

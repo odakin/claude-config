@@ -39,6 +39,7 @@
 #   等値しない規律をそのまま適用すること = conventions/actor-attribution.md。
 #
 # no-op になる条件 (全て意図的):
+#   - `-m` / `-F` で渡された本文が空 → git の「空の message で止める」 を効かせる。
 #   - session source が未設定 → 人手 commit / 未対応 runtime 経路。
 #   - 既に Agent-Session: または legacy の Claude-Session:/Codex-Session: trailer がある
 #     → amend / rebase / cherry-pick で増殖させず、
@@ -78,7 +79,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MSG_FILE="${1:-}"
 [ -n "$MSG_FILE" ] || exit 0
 [ -f "$MSG_FILE" ] || exit 0
+MSG_SOURCE="${2:-}"
 SOURCE_COMMIT="${3:-}"
+
+# `-m` / `-F` で渡された message が空 (空白だけ) なら何も足さない = git が「Aborting commit due to empty commit message」 で
+# 止める。 trailer を足すと message が空でなくなり、 本文の無い commit が通る (実測: 打ち直しで heredoc の本文が落ちた回)。
+# editor で書く commit (source が空) は、 この時点で本文が空なのが普通なので掛けない。
+# 一般形 = conventions/hook-authoring.md#trailer-masks-empty-message。
+if [ "$MSG_SOURCE" = "message" ] && ! LC_ALL=C grep -q '[^[:space:]]' "$MSG_FILE"; then
+    exit 0
+fi
 
 # trailer を書く直前に呼ぶ。 git interpret-trailers (2.39 で実測) は末尾に改行の無い
 # message (= `git merge --no-edit` の MERGE_MSG) だと
