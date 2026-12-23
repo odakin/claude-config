@@ -38,6 +38,7 @@ MCP / API / CLI の経路が**存在しない**と分かった時、 それは�
 - **user 側に切り出すのは認証境界だけ**: developer console での app 作成、 OAuth consent の Allow click 等、 agent が代行してはならない部分。 手順を番号付きで渡し、 済んだら agent が続きを引き取る
 
 **実装した経路は auto-load される記憶面 (CLAUDE.md の scripts index 等) に記録するまでが 1 単位** — 経路は「次の session が見つけられる」 ことで初めて画面 drive を置換する。 記録がなければ次の session は再び画面に流れる。
+<a id="stale-inability-sweep"></a>**新しい経路を開いたら、 同じ対象について「できない」「本人だけ」 と書いた文を全部の repo から探して直すまでが 1 単位** — 経路の台帳とその作業の入口だけを直すと、 自動で読まれる入口の文書・一般則・別 repo の計画・開いた TODO に古い文が残り、 そちらを読んだ session が道具のある仕事を本人に頼む (実測: 1 つの対象の古い文が 6 つの file に散っていた)。 「できない」 と書くときは、 いつ・どの経路で断られたかを添える = 後の読み手が、 古くなったかを決められる。 過去の日付つきの記録は直さない。
 経路の台帳を持つなら、 台帳を引く語に頼らず、 引く瞬間にも台帳の行を届ける = PreToolUse の hook で [`scripts/constraint-at-use.py`](../scripts/constraint-at-use.py) の `--hosts` を呼ぶと、 Bash の command (curl・urllib・requests など) や WebFetch が引く URL の host が台帳の行にあるとき、 その行を session に 1 回出す (止めない)。 引く語が service の名でないと台帳の行に当たらない (実測: 取りたい物の名で引いて service の行を外し、 道具のある照会を手書きの code で回した) = 台帳の行には service の host を書く。 行の文字に host が無い行 (host が道具の source の中だけにある) は、 台帳の末尾の `route-hosts` の区画に足す (書式 = 同 script の docstring「host の形」)。
 
 OAuth を伴う実装では loopback consent の hardening 4 点 set ([`google-api-direct-access.md` oauth-loopback-hardening](google-api-direct-access.md#oauth-loopback-hardening)) を最初から適用する。
@@ -120,7 +121,7 @@ recipe (2026-09-07 Cybozu Garoon で確立、 部品 = [`scripts/chromium-cookie
 2. **API の形は JS を読んで復元する** — search box が叩く endpoint (`fts/api/search` 等) は HTML には無く、 minified JS の `makeSearchParam` に param 名が全部ある。 必須 param が欠けると 5xx で沈黙する (= cabinet に `cabinetFolderId` + `fileOnly` が要る等) ので、 推測せず JS を grep する。 csrf ticket は page の inline `__PRELOADED_DATA__` から。
 3. **HTML を grep して「0 件」 と言わない** — 検索結果 page は template に「該当なし」 文言を常在させ、 結果は JS が後から描画する。 browser MCP の `get_page_text` も描画前に読めば同じ罠 (= 実測: 3 query 連続で偽の no-data)。 API の JSON を正とする。
 4. **login 切れの判定を script に持たせる** (302 → IdP / 200 + login page HTML)。 script が login を代行しない (= SSO の credential は user 専権)。 切れたら「browser で 1 回 login して」 と言って止まる前に、 **本体だけの切れなら browser に入り直させて復帰する** = 下の [#sso-session-recovery](#sso-session-recovery)。 切れが頻繁と言われたら、 対策の前にどの層がどう切れているかを測る = [`debugging-discipline.md#login-lifetime-measurement`](debugging-discipline.md#login-lifetime-measurement)。
-5. **別 host の Basic 認証 (規程集の類) は射程外** — cookie は host 単位、 ID/PW 入力は agent 禁則 → user 依頼 (ladder 5) に戻す。 「cookie で全部読める」 と過信しない。
+5. **別 host の Basic 認証 (規程集の類) は cookie 再利用の射程外** — cookie は host 単位で、 ID/PW の入力は本人だけがする。 本人がその host にログインした browser の tab を agent が読む (段 6)。 版の変わりにくい文書なら一度に全部を写し、 以後は写しを読む (段 4、 [#keep-fetched-originals](#keep-fetched-originals))。 「cookie で全部読める」 とも「本人にしか読めない」 とも書かない (実測: 後者の文が残り、 写しのある文書の確認を本人に頼んだ)。
 6. **auto-load 面に「第一選択 = script 経路」 と書くまでが 1 単位** (#build-the-route-first と同じ)。 browser MCP 経路は fallback として残す。
 
 線引きは #internal-endpoint-replay と同じ (= user 本人の session で user が UI からできる read を機械化するだけ、 無人化・他人の session・bot 保護回避には使わない)。 cookie 値は secret (= session hijack 可能) — chat / log / commit に出さない。

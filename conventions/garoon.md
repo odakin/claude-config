@@ -53,7 +53,7 @@ Garoon 固有の実測:
 - 死活監視は `doctor` (配線だけ・network なし) に留める。 `status` は読む前に 1 回だけ (user が席を外す前に、 ログインが要るかをその場で知るため)。
 
 ⚠️ **`search.csp` の HTML 自体は結果を含まない** (JS が上の API を叩いて描画、 no-data 文言は template に常在) — HTML を grep して「0 件」 と結論しない。 browser MCP の `get_page_text` も描画前に読むと同じ罠。
-⚠️ 「規程集」 のような**外部 site への link** (= Basic 認証の別 host) は cookie 再利用の射程外 = ID/PW は user 専権 (script も agent も入力しない)。
+⚠️ 「規程集」 のような**外部 site への link** (= Basic 認証の別 host) は cookie 再利用の射程外。 ID/PW の入力は本人だけがする (script も agent も入力しない) が、 読めないわけではない: 本人がログインした browser の tab を agent が読み、 版の変わりにくい文書なら一度に全部を写して、 以後は写しを読む (手順 = [`machine-route-first.md#keep-fetched-originals`](machine-route-first.md#keep-fetched-originals))。
 
 ## <a id="garoon-workflow-write"></a>Workflow write = 承認済み申請の再利用 + 3 段照合 + 送信一覧検証
 
