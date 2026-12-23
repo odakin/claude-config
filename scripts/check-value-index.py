@@ -39,6 +39,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
@@ -220,7 +221,9 @@ def written_back(matcher, cwd=None):
             gone.append(raw[1:])
         elif path and raw.startswith("+"):
             marks = set(MARK_RE.findall(raw))
-            if marks and marks & set(MARK_RE.findall(mask("\n".join(gone), matcher)[0])):
+            old = "\n".join(gone)
+            # 消えた行の値から新しくできる印だけを数える (元から印を書いてある行の直しは止めない)
+            if marks and marks & set(Counter(MARK_RE.findall(mask(old, matcher)[0])) - Counter(MARK_RE.findall(old))):
                 hits.append((path, ln))
             ln += 1
     return hits
@@ -405,6 +408,12 @@ def selftest() -> int:
             git("add", "-A")
             expect("書き戻し: 値の行が伏せた印の行に替わる差分だけを返す (暗号化の path も。 新しい写しは返さない)",
                    written_back(m, cwd=str(repo)) == [("private/v.md", 1)] and check_staged(m, cwd=str(repo)) == [])
+            git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "y")
+            (repo / "log.md").write_text(f"出力の写し {mk} を言い直した\n", encoding="utf-8")
+            git("add", "log.md")
+            expect("書き戻し: 元から印を書いてある行の直しは止めない", written_back(m, cwd=str(repo)) == [])
+            (repo / "note.md").write_text(f"一行目\n連絡先 {mk}\n", encoding="utf-8")
+            git("add", "note.md")
             os.chdir(repo)
             try:
                 err = io.StringIO()
@@ -413,7 +422,8 @@ def selftest() -> int:
             finally:
                 os.chdir(old)
             expect("書き戻し: main は exit 1 + 呼ぶ側が見分ける見出し",
-                   rc == 1 and f"{HEADER}the staged change contains" in err.getvalue() and "private/v.md:1" in err.getvalue())
+                   rc == 1 and f"{HEADER}the staged change contains" in err.getvalue() and "note.md:2" in err.getvalue()
+                   and "log.md" not in err.getvalue())
     print("check-value-index selftest:", "ALL PASS" if ok else "FAILED")
     return 0 if ok else 1
 
