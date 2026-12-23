@@ -31,7 +31,7 @@
                                     commit の時の版を復号して同じ行の文を今と比べる。 その版を読めなければ「動いたか分からない」 の ⚠️
   <id> 足した|added <根拠>          この締めで記録した。 根拠は同じ形
   <id> 記録しない|不要|skip <理由>   記録しない (知見を含まない・教科書の内容・本人が記録しないと決めた など)
-  path は --base (既定 = 今の dir) から。 照合の出力は根拠の行 (commit なら題) を候補の文の隣に出す = 「直していない」 の項目に
+  path は --base (既定 = 今の dir。 今の dir が git の repo の中で、 path の頭の dir がそこに無ければ、 repo の隣から) から。 照合の出力は根拠の行 (commit なら題) を候補の文の隣に出す = 「直していない」 の項目に
   「その話は扱わない」 と書いた行を根拠に挙げたような食い違いが目に見える。 「記録済み」 の根拠の行そのものが未決の書き方
   (扱わない・未検算・保留 など) なら ⚠️ を付ける (読み直す印。 exit は変えない)。 候補が 1 件でも処分を欠く・根拠が実在しないと exit 1。
 
@@ -1021,14 +1021,27 @@ def filtered_line_moved(f, n, since):
     return MOVED % "暗号化などの filter のある file = 処分の時の版の同じ行と文が違う"
 
 
-def check(cands, disp, base, since=None, owner_verbatim=False):
+def evidence_base(ev, base):
+    """根拠 1 つを探す dir。 `<repo>/<file>`・`<repo>@<commit>` の頭の dir が今の dir に無く、 今の dir が git の repo の中で、 その
+    repo の隣に在れば、 repo の親の dir。 頭の dir が今の dir に在る・dir を持たない名 (`CLAUDE.md`)・絶対 path は、 今の dir のまま
+    = 同じ名の別の file を根拠と読まない。 実測: 作業ルートからの path で書いた処分を repo の中から照らし、 全部「file が無い」 に落ちた。"""
+    m = re.match(r"([^/~@#:\s][^/@#:\s]*)(?=[/@])", ev or "")
+    if not m or m.group(1) in (".", "..") or (base / m.group(1)).exists():
+        return base
+    top = (_git_out(["rev-parse", "--show-toplevel"], base) or "").strip()
+    return Path(top).parent if top and (Path(top).parent / m.group(1)).is_dir() else base
+
+
+def check(cands, disp, base, since=None, owner_verbatim=False, beside=False):
     """rows = [(候補, 処分, 通ったか, 見せる文, 読み直す印)]。 印 = True (「記録済み」 の根拠の行そのものが未決の書き方) か、
     根拠の行が後で変わった知らせの文 (since = 処分の file の最後の commit の時刻。 None = 見ない)。
     owner_verbatim = 本人の発言の候補 (Q・R・P) の「記録済み」「足した」 は、 根拠の file (commit なら差分) に発言が逐語で
-    在ることも求める (空白は無視。 研究の対話係の締め = 発言を要約で残さない)。"""
-    rows, bad = [], 0
+    在ることも求める (空白は無視。 研究の対話係の締め = 発言を要約で残さない)。
+    beside = 根拠ごとに evidence_base で探す dir を決める (--base を渡さなかったとき)。"""
+    rows, bad, start = [], 0, base
     for c in cands:
         status, ev = disp.get(c["id"], (None, ""))
+        base = evidence_base(ev, start) if beside and status in ("recorded", "added") else start
         if status is None:
             ok, shown = False, "処分が無い"
         elif status == "skip":
@@ -1086,8 +1099,8 @@ def report(session, pdirs, args):
         return 0
     if args.check and getattr(args, "summary", False):
         # the result lines only: run in another window (a reviewer's), the full listing put the person's words there (measured)
-        rows, bad, unknown = check(cands, read_dispositions(args.check), Path(args.base).expanduser(),
-                                   since=last_commit_time(args.check), owner_verbatim=owner_verbatim)
+        rows, bad, unknown = check(cands, read_dispositions(args.check), Path(args.base or ".").expanduser(),
+                                   since=last_commit_time(args.check), owner_verbatim=owner_verbatim, beside=not args.base)
         marks = ["❌" if not ok else ("⚠️" if warn else "✅") for _c, _s, ok, _sh, warn in rows]
         print("処分の照合: 候補 %d 件、 欠け・根拠の無いもの %d 件、 根拠の行が未決の書き方か後で変わった %d 件 (⚠️ = 読み直す)"
               % (len(cands), bad, marks.count("⚠️")))
@@ -1102,8 +1115,8 @@ def report(session, pdirs, args):
     print("記録: " + ", ".join(map(str, paths)))
     print("文脈圧縮: %d 回。 ⏪ = 圧縮より前 (今の context に無い、 全文 = --show <id>)" % n_comp)
     if args.check:
-        rows, bad, unknown = check(cands, read_dispositions(args.check), Path(args.base).expanduser(),
-                                   since=last_commit_time(args.check), owner_verbatim=owner_verbatim)
+        rows, bad, unknown = check(cands, read_dispositions(args.check), Path(args.base or ".").expanduser(),
+                                   since=last_commit_time(args.check), owner_verbatim=owner_verbatim, beside=not args.base)
         n_warn = sum(1 for r in rows if r[4])
         print("処分の照合: 候補 %d 件、 欠け・根拠の無いもの %d 件、 根拠の行が未決の書き方か後で変わった %d 件 (⚠️ = 読み直す)"
               % (len(cands), bad, n_warn))
@@ -1356,6 +1369,22 @@ def selftest():
             sha = subprocess.run(["git", "-C", str(base / "repo"), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
             expect("commit の根拠", resolve_evidence("repo@" + sha[:10], base), (True, "commit: 記録した"))
             expect("無い commit", resolve_evidence("repo@deadbeef", base)[0], False)
+            # repo の中から照らす: 作業ルートからの path (<repo>/<file>) は repo の隣から、 ほかは今の dir のまま
+            (base / "repo" / "sub").mkdir()
+            (base / "other").mkdir()
+            (base / "other" / "o.md").write_text("隣の repo の行\n", encoding="utf-8")
+            (base / "top.md").write_text("作業ルートの行\n", encoding="utf-8")
+            (base / "repo" / "sub" / "o.md").write_text("今の dir の行\n", encoding="utf-8")
+            inside = base / "repo" / "sub"
+            one = [{"id": "Q1", "kind": "Q", "head": "x", "text": "x"}]
+            got = lambda ev, beside=True: check(one, {"Q1": ("recorded", ev)}, inside, beside=beside)[0][0][2:4]  # noqa: E731
+            expect("repo の中から: 作業ルートからの path と commit を repo の隣から読む", (got("other/o.md:1"), got("repo@" + sha[:10])[0]),
+                   ((True, "行: 隣の repo の行"), True))
+            expect("repo の中から: 今の dir に在る path はそのまま読む", got("o.md:1"), (True, "行: 今の dir の行"))
+            expect("repo の中から: dir を持たない名は、 隣の同じ名の file を根拠にしない", got("top.md:1")[0], False)
+            expect("repo の中から: 頭の dir が今の dir に在れば、 file が無くても隣へは行かない", (
+                (inside / "other").mkdir(), got("other/o.md:1")[0], (inside / "other").rmdir())[1], False)
+            expect("--base を渡したときは、 その dir だけを見る", got("other/o.md:1", False)[0], False)
             # 根拠の行のずれ (2026-11-09): 処分の file の commit の後に根拠の行が書き換わる。 日付は固定 (並べる順を時計に頼らない)
             rp = base / "repo"
 
@@ -1779,7 +1808,7 @@ def main(argv=None):
     ap.add_argument("--summary", action="store_true",
                     help="--check と使う: 結果の行 (件数・✅⚠️❌ の数・終了値) だけを出し、 候補の文 (本人の発言) と根拠の行は出さない"
                          " (依頼元の締めを別の窓 = 検収係で照らすとき)")
-    ap.add_argument("--base", default=".", help="処分の根拠の path の基準 (既定 = 今の dir)")
+    ap.add_argument("--base", help="処分の根拠の path の基準 (既定 = 今の dir。 git の repo の中なら、 頭の dir がそこに無い path は repo の隣から)")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--delegated", action="store_true",
                     help="最後の圧縮の後の、 問いでない依頼への返事も P として並べる (締めを渡された worker が回す)")
