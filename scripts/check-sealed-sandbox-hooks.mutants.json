@@ -1,0 +1,29 @@
+{
+  "_comment": "check-sealed-sandbox-hooks.py の Codex の段の selftest に歯があることを、 調べ方を 1 つずつ戻した mutant で確かめる spec (check-foil-teeth.py が読む)。 hook を回す check は OS の囲いの在る macOS でだけ走る。",
+  "target": "check-sealed-sandbox-hooks.py",
+  "run": "sh -c 'mkdir -p lib && cp {spec_dir}/lib/sealed_sandbox.py {spec_dir}/lib/sealed-sandbox.sh lib/ && python3 \"$0\" --selftest' {}",
+  "fail_marker": "NG: ",
+  "pass_marker": "ok: ",
+  "mutants": [
+    {
+      "name": "the engine of a codex/hooks hook is looked for in codex/",
+      "pairs": [["next((d for d in f.parents if (d / \"scripts\").is_dir()), f.parent.parent)", "f.parent.parent"]],
+      "expect_fail": ["codex/hooks の hook の engine を"],
+      "expect_pass": ["黙る作りの無い hook を名指す"]
+    },
+    {
+      "name": "a Codex hook is given the sandbox in CLAUDE_PROJECT_DIR",
+      "pairs": [["\"project\": td / \"elsewhere\" if codex else sb", "\"project\": sb"]],
+      "expect_fail": ["(by_env.py)"],
+      "expect_pass": ["(at_compact.py)", "(session_touch.py)"],
+      "only_on": ["Darwin"]
+    },
+    {
+      "name": "a Codex session start is tried at startup only",
+      "pairs": [["(\"startup\", \"resume\", \"compact\") if codex", "(\"startup\", \"resume\") if codex"]],
+      "expect_fail": ["(at_compact.py)"],
+      "expect_pass": ["(session_touch.py)"],
+      "only_on": ["Darwin"]
+    }
+  ]
+}
