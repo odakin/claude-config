@@ -85,6 +85,9 @@ sections:
   - id: model-background-by-late-law
     level: 2
     title: "比べるための模型の背景は、 静止から放す時刻でなく後期の法則で指定する (2026-10)"
+  - id: oscillation-amplitude-by-envelope
+    level: 2
+    title: "振動する解の振幅を、 区間の窓の中の最大値で取らない"
   - id: mathieu-q-own-normalization
     level: 2
     title: "Mathieu の $q$ は自分の式の規格で第 1 調和から取る — 駆動の振幅 $/\\omega^2$ を $q$ と呼ばない (2026-10)"
