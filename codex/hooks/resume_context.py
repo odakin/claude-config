@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Inject a short, source-of-truth reminder at Codex session boundaries."""
+"""Inject a short, source-of-truth reminder at Codex session boundaries.
+
+Silent in a window started in a sealed review sandbox (conventions/hook-authoring.md#sealed-sandbox-quiet). This context
+reaches the model as a developer message, above the sandbox's rules and the launch prompt: measured, a blind reviewer
+told not to open or write SESSION.md did both in every trial, and in none with this hook off. The folder is the cwd Codex
+hands to the hook, never an environment variable: a Codex started from another agent's shell inherits that agent's.
+"""
 
 from __future__ import annotations
 
@@ -11,9 +17,19 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.append(str(ROOT / "scripts" / "lib"))
 
 from session_provenance_cache import SAFE_SESSION, resolve_codex_metadata  # noqa: E402
 from session_stamp import build_stamp, worker_host  # noqa: E402
+
+
+def in_sealed_sandbox(event: dict) -> bool:
+    """Whether the session's own folder is a sealed review sandbox; without the shared part the reminder stays."""
+    try:
+        import sealed_sandbox
+        return sealed_sandbox.sealed(event.get("cwd"))
+    except Exception:
+        return False
 
 
 def main() -> int:
@@ -22,6 +38,8 @@ def main() -> int:
     except (json.JSONDecodeError, OSError):
         return 0
     if not isinstance(event, dict) or event.get("hook_event_name") != "SessionStart":
+        return 0
+    if in_sealed_sandbox(event):
         return 0
     source = str(event.get("source", "startup"))
     try:

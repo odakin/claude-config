@@ -539,6 +539,25 @@ assert "first user-visible reply" not in context
 assert "account unknown" not in context
 PY
 
+# Sealed review sandbox: the reminder is silent at every session boundary. The event's cwd decides, not the environment
+# of the launcher (each call below hands over the other folder in CLAUDE_PROJECT_DIR).
+mkdir -p "$TEMP_ROOT/sealed/scratch/deep" "$TEMP_ROOT/ordinary"
+printf '# Isolated review sandbox\n\nrules\n' > "$TEMP_ROOT/sealed/AGENTS.md"
+printf '# An ordinary project\n' > "$TEMP_ROOT/ordinary/AGENTS.md"
+boundary_context() {  # $1 = source, $2 = the session's cwd, $3 = the launcher's CLAUDE_PROJECT_DIR
+  printf '{"hook_event_name":"SessionStart","source":"%s","session_id":"codex-test-session","model":"gpt-test","cwd":"%s"}' "$1" "$2" \
+    | env CLAUDE_PROJECT_DIR="$3" CODEX_APP_TOOLS_PIPE_PATH="$TEMP_ROOT/fake-app-pipe" python3 "$SCRIPT_DIR/resume_context.py"
+}
+for boundary in startup resume clear compact; do
+  for folder in "$TEMP_ROOT/sealed" "$TEMP_ROOT/sealed/scratch/deep"; do
+    [ -z "$(boundary_context "$boundary" "$folder" "$TEMP_ROOT/ordinary")" ] \
+      || { echo "the reminder spoke in a sealed sandbox ($boundary)" >&2; exit 1; }
+  done
+  boundary_context "$boundary" "$TEMP_ROOT/ordinary" "$TEMP_ROOT/sealed" > "$TEMP_ROOT/ordinary.json"
+  grep -q 'repository-root AGENTS.md first' "$TEMP_ROOT/ordinary.json" \
+    || { echo "the reminder is missing outside a sandbox ($boundary)" >&2; exit 1; }
+done
+
 # Manuscript claims and authority rules: same predicate as the Claude hook and the Git pre-commit.
 # Synthetic manuscript and transcript only. Semantic home: conventions/manuscript-claim-ownership.md.
 MCG_REPO="$TEMP_ROOT/mcg-paper"
@@ -574,6 +593,10 @@ mcg_decision() {
 MCG_FULL='We find that the toy lattice conducts heat. The conductivity grows linearly.'
 # negative control: dropping a claim from the abstract without approval is denied
 [ "$(mcg_patch "$MCG_FULL" 'We find that the toy lattice conducts heat.' | mcg_decision)" = deny ]
+# a guard does not go quiet in a sealed review sandbox (only the reminder does)
+printf '# Isolated review sandbox\n' > "$MCG_REPO/AGENTS.md"
+[ "$(mcg_patch "$MCG_FULL" 'We find that the toy lattice conducts heat.' | mcg_decision)" = deny ]
+rm "$MCG_REPO/AGENTS.md"
 # article-only copyedit passes
 [ "$(mcg_patch "$MCG_FULL" 'We find that a toy lattice conducts heat. The conductivity grows linearly.' | mcg_decision)" = allow ]
 # a patch whose removed line is not in the file (the tool itself would fail) is not a protected change

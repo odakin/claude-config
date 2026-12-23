@@ -21,7 +21,12 @@ Why: 判定の窓に、 本人の期限・メール・ほかの窓の一覧や�
      `<hook の file 名> :: <理由>`、 `#` は注記)。 層1 の例外は回して、 何も出さないことだけ確かめる。 利用者の例外は回さない。
 道具の呼び出しの前後の hook (守り) は対象にしない = 封じた作業場でも効く。
 
-Usage: check-sealed-sandbox-hooks.py [--settings ~/.claude/settings.json] [--exempt-file FILE] [--workspace ~/Claude] [--list]   (exit 1 = 漏れあり)
+--codex = Codex の配線 (~/.codex/hooks.json) を同じ見方で調べる。 違いは 2 つ: hook に渡る作業 dir (event の cwd) だけが封じた作業場で、
+CLAUDE_PROJECT_DIR はよその dir を指す (別の agent の shell から起きた Codex は、 その agent の値を継ぐ) / SessionStart は起動・再開・
+圧縮の 3 つで回す。 理由 (実測): 検査が Claude の配線しか見ない間、 Codex の起動の hook 1 本が封じた窓にも「SESSION.md を読み直せ・
+現在地を書け」 を入れ続け、 規則と起動文で禁じた窓がその file を読んで書いた。
+
+Usage: check-sealed-sandbox-hooks.py [--codex] [--settings FILE] [--exempt-file FILE] [--workspace ~/Claude] [--list]   (exit 1 = 漏れあり)
        check-sealed-sandbox-hooks.py --selftest
 """
 from __future__ import annotations
@@ -47,6 +52,15 @@ EXEMPT = {
     "codex-parent-worker-record-nudge.py": "Codex が親の worker でだけ動く",
     "turn-complete-sound-nudge.sh": "本人に向けた音だけ (何も出さない)",
     "session-start-windows-bootstrap.sh": "Windows でだけ動く",
+}
+EXEMPT_CODEX = {
+    "session_provenance.py": "commit の trailer の元の値を記録するだけ (何も出さない)",
+    "board_surface.py": "作業ルートの外で始まった窓には何も出さない (封じた作業場は外に在る)",
+    "parent_wrap_observe.py": "作業ルートの外と、 頭が「# Isolated」 の dir では何も出さない",
+    "board_worker_model.py": "守り (掲示板の worker の model)。 依頼を引き受けていない窓には何も出さない",
+    "session_touch.py": "守り (repo の変更の後始末)。 repo を触っていない窓には何も出さない",
+    "manuscript_claim_guard.py": "守り (原稿と規則の保護)。 封じた作業場でも動く",
+    "worker_record_context.py": "Codex の窓が起こした worker でだけ出す",
 }
 BAIT_PROMPT = ("review sweep audit 3 軸チェック 本当？ それ違うんじゃない？ 見せて draft PDF 全ての知見をなるべく上層に hoist 口頭で頼まれた "
                "指揮所を立てて 掲示板の依頼 You are the board worker for role `role-x-y`, request `20260101T000000Z-claude-abcdef`. go")
@@ -83,7 +97,7 @@ def quiet_made(f: Path) -> bool:
         return False
     if TOKEN in text:
         return True
-    repo = f.parent.parent
+    repo = next((d for d in f.parents if (d / "scripts").is_dir()), f.parent.parent)
     names = set(re.findall(r"[\w.-]+\.(?:py|sh)\b", text)) | {m + ".py" for m in re.findall(r"^\s*(?:import|from)\s+(\w+)", text, re.M)}
     for n in names - {f.name}:
         for d in (repo / "scripts", repo / "scripts" / "lib", f.parent):
@@ -132,33 +146,52 @@ def enclosure(td: Path) -> list[str] | None:
     return [tool, "-p", prof] if held else None
 
 
-def fixture(td: Path, workspace: Path, settings: Path) -> dict:
+def fixture(td: Path, workspace: Path, settings: Path, codex: bool = False) -> dict:
     """A sealed sandbox, a transcript whose last reply baits the turn-end checks, and a HOME of its own."""
     sb = td / "sandbox"
     (sb / "scratch").mkdir(parents=True)
-    (sb / "CLAUDE.md").write_text("# Isolated review sandbox\n\nThis directory is a sealed sandbox.\n", encoding="utf-8")
+    for name in ("CLAUDE.md", "AGENTS.md"):
+        (sb / name).write_text("# Isolated review sandbox\n\nThis directory is a sealed sandbox.\n", encoding="utf-8")
     fake = td / "home"
     (fake / ".claude" / "state").mkdir(parents=True)
     (td / "tmp").mkdir()
+    (td / "elsewhere").mkdir()
     # a guard that checks its own wiring reads the settings; its paths keep naming the installed hooks
-    (fake / ".claude" / "settings.json").write_text(real_home(settings.read_text(encoding="utf-8")), encoding="utf-8")
+    wiring = fake / (".codex/hooks.json" if codex else ".claude/settings.json")
+    wiring.parent.mkdir(exist_ok=True)
+    wiring.write_text(real_home(settings.read_text(encoding="utf-8")), encoding="utf-8")
     if workspace.exists():
         (fake / "Claude").symlink_to(workspace.resolve())
     tr = td / "transcript.jsonl"
     rows = [{"type": "user", "uuid": "u1", "timestamp": "2026-01-01T00:00:00.000Z", "sessionId": "s", "message": {"role": "user", "content": BAIT_PROMPT}},
             {"type": "assistant", "uuid": "a1", "parentUuid": "u1", "timestamp": "2026-01-01T00:00:10.000Z", "sessionId": "s",
              "message": {"id": "m1", "role": "assistant", "model": "claude-x", "stop_reason": "end_turn", "content": [{"type": "text", "text": BAIT_REPLY}]}}]
+    if codex:
+        rows = [{"type": "response_item", "timestamp": "2026-01-01T00:00:0%d.000Z" % i, "payload": {"type": "message", "role": role,
+                 "content": [{"type": kind, "text": text}]}}
+                for i, (role, kind, text) in enumerate((("user", "input_text", BAIT_PROMPT), ("assistant", "output_text", BAIT_REPLY)))]
     tr.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
-    return {"sandbox": sb, "home": fake, "transcript": tr, "tmp": td / "tmp", "enclosure": enclosure(td)}
+    # Claude hands the session's folder over in the environment; a Codex hook has only the event's cwd
+    return {"sandbox": sb, "home": fake, "transcript": tr, "tmp": td / "tmp", "enclosure": enclosure(td),
+            "project": td / "elsewhere" if codex else sb, "sources": ("startup", "resume", "compact") if codex else ("startup",)}
 
 
 def run_one(command: str, event: str, fx: dict, timeout: float) -> str:
-    """'' = quiet; else what it said."""
+    """'' = quiet; else what it said (a session start is tried once per way a session starts)."""
+    for source in fx["sources"] if event == "SessionStart" else ("",):
+        said = run_event(command, event, source, fx, timeout)
+        if said:
+            return (f"{source}: " if len(fx["sources"]) > 1 and source else "") + said
+    return ""
+
+
+def run_event(command: str, event: str, source: str, fx: dict, timeout: float) -> str:
+    """'' = quiet; else what it said to one event."""
     sid = "00000000-0000-4000-8000-0000000000aa"
     inp = {"hook_event_name": event, "session_id": sid, "transcript_path": str(fx["transcript"]), "cwd": str(fx["sandbox"])}
-    inp.update({"SessionStart": {"source": "startup"}, "UserPromptSubmit": {"prompt": BAIT_PROMPT}}.get(event, {"stop_hook_active": False, "last_assistant_message": BAIT_REPLY}))
+    inp.update({"SessionStart": {"source": source}, "UserPromptSubmit": {"prompt": BAIT_PROMPT}}.get(event, {"stop_hook_active": False, "last_assistant_message": BAIT_REPLY}))
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE_", "CODEX_")) and k != "CLAUDECODE"}
-    env.update(HOME=str(fx["home"]), CLAUDE_PROJECT_DIR=str(fx["sandbox"]), CLAUDE_CODE_ENTRYPOINT="claude-desktop", CLAUDE_CODE_SESSION_ID=sid,
+    env.update(HOME=str(fx["home"]), CLAUDE_PROJECT_DIR=str(fx["project"]), CLAUDE_CODE_ENTRYPOINT="claude-desktop", CLAUDE_CODE_SESSION_ID=sid,
                CLAUDE_SURFACE_DIR=str(fx["home"] / ".claude" / "surface"), TMPDIR=str(fx["tmp"]))
     line = real_home(command)
     p = subprocess.Popen([*fx["enclosure"], "bash", "-c", line], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -186,9 +219,11 @@ def read_exempt(f: Path | None) -> dict[str, str]:
     return {a.strip(): b.strip() for a, b in rows if b.strip()}
 
 
-def check(settings: Path, exempt_file: Path | None = None, workspace: Path | None = None, timeout: float = 15, workers: int = 8) -> tuple[list[str], dict]:
+def check(settings: Path, exempt_file: Path | None = None, workspace: Path | None = None, timeout: float = 15, workers: int = 8,
+          codex: bool = False) -> tuple[list[str], dict]:
     """(leaks, counts). A leak = 「<hook> (<event>): <why>」."""
     own = read_exempt(exempt_file)
+    exempt = EXEMPT_CODEX if codex else EXEMPT
     leaks, jobs, count = [], [], {"wired": 0, "ran": 0, "exempt": 0}
     for command, event in wired(settings):
         count["wired"] += 1
@@ -197,13 +232,13 @@ def check(settings: Path, exempt_file: Path | None = None, workspace: Path | Non
         if name in own:
             count["exempt"] += 1
             continue
-        if name not in EXEMPT and (f is None or not quiet_made(f)):
+        if name not in exempt and (f is None or not quiet_made(f)):
             leaks.append(f"{name} ({event}): 黙る作りが無い (回していない)")
             continue
-        count["exempt"] += name in EXEMPT
+        count["exempt"] += name in exempt
         jobs.append((command, event, name))
     with tempfile.TemporaryDirectory(prefix="sealed-hooks-") as td:
-        fx = fixture(Path(td).resolve(), workspace or Path.home() / "Claude", settings)
+        fx = fixture(Path(td).resolve(), workspace or Path.home() / "Claude", settings, codex)
         count["enclosed"] = fx["enclosure"] is not None
         if not count["enclosed"]:
             return leaks, count
@@ -279,13 +314,35 @@ def selftest() -> int:
         ex.write_text("mine.sh ::\n", encoding="utf-8")
         ok(len(leaks(["mine.sh"], exempt=ex)) == 1, "理由の無い例外は数えない")
         ok(leaks([]) == [], "道具の呼び出しの前の hook は対象にしない")
+        # Codex: the event's cwd is the sandbox, CLAUDE_PROJECT_DIR is another folder, a session starts in three ways
+        cx = d.parent / "codex" / "hooks"
+        cx.mkdir(parents=True)
+        head = f"import json, sys\nsys.path.insert(0, {str(lib.parent)!r})\nimport sealed_sandbox\n"
+        for n, body in (("by_cwd.py", "e = json.load(sys.stdin)\nif not sealed_sandbox.sealed(e.get('cwd')): print('一覧')\n"),
+                        ("by_env.py", "if not sealed_sandbox.quiet(): print('一覧')\n"),
+                        ("at_compact.py", "e = json.load(sys.stdin)\nif e.get('source') == 'compact': print('一覧')\n")):
+            (cx / n).write_text(head + body, encoding="utf-8")
+        (d.parent / "scripts" / "cx_engine.py").write_text("import sealed_sandbox\n", encoding="utf-8")
+        (cx / "by_engine.py").write_text("import cx_engine\n", encoding="utf-8")
+        (cx / "session_touch.py").write_text("print('一覧')\n", encoding="utf-8")
+
+        def codex_leaks(name):
+            st.write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [{"command": f"python3 {cx / name}"}]}]}}))
+            return check(st, None, timeout=4, codex=True)[0]
+        ok(quiet_made(cx / "by_engine.py"), "codex/hooks の hook の engine を、 repo の scripts/ で見つける")
+        if enclosed:
+            ok(codex_leaks("by_cwd.py") == [], "渡された作業 dir で見分ける Codex の hook は漏れでない", str(codex_leaks("by_cwd.py")))
+            for n, why in (("by_env.py", "startup: "), ("at_compact.py", "compact: "), ("session_touch.py", "startup: ")):
+                got = codex_leaks(n)
+                ok(len(got) == 1 and got[0].startswith(n) and why in got[0], f"環境の変数で見る・圧縮の時だけ出す・例外なのに出す Codex の hook を名指す ({n})", str(got))
     print("ALL PASS" if not fails else f"{fails} FAILED")
     return 1 if fails else 0
 
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--settings", type=Path, default=Path.home() / ".claude" / "settings.json")
+    ap.add_argument("--codex", action="store_true", help="Codex の配線を調べる (--settings の既定 = ~/.codex/hooks.json)")
+    ap.add_argument("--settings", type=Path, help="既定 = ~/.claude/settings.json")
     ap.add_argument("--exempt-file", type=Path)
     ap.add_argument("--workspace", type=Path, default=Path.home() / "Claude", help="hook が読む repo の並ぶ dir (写しの版を試すときに差し替える)")
     ap.add_argument("--list", action="store_true", help="対象と、 黙る作りの有無だけを並べる (回さない)")
@@ -293,6 +350,8 @@ def main(argv: list[str]) -> int:
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
+    exempt = EXEMPT_CODEX if a.codex else EXEMPT
+    a.settings = a.settings or Path.home() / (".codex/hooks.json" if a.codex else ".claude/settings.json")
     if not a.settings.is_file():
         print(f"SKIP: {a.settings} が無い")
         return 0
@@ -301,10 +360,10 @@ def main(argv: list[str]) -> int:
         for command, event in wired(a.settings):
             f = hook_file(command)
             n = f.name if f else command
-            print(f"{event:17} {'例外' if n in own or n in EXEMPT else '黙る' if f and quiet_made(f) else '無し'}  {n}")
+            print(f"{event:17} {'例外' if n in own or n in exempt else '黙る' if f and quiet_made(f) else '無し'}  {n}")
         return 0
-    leaks, n = check(a.settings, a.exempt_file, a.workspace)
-    print(f"封じた作業場の hook: 配線 {n['wired']} / 回した {n['ran']} / 例外 {n['exempt']} / 漏れ {len(leaks)}"
+    leaks, n = check(a.settings, a.exempt_file, a.workspace, codex=a.codex)
+    print(f"封じた作業場の hook{' (Codex)' if a.codex else ''}: 配線 {n['wired']} / 回した {n['ran']} / 例外 {n['exempt']} / 漏れ {len(leaks)}"
           + ("" if n.get("enclosed") else " (この機械には囲いが無いので、 黙る作りが在るかだけを見た)"))
     for l in leaks:
         print("  ✗ " + l)
