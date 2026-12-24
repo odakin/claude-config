@@ -85,6 +85,8 @@ setup.sh が `~/.claude/hooks/` に symlink する hook 群 (`*.sh` / `*.py` の
 - **[protected-dir-access-guard.test.sh](protected-dir-access-guard.test.sh)** — 保護 dir の名指し・上位 dir の再帰・cwd・Grep/Glob に確認が出る・止まるか、 除外つき・文中の語・無関係な操作には何もしないか + 設定の読み方 + カナリア
 - **[public-leak-guard.sh](public-leak-guard.sh)** — 公開リポ leak 防止 — PreToolUse(Edit|Write|MultiEdit) Tier A 構造制約 regex
 - **[public-leak-guard.test.sh](public-leak-guard.test.sh)** — public-leak-guard.sh の self-test (hermetic)
+- **[report-beside-operation-guard.py](report-beside-operation-guard.py)** — PreToolUse(SendMessage): 掲示板の submit・accept・revise と、 それを「済んだ」 と書いた便を同じ応答に並べた形を止める
+- **[report-beside-operation-guard.test.sh](report-beside-operation-guard.test.sh)** — 述語の selftest + hook の入出力 (並んだ形 = exit 2 と直し方 / 並ばない形・壊れた入力 = 無音で 0)
 - **[retired-hooks.txt](retired-hooks.txt)** — 退役した層1 hook の registry (scripts/sync-hook-settings.sh が各マシンの symlink と settings.json から外す)
 - **[session-commit-nudge.sh](session-commit-nudge.sh)** — session-commit-nudge.sh
 - **[session-commit-nudge.test.sh](session-commit-nudge.test.sh)** — self-tests for session-commit-nudge.sh

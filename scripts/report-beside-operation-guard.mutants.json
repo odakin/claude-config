@@ -1,0 +1,84 @@
+{
+  "_comment": "report-beside-operation-guard.py の自己試験の歯",
+  "target": "../hooks/report-beside-operation-guard.py",
+  "run": "python3 {} --selftest",
+  "fail_marker": "FAIL ",
+  "pass_marker": "PASS ",
+  "mutants": [
+    {
+      "name": "記録に載るのを待たない (hook が走る瞬間だけ読む)",
+      "pairs": [
+        [
+          "    end = time.monotonic() + (WAIT_S if wait is None else wait)\n",
+          "    end = 0.0\n"
+        ]
+      ],
+      "expect_fail": [
+        "記録が 0.5 秒遅れて載る"
+      ],
+      "expect_pass": [
+        "記録の path の無い入力"
+      ]
+    },
+    {
+      "name": "操作の種類を見ない",
+      "pairs": [
+        [
+          "    return \"・\".join(sorted(said & ops))\n",
+          "    return \"・\".join(sorted(ops))\n"
+        ]
+      ],
+      "expect_fail": [
+        "依頼を受け取った返事 × 提出"
+      ],
+      "expect_pass": [
+        "提出と「提出しました」"
+      ]
+    },
+    {
+      "name": "前の結果で確かめた id の便も止める",
+      "pairs": [
+        [
+          "    if posted & set(EVENT.findall(text)):\n",
+          "    if False:\n"
+        ]
+      ],
+      "expect_fail": [
+        "前の結果で posted と出た id"
+      ],
+      "expect_pass": [
+        "まだ posted と出ていない id"
+      ]
+    },
+    {
+      "name": "前の応答の操作まで数える",
+      "pairs": [
+        [
+          "    return None if mine is None else (ops.get(mine, set()), posted)\n",
+          "    return None if mine is None else (set().union(*ops.values()), posted)\n"
+        ]
+      ],
+      "expect_fail": [
+        "操作が前の応答"
+      ],
+      "expect_pass": [
+        "提出と「提出しました」"
+      ]
+    },
+    {
+      "name": "済んだと言わない便も待たせる",
+      "pairs": [
+        [
+          "    if not said or not d.get(\"tool_use_id\")",
+          "    if not d.get(\"tool_use_id\")"
+        ]
+      ],
+      "expect_fail": [
+        "済んだと言わない便"
+      ],
+      "expect_pass": [
+        "提出と「提出しました」"
+      ]
+    }
+  ]
+}

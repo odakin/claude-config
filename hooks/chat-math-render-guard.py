@@ -42,7 +42,11 @@
   式と code の外の、 `{` の続く参照の命令 (`TEX_REF` = `\\ref{…}` `\\eqref{…}` `\\cite{…}` `\\label{…}` `\\footnote{…}` など): 本体は何もせず、 そのまま字で出る。
     ほかの命令 (`\\hphantom` など) は見ない = 命令の名前の話と、 人の発言の引用がほとんどだった (実測)。
     この 2 つは表示の前に直す書き換え (`fix_line`) の「落ちる式の数」 に数えない (数えると、 長い式の区切りを直した後にこの指摘が
-    現れて数が減らず、 直しが取り消される)。 返事が link した md でも見ない (ノートは独自の命令を使うことがある)。
+    現れて数が減らず、 直しが取り消される)。 md では、 ノートが原稿の独自の命令を使うので、 知らない命令のうち次だけを見る。
+  md の、 本物の命令に次の字がくっついて存在しない名になったもの (`GLUED_CMD` = `\\lambda e` の空白が抜けた `\\lambdae`、 逆斜線の抜けた `\\partialmu`):
+    知っている命令 + 1〜2 字か、 知っている命令 + 別の命令の名、 の形で、 その file にも同じ repo の `.tex` などにも定義の無い名 (`glued_commands` と
+    `known_macros`)。 別の repo で定義した命令は、 md に `<!-- math-macros: \\名前 -->` と書けば外れる。 くっついた結果が別の本物の命令になる形
+    (`\\in t` → `\\int`) は見つからない。 scripts/check-github-md-math.py も同じ関数を使う。
   写していないもの: 複数行の `$$` block と ```math の中身の「数式らしさ」 は見ない (本体も記号を問わず描く)。 数式を含む行の Markdown の
   構造 (見出し・箇条書き・引用) は本体も inline parser に同じ文字列を渡すので区別しない。 guard に落ちた `$` の閉じが
   次の式の開きになって落ちる連鎖は、 本体と同じに走査するが報告はしない (直すのは元の 1 箇所)。 app の式は版で変わる
@@ -69,6 +73,7 @@ fire = session の entrypoint が claude-desktop / claude-desktop-3p (右パネ�
   (~/.claude/state/chat-math-md-seen.json)。 悪い例をわざと書く file (conventions/・hooks/・scripts/・examples/ の中、 CLAUDE.md・AGENTS.md・
   MEMORY.md、 中に `<!-- math-check: examples -->` がある file) は見ない。 自分の差し戻しの後は md も止めない。
 計器には、 知らない命令と参照の命令で止めた数を別の種類 (`unknown_cmd` `tex_ref`) でも足す。
+計器の md の数 (`md_block`) には、 くっついた命令も入る。
 校正: `--check FILE` (返事の下書きを検査して列挙) / `--check-md FILE...` (md の file を検査して、 直した形つきで列挙。
   scripts/preview-md-math.sh が変換のついでに呼ぶ) / `--calibrate DAYS` (desktop の会話記録 〔全ての設定フォルダ
   ~/.claude*/projects〕 の、 画面に出た全ての版 = 各 turn の最後の文と差し戻された版に当てて、 発火数と内訳を出す)。
@@ -76,11 +81,13 @@ test = hooks/chat-math-render-guard.test.sh / 直す部品・追記・差し戻�
 """
 from __future__ import annotations
 
+import functools
 import glob
 import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -313,13 +320,61 @@ xrightleftharpoons xtofrom xtwoheadleftarrow xtwoheadrightarrow yen zeta
 """.split())
 COMMAND = re.compile(r"\\(?:([A-Za-z]+)|[\s\S])")            # `\\\\` (改行) の後の英字を命令に数えない
 TEX_REF = re.compile(r"\\(?:[A-Za-z]*ref|cite[A-Za-z]*|label|footnote|index)\*?(?:\[[^\]\n]*\])*\{")
-TEX_CODES = {"UNKNOWN_CMD", "TEX_REF"}
+TEX_CODES = {"UNKNOWN_CMD", "TEX_REF", "GLUED_CMD"}
+# LaTeX に在るが KaTeX は知らず、 本物の命令 + 字に見える名 (手元の TeX の amsmath・mathtools・stmaryrd・esint・physics・braket・bbm・cancel・textcomp と、
+# unicode-math の書体)。 unicode-math だけに在る記号の名 (`\intx` `\sime` など) は入れない = くっついた形と読む方が自然
+LATEX_NAMES = frozenset("""
+bigcurlyvee bigcurlywedge bigparallel bigsqcap bigtimes cancelto csch dotsint dotsintop flatfrac iintop iiintop Ketbra ketbra leftrightarroweq
+llangle mathbbm mathbfit mathbfsf oiintop ointop overunderset sech textbackslash textbar textbullet textdagger textdegree textdiv textdownarrow
+textlangle textleftarrow textlnot textmho textmu textpm textrangle textrightarrow textsc textsl textsurd textsw texttimes textuparrow textyen
+""".split())
+_DEFINERS = r"\\((re)?newcommand|providecommand|DeclareMathOperator|DeclareRobustCommand|(New|Renew|Provide|Declare)DocumentCommand|DeclarePairedDelimiter[A-Za-z]*|[ge]?def|let)"
+MACRO_DEF = re.compile(_DEFINERS + r"\*?\s*\{?\s*\\([A-Za-z]+)")
+MACROS_MARK = re.compile(r"<!--\s*math-macros:(.*?)-->", re.S)
 
 
 def unknown_commands(body: str) -> list[str]:
     """描かれる式の中の、 KaTeX が知らない命令 (`\\名前`)。 出た順、 重ねない。"""
     names = [m.group(1) for m in COMMAND.finditer(body) if m.group(1)]
     return ["\\" + n for n in dict.fromkeys(names) if n not in KATEX_NAMES]
+
+
+def split_glued(name: str) -> str | None:
+    """KaTeX が知らない名 (`\\` なし) が、 知っている命令に次の字がくっついた形なら、 直した形。 違えば None。"""
+    if name in KATEX_NAMES or name in LATEX_NAMES:
+        return None
+    for i in range(len(name) - 1, 1, -1):
+        head, tail = name[:i], name[i:]
+        if head in KATEX_NAMES and (len(tail) <= 2 or tail in KATEX_NAMES):
+            # 1 字の残りは、 命令の名 (`\\P` `\\S` など) でも変数と読む
+            return "\\%s%s%s" % (head, "\\" if len(tail) > 1 and tail in KATEX_NAMES else " ", tail)
+    return None
+
+
+def glued_commands(body: str) -> list[tuple[str, str]]:
+    """式の中の、 くっついて存在しない名になった命令と、 直した形。 定義の有無は見ない (呼び手が `known_macros` で外す)。"""
+    return [(n, fix) for n in unknown_commands(body) for fix in [split_glued(n[1:])] if fix]
+
+
+@functools.lru_cache(maxsize=None)
+def _repo_macros(folder: str):
+    """folder の在る repo の中で定義された命令の名。 repo の外なら空。 調べられなければ None。"""
+    try:
+        r = subprocess.run(["git", "-C", folder, "grep", "-hIE", _DEFINERS, "--"]
+                           + [":(top)*." + x for x in ("tex", "sty", "cls", "ltx", "md")],
+                           capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return frozenset(m[-1] for m in MACRO_DEF.findall(r.stdout.decode("utf-8", "replace")))
+
+
+def known_macros(text: str, path: str | None):
+    """md の中の定義・`math-macros` の注釈・同じ repo の定義にある名。 調べられなければ None (= くっつきを出さない側に倒す)。"""
+    names = {m[-1] for m in MACRO_DEF.findall(text)}
+    for m in MACROS_MARK.findall(text):
+        names.update(re.findall(r"[A-Za-z]+", m))
+    repo = _repo_macros(os.path.dirname(os.path.abspath(path))) if path else frozenset()
+    return None if repo is None else names | repo
 
 
 # ---- `\(…\)` ----------------------------------------------------------------------------------
@@ -530,6 +585,8 @@ HINT = {
     "TABLE_PIPE": "表のセルの区切りにくっついた数式の中に `|` がある (ファイル欄ではセルの区切りに取られる): 式の前後に半角空白を入れ、 縦棒は `\\mid` か `\\vert`",
     "UNKNOWN_CMD": "アプリが知らない命令は、 名前がそのまま字で出る: 原稿の独自の命令は標準の命令に開く "
                    "(`\\bs v` → `\\boldsymbol{v}`、 `T_\\tx a` → `T_{\\text{a}}`)。 命令そのものの話なら backtick に入れる",
+    "GLUED_CMD": "命令に次の字がくっついて、 存在しない名になっている (名がそのまま字で出る): 空白か `\\` を入れる。 別の repo で定義した命令なら、 "
+                 "md に `<!-- math-macros: \\名前 -->` と 1 行書く",
     "TEX_REF": "式の外の参照の命令は、 そのまま字で出る: 読む形に直す (`\\ref` `\\eqref` は番号か節の名、 `\\cite` は著者と年、 `~` は空白)。 "
                "命令そのものの話なら backtick、 source の字のままを見せるなら code block に入れる (そのときの追記は、 その旨の 1 行でよい)",
     "CODE_SPAN": "式が backtick (inline code) の中にある = code の中は描かれず生の TeX のまま出る: backtick を外し、 `\\(` の直前に半角空白を置いて書く (TeX の書き方そのものを code で示したのなら、 追記はその旨の 1 行でよい)",
@@ -543,7 +600,7 @@ def _is_table_row(line: str) -> bool:
 
 def scan(text: str, in_file: bool = False) -> list[dict]:
     """Markdown を本体の順で走査し、 生表示になる式と、 字のまま出る命令を列挙する。 in_file = ファイル欄で開く md
-    (命令 = `TEX_CODES` は見ない)。"""
+    (知らない命令は、 くっついた形だけを `GLUED_CMD` で出す。 参照の命令は見ない)。"""
     findings: list[dict] = []
     lines = text.split("\n")
     in_fence: str | None = None
@@ -551,9 +608,9 @@ def scan(text: str, in_file: bool = False) -> list[dict]:
     offset = 0
 
     def unknown(body: str, lineno: int, at: int, span: str) -> None:
-        names = [] if in_file else unknown_commands(body)
+        names = glued_commands(body) if in_file else unknown_commands(body)
         if names:
-            findings.append({"line": lineno, "at": at, "code": "UNKNOWN_CMD", "span": span, "names": names})
+            findings.append({"line": lineno, "at": at, "code": "GLUED_CMD" if in_file else "UNKNOWN_CMD", "span": span, "names": names})
 
     for lineno, line in enumerate(lines, 1):
         start = offset
@@ -1148,11 +1205,21 @@ def md_suggestion(line: str, f: dict):
     return None
 
 
-def md_findings(text: str) -> list[dict]:
-    """ファイル欄で生になる式 (直した形 `fix` つき)。 code の中の式は、 file では書き方の引用が多いので見ない。"""
+def md_findings(text: str, path: str | None = None) -> list[dict]:
+    """ファイル欄で生になる式 (直した形 `fix` つき)。 code の中の式は、 file では書き方の引用が多いので見ない。
+    path = md の場所 (くっついた命令の候補が在るときだけ、 同じ repo の定義を引く)。"""
     lines = text.split("\n")
     out = [f for f in scan(text, in_file=True) if f["line"] and f["code"] != "CODE_SPAN"]
+    glued = [f for f in out if f["code"] == "GLUED_CMD"]
+    if glued:
+        macros = known_macros(text, path)
+        for f in glued:
+            f["names"] = [] if macros is None else [x for x in f["names"] if x[0][1:] not in macros]
+            f["span"], f["fix"] = "・".join(n for n, _ in f["names"]), "・".join(x for _, x in f["names"])
+        out = [f for f in out if f["code"] != "GLUED_CMD" or f["names"]]
     for f in out:
+        if f["code"] == "GLUED_CMD":
+            continue
         line = lines[f["line"] - 1]
         start = sum(len(x) + 1 for x in lines[:f["line"] - 1]) if "at" in f else 0
         f["fix"] = md_suggestion(line, dict(f, at=f["at"] - start)) if "at" in f else None
@@ -1236,7 +1303,7 @@ def new_md_problems(paths: list[str], now: float) -> list[tuple[str, list[dict]]
         if seen.get(p) == digest:
             continue
         body = raw.decode("utf-8", "replace")
-        fs = [] if md_exempt(p, body) else md_findings(body)
+        fs = [] if md_exempt(p, body) else md_findings(body, p)
         if fs:
             out.append((p, fs))
             seen.pop(p, None)
@@ -1453,7 +1520,7 @@ if __name__ == "__main__":
         total = 0
         for path in argv[1:]:
             with open(path, encoding="utf-8", errors="replace") as f:
-                fs = md_findings(f.read())
+                fs = md_findings(f.read(), path)
             total += len(fs)
             if fs:
                 print("%s: アプリのファイル欄で生の文字になる式 %d 箇所 (本体 19.39161.7 の判定式)" % (path, len(fs)))

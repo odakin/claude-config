@@ -9,6 +9,7 @@ usage:
   check-github-md-math.py --selftest
 
 出すもの: 式の数 (行の中 / 別の行)、 式にならなかった式と中身の変わった式 (行の番号と前後の字、 考えられる理由)、
+次の字がくっついて存在しない名になった命令 (`\\lambda e` → `\\lambdae`。 判定は hooks/chat-math-render-guard.py の `glued_commands`)、
 式の外に残った `$` の数、 図と表の数。 全部残って中身も同じなら終了コード 0、 1 つでも違えば 1、 使い方の誤り・通信の失敗は 2。
 
 なぜ要るか: 手元の preview (pandoc + MathJax) とアプリのファイル欄では描けても、 GitHub だけで崩れる形がある =
@@ -18,13 +19,14 @@ usage:
   - 式の中の `<` `>` → 変換の後の HTML で 2 重に逃がされる (`&amp;gt;`)
 書き方 = conventions/chat-math-rendering.md#math-in-md-files
 
-見ないもの: MathJax が知らない命令と式の意味 (記号の取り違え) = 描いた画面か PDF を目で見る。
+見ないもの: くっついた形のほかの、 MathJax が知らない命令と、 式の意味 (記号の取り違え) = 描いた画面か PDF を目で見る。
 code の区画 (``` と `…`) の中の `$` は数えない。
 送る先: file の中身を GitHub の API に送る。 GitHub に置かない file には --html で使う。
 """
 import argparse
 import difflib
 import html
+import importlib.util
 import json
 import re
 import subprocess
@@ -32,6 +34,9 @@ import sys
 from pathlib import Path
 
 RENDERED = re.compile(r"<math-renderer[^>]*>(.*?)</math-renderer>", re.S)
+_spec = importlib.util.spec_from_file_location("chat_math_render_guard", Path(__file__).resolve().parent.parent / "hooks" / "chat-math-render-guard.py")
+guard = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(guard)
 
 
 def strip_code(md):
@@ -89,6 +94,13 @@ def compare(md, h):
     return src, got, bad, rest.count("$"), len(re.findall(r"<img\b", h)), len(re.findall(r"<table\b", h))
 
 
+def glued(md, path=None):
+    """[(行, 名, 直した形)] = 次の字がくっついて存在しない名になった命令 (md と同じ repo に定義の在る名は除く)。"""
+    hits = [(line, name, fix) for line, _, body, _ in source_formulas(md) for name, fix in guard.glued_commands(body)]
+    macros = guard.known_macros(md, path) if hits else set()
+    return [] if macros is None else [x for x in hits if x[1][1:] not in macros]
+
+
 def gh(args, stdin=None):
     r = subprocess.run(["gh", "api", *args], input=stdin, capture_output=True, text=True)
     if r.returncode:
@@ -100,13 +112,17 @@ def gh(args, stdin=None):
 def report(name, md, h):
     src, got, bad, dollars, imgs, tables = compare(md, h)
     inline = sum(not d for _, d, _, _ in src)
-    ok = not bad and len(src) == len(got) and not dollars
+    kept = not bad and len(src) == len(got) and not dollars
+    names = glued(md, name)
+    ok = kept and not names
     print(f"{'✓' if ok else '✗'} {name}: 式 {len(src)} (行の中 {inline}、 別の行 {len(src) - inline}) → GitHub {len(got)}"
           f" / 式の外に残った $ {dollars} / 図 {imgs} / 表 {tables}")
     for line, disp, body, before in bad:
         one = " ".join(body.split())
         print(f"  行 {line}: {before}{'$$' if disp else '$'}{one[:70]}{'…' if len(one) > 70 else ''}  — {reason(disp, body, before)}")
-    if not bad and not ok:
+    for line, cmd, fix in names:
+        print(f"  行 {line}: {cmd} → {fix}  — {guard.HINT['GLUED_CMD']}")
+    if not bad and not kept:
         print("  手元の式は全部残ったが、 数か $ の残りが合わない = 式のつもりの無い $ (金額など) か、 この道具が数えない書き方")
     return ok
 
@@ -130,6 +146,15 @@ def selftest():
         good = ok is want and (word is None or word in why)
         fails += not good
         print(f"{'✓' if good else '✗'} {name}" + ("" if good else f": ok={ok} src={src} got={got} bad={bad} {why}"))
+    for name, md, want in [
+        ("空白の抜けた命令", "値 $\\lambdae_{I}$ です", ["\\lambda e"]),
+        ("60 文字を超える式の中も見る", "値 $" + "a_{1}+" * 12 + "\\nut_{w}$ です", ["\\nu t"]),
+        ("独自の命令は出さない", "値 $\\bs{v}=0$ です", []),
+        ("file に定義の在る名は出さない", "$$\n\\newcommand{\\lambdae}{x}\n$$\n\n値 $\\lambdae_{I}$ です", []),
+    ]:
+        got = [fix for _, _, fix in glued(md)]
+        fails += got != want
+        print(f"{'✓' if got == want else '✗'} {name}" + ("" if got == want else f": {got}"))
     print("selftest:", "PASS" if not fails else f"FAIL ({fails})")
     return 1 if fails else 0
 

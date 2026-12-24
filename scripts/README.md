@@ -54,6 +54,7 @@
 - **[campussquare-roster-split.mutants.json](campussquare-roster-split.mutants.json)** — campussquare-roster-split.py の selftest の foil に歯があることを、 要所を 1 か所ずつ外した mutant 3 本で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[campussquare-roster-split.py](campussquare-roster-split.py)** — CampusSquare の「全担当科目の名簿 CSV」 を、科目 (コマ) ごとの成績登録用の名簿 CSV の形に分ける。
 - **[candidates-remerge.py](candidates-remerge.py)** — 平らな名の全文の候補の束を、 元の版が動いた後の今の版へ 3-way で載せ直し、 新しい dir に置く
+- **[chat-math-render-guard.mutants.json](chat-math-render-guard.mutants.json)** — chat-math-render-guard.py の、 md でくっついた命令を見る段を 1 つずつ外した版で、 hook の test の該当 case が落ち、 隣の case は通り続けることを確かめる spec。
 - **[chat_file_refs.mutants.json](chat_file_refs.mutants.json)** — chat_file_refs.py (Stop hook chat-file-ref-enforce.sh の判定の部品) の修正を 1 つずつ外した mutant 25 本で、 hook の test の該当 case が落ち、 隣の case は通り続けることを確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[check-abbreviations.py](check-abbreviations.py)** — Abbreviation hygiene for LaTeX manuscripts: each abbreviation is defined once, at the FIRST body
 - **[check-activity-facts.py](check-activity-facts.py)** — Keep the owner's non-public activity facts (what was applied for, when, how many, what the office said, which deadline passed) out of public repos: pre-commit / commit-msg check on added lines, --scan-tree inventory with an ack list, --ack-line to acknowledge one line, --replay calibration, --selftest.
@@ -430,6 +431,7 @@
 - **[repo-python-env.test.sh](repo-python-env.test.sh)** — repo の Python の入口 (templates/shared-project/python-env/py = 各 repo の tools/py) の検査。 偽の interpreter と偽の uv で、 venv を作る・追従させる・版が無ければ止まる・作り直しの失敗で元に戻す・機械の arch (arm64 / Intel / 見ない) に合わない候補を起動しない・lock・Windows (Git Bash) と Linux (WSL・Debian・musl) を REPO_PY_OS で模した挙動を確かめる
 - **[repo-sync-sweep.sh](repo-sync-sweep.sh)** — <root>/*/ の git repo を並列 fetch し behind-only は自動で最新化する engine (tracked-dirty は upstream と同じ file が無ければ stash せずに ff、 ff が断ったときだけ stash→ff-merge→pop、 並列起動は repo 単位の lock で排他、 手当ての要る repo は 1 行ずつ返す)
 - **[repo-sync-sweep.test.sh](repo-sync-sweep.test.sh)** — repo-sync-sweep.sh の test (一時 dir の bare remote + clone で各状態・並列起動・lock・stash の空振りを検証)
+- **[report-beside-operation-guard.mutants.json](report-beside-operation-guard.mutants.json)** — report-beside-operation-guard.py の自己試験の歯
 - **[reviewed-mail.test.sh](reviewed-mail.test.sh)** — Exercise reviewed replies without credentials, network, or agent state.
 - **[reviewed_mail.py](reviewed_mail.py)** — Reviewed plain-text replies, independent of credentials and agent products.
 - **[reviewed_mail_cli.py](reviewed_mail_cli.py)** — Shared mail CLI/Gmail gateway with injected account factory; stdlib only.

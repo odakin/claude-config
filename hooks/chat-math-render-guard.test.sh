@@ -12,11 +12,12 @@
 #    7 日より前・規則の文書・印のある file・link でない path・無い file は見ない / 自分の差し戻しの後は止めない / `--check-md`。
 # §F 字のまま出る TeX の命令: 描かれる式の中の、 アプリが知らない命令 / 式の外の参照の命令 = 止める。 標準の命令に開いた形・code の中・
 #    命令の名前の話と人の発言の引用・link した md = 止めない。
+# §G md の、 次の字がくっついて存在しない名になった命令: 直した形つきで出す / 独自の命令・定義の在る名・本物の LaTeX の命令・code の中 = 出さない。
 
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-HOOK="$HERE/chat-math-render-guard.py"
+HOOK="${CHAT_MATH_HOOK:-$HERE/chat-math-render-guard.py}"     # 差し替えの口 = 壊した版で試験が落ちるかを見るとき
 [ -f "$HOOK" ] || { echo "FAIL: hook not found: $HOOK"; exit 1; }
 command -v python3 >/dev/null 2>&1 || { echo "SKIP: python3 not found"; exit 0; }
 command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not found"; exit 0; }
@@ -52,7 +53,7 @@ assert() {
   if [ "$actual" = "$expect" ] && { [ -z "$needle" ] || grep -qF -- "$needle" <<< "$out"; }; then
     pass=$((pass+1)); results+=("✅ $label")
   else
-    fail=$((fail+1)); results+=("❌ $label (expect=$expect actual=$actual needle=${needle:-}) :: $(printf '%s' "$out" | head -c 300)")
+    fail=$((fail+1)); results+=("❌ $label (expect=$expect actual=$actual needle=${needle:-}) :: $(printf '%s' "$out" | head -c 300 | iconv -c -f UTF-8 -t UTF-8)")
   fi
 }
 
@@ -129,7 +130,7 @@ for src, (in_file, in_reply) in d["cases"].items():
 print("cases=%d miss=%d extra=%d %s" % (len(d["cases"]), len(miss), len(extra), (miss + extra)[:5]))
 PY
 )"
-okng() { if [ "$1" = 0 ]; then pass=$((pass+1)); results+=("✅ $2"); else fail=$((fail+1)); results+=("❌ $2 :: $(printf '%s' "${3:-}" | head -c 300)"); fi; }
+okng() { if [ "$1" = 0 ]; then pass=$((pass+1)); results+=("✅ $2"); else fail=$((fail+1)); results+=("❌ $2 :: $(printf '%s' "${3:-}" | head -c 300 | iconv -c -f UTF-8 -t UTF-8)"); fi; }
 grep -qE '^cases=[0-9]{3,} miss=0 extra=0 ' <<< "$out"; okng $? "D1 アプリの表示を正解にした突き合わせ ($(cut -c1-60 <<< "$out"))" "$out"
 
 # ---- §E 返事が link した md -----------------------------------------------------------------------
@@ -190,6 +191,40 @@ jq -nc '{type:"user", message:{content:"Stop hook feedback:\n🧭 返事の本�
 jq -nc '{type:"assistant", message:{content:[{type:"text", text:"言い直し: 「Appendix~\\ref{app:sample} shows that for $\\foo=\\baz$ …」です。"}]}}' >> "$t"
 assert "F14 他の hook に言い直しを求められた追記は判定して止める" 1 "$(mkpayload "$t" true)" "UNKNOWN_CMD"
 grep -q '"kind": "unknown_cmd"' "$CHAT_MATH_STATE_DIR/chat-math-events.jsonl" && grep -q '"kind": "tex_ref"' "$CHAT_MATH_STATE_DIR/chat-math-events.jsonl"; okng $? "F15 種類を分けて計器に足す"
+
+# ---- §G くっついて存在しない名になった命令 (md だけ) -------------------------------------------------
+G="$TMP/repo"; mkdir -p "$G/sub"
+git -C "$G" init -q 2>/dev/null
+printf '%s\n' '\newcommand{\Pih}{\hat\Pi}' '\DeclareMathOperator{\pmag}{mag}' > "$G/macros.tex"
+git -C "$G" add macros.tex
+# md label expect(空 = 所見なし) 本文 → --check-md の出力に「名 → 直した形」 が在るか
+md_() {
+  local label="$1" want="$2" out rc
+  printf '%s\n' "$3" > "$G/sub/n.md"
+  out="$(python3 "$HOOK" --check-md "$G/sub/n.md" 2>&1)"; rc=$?
+  if [ -n "$want" ]; then [ $rc -eq 1 ] && grep -qF -- "GLUED_CMD: $want" <<< "$out"; else [ $rc -eq 0 ] && [ -z "$out" ]; fi
+  okng $? "$label" "rc=$rc $out"
+}
+md_ "G1 空白の抜けた命令を、 直した形つきで出す" '\lambdae → \lambda e' '値は $\Gamma_{\mu\nu}^\lambdae_{\lambda}$ です'
+md_ "G2 表のセルの中" '\lambdae → \lambda e' $'| a |\n|---|\n| $\\lambdae_{I}$ |'
+md_ "G3 複数行の \$\$ block に 3 つ" '\mut・\nut・\lambdat → \mu t・\nu t・\lambda t' $'$$\nA^\\mut_w-B^\\nut_w+C^\\lambdat_w\n$$'
+md_ "G4 命令の名と同じ 1 字は、 変数と読んで空白を入れる" '\gammaP → \gamma P' '値は $D_\gammaP_{Q}$ です'
+md_ "G5 逆斜線の抜け (残りが命令の名)" '\partialmu → \partial\mu' '値は $\partialmu=0$ です'
+md_ "G6 残りが 3 字以上の命令の名" '\alphabeta → \alpha\beta' '値は $\alphabeta=0$ です'
+md_ "G7 独自の命令 (くっついた形でない) は出さない" '' '値は $\bs{v}=0$ と $T_{\tx{a}}$ です'
+md_ "G8 KaTeX が知っている長い名は出さない" '' '値は $\varepsilon_{I}\cdots\leqslant 1$ です'
+md_ "G9 本物の LaTeX の命令は出さない" '' '値は $\llangle x_{1}\bigsqcap y$ です'
+md_ "G10 同じ file に定義の在る名は出さない" '' $'$$\n\\newcommand{\\lambdae}{x}\n$$\n\n値は $\\lambdae_{I}$ です'
+md_ "G11 同じ repo の .tex に定義の在る名は出さない" '' '値は $\Pih_{t}$ と $\pmag_{1}$ です'
+md_ "G12 math-macros の注釈の名は出さない" '' $'<!-- math-macros: \\lambdae -->\n\n値は $\\lambdae_{I}$ です'
+md_ "G13 注釈に無い名は出す" '\nut → \nu t' $'<!-- math-macros: \\lambdae -->\n\n値は $\\lambdae_{I}$ と $\\nut_{w}$ です'
+md_ "G14 code の中は見ない" '' $'書き方は `$\\lambdae$` です\n\n```\n$\\lambdae$\n```'
+md_ "G15 残りが 3 字以上で命令の名でもない形は出さない" '' '値は $\lambdaabc=0$ です'
+printf '%s\n' '値は $\lambdae_{I}$ です' > "$TMP/nogit.md"
+out="$(python3 "$HOOK" --check-md "$TMP/nogit.md")"; grep -qF '\lambdae → \lambda e' <<< "$out"; okng $? "G16 repo の外の md も見る" "$out"
+printf '%s\n' '値は $\lambdae_{I}$ です。' > "$N/glued.md"
+case_ "G17 返事が link した md でも止める" $D 1 'GLUED_CMD: \\lambdae → \\lambda e' "[g]($N/glued.md)"
+case_ "G18 返事の本文では、 これまでどおり知らない命令として出す" $D 1 'UNKNOWN_CMD' '値は $\lambdae_{I}$ です。'
 
 for r in "${results[@]}"; do echo "$r"; done
 echo "pass=$pass fail=$fail"

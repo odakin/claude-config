@@ -1,0 +1,142 @@
+{
+  "_comment": "chat-math-render-guard.py の、 md でくっついた命令を見る段を 1 つずつ外した版で、 hook の test の該当 case が落ち、 隣の case は通り続けることを確かめる spec。",
+  "target": "../hooks/chat-math-render-guard.py",
+  "run": "env CHAT_MATH_HOOK={} bash {spec_dir}/../hooks/chat-math-render-guard.test.sh",
+  "fail_marker": "❌ ",
+  "pass_marker": "✅ ",
+  "mutants": [
+    {
+      "name": "md では知らない命令を見ない (前の作り)",
+      "pairs": [
+        [
+          "glued_commands(body) if in_file else unknown_commands(body)",
+          "[] if in_file else unknown_commands(body)"
+        ]
+      ],
+      "expect_fail": [
+        "G1 ",
+        "G17 "
+      ],
+      "expect_pass": [
+        "G7 ",
+        "G18 ",
+        "F12 "
+      ]
+    },
+    {
+      "name": "md でも知らない命令を全部出す",
+      "pairs": [
+        [
+          "    return [(n, fix) for n in unknown_commands(body) for fix in [split_glued(n[1:])] if fix]",
+          "    return [(n, split_glued(n[1:]) or n) for n in unknown_commands(body)]"
+        ]
+      ],
+      "expect_fail": [
+        "G7 ",
+        "G15 ",
+        "F12 "
+      ],
+      "expect_pass": [
+        "G1 ",
+        "G8 "
+      ]
+    },
+    {
+      "name": "1 字の残りも命令の名と読む",
+      "pairs": [
+        [
+          "if len(tail) > 1 and tail in KATEX_NAMES else",
+          "if tail in KATEX_NAMES else"
+        ]
+      ],
+      "expect_fail": [
+        "G4 "
+      ],
+      "expect_pass": [
+        "G1 ",
+        "G5 "
+      ]
+    },
+    {
+      "name": "残りが命令の名の形を見ない",
+      "pairs": [
+        [
+          "(len(tail) <= 2 or tail in KATEX_NAMES)",
+          "len(tail) <= 2"
+        ]
+      ],
+      "expect_fail": [
+        "G6 "
+      ],
+      "expect_pass": [
+        "G1 ",
+        "G5 "
+      ]
+    },
+    {
+      "name": "本物の LaTeX の命令を外さない",
+      "pairs": [
+        [
+          "if name in KATEX_NAMES or name in LATEX_NAMES:",
+          "if name in KATEX_NAMES:"
+        ]
+      ],
+      "expect_fail": [
+        "G9 "
+      ],
+      "expect_pass": [
+        "G1 ",
+        "G7 "
+      ]
+    },
+    {
+      "name": "同じ file の定義を見ない",
+      "pairs": [
+        [
+          "    names = {m[-1] for m in MACRO_DEF.findall(text)}\n",
+          "    names = set()\n"
+        ]
+      ],
+      "expect_fail": [
+        "G10 "
+      ],
+      "expect_pass": [
+        "G11 ",
+        "G12 "
+      ]
+    },
+    {
+      "name": "repo の定義を見ない",
+      "pairs": [
+        [
+          "return None if repo is None else names | repo",
+          "return None if repo is None else names"
+        ]
+      ],
+      "expect_fail": [
+        "G11 "
+      ],
+      "expect_pass": [
+        "G10 ",
+        "G12 "
+      ]
+    },
+    {
+      "name": "math-macros の注釈を見ない",
+      "pairs": [
+        [
+          "        names.update(re.findall(r\"[A-Za-z]+\", m))\n",
+          "        pass\n"
+        ]
+      ],
+      "expect_fail": [
+        "G12 "
+      ],
+      "expect_pass": [
+        "G10 ",
+        "G11 ",
+        "G13 "
+      ]
+    }
+  ]
+}

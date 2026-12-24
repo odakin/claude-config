@@ -407,6 +407,16 @@
       ]
     },
     {
+      "matcher": "^(SendMessage|mcp__ccd_session_mgmt__send_message)$",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "python3 ~/.claude/hooks/report-beside-operation-guard.py",
+          "timeout": 10
+        }
+      ]
+    },
+    {
       "matcher": "SendMessage|mcp__ccd_session_mgmt__send_message|Bash",
       "hooks": [
         {
