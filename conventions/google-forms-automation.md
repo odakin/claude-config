@@ -1,7 +1,7 @@
 <!-- doc-meta
-when: Google Forms の自動化・prefill・回答提出を扱うとき
+when: Google Forms の自動化・prefill・回答提出を扱うとき + フォームに答える・フォームの中から様式を取る依頼が届いたとき、 「ログインの内側なので読めない」 と書く前 (#read-before-saying-login)
 category: web
-summary: Google Forms の `FB_PUBLIC_LOAD_DATA_` HTML scrape で entry id 抽出 (= Forms API は entry id を返さない)、 prefill URL は単 section form のみ動作 (多 section で section navigation 後に prefill 失効)、 完全自動化は Selenium/Playwright + cookie 経由、 + 回答者側の提出制約 (= file-upload form の domain 縛り account / 回答回数制限 = 再回答不可・訂正は別経路 / **提出前にリポへ snapshot 保存** / 「回答を編集」 link は設定依存、 #respondent-side-constraints)、 + 内蔵ブラウザで回答者として答えるときの 3 つの壊れ方 (選択肢は form_input が効かず座標 click はスクロール後に外れる = ref で click して画像で確かめる / 案内ページが新しいタブで開くフォームは止められる = callback の応答から URL / 別アカウントでログイン中は下書きがそのアカウントに残る、 #builtin-browser-respondent)
+summary: 届いたフォームは答えを入れずに全ページの設問とリンクを読める (道具 = scripts/google-form-outline.py、 #read-before-saying-login) + Google Forms の `FB_PUBLIC_LOAD_DATA_` HTML scrape で entry id 抽出 (= Forms API は entry id を返さない)、 prefill URL は単 section form のみ動作 (多 section で section navigation 後に prefill 失効)、 完全自動化は Selenium/Playwright + cookie 経由、 + 回答者側の提出制約 (= file-upload form の domain 縛り account / 回答回数制限 = 再回答不可・訂正は別経路 / **提出前にリポへ snapshot 保存** / 「回答を編集」 link は設定依存、 #respondent-side-constraints)、 + 内蔵ブラウザで回答者として答えるときの 3 つの壊れ方 (選択肢は form_input が効かず座標 click はスクロール後に外れる = ref で click して画像で確かめる / 案内ページが新しいタブで開くフォームは止められる = callback の応答から URL / 別アカウントでログイン中は下書きがそのアカウントに残る、 #builtin-browser-respondent)
 -->
 # Google Forms の構造解析と prefill 自動化の限界
 
@@ -9,9 +9,19 @@ Google Forms を programmatic に扱う (= 構造解析、 prefill URL 生成、
 
 > サイト非依存の web form 入力一般則 (= 送信成否の確認・リトライ規律・click vs 値直接設定 等) は [`web-form-automation.md`](web-form-automation.md)、 別のサイト固有 doc は [`researchmap.md`](researchmap.md)。 本 file は Google Forms 固有。
 
+## <a id="read-before-saying-login"></a>届いたフォームは、 記録する turn で全ページを読む
+
+`python3 scripts/google-form-outline.py <URL>` が、 全ページの設問・選択肢・分岐・中のリンクを GET 1 回で出す (答えも下書きも送らない)。
+
+- **なぜ**: 様式・別紙・「どれに当たるか」 の一覧は、 フォームの 2 ページ目より先にしか無いことがある。 画面では答えないと次へ進めないので、 先に在る物が記録に入らない (実測: 依頼の本文が「様式はフォームの中から」 と言っていたのに、 開かずに「フォームに答える」 と記録した)。
+- **「ログインの内側なので読めない」 と書く前に 1 回打つ**: 答えられる人が組織の中だけのフォームでも、 設問はログインなしの GET に返るものがある (実測)。 読めないときは道具が理由を分けて言う = 受付が終わっている (終了値 3) / ログインが要る (4) / フォームでない (5)。 4 なら、 ログイン済みの browser で開いた頁の HTML を保存して `--html` で読む。
+- **受付が終わると後から読めない** = 届いた turn に読む。
+- **画像の中の字は読めない** = 「🖼 画像」 の印が出た設問は画面で見る。
+- 記録の道具の止めと、 読んでいないフォームの網 = [`mail-thread-ledger.md#forms-behind-link`](mail-thread-ledger.md#forms-behind-link)。
+
 ## FB_PUBLIC_LOAD_DATA_ HTML scrape で form 構造取得
 
-Google Forms の `viewform` ページは、 form 全体のメタデータと questions の構造を `<script>` 内の **JavaScript 変数 `FB_PUBLIC_LOAD_DATA_`** に JSON 配列として埋め込んでいる。 これを scrape すれば **anonymous fetch だけで form 構造が取得可能** (= Workspace-restricted form でも viewform page 自体は anonymous でも 200 OK で返る、 submission のみ auth 要)。
+Google Forms の `viewform` ページは、 form 全体のメタデータと questions の構造を `<script>` 内の **JavaScript 変数 `FB_PUBLIC_LOAD_DATA_`** に JSON 配列として埋め込んでいる。 これを scrape すれば **anonymous fetch だけで form 構造が取得可能** (= 答えられる人が組織の中だけの form でも、 viewform の頁は anonymous で返るものがある。 401 を返すもの・受付終了の頁へ飛ぶものもある = 1 回打って確かめる、 実測)。
 
 ### Forms API との違い
 

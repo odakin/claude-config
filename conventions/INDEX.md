@@ -149,7 +149,7 @@ summary: 用事から引く短い索引 (scripts/generate-tree.py の生成物)
 - `campussquare.md` — 大学の教務システム CampusSquare for WEB (シラバス・履修者名簿・成績登録) を読む・扱うとき (ほか)
 - `consumer-review-posting.md` — 宿・店・サービスの口コミ (レビュー) を本人の代わりに起草して投稿先を選ぶとき (ほか)
 - `flight-search.md` — 航空券の候補を調べて比べる表を作るとき (内蔵 Browser pane で比較サイト・航空会社サイトを読む) (ほか)
-- `google-forms-automation.md` — Google Forms の自動化・prefill・回答提出を扱うとき
+- `google-forms-automation.md` — Google Forms の自動化・prefill・回答提出を扱うとき (ほか)
 - `google-url.md` — Google サービスの URL をチャットや文書に書くとき
 - `inline-svg-illustration.md` — サイトのロゴ・アイコン・挿絵を SVG のコードで描くとき (ほか)
 - `paste-destined-plain-text.md` — Claude が書いた文面 / コマンドを user が手で貼り付けて実行・投稿する workflow を設計・実行するとき (ほか)
