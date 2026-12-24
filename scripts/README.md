@@ -99,6 +99,7 @@
 - **[check-md-tex-copy.py](check-md-tex-copy.py)** — md が正本・TeX が写しのノートで、 写しの文が正本と一致しているか、 写しが古くなっていないかを見る (骨格 raw/ と数式を直した TeX の突き合わせ)。
 - **[check-media-ledger.py](check-media-ledger.py)** — 画像 stream の読取記録 (transcript ledger) に、 読んでいない画像が残っていないかを見る detector。
 - **[check-memory-file-bloat.py](check-memory-file-bloat.py)** — memory file (CLAUDE.md / SESSION.md) の肥大 surface。
+- **[check-merge-dropped-side.py](check-merge-dropped-side.py)** — 2 親の merge commit のうち、 片方の親だけが変えた file を、 その親の版で持っていないものを並べる (= 上流の変更を黙って巻き戻した merge を見つける)。 読むだけ。
 - **[check-message-amounts.py](check-message-amounts.py)** — git-crypt で中身を暗号化する repo の commit message に、 金額・為替レートを平文で入れさせない: commit gate (--commit-msg / --text-file、 違反で exit 1) + 過去の message の replay (--replay、 報告だけ)。
 - **[check-mktemp-template.py](check-mktemp-template.py)** — `mktemp` の template で X の後ろに拡張子を付けた書き方を見つける (BSD/macOS で固定名になる)。
 - **[check-note-numbers.py](check-note-numbers.py)** — 記録 (note) に写した小数・百分率が、 それを出した出力に字のまま在るかを行ごとに並べる。 --selftest。
