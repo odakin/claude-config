@@ -87,6 +87,23 @@ cwd 配下のファイルは確認なしで編集できるのに、cwd の**外*
 - 手元で様式を作り、 本人が見て署名し郵送するのは、 支払いの様式に振込先の口座を印字するのと同じ行為なので、 口座番号は印字してよい。 本人・家族の公的な番号 (日本のマイナンバーを外国の様式の納税者番号の欄に書く、 など) も同じで、 印字してよい。 紙に刷る様式の欄への印字は、 画面の入力欄に番号を打ち込んで送る操作とは別の行為で、 agent が入力欄に番号を打ち込まない、 という決まりの対象ではない (実測 = 入力欄の決まりを紙の様式にまで広げて断る誤りが起きた)。 値は暗号化した置き場から script が読み、 tool の出力・会話の記録に出さない作りにする。
 - **手順**: ① `auto` mode では番号の入った file の書き出しと確認が止まる (`Credential Leakage` / `PII Data Handling`) ので、 印字する段に入る前に user に mode を `auto` 以外 (`default` や編集の承認) に替えてもらう (= [上の (a)](#chat-approval-reaches-classifier)) ② 生成と印刷用の raster 化を回す (Bash は 1 本ずつ承認が出る) ③ 確認は crop した画像を目で見る ④ spec は暗号化した場所に置く ⑤ 終わったら user に `auto` へ戻してもらう
 
+### <a id="block-reads-outside"></a>作業フォルダの外を読ませない — 設定は 2 つ要る (file の道具と、 Bash の子)
+
+`auto` モードの Claude は、 作業フォルダの外の file も読み、 その時に dialog は出ない (公式 docs)。 それを止める `~/.claude/settings.json` の形:
+
+```json
+{
+  "permissions": { "blockReadsOutsideWorkingDirectories": true },
+  "sandbox": { "enabled": true, "allowUnsandboxedCommands": false, "failIfUnavailable": true }
+}
+```
+
+- 上の 1 行は、 Read などの file の道具を止める。 Bash が起こす `cat`・Python が自分で開く file は、 下の `sandbox` を合わせて初めて止まる (sandbox だけでは、 既定でホームを読める = 公式 docs)。 上の 1 行の名は Claude Code v2.1.257 以降。
+- ⚠️ **ホームに置いた道具も動かなくなる** (macOS で実測): 作業フォルダの外の実行 file・ライブラリも読めない。 その dir を `/add-dir` か `additionalDirectories` で足すと動く。 計算の環境をホームに置く人に渡す設定なら、 この 1 行を必ず添える。
+- ⚠️ `failIfUnavailable` を付けると、 sandbox の部品が無い機械では Claude Code が起動しない (Linux と WSL2 は `bubblewrap` と `socat` を先に入れる。 Ubuntu は AppArmor の設定も要ることがある)。 付けないと、 部品が無いとき command は黙って sandbox の外で走る (どちらも公式 docs。 Linux では試していない)。
+- 防ぐのは、 頼まれていない file を Claude が読みに行くこと。 公式 docs は Bash の sandbox を安全の境界と呼んでいない = 悪意のある repo を開くなら container か仮想機械。
+- 何を読んだかは `~/.claude/projects/` の会話記録に残る (既定では 30 日で消える)。
+
 ## 反映タイミング
 
 settings.json は session の途中の変更も **live で再読込される** (公式 docs `settings`: Claude Code が settings file を watch し、 `permissions` / `hooks` を含む変更を再起動なしに当てる。 実測: 宣言の auto-apply で `permissions.allow` に足した rule が、 同じ session で止められていた command をそのまま通した)。 書き換え後は次の実作業で「もう聞かれない」 ことを確認する (rule の形が command に当たっていない = 相対 path・複合 command は別の失敗)。

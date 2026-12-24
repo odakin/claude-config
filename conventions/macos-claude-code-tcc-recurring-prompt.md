@@ -121,6 +121,7 @@ Anthropic 側 fix を待つ前提なら、 dialog が出たときだけ押す運
   - **無人の run だけ folder を除く形**: `--settings` の `permissions.additionalDirectories` は既存の list に足されるだけで、 list から消すことはできない (実測)。 `--setting-sources` で user の設定を読まない形なら list から消えるが、 user の agent と skill も読まなくなる (実測) = 固定の場所の許可で止めるほうが副作用が無い
   - **カレンダー等の個人情報**: hardened runtime の CLI に entitlement が無い service は prompt すら出ず黙って拒否される (log に `Policy disallows prompt`) = path では直らない。 その service を持つ app 経由で読む
 - **確かめ方**: 版上げの後、 `/usr/bin/log show --last 2h --style compact --predicate 'subsystem == "com.apple.TCC" AND eventMessage CONTAINS "AUTHREQ_PROMPTING"'` に固定の場所の path の行が無いこと (zsh では `log` が組み込みに取られる = [`shell-env.md#zsh-log-builtin`](shell-env.md#zsh-log-builtin))
+- <a id="read-identity-from-log"></a>**どの path の claude が、 どの相手として許可されたかの読み方**: `subsystem == "com.apple.TCC"` の行を `msgID` で結ぶ = `AUTHREQ_ATTRIBUTION` の `binary_path` (実際に動いた file)、 直後の `staticCode` の行の `type` と path (`type: 0` = 識別名で見ている)、 `AUTHREQ_RESULT` の `authValue`。 `AUTHREQ_CTX` に `preflight=yes` がある問い合わせは、 dialog を出さない下調べ = 答えが許可だったことは言えるが、 「聞かれなかった」 の根拠にはならない。 ⚠️ デスクトップアプリは自分の固定の場所から claude を起こすので、 launcher の指す path の行は、 短い範囲には 1 つも出ないことがある = 「その path の記録は無い」 と言う前に、 範囲を数時間に広げる (実測: 数十分の範囲では 0 行、 数時間に広げると在った)
 
 ## <a id="half-signed-universal-binary"></a>姉妹: 片 slice だけ署名した universal binary は許可が残らない
 
