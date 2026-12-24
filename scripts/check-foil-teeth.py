@@ -68,9 +68,13 @@ selftest に当てる mutant が試験を例外で止めると、 その後ろ�
 | mutant で expect_pass の各語が PASS 行に在り、 FAIL 行に無い | その check が前の foil の失敗に引きずられて落ちていない (= 独立) |
 | mutant で exit 0 かつ FAIL 行 0 は `[NO-TEETH]` | どの foil も見ていない修正部分が在る |
 | 最後の行は `[RESULT]` = 全部 KILLED か、 外れた mutant の名前 | 外れた mutant の行が前にあり、 後ろの `[KILLED]` の行だけを末尾で読むと見落とす (実測)。 pipe で終了値も落としやすい |
+| spec を 2 つ以上回したら、 終わりに外れた spec を `✗ <spec>: <理由の 1 行>` で並べる | `--all` で先の spec が止まり、 後の spec が全部通ると、 末尾は `[KILLED]` の行だけになる = 末尾を読む見張りが理由を出せず、 label の古い spec が 1 本も回らないまま残った (実測) |
+
+`--anchors-only` / `--staged` が見るのは pair の old だけ = 試験の見出しを言い直して expect_fail / expect_pass の label が古くなった
+spec は、 commit の門を通る。 見出しを変えた turn に、 その spec を 1 回回す (実測: 門だけを見て通ったと読み、 spec が丸ごと止まった)。
 
 mutant は並べて回す (同時数 = env `FOIL_TEETH_JOBS`、 既定 = CPU の数と 4 の小さい方、 1 = 1 本ずつ)。 写しが mutant ごとに別なので
-判定は並べても変わらず、 行は宣言の順に出す。 集計検査の時間の 4 割弱がこの直列の待ちだった (実測)。 機械に 1 つしか無い物 (固定の
+判定は並べても変わらず、 行は宣言の順に、 終わった所から出す (全部を待って出すと、 時間切れで切られた回に何も残らない = 実測)。 集計検査の時間の 4 割弱がこの直列の待ちだった (実測)。 機械に 1 つしか無い物 (固定の
 port・固定の path) を使う試験に当てる spec を書くときは、 先に試験の側をその物から外す。
 
 写しは target の親 dir を丸ごと一時 dir に置く (同じ dir の module を import する selftest のため。 `.git` などは除く)。
@@ -296,7 +300,19 @@ def check_spec(spec_path: Path, timeout: int = TIMEOUT, out=print, system: str |
     out(f"[BASE] {target.name}: exit 0, {len(base_passes)} PASS / 0 FAIL")
 
     with ThreadPoolExecutor(max_workers=min(jobs(), len(mutants))) as pool:   # map は結果を宣言の順に返す
-        runs = list(pool.map(lambda mt: run_copy(target, mt[1], spec["run"], timeout, spec_dir), mutants))
+        problems = _verdicts(mutants, pool.map(lambda mt: run_copy(target, mt[1], spec["run"], timeout, spec_dir), mutants),
+                             fail_marker, pass_marker, out)
+    # The verdict as the last line: a reader of the tail saw only [KILLED] lines while an earlier mutant was UNEXPECTED
+    # (measured), and the exit code is easy to drop in a pipe.
+    if problems:
+        out(f"[RESULT] {target.name}: {len(problems)} of {len(mutants)} mutant(s) not as expected: {', '.join(problems)}")
+    else:
+        out(f"[RESULT] {target.name}: all {len(mutants)} mutant(s) killed")
+    return 1 if problems else 0
+
+
+def _verdicts(mutants: list, runs, fail_marker: str, pass_marker: str, out) -> list[str]:
+    """mutant ごとの判定の行を、 結果が届くたびに宣言の順で出し、 外れた mutant の名前を返す (runs は遅延の iterator)。"""
     problems = []
     for (m, _), (rc, lines) in zip(mutants, runs):
         fails = [ln for ln in lines if ln.startswith(fail_marker)]
@@ -321,13 +337,12 @@ def check_spec(spec_path: Path, timeout: int = TIMEOUT, out=print, system: str |
             kept = len(m.get("expect_pass", []))
             out(f"[KILLED] {m['name']}: {len(fails)} FAIL line(s), all {len(m['expect_fail'])} expected"
                 + (f", {kept} kept PASS" if kept else ""))
-    # The verdict as the last line: a reader of the tail saw only [KILLED] lines while an earlier mutant was UNEXPECTED
-    # (measured), and the exit code is easy to drop in a pipe.
-    if problems:
-        out(f"[RESULT] {target.name}: {len(problems)} of {len(mutants)} mutant(s) not as expected: {', '.join(problems)}")
-    else:
-        out(f"[RESULT] {target.name}: all {len(mutants)} mutant(s) killed")
-    return 1 if problems else 0
+    return problems
+
+
+def why_red(lines: list[str]) -> str:
+    """外れた spec の理由の 1 行 = 最初の [SPEC] / [BASE-RED]、 無ければ最後の行 ([RESULT])。"""
+    return next((ln for ln in lines if ln.startswith(("[SPEC]", "[BASE-RED]"))), lines[-1] if lines else "(出力なし)")
 
 
 TOOL = '''import sys
@@ -521,6 +536,25 @@ def selftest() -> int:
                            capture_output=True, text=True)
         expect("CLI --all with a DIR relative to another cwd finds the spec and exits 0",
                r.returncode == 0 and "[KILLED] floor removed" in r.stdout)
+        spec_file("a-stale", [dict(kill, expect_fail=["clamped to teh floor"])])   # 名の順で good より先に回る
+        r = subprocess.run([sys.executable, me, "--all", str(pkg)], capture_output=True, text=True)
+        tail = r.stdout.splitlines()
+        expect("--all: a spec that stops before a green one is named with its reason in the last line (exit 2)",
+               r.returncode == 2 and tail[-1].startswith("✗ a-stale.mutants.json: [SPEC]") and "teh floor" in tail[-1]
+               and any(ln.startswith("[KILLED]") for ln in tail))
+        (pkg / "a-stale.mutants.json").unlink()
+        gate, seen = Path(td) / "gate", []
+        late = dict(kill, name="waits for the first line", pairs=kill["pairs"] + [[head, head + (
+            "import os, time\n_end = time.time() + 20\nwhile not os.path.exists(%r):\n    assert time.time() < _end, 'no line'\n"
+            "    time.sleep(0.05)\n" % str(gate))]])
+
+        def note(ln):
+            seen.append(ln)
+            if ln.startswith("[KILLED]"):
+                gate.touch()
+        rc = check_spec(spec_file("stream", [kill, late]), out=note)
+        expect("a mutant's line comes out while a later mutant is still running", rc == 0 and len(seen) == 4)
+        (pkg / "stream.mutants.json").unlink()
         r = subprocess.run([sys.executable, me], capture_output=True, text=True)
         expect("CLI with no spec is an error", r.returncode != 0)
         # --anchors-only / --staged: the pair check alone
@@ -563,6 +597,7 @@ def main() -> int:
     ap.add_argument("--staged", action="store_true", help="--anchors-only for the specs the staged files of this repo touch")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
+    sys.stdout.reconfigure(line_buffering=True)  # file や背景に流しても、 切られた所までの行が残る
     if a.selftest:
         return selftest()
     if a.staged:
@@ -581,9 +616,21 @@ def main() -> int:
         worst = max([check_anchors(s) for s in specs], default=0)
         print(f"anchors: {len(specs)} spec(s), " + ("ずれあり" if worst else "全部 1 回だけ当たる"))
         return worst
+    red = []
     for s in specs:
         print(f"== {s}")
-        worst = max(worst, check_spec(s, a.timeout))
+        lines: list[str] = []
+
+        def out(ln: str, seen=lines) -> None:
+            seen.append(ln)
+            print(ln)
+        rc = check_spec(s, a.timeout, out=out)
+        if rc:
+            red.append(f"✗ {s.name}: {why_red(lines)}")
+        worst = max(worst, rc)
+    if len(specs) > 1:
+        for ln in red:
+            print(ln)
     return worst
 
 

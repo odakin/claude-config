@@ -240,13 +240,17 @@ def do_run(cfg: dict, state_path: Path, force=False, only=None, out=print) -> in
 
 
 FAIL_MARK_RE = re.compile(r"✗|❌|🔴|\bFAIL(?:ED)?\b(?!=0)")
+# 通った行が FAIL の語を持つ形 (`[KILLED] …: 3 FAIL line(s)`、 `[PASS] … FAIL …`) は失敗の印に数えない
+OK_LINE_RE = re.compile(r"\s*(?:\[(?:KILLED|PASS|SKIP|BASE)\]|✅)")
 
 
 def headline(tail: list) -> str:
     """赤の検査の見出し。 失敗の印 (✗ ❌ 🔴 FAIL) の行があれば末尾の 4 行までをつなぐ。 無ければ文字を含む最後の行
     (末尾の罫線だけの行 〔═══ 等〕 は飛ばす)。 最後の行をそのまま使うと、 失敗の要約の後に出た別の検査の警告
-    (selftest が試した警告の分岐の stderr など) が理由に見える (実測: 無関係な警告の行を 2 回理由と取り違えた)。"""
-    marked = [l.strip() for l in tail if FAIL_MARK_RE.search(l)]
+    (selftest が試した警告の分岐の stderr など) が理由に見える (実測: 無関係な警告の行を 2 回理由と取り違えた)。
+    通った行 (OK_LINE_RE) は印の語があっても拾わない (実測: 歯の検査の [KILLED] の行が FAIL の語を持ち、 一覧に成功の行だけが
+    出て、 止まった理由の行が見えなかった)。"""
+    marked = [l.strip() for l in tail if FAIL_MARK_RE.search(l) and not OK_LINE_RE.match(l)]
     if marked:
         return " / ".join(marked[-4:])
     return next((l.strip() for l in reversed(tail) if re.search(r"\w", l)), "")
@@ -326,6 +330,9 @@ def selftest() -> int:
                  "run": [[py, "-c", "import os, sys; print('real reason ' + os.environ['LOCAL_CI_SELFTEST_VAR']); print('════'); sys.exit(1)"]]},
                 {"repo": "bad", "name": "marked", "rerun_hours": 1,
                  "run": [[py, "-c", "import sys; print('  ✗ selftest: real.py'); print('⚠️ unrelated warning'); sys.exit(1)"]]},
+                {"repo": "bad", "name": "counted", "rerun_hours": 1,
+                 "run": [[py, "-c", "import sys; print('✗ a.json: [SPEC] label not found'); "
+                                    "print('[KILLED] m: 3 FAIL line(s)'); print('  [PASS] says FAIL'); sys.exit(2)"]]},
                 {"repo": "missing", "name": "ok", "run": "ok"},
                 # 依存先 (dep) の file を読む検査: dep/src/a.txt が "2" でないと赤 (初期値は "1")
                 {"repo": "bad", "name": "usesdep", "deps": ["dep"], "paths": ["src"],
@@ -355,6 +362,9 @@ def selftest() -> int:
         expect("status headline skips a trailing rule line", "🔴 bad · boxed: exit 1" in text and "— real reason own" in text)
         expect("status headline prefers the failure-marked line over a later warning",
                "— ✗ selftest: real.py" in text and "unrelated warning" not in text)
+        expect("status headline does not take a passing line that counts FAILs for the reason",
+               "🔴 bad · counted: exit 2" in text and "— ✗ a.json: [SPEC] label not found" in text
+               and "KILLED" not in text and "says FAIL" not in text)
         expect("--strict exits 1 when something is red", do_status(cfg, state, strict=True, out=lambda *_: None) == 1)
         log = []
         do_run(cfg, state, out=log.append)
