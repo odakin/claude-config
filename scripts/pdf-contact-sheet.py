@@ -21,6 +21,7 @@
 - --zoom X0,Y0,X1,Y1 = 一覧の画像の上で測った px の範囲を、 元の頁から --scale 倍で描き直す (範囲の中心が入る枠の頁)。
   一覧を作ったときと同じ頁・--cols・--width・--trim を付けて打つ = 座標の換算を道具がする。
   一覧の幅は、 表示で縮小されない大きさにする (縮小された表示の上で測った座標は合わない)。
+  書き先は、 --out (無ければ既定) の名に `_p<頁>_<範囲>` を足した file = 同じ --out で作った一覧の画像を上書きしない。
 - --stack 'FILE|頁|X0,Y0,X1,Y1' (何度でも) = 何本もの PDF から範囲を 1 つずつ切り、 出どころの札 (file 名・頁・範囲) を付けて縦に並べる
   (同じ節の版ごとの違い・行の数を 1 枚で見る)。 範囲は頁の幅と高さを 1 とした割合。 倍率は --scale (72 dpi に対して、 --stack の既定 2.5)。
 - 回転の印 (/Rotate) のある頁は --trim・--zoom では止める (座標の向きを確かめていない)。
@@ -30,6 +31,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import math
 import sys
 import tempfile
@@ -266,6 +269,14 @@ def selftest() -> int:
                                        for a in (1, z.width - 2) for b in (1, z.height - 2)),
                   f"--zoom は一覧の座標を {k + 1} 頁目の同じ場所に戻す")
             check(abs(z.width - 8 * s * 3) <= 2, f"--zoom の大きさ = 一覧の範囲 × --scale ({k + 1} 頁目)")
+        sp = Path(td) / "sheet.png"
+        base = [str(sc), "--cols", "2", "--width", "806", "--trim", "--out", str(sp)]
+        with contextlib.redirect_stdout(io.StringIO()):
+            rcs = [main(base)]
+            before = sp.read_bytes()
+            rcs.append(main(base + ["--zoom", "10,10,60,40"]))
+        check(rcs == [0, 0] and sp.read_bytes() == before and (Path(td) / "sheet_p1_10_10_60_40.png").is_file(),
+              "--zoom が 1 つでも、 同じ --out の一覧を上書きしない")
         z, _, pno = zoom(its, 2, 806, (410, 10, 420, 20), scale=2)
         check(pno == 2, "--trim なしでも枠から頁を決める")
         try:
@@ -348,8 +359,7 @@ def main(argv: list[str]) -> int:
             if len(box) != 4:
                 ap.error(f"--zoom は X0,Y0,X1,Y1: {spec!r}")
             pix, path, pno = zoom(items, args.cols, args.width, box, scale=args.scale or 4.0, trim=args.trim)
-            f = out if (args.out and len(args.zoom) == 1) else out.with_name(
-                f"{out.stem}_p{pno}_" + "_".join(str(int(v)) for v in box) + ".png")
+            f = out.with_name(f"{out.stem}_p{pno}_" + "_".join(str(int(v)) for v in box) + ".png")
             pix.save(str(f))
             print(f"{f}  ({Path(path).name} の {pno} 頁、 {pix.width}x{pix.height})")
         return 0
