@@ -16,6 +16,9 @@ fonttools>=4.40
 # docx 系 (diff-form-docx.py / docx_decl_patch.py / normalize-docx-decl.py / check-docx-integrity.py / short-answer-themes.py の --docx)
 python-docx>=1.2.0
 
+# pptx 系 (diff-form-pptx.py)。 無いと selftest も照合も起動しない
+python-pptx>=1.0.2
+
 # YAML hazard lint (check-yaml-lint.py — conventions/yaml-hazards.md#yamllint-hazard-config)
 yamllint>=1.37
 

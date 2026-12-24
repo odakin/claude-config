@@ -699,8 +699,6 @@ origin: 実測 (様式の課題番号欄)。 fill 自体は成功していたの
 
 ⚠️ **formula fan-out cell の変種 (= 部分文字列の照合だけでは漏れる。 下の (a)(b) を塞ぐには、 記入済 workbook を Excel が保存した形 〔数式の計算済み値つき〕 で渡し、 同じ値の欄の数を数える = check-form-clipping の fan-out 検査)**: 様式は記入 cell を `=IF(請求書!G17="","",請求書!G17)` のような**数式で他 sheet に複製** (fan-out) することが多い。 この fan-out 先 merged cell が wrap 無しだと、 **参照元の文面を長くしたときだけ**そこで右端 truncate が発現する。 検証の穴が 2 重: (a) 数式 cell は雛形と同一なので**雛形 diff に出ない** = check-form-clipping の走査対象にならない、 (b) 記入値の全文は fan-out **元** (や wrap 済みの別 fan-out 先) のページの text 層で hit するので、 **PDF 全体からの部分文字列 search は truncate した 1 箇所を見逃す**。 さらに雛形が承認実績を持っていても、 それは**当時の短い文面で発現しなかった**だけ (= 承認済み template の流用は安全を保証しない)。 **対処**: 参照元の文面を差し替え/延長したら、 `=…!` の grep ([`cross-sheet-formula-chain`](#cross-sheet-formula-chain)) で fan-out 先を列挙 → 各先の wrap_text (+ [`wrap-text-needs-row-height`](#wrap-text-needs-row-height) の行高) を確認 → [`pdf-visual-confirm`](#pdf-visual-confirm) で**該当ページを個別に**目視。 embedded `\n` 入りの文面は wrap_text が立って初めて複数行 render される ([`explicit-newline-break`](#explicit-newline-break))。 origin: (承認済み雛形の流用で用務文面を延長 → 報告書 sheet の fan-out 先だけ truncate、 依頼書・承諾書側は wrap 済みで無事 = 全体 text search では検出不能だった)。
 
-⚠️ <a id="fixed-height-protected-box"></a>**本文を書く大きな記入枠 (折り返しつきの結合セル) は、 縦に切れる**: 行の高さと書式が保護で固定された様式では、 枠を越えた行が下から黙って消える。 値は完全で、 様式の字数の表示も全文を数え、 警告の色も出ない (実測)。 font も行の高さも変えられないので、 直せるのは文の長さだけ = 手引きに「字数の制限は無い」 とあっても、 枠に入る行数が実際の上限になる。 本人が自分で貼る決まりの様式でも、 渡す文を先に様式の**写し**に入れて ([`xlsx-zip-set-cells.py`](../scripts/xlsx-zip-set-cells.py) の `--spec … --recalc-on-load`)、 PDF にし、 `check-form-clipping.py <様式> <写し> <PDF>` を通してから渡す (縦の切れも 1 つの clip として止まる = 切れる長さで止まり、 収まる長さで通るのを実測)。
-
 **再生成 pipeline** (= この系の様式を直したら毎回この順):
 
 ```
@@ -708,6 +706,10 @@ font 修正 → xlsx-to-pdf.sh → fitz で p1 抽出 → close-pdf-form-boxes.p
 ```
 
 origin: 実測 — 様式の結合セル (G13) で所属が見切れた。 当時の規約が [`clear-yellow-fill-marks`](#clear-yellow-fill-marks) で shrink_to_fit=True を勧めていた (= 結合セルで無効) ため「規約どおりにやると直らない」 状態だった → font 縮小に訂正 + 機械検出器 (check-form-clipping.py) を新設し principles §2「機械層は clipping 捕捉不能」 を更新。
+
+### <a id="fixed-height-protected-box"></a>⚠️ 本文を書く大きな記入枠 (折り返しつきの結合セル) は、 縦に切れる
+
+行の高さと書式が保護で固定された様式では、 枠を越えた行が下から黙って消える。 値は完全で、 様式の字数の表示も全文を数え、 警告の色も出ない (実測)。 font も行の高さも変えられないので、 直せるのは文の長さだけ = 手引きに「字数の制限は無い」 とあっても、 枠に入る行数が実際の上限になる。 本人が自分で貼る決まりの様式でも、 渡す文を先に様式の**写し**に入れて ([`xlsx-zip-set-cells.py`](../scripts/xlsx-zip-set-cells.py) の `--spec … --recalc-on-load`)、 PDF にし、 `check-form-clipping.py <様式> <写し> <PDF>` を通してから渡す (縦の切れも 1 つの clip として止まる = 切れる長さで止まり、 収まる長さで通るのを実測)。
 
 ### <a id="xlimage-size-silent-fail"></a>`XLImage.width` / `.height` setter は silent fail する
 

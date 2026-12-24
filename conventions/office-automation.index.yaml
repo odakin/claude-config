@@ -93,6 +93,10 @@ sections:
     level: 3
     title: "⚠️ 結合セルの長文 clipping は shrink_to_fit が効かない → font size を下げる"
     related: [excel-osascript-cell-write, clear-yellow-fill-marks, pdf-visual-confirm, xlsx-to-pdf-script, merged-cell-write-topleft, openpyxl-destroys-drawings, cross-sheet-formula-chain, wrap-text-needs-row-height, explicit-newline-break]
+  - id: fixed-height-protected-box
+    level: 3
+    title: "⚠️ 本文を書く大きな記入枠 (折り返しつきの結合セル) は、 縦に切れる"
+    related: [merged-cell-text-clipping, xlsx-to-pdf-script, pdf-visual-confirm]
   - id: xlimage-size-silent-fail
     legacy: "1-1"
     level: 3
