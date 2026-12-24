@@ -229,7 +229,7 @@ layer 1 (public) のドメイン固有規約 165 file をカテゴリ別に列�
 
 ## 研究ドメイン (`research-domain`)
 
-- **[cold-eyes-isolation.md](cold-eyes-isolation.md)** — cold-eyes / 盲検 review を別 session に投げる前 / referee 版の原稿を用意する時 / review 結果の独立性を判定する時
+- **[cold-eyes-isolation.md](cold-eyes-isolation.md)** — cold-eyes / 盲検 review を別 session に投げる前 / referee 版の原稿を用意する時 / review 結果の独立性を判定する時 / 成果物の一部を見せない窓がある仕事で、 表や README を作る時
   - → **移設済 (2026-09-06)**: 正本は ai-collaboration/conventions/cold-eyes-isolation.md (汚染経路 7 口 / 封じた sandbox / spec に書いてよいこと / 審査文書の変種 / 受領後の汚染 grep)。 本 file は旧 anchor を保つ stub
 - **[collaborators.md](collaborators.md)** — 共同研究者 DB (collaborators.yaml) を作成・更新するとき
   - 共同研究者DB規約 (= 連絡先・所属に加え、native 表記は parts ごとの source と確度を持ち、発音は本人録音 / 母語話者録音 / 対象言語 TTS / IPA / 近似を区別。生成音声の一時 URL は正本に保存しない)
