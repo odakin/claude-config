@@ -13,6 +13,10 @@ INSPIRE の著者 record は自動の名寄せで作られるので、 1 人の�
       その record の論文のうち、 record に付いた著者の表記が --name のどれでもないもの (= 別人の候補) を並べ、
       record の合算を本人の表記で絞った検索式の件数・残った別人の候補の数・画面の URL を出す
       (--name は survey の「表記」 列から本人のものを選ぶ。 引用符つきの完全一致で引かれる)
+  python3 scripts/inspire-author-records.py overlap <論文の番号> <論文の番号> [<論文の番号> ...]
+      1 つめの論文と、 残りの論文のそれぞれの、 共通の著者を数える。 著者 record の番号が同じ人と、 姓と頭文字だけが同じ人を
+      別の欄に出す (後者は同姓の別人かもしれない)。 古い論文は record が割れているか付いていないことがあるので、
+      0 人は「見つからない」 で、 「重なりが無い」 の証明ではない (record の付いていない著者の数も出す)
   python3 scripts/inspire-author-records.py --selftest   # network なし
 
 exit: 0 = 完了 / 1 = 絞った式にも別人の候補が残る (check) / 2 = 引数・network の失敗
@@ -160,6 +164,37 @@ def cmd_check(recids, names, fetch=fetch_json):
     return 1 if left else 0
 
 
+def initial_key(name):
+    """'Doe, John A.' → ('doe', 'j')"""
+    last, _, first = name.partition(',')
+    letters = [c for c in first if c.isalpha()]
+    return last.strip().lower(), letters[0].lower() if letters else ''
+
+
+def overlap(a, b):
+    """2 つの著者の並び → (record の番号が同じ人の表記, 姓と頭文字だけが同じ人の表記, b のうち record の無い人の数)"""
+    recs = {recid_of(x) for x in a} - {None}
+    keys = {initial_key(x['full_name']) for x in a}
+    same = sorted({x['full_name'] for x in b if recid_of(x) in recs})
+    named = sorted({x['full_name'] for x in b if recid_of(x) not in recs and initial_key(x['full_name']) in keys})
+    return same, named, sum(recid_of(x) is None for x in b)
+
+
+def cmd_overlap(ids, fetch=fetch_json):
+    papers = []
+    for i in ids:
+        m = fetch(f'{API}/{i}?fields=titles.title,authors.full_name,authors.record')['metadata']
+        papers.append((i, (m.get('titles') or [{}])[0].get('title', ''), m.get('authors') or []))
+    i0, t0, a0 = papers[0]
+    print(f'基準 {i0} | {t0} | 著者 {len(a0)} (record なし {sum(recid_of(x) is None for x in a0)})')
+    for i, t, b in papers[1:]:
+        same, named, bare = overlap(a0, b)
+        print(f'{i} | {t} | 著者 {len(b)} (record なし {bare})')
+        print(f'  record が同じ {len(same)}: {"; ".join(same) or "見つからない"}')
+        print(f'  姓と頭文字だけが同じ {len(named)}: {"; ".join(named) or "-"}')
+    return 0
+
+
 def _selftest():
     def au(name, rec=None, bai=None, aff=None):
         a = {'full_name': name}
@@ -196,6 +231,12 @@ def _selftest():
     url = ui_url(q)
     assert url.startswith(UI + '?sort=mostrecent') and '%28authors.recid%3A111%20or%20' in url and '%22Doe%2C%20J.A.%22' in url, url
 
+    # 2 つの論文の著者の重なり: record が同じ人は表記が違っても数え、 名前だけの一致は別の欄に出す
+    A = [au('Doe, J.A.', 111), au('Roe, R.', 333), au('Poe, E.')]
+    B = [au('Doe, John Adam', 111), au('Roe, Rita', 999), au('Poe, Edgar'), au('Moe, M.', 5)]
+    assert overlap(A, B) == (['Doe, John Adam'], ['Poe, Edgar', 'Roe, Rita'], 1), overlap(A, B)
+    assert overlap(A, []) == ([], [], 0)
+
     # cmd_check の流れ (fetch を差し替え): 合算 = 4 件、 絞った式 = 本人の 3 件
     def fake_fetch(url):
         q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)['q'][0]
@@ -215,6 +256,8 @@ def main(argv):
         return _selftest()
     if len(argv) >= 2 and argv[0] == 'survey':
         return cmd_survey(' '.join(argv[1:]))
+    if len(argv) >= 3 and argv[0] == 'overlap' and all(x.isdigit() for x in argv[1:]):
+        return cmd_overlap(argv[1:])
     if len(argv) >= 2 and argv[0] == 'check':
         recids, names, rest = [], [], argv[1:]
         while rest:

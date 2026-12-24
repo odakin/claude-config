@@ -59,6 +59,7 @@ USAGE
     python3 lit-search.py arxiv-abstract 1810.07868
     python3 lit-search.py inspire 'abstracts.value:"cross section" and date > 2026-01-01' -n 25
     python3 lit-search.py --json inspire 'refersto:recid:<recid>' --all --abstract > citers.json   # 全件を手元で絞る
+    python3 lit-search.py inspire 'recid:<番号> or recid:<番号>' --detail --abstract               # 共同実験・実験・著者・所属・公開の file
     python3 lit-search.py --selftest            # network を使わない
     (礼儀として連絡先を名乗るなら環境変数 OPENALEX_MAILTO / CROSSREF_MAILTO = <address>。 既定は名乗らない)
 """
@@ -239,10 +240,15 @@ def arxiv_abstracts(xml):
     return out
 
 
-def inspire_url(query, n, page=1, abstract=False):
+DETAIL_FIELDS = ",control_number,collaborations,accelerator_experiments,authors.full_name,authors.affiliations,documents,report_numbers"
+
+
+def inspire_url(query, n, page=1, abstract=False, detail=False):
     fields = "titles,arxiv_eprints,earliest_date,publication_info,citation_count"
     if abstract:
         fields += ",abstracts"
+    if detail:
+        fields += DETAIL_FIELDS
     return f"{INSPIRE}?sort=mostrecent&size={n}&page={page}&fields={fields}&q={urllib.parse.quote(query)}"
 
 
@@ -281,6 +287,28 @@ def inspire_row(hit, abstract=False):
     if abstract:
         row["abstract"] = " ".join(x.get("value", "") for x in m.get("abstracts") or [])
     return row
+
+
+def inspire_detail(hit, authors=14, affiliations=10):
+    """1 件の詳しい欄: record の番号・共同実験・実験の名・著者 (先頭だけ) と人数・所属 (重複なし、 先頭だけ)・report 番号・公開の file の URL。"""
+    m = hit["metadata"]
+    au = m.get("authors") or []
+    aff = list(dict.fromkeys(f["value"] for x in au for f in x.get("affiliations") or [] if f.get("value")))
+    return {"recid": m.get("control_number"), "collaborations": [c["value"] for c in m.get("collaborations") or []],
+            "experiments": [str(e.get("legacy_name") or e.get("experiment")) for e in m.get("accelerator_experiments") or []],
+            "n_authors": len(au), "authors": [x["full_name"] for x in au[:authors]], "affiliations": aff[:affiliations],
+            "reports": [r["value"] for r in m.get("report_numbers") or []], "documents": [d["url"] for d in m.get("documents") or [] if d.get("url")]}
+
+
+def show_detail(total, rows):
+    print(f"# INSPIRE (新しい順): {total} 件のうち {len(rows)} 件")
+    for r in rows:
+        print(f"=== {r['recid']} | {r['id'] or '-'} | {r['year']} | {r['title']} | {r['venue']}")
+        for k, v in (("共同実験", r["collaborations"]), ("実験", r["experiments"]), (f"著者 {r['n_authors']}", r["authors"]), ("所属", r["affiliations"]), ("report", r["reports"]), ("file", r["documents"])):
+            if v:
+                print(f"  {k}: {'; '.join(v)}")
+        if r.get("abstract"):
+            print(f"  要旨: {re.sub(r'</?[a-zA-Z][^<>]{0,80}>', '', r['abstract'])}")
 
 
 def inspire_all(get, query, abstract=False, size=100):
@@ -400,9 +428,12 @@ def run(a):
             if a.all:
                 total, rows = inspire_all(c.get, a.query, a.abstract)
             else:
-                d = c.get(inspire_url(a.query, a.n, abstract=a.abstract))
-                total, rows = d["hits"]["total"], [inspire_row(h, a.abstract) for h in d["hits"]["hits"]]
-            show(total, rows, a.json, "INSPIRE (新しい順)")
+                d = c.get(inspire_url(a.query, a.n, abstract=a.abstract, detail=a.detail))
+                total, rows = d["hits"]["total"], [inspire_row(h, a.abstract) | (inspire_detail(h) if a.detail else {}) for h in d["hits"]["hits"]]
+            if a.detail and not a.json:
+                show_detail(total, rows)
+            else:
+                show(total, rows, a.json, "INSPIRE (新しい順)")
     except HttpError as e:
         sys.exit(f"{e} — リトライしない。 429 なら鍵なしの利用の制限 (その source を止めて検索ログに書く)")
 
@@ -432,6 +463,11 @@ def selftest():
                                   "publication_info": [{"journal_title": "J.Test", "journal_volume": "9"}]}})
     assert r == {"year": "2026-01-02", "id": "2601.00001", "title": "A title", "venue": "J.Test 9", "cited": 4}, r
     assert inspire_row({"metadata": {}})["id"] is None, "欠けた欄で落ちる"
+    assert "accelerator_experiments" in inspire_url("x", 3, detail=True) and "accelerator_experiments" not in inspire_url("x", 3)
+    dt = inspire_detail({"metadata": {"control_number": 7, "collaborations": [{"value": "ABC"}], "accelerator_experiments": [{"legacy_name": "LAB-E-1"}], "documents": [{"url": "https://example.test/a.pdf"}],
+                                      "authors": [{"full_name": "Doe, J.", "affiliations": [{"value": "U X"}]}, {"full_name": "Roe, R.", "affiliations": [{"value": "U X"}, {"value": "U Y"}]}]}}, authors=1)
+    assert dt["recid"] == 7 and dt["experiments"] == ["LAB-E-1"] and dt["n_authors"] == 2 and dt["authors"] == ["Doe, J."] and dt["affiliations"] == ["U X", "U Y"], dt
+    assert inspire_detail({"metadata": {}})["n_authors"] == 0, "欠けた欄で落ちる (detail)"
     assert rewrite_refersto("refersto:arxiv:2606.23418 and t x", {"2606.23418": 7}) == "refersto:recid:7 and t x"
     assert rewrite_refersto("refersto:eprint:2606.23418v1", {"2606.23418": 7}) == "refersto:recid:7", "版つき・eprint の形"
     assert rewrite_refersto("refersto: arxiv:hep-th/0507253", {"hep-th/0507253": 9}) == "refersto:recid:9", "旧形式の id"
@@ -523,7 +559,10 @@ def main(argv=None):
     p.add_argument("-n", type=int, default=25)
     p.add_argument("--all", action="store_true", help="全件を頁送りで取る (-n を無視)。 被引用の全件を手元で絞るとき")
     p.add_argument("--abstract", action="store_true", help="要旨も取る (--json の abstract 欄)")
+    p.add_argument("--detail", action="store_true", help="共同実験・実験の名・著者・所属・公開の file も出す。 番号で引くなら query = 'recid:<番号> or recid:<番号>'")
     a = ap.parse_args(argv)
+    if a.cmd == "inspire" and a.detail and a.all:
+        ap.error("--detail は --all と一緒に使えない (件数が多いと応答が大きすぎる)。 -n で絞る")
     if a.selftest:
         selftest()
         return

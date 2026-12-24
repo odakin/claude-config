@@ -141,9 +141,27 @@ def grep_lines(lines: list[str], pattern: str | None, context: int) -> list[str]
     return [lines[i] for i in sorted(keep)]
 
 
+def joined_hits(lines: list[str], pattern: str, width: int, limit: int = 20) -> list[str]:
+    """行を 1 本につないでから pattern に当たる所の前後 width 字を出す。 語句が行をまたぐ頁や、 字の間で行が切れる PDF 用。
+    つないでも当たらなければ、 空白を全部落とした文字列にも当てる (印 = 「空白なし」。 pattern の空白も落とす)"""
+    out: list[str] = []
+    text = re.sub(r"\s+", " ", " ".join(lines))
+    for mark, t, rx in (("", text, pattern), ("空白なし ", re.sub(r"\s+", "", text), re.sub(r"\\s[+*]?|\s+", "", pattern))):
+        last = -1
+        for m in re.finditer(rx, t) if rx else ():
+            if m.start() < last or len(out) >= limit:                       # 前の切り出しに入っている当たりは数えない
+                continue
+            page = re.findall(r"---\s*p\.?\s*(\d+)\s*---", t[: m.start()])
+            out.append(f"* {mark}{'p.' + page[-1] + ' ' if page else ''}{t[max(0, m.start() - width): m.end() + width]}")
+            last = m.end() + width
+        if out:
+            break
+    return out
+
+
 def render(res: dict, args, out: list[str], label: str = "") -> None:
     out.append(f"##### {label}{res['src']} ({res['kind']}, {len(res['raw'])} bytes)")
-    out.extend(grep_lines(res["lines"], args.grep, args.context))
+    out.extend(joined_hits(res["lines"], args.grep, args.join) if args.join else grep_lines(res["lines"], args.grep, args.context))
     if res["comments"]:
         out.append(f"(HTML の comment {len(res['comments'])} 個は画面に出ないので除いた"
                    + (")" if args.comments else "。 中身 = --comments)"))
@@ -193,6 +211,10 @@ def selftest() -> int:
     check("comment reported separately", any("1999年" in c for c in res["frames"][1]["comments"]))
     check("script dropped", not any("x=1" in ln for ln in mlines))
     check("grep with context", grep_lines(["a", "募集期間 X", "b", "c"], "募集期間", 1) == ["a", "募集期間 X", "b"])
+    split = ["--- p.3 ---", "the quoted", "phrase runs", "over lines", "--- p.4 ---", "t h e l a s t"]
+    check("join: a phrase over a line break, with its page", joined_hits(split, r"quoted phrase", 4) == ["* p.3 the quoted phrase run"])
+    check("join: letters split by blanks", joined_hits(split, r"the last", 0) == ["* 空白なし p.4 thelast"])
+    check("join: line grep misses it (control)", grep_lines(split, r"quoted phrase", 0) == [])
     check("pdf magic detected", is_pdf(b"%PDF-1.7 ...", "application/octet-stream"))
     print(f"\nOK: {fails} failure(s)" if fails == 0 else f"\nNG: {fails} failure(s)")
     return 0 if fails == 0 else 1
@@ -203,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("src", nargs="*", help="URL か手元の HTML / PDF")
     ap.add_argument("--grep", help="この正規表現に当たる行だけを出す")
     ap.add_argument("--context", type=int, default=1, help="--grep の前後の行数 (既定 1)")
+    ap.add_argument("--join", type=int, metavar="N", help="--grep を、 行をつないだ文に当てて前後 N 字を出す (行をまたぐ語句・字の間で行が切れる PDF)")
     ap.add_argument("--comments", action="store_true", help="落とした HTML の comment の中身も出す")
     ap.add_argument("--no-frames", action="store_true", help="frameset / iframe の中身の頁を辿らない")
     ap.add_argument("--save", metavar="DIR", help="取った原物を DIR に保存して sha256 を出す")
@@ -212,6 +235,8 @@ def main(argv: list[str] | None = None) -> int:
         return selftest()
     if not args.src:
         ap.error("URL か file を 1 つ以上")
+    if args.join and not args.grep:
+        ap.error("--join は --grep と一緒に使う")
     rc = 0
     for src in args.src:
         out: list[str] = []

@@ -19,6 +19,7 @@ WebSearch の result block 末尾に付く自然言語 summary は検索エン�
 - 複数の異なる値が出てきたら最新の公式 source を優先
 - ヒットしたリンクのうち最も authoritative なもの (組織の公式 domain 等) を優先
 - 結果に並ぶリンクが summary の文の出どころとは限らない。 出典に挙げるのは、 開いて、 題や ISBN などの識別子と、 支える文がそこに在るのを見たものだけ (実測: 本の紹介を検索した結果に同じ著者の別の本の頁が混ざり、 開かずに出典として挙げた)
+- **summary の「確認できない」「見当たらない」 も推測で、 無いことの根拠にならない** — 出典の本文にはっきり書いてあることがある (実測)。 在るかは、 出典の頁を開いて語で引いて決める
 
 ### 典型パターン
 
@@ -37,6 +38,10 @@ WebFetch は取った page を小さなモデルに渡し、 prompt への答え
 - **古い文字コード** (EUC-JP / Shift_JIS) — header か `<meta charset>` で decode する (実装は [`scripts/web-page-watch.py`](../scripts/web-page-watch.py) と共通)
 
 <a id="html-table-one-cell-per-line"></a>**HTML の表は、 道具の出力では 1 欄が 1 行になる。** 値を `--grep` で拾うと行の見出しが落ち、 値だけが並ぶ = 並びから行を推すと、 1 行ずれた対応を記録に書く (実測: 書いた後に表の全体を読み直して直した)。 表の題から次の本文までを続けて読み、 列の数で行に区切ってから写す。 論文の HTML 版の数式の欄は、 画面の字と LaTeX が続けて出る (`1.2−0.3+0.41.2^{+0.4}_{-0.3}` の形) = 上下の誤差は LaTeX の側で読む。
+
+<a id="phrase-over-line-breaks"></a>**語句が行をまたぐ頁と、 字の間で行が切れる PDF では、 `--grep` が在る語句に当たらない。** `--join 200` を付けると、 行をつないだ文に当てて前後 200 字を出す (それでも当たらなければ空白を全部落として当てる)。 0 件を「書いていない」 と読む前に 1 回回す。
+
+<a id="evidence-quotes-check"></a>**根拠の URL と引いた語句を並べた記録は、 目で確かめずに回す** = [`scripts/check-evidence-quotes.py`](../scripts/check-evidence-quotes.py) `<記録.json>` (頁が開くかと、 語句が原文に在るか。 語句が判定を支えるかは見ない)。 自分で照らす code を書くときは、 取った text に `<[^>]+>` を当ててタグを落とさない = PDF や OCR の text にある裸の不等号から次の `>` までの長い範囲が消え、 在る語句が「見つからない」 になる (実測)。 タグの頭の字と長さを絞る。
 
 公開の Google Drive に置かれた PDF (著者の頁から link された目次・正誤表など) も、 `python3 scripts/page-text.py 'https://drive.google.com/uc?export=download&id=<file の id>'` で file を残さずに text で読める (id = 共有 link の `/file/d/` の後ろ。 実測: 数十 KB から 3 MB の PDF 6 本。 同じ link の `/view` を WebFetch で開くと、 読み込み中の画面しか返らなかった)。
 
