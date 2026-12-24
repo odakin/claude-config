@@ -204,6 +204,7 @@
 - **[detached_commit.mutants.json](detached_commit.mutants.json)** — lib/detached_commit.py の selftest のうち、 hook に見せる index を実 index の写しから作る段の foil に歯があることを確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[diff-form-docx.py](diff-form-docx.py)** — 様式 docx の記入ミスを blank diff で検出（ラベル欄上書き/見出し消失/段落の増加/足した欧文の font/Word で描いた頁数と様式の字のずれ=HARD・空の箇条書き/全空 labeled 列=surface、描けなければ exit 3 = 見た目は未確認、--selftest 内蔵、office-automation.md#diff-form-docx-detection）
 - **[diff-form-pptx.py](diff-form-pptx.py)** — 様式 pptx の記入を配布の様式と比べる（図形の消失・増加・移動 / 記入欄でない字の変化 / 表の見出しの変化 / 様式の例・ガイドの字の消し残し / 決まっていない印の残り、--selftest 内蔵、office-automation.md#diff-form-pptx-detection）
+- **[diff-form-versions.py](diff-form-versions.py)** — 配布の様式 (空の xlsx / xlsm) が差し替わったとき、 前の版と今の版の違い (値・動いた行・結合・寸法・印刷設定・入力規則・checkbox・マクロの文) を並べる
 - **[diff-form-xlsx.py](diff-form-xlsx.py)** — 様式 xlsx の label 上書き (= 様式改変) を雛形 diff で検出（office-automation.md#diff-form-xlsx-detection）
 - **[discord-board-bridge.py](discord-board-bridge.py)** — Discord ⇄ agent-board bridge engine (決定的 tick、 LLM 不使用、 config 駆動)。
 - **[discord-member-lookup.py](discord-member-lookup.py)** — 取得済みの Discord message log (JSON) から、名前でメンバーの user ID を根拠つきで引く（本人の自己紹介 / 他人の mention / ユーザー名一致の 3 段）。 --selftest 内蔵。 conventions/discord-bot.md#group-call-mentions
@@ -253,6 +254,7 @@
 - **[gmail-mcp-install-runtime-links.sh](gmail-mcp-install-runtime-links.sh)** — ~/.gmail-mcp/ の runtime credential を config repo canonical への symlink に張り替える冪等エンジン (generic、 layer 1 が実行実体。 runbook = conventions/gmail-mcp-multiaccount.md)
 - **[gmail-mcp-reauth.sh](gmail-mcp-reauth.sh)** — 多アカウント Gmail MCP の OAuth (再)認証エンジン (generic、 layer 1 が実行実体。 runbook = conventions/gmail-mcp-multiaccount.md)
 - **[google-form-outline.py](google-form-outline.py)** — 届いた Google フォームの全ページの設問・選択肢・分岐・中のリンクを、 答えを入れずに 1 回の GET で読む (標準ライブラリだけで動く)
+- **[google-site-embeds.js](google-site-embeds.js)** — 公開された Google サイトの全ページをたどり、 埋め込まれた・リンクされた Drive の file / フォルダの id とフォームの URL を一覧にする (読むだけ。 browser の tab の中で走らせる)
 - **[gpt_measurements.py](gpt_measurements.py)** — [forwarder → ai-collaboration/scripts/gpt_measurements.py]
 - **[grep-long-lines.py](grep-long-lines.py)** — 1 行が数千字の文書 (箇条 1 つ・表の 1 行に規則が全部入った規約など) から、 語の前後だけを「file:行:字の位置」 付きで出す。 同じ行の該当を全部出し、 読めなかった file と件数も言う (`grep … | cut -c1-N` は行の頭だけを残し、 後ろの該当を黙って落とす)。--selftest 内蔵
 - **[guard-review-compare.py](guard-review-compare.py)** — Compare a selected historical engine with the worktree engine: hook path (explicit files / dir) and pre-commit path, N new files.

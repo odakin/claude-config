@@ -79,6 +79,7 @@ summary: Office ファイル (Excel/Word/PDF/PowerPoint) ハンドリング**入
 
 | script | 用途 / 機構正本 |
 |---|---|
+| [`diff-form-versions.py`](../scripts/diff-form-versions.py) | 配布元の様式 (空の雛形) が差し替わったとき、 前の版と今の版の差 (値・動いた行・結合・寸法・印刷設定・checkbox・マクロの文) を並べ、 お手本の番地が変わったかを言う → [`form-case-pipeline.md#template-revision-diff`](form-case-pipeline.md#template-revision-diff) |
 | [`diff-form-xlsx.py`](../scripts/diff-form-xlsx.py) | 様式 xlsx の label 上書き (= 様式改変) を雛形 diff で検出 (`LABEL_OVERWRITE=exit1`)。 fill 後必ず実行 → [`#diff-form-xlsx-detection`](office-automation.md#diff-form-xlsx-detection) |
 | [`diff-form-pptx.py`](../scripts/diff-form-pptx.py) | 様式 pptx の記入を配布の様式と比べる (図形の消失・移動、 見出しの上書き、 例の字・決まっていない印の残り = exit 1)。 `--selftest` 内蔵 → [`#diff-form-pptx-detection`](office-automation.md#diff-form-pptx-detection) |
 | [`diff-form-docx.py`](../scripts/diff-form-docx.py) | 様式 docx の記入ミスを blank diff で検出 (ラベル欄上書き / 見出し消失 = HARD、 空の箇条書き / 全空 labeled 列 = surface)。 `--selftest` 内蔵 → [`#diff-form-docx-detection`](office-automation.md#diff-form-docx-detection)。 段落の増加 (自己終了の空段落を数える)・足した run の欧文の font・Word で描いた頁数と様式の字のずれ・紙の新しい font も HARD、 描けなければ exit 3 (= 見た目は未確認)、 描画つきで通った file を記録し `--receipt-status` が答える |

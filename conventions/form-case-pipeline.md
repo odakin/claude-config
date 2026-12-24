@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: 同じ様式 (申請書・請求書・届) を人や回ごとに何度も出す作業を仕組みにするとき + 提出した書類を新しい書類の base にしてしまう / 提出済みの file を黙って上書きする事故を止めたいとき + 同じ規則が手順書・案件メモ・README に書き写されて食い違うのを止めたいとき + 様式の一部の頁だけを作り直したいとき
+when: 同じ様式 (申請書・請求書・届) を人や回ごとに何度も出す作業を仕組みにするとき + 提出した書類を新しい書類の base にしてしまう / 提出済みの file を黙って上書きする事故を止めたいとき + 同じ規則が手順書・案件メモ・README に書き写されて食い違うのを止めたいとき + 様式の一部の頁だけを作り直したいとき + 配布元の様式 (雛形) が差し替わったとき (#template-revision-diff)
 category: office
 summary: 様式の案件 pipeline (formcase) の規約 — 規則の home は 1 つ + 他は生成 view / 提出状態を案件ごとの data (document → group → issue) に持つ / 凍結は content-addressed (sha256 + 書式 fingerprint) / 紙と記録の関係を field で持つ / 出力を書く前に gate。 engine = scripts/formcase/ (汎用)、 様式と案件は呼び元の repo。 導入手順と限界 (言い換えは lint の外 / fingerprint の射程 / 字の切れ gate の死角) つき
 -->
@@ -419,6 +419,15 @@ label の組に挟まれた帯の中の水平の罫線・同じ label の二重�
 - **印** = control 自身の ✓ は紙では読めない (立体の箱 = raster の数 px の灰色 / 平らな箱 〔ctrlProp の `noThreeD`〕 = Excel が vector で描く箱の内側の短い細線 2 本、 どちらも実測) ので、 build は照合の前に、 印の入った箱の外枠の内側を白で塗って太い黒の ✓ を PDF の vector で重ねる ([`check-form-static-text.py`](../scripts/check-form-static-text.py) `--mark-checked` = `fidelity.mark_boxes`、 print / 確認用 / 当事者に渡す版の全部に載る)。 描き方 = ✓ は開いた折れ線 2 本 (描画 library の既定で閉じると三角になり、 黒の面積比は形を見ないので照合を通る = 実測) / 重ねるのは辺が 3 本以上の画像 (箱の形) だけ = 印影のように辺が無く内側が濃い画像には重ねない (実測: 印影の内側を白で塗って ✓ を描いた) / 箱の外枠は画像の SMask (透明の余白) から取り、 透明は紙 (白) として読む (alpha を落とすと余白が黒に見え、 透明を 0 で保存した画像は 4 辺の箱に見える = 実測)。
 - **照合** = 4 段: ① 記入内容 gate が `checked` を spec (と案件の上書き) と照合する (anchor に箱が無ければ 雛形が spec と違う = 止める) ② build が出力の箱を数え (画像の箱 = 画素で `box_pixels` = 4 辺の濃い帯が辺、 内側の濃い画素が印 / 平らな箱 = vector の細い枠の小さな正方形 `_vector_boxes`、 内側の別の path が印)、 「印のある箱の数」 と「紙で読める印の数」 (箱の内側を render した黒の面積比 `box_ink` ≥ `INK_READABLE`) の両方を on の数 (案件の上書きを当てた数) と比べ、 違えば止める (`--expect-checked`。 素刷りが無くても出力の箱は数え、 素刷りがある時は素刷りの箱の位置に在るものだけを箱に数える = 印影・図などの小さい画像を箱にしない。 期待を置くのは spec に箱の entry があるか雛形のその sheet に form control がある sheet だけ = 箱の無い sheet の塗りの小さな正方形の画像を「印のある箱」 と数えて止めない、 実測) ③ 辺が欠けた箱は、 素刷りにも欠ければ雛形自身の欠陥 (⚪、 `bind` で 1 回見る類)、 出力だけ欠ければ ⚠️ ④ 画像の置き場の写像は画像の中の箱の移動を見ないので、 置き場から見た箱の上端・左端の offset を素刷りと比べ、 0.5pt を超えれば止める (`box_shifts`、 対応づけは同じ label の写像で = 行が伸びて箱ごと下がるのは正常)。
 - Excel の描画の一般形と、 検出器を書く側の罠 (`get_images` は同じ bitmap を畳む / SMask) = [`office-automation.md#excel-form-control-render`](office-automation.md#excel-form-control-render)。 描いた印は数値の検査が通っても形を crop で見る = [`multi-session-coordination.md#review-handoff`](multi-session-coordination.md#review-handoff) の受け手 7。
+
+### <a id="template-revision-diff"></a>雛形が差し替わったとき — 差を道具で並べ、 使っている欄が変わったかで分ける
+
+1. **差を並べる**: [`scripts/diff-form-versions.py`](../scripts/diff-form-versions.py) `前の版 今の版 --mentioned-in <お手本の file>` = 値・動いた行・結合・寸法・印刷設定・入力規則・checkbox・マクロの文。
+   お手本に出てくる番地のうち変わったものに ★ が付く (終了値 3)。 目で 2 つの file を見比べない = 行が 1 つ入っただけで下の番地が全部ずれ、 見た目では気づかない
+2. **使っている欄が 1 つも変わっていない** → 雛形の向き先だけを替える。 **変わっている** → お手本の番地を直し、 `bind` → 架空の案件で記入 → 刷って見る (T 段の停止はここで解ける)
+3. **マクロ付きの様式は、 マクロの文が同じかまで見る** (道具は文を取り出して比べるだけで、 動かさない)。 文が変わっていたら、 何をするマクロかを読むまで開かない
+4. **前の版を消さない・同じ名前で上書きしない**: 組み途中の案件と、 前の版を名前で開く作成 script が残っている。 今の版は取得日を付けた別の名前で置くか、 前の版のお手本を別の id に分ける
+5. 差し替わりに気づく側 = [`machine-route-first.md#copies-go-stale`](machine-route-first.md#copies-go-stale)。 今の版だけを受け付ける配布元なら、 刷る直前にも照らす
 
 ### 14.3 記入欄の宣言 (= 人が番地を書かない)
 
