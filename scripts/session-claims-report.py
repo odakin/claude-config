@@ -54,7 +54,7 @@ HAND = (r"(手で(?!は|も|\s*(?:打|叩|回|起こ|起動|写|付|足|組|貼|
 CHECK = r"(一致|再現|確か|確認|検算|照合|再導出|平方完成|verif|reproduc|check|agree)"
 INDEP = r"(独立検査|独立に再現|独立に再導出|独立の検算|independent(?:ly)?\s+(?:check|re-?deriv|verif))"
 EVIDENCE = r"(\.py\b|\.wls\b|\.nb\b|\.ipynb\b|\.m\b|script|スクリプト)"
-DEFER = r"(次に[^。\n]{0,30}?(とき|時|際)|(?<![前最午])(?<!前と)後で(?!す(?![るれ])|しょう)|あとで|次回|そのうち(?!\s*\d|の)|いずれ(?![もか])|(?<![<>=*]\s)(?<![\])]\s-\s)(?<!['\"|])\blater\b(?!['\"|\[]|\s*=)|next time)"
+DEFER = r"(次に[^。\n]{0,30}?(とき|時|際)|(?<![前最午])(?<!前と)後で(?!す(?![るれ])|しょう)|あとで|次回|そのうち(?!\s*\d|の)|いずれ(?![もか])|(?<![<>=*]\s)(?<![\])]\s-\s)(?<!['\"|])(?<!\w\.)\blater\b(?!['\"|\[]|\s*=)(?!\s+(?:value|error|edition|measurement)s?\b)|next time)"
 CARRIER = r"(\b20\d\d-\d\d-\d\d-[a-z0-9-]+|plan|TODO|掲示板|thread|request|期限|deadline|carrier)"
 
 A1_RE = re.compile(HAND + r".*" + CHECK + "|" + CHECK + r".*" + HAND, re.I)
@@ -205,6 +205,9 @@ def selftest():
         ("t27", "a.py", "ok = abs(mean[hit] - later) <= 2 * se[hit]"),
         ("t28", "Bash", "grep -n -E 'histor|later|subsequent' a.txt"),
         ("t29", "返事", "I will fix the caption later."),   # 英文の later は拾い続ける
+        ("t35", "a.py", "# no later value is read here"),   # 「後の値」 の名は先送りでない
+        ("t37", "a.py", "d = z * sL * w.later)"),           # 属性の名は先送りでない
+        ("t36", "返事", "The later editions are checked later."),   # 同じ文の先送りの later は拾う
         ("t31", "返事", "数は手で打たず、 script の出力と照合する"),      # 手の操作は検算でない
         ("t32", "返事", "締めの確認を手で回します"),
         ("t33", "返事", "係数は手で確かめて一致した"),                      # 手の検算は拾い続ける
@@ -213,7 +216,7 @@ def selftest():
     ]
     got = sorted((k[:2], ts) for k, ts, _w, _l in scan(items))
     expect("findings", got, [("A1", "t1"), ("A1", "t33"), ("A1", "t34"), ("A2", "t1"), ("A2", "t6"), ("B ", "t22"), ("B ", "t24"), ("B ", "t29"),
-                             ("B ", "t3"), ("B ", "t30"), ("B ", "t8"),
+                             ("B ", "t3"), ("B ", "t30"), ("B ", "t36"), ("B ", "t8"),
                              ("C ", "t10"), ("C ", "t11"), ("C ", "t13"), ("C ", "t15"), ("C ", "t18")])
     # end to end on a synthetic transcript
     with tempfile.TemporaryDirectory() as d:
