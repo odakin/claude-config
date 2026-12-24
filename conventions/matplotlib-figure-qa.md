@@ -232,6 +232,12 @@ matplotlib の mathtext は LaTeX の部分集合で、 `\tfrac` のような命
 図の文字列に書くと、 描画の時点 (`tight_layout()` / `savefig()`) で `ValueError` (`ParseFatalException: Unknown symbol: \tfrac`) で落ちる (実測)。
 `\frac{3}{2}` か `3/2` に書き換える。 本文の TeX と同じ macro で図の文字を書きたいなら `rcParams["text.usetex"] = True` で TeX に描かせる (TeX の install が要る)。
 
+## <a id="missing-glyph-fallback"></a>日本語の font に無い字 (上付きの + と − など) が豆腐になる
+
+`UserWarning: Glyph 8314 (\N{SUPERSCRIPT PLUS SIGN}) missing from font(s) Hiragino Sans.` の類は警告だけで、 図は四角 (豆腐) のまま書き出される。
+macOS のヒラギノ角ゴには、 上付きの ⁺ (U+207A) と ⁻ (U+207B) が無い。 ⁰・下付きの数字・± は出る (実測)。
+`rcParams["font.family"] = ["Hiragino Sans", "DejaVu Sans"]` と並べると、 無い字だけ後ろの font で描かれる (matplotlib 3.6 以降、 PNG と PDF の両方で実測)。 書き出しの警告を捨てずに読み、 描いた図を開いて見る。
+
 ## <a id="short-video-from-frames"></a>matplotlib の絵を並べて短い動画 (数十秒の紹介・タイトル映像) を作る
 
 - **経路**: figure を 1920×1080 (`figsize=(19.2, 10.8), dpi=100`) で 1 枚ずつ描き、 `fig.canvas.buffer_rgba()` の bytes を ffmpeg の標準入力 (`-f rawvideo -pix_fmt rgba -s 1920x1080 -r 30 -i -`) に流して、 `-c:v libx264 -pix_fmt yuv420p -movflags +faststart` で書く (`yuv420p` = 標準の player がそのまま開く)。 PNG を書かないので速い (実測: 30 秒 900 枚が数十秒〜1 分)。 matplotlib の animation の仕組みを経由せずに書ける
