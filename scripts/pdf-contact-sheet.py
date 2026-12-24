@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pdf-contact-sheet.py — PDF の頁 (スライド・図・走査した頁) を縮小して 1 枚の一覧 PNG に並べ、 一覧の座標で元の頁を拡大する。 --selftest 内蔵。
+"""pdf-contact-sheet.py — PDF の頁 (スライド・図・走査した頁) を縮小して 1 枚の一覧 PNG に並べ、 一覧の座標で元の頁を拡大する。 何本もの PDF の範囲を札つきで縦に並べる (--stack)。 --selftest 内蔵。
 
 用途: スライドや図を組み直すたびに「全頁を一度に目で見る」 (beamer-slides.md §9 の視覚 QA ループ)。
 1 頁ずつ画像にして開くと、 頁をまたぐ揃い (題の行数・余白・色の配分) と、 どの頁がはみ出したかが一度に見えない。
@@ -14,12 +14,15 @@
   pdf-contact-sheet.py figures/*.pdf --cols 4
   pdf-contact-sheet.py --selftest
   pdf-contact-sheet.py scan.pdf --pages 12-14 --trim --width 1950
+  pdf-contact-sheet.py --stack 'ed1.pdf|75|0,0.1,0.5,0.4' --stack 'ed2.pdf|88|0,0.3,0.5,0.6' [--scale 2.5] --out compare.png
   pdf-contact-sheet.py scan.pdf --pages 12-14 --trim --width 1950 --zoom 660,300,980,420 [--zoom …] [--scale 4]
 走査した頁 (文字の層が無い) の表を読むとき:
 - --trim = 頁ごとに余白を切り、 残りを枠の幅に揃える (同じ幅でも字が大きく出る)。 端の小さい汚れは余白と見る。
 - --zoom X0,Y0,X1,Y1 = 一覧の画像の上で測った px の範囲を、 元の頁から --scale 倍で描き直す (範囲の中心が入る枠の頁)。
   一覧を作ったときと同じ頁・--cols・--width・--trim を付けて打つ = 座標の換算を道具がする。
   一覧の幅は、 表示で縮小されない大きさにする (縮小された表示の上で測った座標は合わない)。
+- --stack 'FILE|頁|X0,Y0,X1,Y1' (何度でも) = 何本もの PDF から範囲を 1 つずつ切り、 出どころの札 (file 名・頁・範囲) を付けて縦に並べる
+  (同じ節の版ごとの違い・行の数を 1 枚で見る)。 範囲は頁の幅と高さを 1 とした割合。 倍率は --scale (72 dpi に対して、 --stack の既定 2.5)。
 - 回転の印 (/Rotate) のある頁は --trim・--zoom では止める (座標の向きを確かめていない)。
 --out の既定 = 一時 dir の `pdf-contact-sheet/<1 つめの名前>.png` (repo の中に画像を残さない = 中身の入った画像が commit に紛れない)。
 --pages は 1 つの PDF を渡したときだけ効く。 OS: macOS / Linux / Windows (PyMuPDF だけ)。
@@ -157,6 +160,44 @@ def zoom(items: list[tuple[str, int]], cols: int, width: int, box: tuple[float, 
     raise ValueError(f"--zoom {box} の中心がどの頁の枠にも入らない")
 
 
+def parse_region(spec: str) -> tuple[str, int, tuple[float, ...]]:
+    """'FILE|頁|X0,Y0,X1,Y1' → (path, 0 始まりの頁, 割合の範囲)。"""
+    parts = spec.rsplit("|", 2)
+    if len(parts) != 3:
+        raise ValueError(f"--stack は 'FILE|頁|X0,Y0,X1,Y1': {spec!r}")
+    box = tuple(float(v) for v in parts[2].split(","))
+    if len(box) != 4 or not (0 <= box[0] < box[2] <= 1 and 0 <= box[1] < box[3] <= 1):
+        raise ValueError(f"--stack の範囲は 0〜1 の割合で X0<X1、 Y0<Y1: {spec!r}")
+    return parts[0], int(parts[1]) - 1, box
+
+
+def stack(regions: list[tuple[str, int, tuple[float, ...]]], scale: float = 2.5, gap: int = 6) -> "fitz.Pixmap":
+    """範囲を 1 つずつ切り、 札を上に付けて縦に並べた Pixmap。"""
+    tiles = []
+    for path, pno, (x0, y0, x1, y1) in regions:
+        with fitz.open(path) as d:
+            if not 0 <= pno < d.page_count:
+                raise ValueError(f"{path} に {pno + 1} 頁は無い (1..{d.page_count})")
+            r = d[pno].rect
+            clip = fitz.Rect(r.x0 + x0 * r.width, r.y0 + y0 * r.height, r.x0 + x1 * r.width, r.y0 + y1 * r.height)
+            pix = d[pno].get_pixmap(matrix=fitz.Matrix(scale, scale), clip=clip, colorspace=fitz.csRGB, alpha=False)
+        with fitz.open() as d:
+            tag = d.new_page(width=max(pix.width, 200), height=16)
+            tag.draw_rect(tag.rect, color=None, fill=(1, 0.95, 0.7))
+            text = f"p{pno + 1}  {x0:g},{y0:g},{x1:g},{y1:g}  {Path(path).stem}"  # 長い名が切れても頁と範囲は残る順
+            tag.insert_text((4, 12), text, fontsize=10, fontname="helv" if text.isascii() else "japan")
+            tiles += [tag.get_pixmap(alpha=False), pix]
+    out = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, max(t.width for t in tiles),
+                                             sum(t.height for t in tiles) + gap * (len(regions) - 1)), False)
+    out.clear_with(160)
+    y = 0
+    for k, t in enumerate(tiles):
+        t.set_origin(0, y)
+        out.copy(t, t.irect)
+        y += t.height + (gap if k % 2 else 0)
+    return out
+
+
 def selftest() -> int:
     fails = []
 
@@ -242,6 +283,19 @@ def selftest() -> int:
             check(False, "回転の印のある頁は止める")
         except ValueError:
             check(True, "回転の印のある頁は止める")
+        # 範囲を縦に並べる: 色の分かっている頁から、 順・大きさ・割合の座標を見る
+        st = stack([(str(src), 0, (0, 0, 0.5, 1)), (str(sc), 0, (0.45, 0.45, 0.55, 0.6))], scale=2, gap=6)
+        check((st.width, st.height) == (200, 16 + 180 + 6 + 16 + 120), "--stack の幅は広い方、 高さは札 + 範囲 + 隙間の和")
+        check(st.pixel(10, 100)[:3] == (255, 0, 0) and st.pixel(180, 100)[:3] == (160, 160, 160), "--stack の 1 つめは上、 右の余りは灰色")
+        check(st.pixel(30, 218 + 60)[:3] == (255, 0, 0) and st.pixel(5, 218 + 20)[0] in (127, 128),
+              "--stack の範囲は頁の幅と高さの割合")
+        for name, bad in (("割合の外", f"{sc}|1|0,0,1.2,1"), ("向きが逆", f"{sc}|1|0.5,0,0.2,1"), ("区切りが足りない", f"{sc}|0,0,1,1"),
+                          ("無い頁", f"{sc}|3|0,0,1,1"), ("0 頁", f"{sc}|0|0,0,1,1")):
+            try:
+                stack([parse_region(bad)])
+                check(False, f"--stack の{name}は止める")
+            except ValueError:
+                check(True, f"--stack の{name}は止める")
         try:
             hex_rgb("#12345")
             check(False, "色の形が違えば止める")
@@ -261,12 +315,23 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--labels", action="store_true", help="枠の左上に通し番号を入れる")
     ap.add_argument("--trim", action="store_true", help="頁ごとに余白を切って枠の幅に揃える (走査した頁向け)")
     ap.add_argument("--zoom", action="append", metavar="X0,Y0,X1,Y1", help="一覧の上の px の範囲を元の頁から拡大して描く (何度でも)")
-    ap.add_argument("--scale", type=float, default=4.0, help="--zoom の倍率 (一覧の px に対して)")
+    ap.add_argument("--stack", action="append", metavar="FILE|PAGE|X0,Y0,X1,Y1", help="頁の割合の範囲を札つきで縦に並べる (何度でも)")
+    ap.add_argument("--scale", type=float, help="--zoom の倍率 (一覧の px に対して、 既定 4) / --stack の倍率 (72 dpi に対して、 既定 2.5)")
     ap.add_argument("--out", help="PNG の path (既定 = 一時 dir の pdf-contact-sheet/<名前>.png)")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args(argv)
     if args.selftest:
         return selftest()
+    if args.stack:
+        if args.pdfs or args.zoom:
+            ap.error("--stack は範囲ごとに FILE を書く (PDF の引数・--zoom と一緒に使わない)")
+        regions = [parse_region(s) for s in args.stack]
+        out = Path(args.out) if args.out else Path(tempfile.gettempdir()) / "pdf-contact-sheet" / (Path(regions[0][0]).stem + "_stack.png")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        pix = stack(regions, scale=args.scale or 2.5)
+        pix.save(str(out))
+        print(f"{out}  ({len(regions)} 範囲、 {pix.width}x{pix.height})")
+        return 0
     if not args.pdfs:
         ap.error("PDF を 1 つ以上")
     items: list[tuple[str, int]] = []
@@ -282,7 +347,7 @@ def main(argv: list[str]) -> int:
             box = tuple(float(v) for v in spec.split(","))
             if len(box) != 4:
                 ap.error(f"--zoom は X0,Y0,X1,Y1: {spec!r}")
-            pix, path, pno = zoom(items, args.cols, args.width, box, scale=args.scale, trim=args.trim)
+            pix, path, pno = zoom(items, args.cols, args.width, box, scale=args.scale or 4.0, trim=args.trim)
             f = out if (args.out and len(args.zoom) == 1) else out.with_name(
                 f"{out.stem}_p{pno}_" + "_".join(str(int(v)) for v in box) + ".png")
             pix.save(str(f))
