@@ -9,6 +9,7 @@ pandoc に構造 (見出し・表・箇条書き・リンク) を任せ、後処
 
 使い方:
   md-note-to-tex.py NOTE.md OUTDIR
+  md-note-to-tex.py --selftest
     OUTDIR/raw/sec-head.tex (章見出しと前書き) と OUTDIR/raw/sec-NN.tex (節ごと) を書く。
     見出しの手書きの番号が自動の番号と合わなければ ⚠️ を出して exit 1。
 
@@ -28,7 +29,31 @@ import sys
 from pathlib import Path
 
 
+def undress_tables(tex: str) -> str:
+    """見出しの cell の minipage と caption 用の group を外す。 空の見出しの cell は、 次の cell まで食わずに空のまま残す"""
+    tex = re.sub(r"\\begin\{minipage\}\[b\]\{\\linewidth\}\\raggedright\n((?:(?!\\end\{minipage\}).)*)\\end\{minipage\}",
+                 lambda m: m.group(1).rstrip("\n"), tex, flags=re.S)
+    tex = tex.replace("{\\def\\LTcaptype{none} % do not increment counter\n", "")
+    return tex.replace("\\end{longtable}\n}", "\\end{longtable}")
+
+
+def selftest() -> int:
+    cell = "\\begin{minipage}[b]{\\linewidth}\\raggedright\n%s\\end{minipage}"
+    head = " & ".join([cell % "", cell % "長い見出し A\n", cell % "2 行の\n見出し B\n"]) + " \\\\"
+    got = undress_tables("{\\def\\LTcaptype{none} % do not increment counter\n\\begin{longtable}[]{@{}p{1cm}@{}}\n"
+                         + head + "\n\\end{longtable}\n}")
+    want = "\\begin{longtable}[]{@{}p{1cm}@{}}\n & 長い見出し A & 2 行の\n見出し B \\\\\n\\end{longtable}"
+    ok = got == want
+    print(("ok  " if ok else "NG  ") + "見出しの先頭の cell が空でも、 minipage の片方だけが残らない" + ("" if ok else f": {got!r}"))
+    print("selftest: " + ("PASS" if ok else "FAIL"))
+    return 0 if ok else 1
+
+
 def main() -> int:
+    if sys.argv[1:] == ["--selftest"]:
+        return selftest()
+    if len(sys.argv) != 3:
+        raise SystemExit("使い方: md-note-to-tex.py NOTE.md OUTDIR (--selftest)")
     src, outdir = Path(sys.argv[1]), Path(sys.argv[2])
     md = src.read_text(encoding="utf-8")
 
@@ -50,10 +75,7 @@ def main() -> int:
     tex = re.sub(r"\\href\{(?!https?:)([^}]+)\}\{", r"\\repofile{\1}{", tex)
     # pandoc の飾り
     tex = tex.replace("\\tightlist\n", "")
-    # 表の飾り (見出し cell の minipage、caption 用の group) を外す
-    tex = re.sub(r"\\begin\{minipage\}\[b\]\{\\linewidth\}\\raggedright\n(.*?)\n\\end\{minipage\}", r"\1", tex, flags=re.S)
-    tex = tex.replace("{\\def\\LTcaptype{none} % do not increment counter\n", "")
-    tex = tex.replace("\\end{longtable}\n}", "\\end{longtable}")
+    tex = undress_tables(tex)
     tex = re.sub(r"\\def\\labelenumi\{\\arabic\{enumi\}\.\}\n", "", tex)
 
     # 見出し: 手書きの番号を外し、自動の番号と突き合わせる

@@ -43,10 +43,12 @@ config = --config か env STALE_WORKTREE_CONFIG (JSON。 無ければ下の DEFA
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as _dt
 import fnmatch
 import glob
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -121,6 +123,21 @@ def _key(repo: str, rel: str) -> str:
 
 
 # ---------------------------------------------------------------- reading the trees
+
+def resolve_repo(cfg: dict, name: str) -> str:
+    """--repo as given (a path), or a bare repository name looked up under the roots; SystemExit names the places looked at."""
+    p = os.path.expanduser(name)
+    tried = [os.path.abspath(p)]
+    if os.sep not in name.rstrip(os.sep) and not os.path.isdir(os.path.join(p, ".git")):
+        for r in cfg.get("roots") or []:
+            root = os.path.expanduser(r)
+            tried.append(os.path.join(root, name))
+            if os.path.exists(os.path.join(root, name, ".git")):
+                return os.path.realpath(os.path.join(root, name))
+    if not os.path.isdir(p):
+        raise SystemExit(f"repo {name} が見つからない (探した所 = {', '.join(tried)})")
+    return os.path.realpath(p)
+
 
 def find_repos(roots: list[str], exclude: list[str] | None = None) -> list[str]:
     out = []
@@ -391,7 +408,7 @@ def _need_entry(cfg: dict, repo: str, rel: str, now: float) -> tuple[dict, str]:
     """The ledger with this path's content as it is now (the disposition binds to that content)."""
     led, xy = load_ledger(cfg), path_status(repo, rel)
     if not xy:
-        raise SystemExit(f"{repo}: {rel} に未 commit の変更が無い" + (" (git status を読めない)" if xy is None else ""))
+        raise SystemExit(f"{repo}: " + ("git status を読めない (git の repo の path か)" if xy is None else f"{rel} に未 commit の変更が無い"))
     _observe(led, repo, rel, xy, now)
     return led, _key(repo, rel)
 
@@ -570,6 +587,23 @@ def _selftest() -> int:
         os.unlink(cf.name)
         check(rc == 2 and live_disposition(load_ledger(cfg), _key(repo, "tool_b.py"), t0 + 50 * H) is None,
               "在らない依頼の id は CLI が断り、 何も記録しない")
+        # --repo に名だけを渡しても roots の下から見つける / 無い名・git でない dir・掲示板の設定の空は、 それぞれ理由を言う
+        check(resolve_repo(cfg, "shared") == os.path.realpath(repo) == resolve_repo(cfg, repo), "repo の名だけでも path でも同じ repo")
+        os.makedirs(os.path.join(tmp, "plain"), exist_ok=True)
+        for bad, word in (("no-such-repo", "見つからない"), (os.path.join(tmp, "plain"), "git status を読めない")):
+            try:
+                _need_entry(cfg, resolve_repo(cfg, bad), "x.py", t0)
+                said = ""
+            except SystemExit as e:
+                said = str(e)
+            check(word in said and "未 commit の変更が無い" not in said, f"合わない文を出さない: {word}")
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as cf:
+            json.dump(dict(cfg, board_roots=[]), cf)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = main(["--config", cf.name, "handoff", "--repo", "shared", "--path", "tool_b.py", "--request", "abc123"])
+        os.unlink(cf.name)
+        check(rc == 2 and "設定 (board_roots) が空" in err.getvalue(), "掲示板の設定が空なら、 依頼が無いと言わずにそう言う")
         record(cfg, "handoff", repo, "tool_b.py", t0 + 50 * H, request="abc123")
         led = load_ledger(cfg)
         check(stale(cfg, led, t0 + 50 * H) == [], "handoff した path は期日まで消える")
@@ -689,9 +723,11 @@ def main(argv: list[str] | None = None) -> int:
             print("\n".join(listing_rows(cfg, led, a.now)) or "古い未 commit は無い")
         return 0
     if a.cmd in ("keep", "handoff", "revert-ok"):
-        repo, rel = os.path.realpath(a.repo), a.path
+        repo, rel = resolve_repo(cfg, a.repo), a.path
         if a.cmd == "handoff" and not a.no_verify and not board_request_exists(cfg, a.request):
-            print(f"掲示板に依頼 {a.request} が見つからない (board_roots = {cfg.get('board_roots')})", file=sys.stderr)
+            print(f"掲示板に依頼 {a.request} が見つからない (探した所 = {cfg['board_roots']})" if cfg.get("board_roots") else
+                  "掲示板の在りかの設定 (board_roots) が空 = 依頼が在るかを確かめられない。 --config か環境変数 STALE_WORKTREE_CONFIG で"
+                  "設定を渡す", file=sys.stderr)
             return 2
         fields = {"until": getattr(a, "until", ""), "reason": getattr(a, "reason", ""),
                   "request": getattr(a, "request", ""), "ref": getattr(a, "preserved_in", "")}
@@ -699,7 +735,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(d, ensure_ascii=False))
         return 0
     if a.cmd == "dispositions":
-        print(json.dumps(dispositions(cfg, os.path.realpath(a.repo), a.paths), ensure_ascii=False, indent=1))
+        print(json.dumps(dispositions(cfg, resolve_repo(cfg, a.repo), a.paths), ensure_ascii=False, indent=1))
         return 0
     ap.print_help()
     return 2
