@@ -1,5 +1,5 @@
 {
-  "_comment": "session-reply-knowledge-report.py の「締めの前に model の切り替えを頼んで止まった turn (待ち) は差し戻さず、 切り替わった後の締めで求める」 の foil の歯 (判定の一部を外した mutant で、 その部分を見る check だけが落ちるか)。",
+  "_comment": "session-reply-knowledge-report.py の「締めの前に model の切り替えを頼んで止まった turn (待ち) は差し戻さず、 切り替わった後の締めで求める」 と「Q・R・P の本文 = turn の返事の全部」 の foil の歯 (判定の一部を外した mutant で、 その部分を見る check だけが落ちるか)。",
   "target": "session-reply-knowledge-report.py",
   "run": "python3 {} --selftest",
   "fail_marker": "FAIL ",
@@ -372,6 +372,14 @@
     {"name": "dir を持たない名も、 repo の隣から読む",
      "pairs": [["    m = re.match(r\"([^/~@#:\\s][^/@#:\\s]*)(?=[/@])\", ev or \"\")\n", "    m = re.match(r\"([^/~@#:\\s][^/@#:\\s]*)\", ev or \"\")\n"], ["(Path(top).parent / m.group(1)).is_dir() else base", "(Path(top).parent / m.group(1)).exists() else base"]],
      "expect_fail": ["repo の中から: dir を持たない名は、 隣の同じ名の file を根拠にしない"],
-     "expect_pass": ["repo の中から: 今の dir に在る path はそのまま読む"]}
+     "expect_pass": ["repo の中から: 今の dir に在る path はそのまま読む"]},
+    {"name": "Q・R は一番長い返事 1 本だけを出す (直す前の形)",
+     "pairs": [["\"text\": \"\\n\\n\".join(texts)})", "\"text\": \"\\n\\n\".join(texts) if kind == \"P\" else max(texts, key=len)})"]],
+     "expect_fail": ["問いの返事 = turn の返事の全部", "短い返事にだけある期限・約束も R と Q の本文に出る", "返事は時刻順"],
+     "expect_pass": ["一覧の 1 行 = 一番長い返事", "--delegated: 圧縮の後の問いでない依頼は P"]},
+    {"name": "一覧の 1 行を、 一番長い返事でなく最初の返事から取る",
+     "pairs": [["_one_line(max(texts, key=len), 150)", "_one_line(texts[0], 150)"]],
+     "expect_fail": ["一覧の 1 行 = 一番長い返事"],
+     "expect_pass": ["問いの返事 = turn の返事の全部"]}
 ]
 }

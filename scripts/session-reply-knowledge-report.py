@@ -16,8 +16,9 @@
   R  圧縮より前の turn の返事のうち、 問いでない依頼 (「進めて」 など) への返事 — 圧縮の後は手元に無い
   P  (--delegated のときだけ) 最後の圧縮の後の、 問いでない依頼への返事 — 締めを別の worker に渡したとき
      (closing-sweep.md#delegated-sweep)。 依頼元はこの返事を context に持つが、 worker は持たない = 既定では出さない。
-     本文は turn の返事を全部つなぐ (Q・R は turn の中の一番長い返事)
      この返事を worker が並べられず、 会話記録を手で抜き出して読んだ (実測)
+  Q・R・P の本文 (--show・--json の text) = その turn の返事の全部を時刻順につないだもの。 一覧の 1 行は、 一番長い返事の頭と、 返事の本数。
+     実測: 一番長い 1 本だけを出していた間は、 短い返事にだけあった問い・期限・約束が一覧にも --show にも出ず、 締めの照合が通ったまま落ちた
   ⏪ = 圧縮より前 (今の context に無い。 全文 = --show <id>)
   本人の発言 = type=user の行と、 turn の途中に打った発言 (type=attachment の queued_command、 origin=human)。 途中の発言の後の
   返事はその発言の候補に入る。 起動文・別 session の message・app の知らせ・API の誤りの後の再試行は数えない。 読み方の正本 =
@@ -247,9 +248,9 @@ def scan(entries, delegated=False):
             continue
         kind = "Q" if is_q else ("R" if pre else "P")
         num[kind] += 1
-        # P は渡された worker が返事を全部読む = turn の返事をつなぐ (Q・R は turn の中の一番長い返事)
-        cands.append({"id": kind + str(num[kind]), "kind": kind, "ts": entries[i].get("timestamp", ""),
-                      "pre": pre, "head": head, "text": "\n\n".join(texts) if kind == "P" else max(texts, key=len)})
+        # 本文 = turn の返事の全部。 1 本だけ選ぶと、 残りの返事の問い・期限・約束が読む側に出ない。 lead = 一覧の 1 行 (一番長い返事の頭)
+        cands.append({"id": kind + str(num[kind]), "kind": kind, "ts": entries[i].get("timestamp", ""), "pre": pre, "head": head,
+                      "replies": len(texts), "lead": _one_line(max(texts, key=len), 150), "text": "\n\n".join(texts)})
     return cands, len(bounds)
 
 
@@ -1143,8 +1144,8 @@ def report(session, pdirs, args):
             if kind == "S":
                 print("  %-4s %s  %s" % (c["id"], c["ts"][:16], _one_line(c["text"], 170)))
             else:
-                print("  %-4s %s %s  %s\n        返事: %s" % (c["id"], "⏪" if c["pre"] else "  ", c["ts"][:16], _one_line(c["head"], 120),
-                                                          _one_line(c["text"], 150)))
+                print("  %-4s %s %s  %s\n        返事%s: %s" % (c["id"], "⏪" if c["pre"] else "  ", c["ts"][:16], _one_line(c["head"], 120),
+                                                            " (%d 本、 一番長いもの)" % c["replies"] if c["replies"] > 1 else "", c["lead"]))
     print("→ 1 件ずつ処分を file に書き (記録済み / 足した / 記録しない)、 --check <file> で照合する。 「足したものは無い」 と報告するのは照合が通った後")
     return 1 if (args.strict and cands) else 0
 
@@ -1294,7 +1295,14 @@ def selftest():
     expect("候補の種類", [(c["id"][0], c["pre"]) for c in cands if c["kind"] != "S"], [("R", True), ("Q", True), ("Q", True), ("Q", False)])
     expect("続けて打った発言は 1 つの問い", [c["head"] for c in cands if c["kind"] == "Q"][0], "もっと簡潔にできぬか？ / 簡潔、平明に")
     q = [c for c in cands if c["kind"] == "Q"][1]
-    expect("問いの返事 = turn の中の最長の文", q["text"], "自明な理由: 両辺が同じ対称性の下で同じように変わる。")
+    expect("問いの返事 = turn の返事の全部", (q["text"], q["replies"]), ("短い\n\n自明な理由: 両辺が同じ対称性の下で同じように変わる。", 2))
+    expect("一覧の 1 行 = 一番長い返事", q["lead"], "自明な理由: 両辺が同じ対称性の下で同じように変わる。")
+    many = [human("進めて", "1"), said("期限は 3 日。 答えを待っています。"), tool, said("長い報告: " + "済んだ。" * 60), said("終わった"),
+            human("なぜ？", "2"), said("後で聞きます。"), said("理由の長い説明: " + "同じ形。" * 60), boundary, summary]
+    cm = [c for c in scan(many)[0] if c["kind"] != "S"]
+    expect("短い返事にだけある期限・約束も R と Q の本文に出る", [(c["id"], c["replies"], "期限は 3 日" in c["text"], "後で聞きます" in c["text"], "終わった" in c["text"])
+                                                 for c in cm], [("R1", 3, True, False, True), ("Q1", 2, False, True, False)])
+    expect("返事は時刻順", [c["text"].split("\n\n")[0] for c in cm], ["期限は 3 日。 答えを待っています。", "後で聞きます。"])
     expect("圧縮の後の問いでない依頼は出さない", any(c["head"] == "次も進めて" for c in cands), False)
     cd, _ = scan(entries, delegated=True)
     expect("--delegated: 圧縮の後の問いでない依頼は P", [(c["id"], c["head"], c["text"]) for c in cd if c["kind"] == "P"],
@@ -1328,7 +1336,8 @@ def selftest():
     expect("途中に打った問い (list の形・頭の通知の段・文字列の形) は Q、 返事の前に続けて打った 2 つは 1 つの問い",
            [(c["id"], c["head"], c["ts"]) for c in c3],
            [("Q1", "この列の符号はなぜ正？ / 係数 2 は何から来るの？", "c")])
-    expect("途中の問いの返事 = その発言の後の一番長い返事", c3[0]["text"], "符号は両辺の対称性から正、 係数 2 は往復の 2 本の経路から来る。")
+    expect("途中の問いの返事 = その発言の後の返事の全部 (前の発言への返事は入れない)", c3[0]["text"].split("\n\n"),
+           ["符号は両辺の対称性から正、 係数 2 は往復の 2 本の経路から来る。", "作った。", "受け取った", "見た"])
     cd3, _ = scan([human("進めて", "a"), said("進めた"), queued("ついでに表も直して", ts="b"), said("表も直した")], delegated=True)
     expect("--delegated: 途中に打った問いでない依頼は P (前の turn の返事と分ける)",
            [(c["id"], c["head"], c["text"]) for c in cd3], [("P1", "進めて", "進めた"), ("P2", "ついでに表も直して", "表も直した")])
