@@ -422,6 +422,7 @@
 - **[rebase-candidate.py](rebase-candidate.py)** — 全文の候補を、 動いた今の土台の版の上に作り直す (前の土台と前の候補の差の塊を、 今の土台の同じ文にちょうど 1 回ずつ当てる)。
 - **[record-reply.py](record-reply.py)** — mail を thread 単位で台帳に記録する engine (entry に印と索引、 結ぶ項目の現在地。 既定 dry-run)。
 - **[replace-line.py](replace-line.py)** — 一意 prefix assert 付きの 1 行置換 (= 「検証してから書く」 の機械化)。
+- **[replay-local-commits.py](replay-local-commits.py)** — 手元だけの commit を、 作業木に触れずに upstream の先端へ載せ直して push し、 手元の clone を揃える
 - **[replay-public-gate.sh](replay-public-gate.sh)** — 公開 repo の直近の commit を「今の」 pre-commit gate に通し直し、 今なら止まる commit を出す
 - **[replay-session-scripts.py](replay-session-scripts.py)** — 一時 dir に書いて消えた script を、 その session の会話記録の Write / Edit を順に当て直して復元する。--selftest 内蔵。
 - **[reply-new-material-check.py](reply-new-material-check.py)** — LaTeX の返答書を答えごとに読み、 referee が読んだ投稿版に無い節・図・式を使う答えの中に「新しい」 と言う句があるか、 返答書の記号が返答書の中の初出で定義されているかを数える (engine = scripts/lib/reply_letter.py、 --selftest)。

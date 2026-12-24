@@ -1069,6 +1069,10 @@ sections:
     legacy: "28"
     level: 2
     title: "28. CI だけが回す検査は、 書いた者に届かない — 同じ答えになる形にして、 書いた者の commit で回す"
+  - id: guard-carries-its-return
+    legacy: "29"
+    level: 2
+    title: "29. 切る守りには、 戻す側も入れる — 共有の設定を「常に off」 にすると、 理由の無い対象まで切れたまま残る"
   - id: changelog
     level: 2
     title: "変更履歴"

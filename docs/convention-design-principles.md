@@ -4213,6 +4213,15 @@ commit の段へ移すときの形 (どれか 1 つでも欠けると、 関係�
 
 instance = `scripts/check-md-anchors.py --staged` / `scripts/generate-tree.py --check-staged` / `scripts/generate-dir-readme.py --check-staged` / `scripts/check-foil-teeth.py --staged` / `scripts/check-py-escapes.py --staged`。 近い原則 = 赤が新しい赤を隠す ([`debugging-discipline.md#red-hides-new-reds`](../conventions/debugging-discipline.md#red-hides-new-reds))。
 
+## <a id="guard-carries-its-return"></a>29. 切る守りには、 戻す側も入れる — 共有の設定を「常に off」 にすると、 理由の無い対象まで切れたまま残る
+
+ある状態のときだけ危ない設定が、 機械に 1 つしか無い (状態ごとに分けられない) ことがある。 このとき「常に off」 と決めると、 危なくない状態まで切れる。 切った側は守りが効いているので気づかず、 困るのは後で、 直せない場所にいる時になる (実測: 共用の account のために切った設定が、 自分だけの account に戻した後も切れたままで、 機械から離れてから外から見えないと分かった)。
+
+- **切る理由を 1 文で書き、 その理由が当たらない対象を数える**。 理由が当たらない対象まで切れるなら、 規則は「off」 でなく「状態に合わせる」 と書く。
+- **両方の向きを同じ仕組みに入れる** — 危ない状態で on → 切る。 危なくない状態で off → 戻す (人の手が要るなら、 戻るまで頼み続ける)。 片方だけを機械にすると、 もう片方は人の記憶に残る ([#human-memory-not-a-carrier](#human-memory-not-a-carrier))。
+- **同じ画面に別の口が無いかを見る** — 「切った」 と言う前に、 その設定が書くものを全部数える (実測: 1 つの項目が 2 つの設定をまとめていて、 知っていた方だけを切っていた)。
+- **普段を on に変えたら、 切るまでの間が新しい穴になる** — 常に off の時には無かった窓なので、 守りが前と同じだと言う前に、 その長さを測る。
+
 ## <a id="changelog"></a>変更履歴
 
 | 日付 | 変更 | 動機 |
@@ -4339,3 +4348,4 @@ instance = `scripts/check-md-anchors.py --staged` / `scripts/generate-tree.py --
 | 2026-12-23 | §8.100 新設「正本と参照が揃っていても、 その層の観客の入口から辿れるとは限らない」 (#reachable-from-every-entry) | 正本・参照・生成した一覧が揃っていたのに、 個人層を持たない人の入口からはどの規約にも行き当たらなかった (実測)。 検査は「在る・切れていない」 までで、 観客の入口を外から試していなかった。 instance = conventions/INDEX.md / scripts/entry-reach-trial.py |
 | 2026-12-23 | §8.102 新設「短い答えを誘う合図は、 食い違いが見つからないことでなく、 一致の証拠で出す」 (#cue-on-proof-of-agreement) | 打ち消しの語だけを食い違いと数え、 おすすめが別のことを先にする問いにも「はい」 と誘った (検収で見つかった、 実測)。 instance = ai-collaboration board/board_asks.py |
 | 2026-12-24 | §28 新設「CI だけが回す検査は、 書いた者に届かない」 (#ci-only-check-misses-the-writer) | 長く続いた CI の赤のほとんどが、 commit の時に分かる 4 種類のずれだった (実測)。 書いた session は知らないまま進み、 後の session の赤として見えていた。 instance = check-md-anchors.py / generate-tree.py / generate-dir-readme.py / check-foil-teeth.py / check-py-escapes.py の --staged |
+| 2026-12-25 | §29 新設「切る守りには、 戻す側も入れる」 (#guard-carries-its-return) | 機械に 1 つの設定を「常に off」 と決めた守りが、 理由の無い状態まで切ったまま残し、 直した後も同じ画面の別の口と、 切るまでの間の 2 つが抜けていた (実測) |
