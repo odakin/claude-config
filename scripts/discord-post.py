@@ -537,7 +537,7 @@ def _quote_gate(body, sources, allow_reason):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(allow_abbrev=False)          # a shortened --send must not post: an approval gate looks for the full word
     p.add_argument("--token-file")
     p.add_argument("--channel", help="target channel id")
     p.add_argument("--dm-user", help="user id; opens (or reuses) the 1:1 DM channel first")
