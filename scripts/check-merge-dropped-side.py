@@ -96,7 +96,8 @@ def selftest() -> int:
         g("bad", "add", "other.txt")
         g("bad", "commit", "-qm", "an ordinary commit")
         for name, want in (("good", []), ("bad", ["gone.txt", "共有.txt"])):
-            rows, n, _, _ = check(str(Path(t) / name), "1970-01-01")
+            # 日付だけを渡すと git は今の時刻を足す: 1970-01-01 は、 UTC より進んだ時間帯の朝に負の時刻になり、 どの commit も数えない (実測)
+            rows, n, _, _ = check(str(Path(t) / name), "1970-01-02T00:00:00Z")
             behind = g(name, "rev-list", "--count", "HEAD..origin/main").strip()
             got = sorted(r[3] for r in rows)
             good = got == want and n == 1 and behind == "0" and all(r[1] == 2 for r in rows)

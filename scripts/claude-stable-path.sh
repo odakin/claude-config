@@ -17,17 +17,22 @@
 #   差し替えの契機 = launchd の WatchPaths (~/.local/bin と versions/ の変化) + 呼び出し側の --print / --print-stable
 #   (= 見張りが取りこぼしても、 使う直前に揃う)。
 #
+#   launcher がデスクトップアプリの中の claude (*.app/Contents/MacOS/claude) を指すとき (アプリのメニュー 「Install “claude” Terminal
+#   Command」 で入れた機械) は、 固定の場所を作らない: 中の file だけを写すと、 署名が結び付いた Info.plist が無くなって検証に落ちる (実測)。
+#   フルディスクアクセスの許可は path が違っても効いていた (実測: アプリの固定の場所から動いた claude と、 launcher の指す版つきの path から動いた claude を、
+#   macOS は同じ識別名の相手と読み、 聞かずに許可した)。 版が上がった後も同じかは未確認 (推測)。
+#
 # usage:
 #   sh claude-stable-path.sh [sync]          固定の場所を launcher の版に揃える (揃っていれば何もしない)
 #   sh claude-stable-path.sh --print         揃えてから、 起動に使う path を出す (固定の場所が使えなければ launcher)
 #   sh claude-stable-path.sh --print-stable  揃えてから、 固定の場所が使えるときだけその path を出す (使えなければ何も出さず exit 1)
-#   sh claude-stable-path.sh --check         状態を 1 行 (current / stale / missing / no-launcher) + 見張りの有無。 変えない
+#   sh claude-stable-path.sh --check         状態を 1 行 (current / stale / missing / in-app / no-launcher) + 見張りの有無。 変えない
 #   sh claude-stable-path.sh --install-agent 見張り (launchd agent) を入れる・plist が変わっていれば入れ直す + 揃える。 冪等、 変えた時だけ 1 行
 #   sh claude-stable-path.sh --uninstall-agent  見張りを外す (固定の場所の file は残す)
 #   sh claude-stable-path.sh --agent-plist   見張りの plist を stdout に出す (test 用)
 # 終了値: 0 = 成功 / 1 = 固定の場所が使えない (--print-stable) / 3 = launcher が実行 file を指していない /
 #   4 = 証明書つきの署名でない (= 固定しても許可は版を跨がない) / 5 = 署名の主が前の版と違う / 6 = 署名の検証に落ちた /
-#   7 = 複製・差し替えに失敗。 macOS 以外では何もせず 0 (--print は launcher を出す)。
+#   7 = 複製・差し替えに失敗 / 8 = launcher がアプリの中を指すのに、 前に作った固定の場所が残っている (= 古い版のまま)。 macOS 以外では何もせず 0 (--print は launcher を出す)。
 # env: CLAUDE_STABLE_DIR / CLAUDE_NATIVE_LAUNCHER (既定 ~/.local/bin/claude) / CLAUDE_NATIVE_VERSIONS
 #   (既定 ~/.local/share/claude/versions) / CLAUDE_STABLE_AGENT_DIR (既定 ~/Library/LaunchAgents)
 # test: claude-stable-path.test.sh
@@ -45,11 +50,13 @@ SELF="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/$(basename "$0")"
 
 src_of() { readlink -f "$LAUNCHER" 2>/dev/null; }
 stamp_of() { printf '%s %s\n' "$(basename "$1")" "$(stat -f '%z %m' "$1" 2>/dev/null)"; }
+in_app() { case "$1" in *.app/Contents/MacOS/*) return 0 ;; esac; return 1; }
 sig_field() { codesign -dv "$1" 2>&1 | sed -n "s/^$2=//p" | head -1; }
 
 state() {
   src="$(src_of)"
   if [ -z "$src" ] || [ ! -x "$src" ]; then echo no-launcher; return; fi
+  if in_app "$src"; then echo in-app; return; fi
   if [ ! -x "$STABLE" ]; then echo missing; return; fi
   if [ "$(cat "$STAMP" 2>/dev/null)" = "$(stamp_of "$src")" ]; then echo current; else echo stale; fi
 }
@@ -58,6 +65,11 @@ sync_stable() {
   src="$(src_of)"
   if [ -z "$src" ] || [ ! -x "$src" ]; then
     echo "claude-stable-path: $LAUNCHER が実行 file を指していない" >&2; return 3
+  fi
+  if in_app "$src"; then
+    [ -x "$STABLE" ] || return 0
+    echo "claude-stable-path: launcher がアプリの中の claude を指すようになった = $STABLE は $(cut -d' ' -f1 "$STAMP" 2>/dev/null) のまま新しくならない。 無人で回す機械なら、 native installer で入れ直す" >&2
+    return 8
   fi
   want="$(stamp_of "$src")"
   if [ -x "$STABLE" ] && [ "$(cat "$STAMP" 2>/dev/null)" = "$want" ]; then return 0; fi
@@ -128,7 +140,8 @@ agent_loaded() { launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; }
 install_agent() {
   # native installer の launcher が無い機械 (npm で入れた CLI など = 実行 file の path が版を跨いで変わらない) では
   # 見張りも固定の場所も要らない = 何も出さずに終わる (毎 session 呼ばれるので、 使えない見張りを入れない・知らせを出さない)
-  [ "$(state)" = no-launcher ] && return 0
+  # launcher がアプリの中を指す機械も同じ (前の固定の場所が残っているときだけ、 sync_stable が 1 行出す)
+  case "$(state)" in no-launcher) return 0 ;; in-app) sync_stable; return $? ;; esac
   case "$SELF$LAUNCHER$VERSIONS_DIR$LOG" in
     *[\&\<\>\"]*) echo "claude-stable-path: path に XML で使えない文字がある" >&2; return 7 ;;
   esac
@@ -159,7 +172,7 @@ case "${1:-sync}" in
     st="$(state)"
     if agent_loaded; then ag="見張り あり"; else ag="見張り なし"; fi
     echo "$st $STABLE ($(cat "$STAMP" 2>/dev/null | cut -d' ' -f1)) / launcher → $(basename "$(src_of)") / $ag"
-    case "$st" in current) exit 0 ;; stale) exit 1 ;; missing) exit 2 ;; *) exit 3 ;; esac ;;
+    case "$st" in current|in-app) exit 0 ;; stale) exit 1 ;; missing) exit 2 ;; *) exit 3 ;; esac ;;
   --install-agent) install_agent ;;
   --uninstall-agent)
     launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null

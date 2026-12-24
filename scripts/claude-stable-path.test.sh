@@ -1,12 +1,17 @@
 #!/bin/sh
 # claude-stable-path.test.sh — claude-stable-path.sh の test (固定の場所を作る・揃っていれば触らない・版上げで差し替える・未署名の版は置かない・使えない時の --print の戻り先・見張りの plist の形)
-# 証明書つきで署名された実行 file (既定 = 手元の ~/.local/bin/claude の指す版、 env CLAUDE_TEST_SIGNED_BIN で替えられる) を
+# 証明書つきで署名された、 1 つの file で完結する実行 file (既定 = 手元の ~/.local/bin/claude の指す版。 それがアプリの中の file なら
+# native installer の置いた versions/ の新しい版。 env CLAUDE_TEST_SIGNED_BIN で替えられる) を
 # APFS の clone で一時 dir に置いて使う (容量は食わない)。 launchctl には触らない (見張りは plist の形だけを見る)。
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 S="$HERE/claude-stable-path.sh"
 [ "$(uname)" = Darwin ] || { echo "SKIP (macOS 以外)"; exit 0; }
 REAL="$(readlink -f "${CLAUDE_TEST_SIGNED_BIN:-$HOME/.local/bin/claude}" 2>/dev/null)"
+# アプリの中の file は、 1 つだけ写すと署名の検証に落ちる (署名が隣の Info.plist に結び付いている) = 見本にならない
+case "$REAL" in *.app/Contents/MacOS/*)
+  REAL="$(ls -t "$HOME/.local/share/claude/versions/"* 2>/dev/null | head -1)" ;;
+esac
 team="$(codesign -dv "$REAL" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
 if [ ! -x "$REAL" ] || [ -z "$team" ] || [ "$team" = "not set" ]; then
   echo "SKIP (証明書つきで署名された実行 file が無い)"; exit 0
@@ -62,6 +67,20 @@ check '[ $rc -eq 3 ]' "launcher が無ければ exit 3 (rc=$rc)"
 out="$(sh "$S" --install-agent 2>&1)"; rc=$?
 check '[ $rc -eq 0 ] && [ -z "$out" ] && [ ! -e "$T/agents/com.claude-config.claude-stable-path.plist" ]' \
   "launcher が無い機械 (npm 版など) では --install-agent が何も出さず見張りも入れない (rc=$rc: $out)"
+
+# 5b. launcher がアプリの中の claude を指す (アプリのメニューで入れた機械)
+mkdir -p "$T/x/claude.app/Contents/MacOS"
+printf '#!/bin/sh\necho app\n' > "$T/x/claude.app/Contents/MacOS/claude"; chmod 755 "$T/x/claude.app/Contents/MacOS/claude"
+ln -sfn "$T/x/claude.app/Contents/MacOS/claude" "$T/bin/claude"
+out="$(sh "$S" sync 2>&1)"; rc=$?
+check '[ $rc -eq 8 ] && case "$out" in *1.0.1*) true ;; *) false ;; esac' "前の固定の場所が残っていれば、 古い版の名を 1 行で知らせる (rc=$rc: $out)"
+check '[ "$(ino "$T/stable/claude")" = "$i2" ]' "前の固定の場所を消さず、 替えない"
+check '[ "$(sh "$S" --print 2>/dev/null)" = "$T/bin/claude" ] && ! sh "$S" --print-stable >/dev/null 2>&1' "アプリの中を指すときの --print は launcher、 --print-stable は非 0"
+rm -rf "$T/stable"
+out="$(sh "$S" sync 2>&1; sh "$S" --install-agent 2>&1)"; rc=$?
+check '[ $rc -eq 0 ] && [ -z "$out" ] && [ ! -e "$T/stable/claude" ] && [ ! -e "$T/agents/com.claude-config.claude-stable-path.plist" ]' \
+  "固定の場所が無ければ、 何も出さず、 作らず、 見張りも入れない (rc=$rc: $out)"
+check 'sh "$S" --check 2>/dev/null | grep "^in-app " >/dev/null' "--check は in-app"
 
 # 6. 見張りの plist
 sh "$S" --agent-plist > "$T/agent.plist"
