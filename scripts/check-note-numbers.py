@@ -3,7 +3,9 @@
 
 使い方:
   python3 scripts/check-note-numbers.py <note.md> --outputs <file か dir> [<file か dir> ...]
-  (dir は中の *.txt / *.out / *.log / *.json / *.csv を読む。 --ext で拡張子を替える)
+  (dir は中の *.txt / *.out / *.log / *.json / *.csv を読む。 --ext で拡張子を替える。
+   dir の中の *.md は既定では読まない = 検収の記録のような md の数と照らすときは md を file で渡すか、
+   --ext .txt .out .log .json .csv .md。 読まなかった md が在れば、 並ぶ数が在るときに本数を出す)
 
 note の小数 (2.513 / 41.7 / 0.73 など、 小数点以下 1 桁以上) と、 その百分率を拾い、
 出力のどれにも同じ字の並び (前後が数字・点でない) が無いものを、 note の行番号と行の頭つきで出す。
@@ -62,6 +64,17 @@ def read_outputs(paths, exts):
         else:
             raise FileNotFoundError(p)
     return "\n".join(chunks)
+
+
+def unread_md(paths, exts):
+    """How many *.md files sit in the given directories but were not read (extension not in exts)."""
+    if ".md" in exts:
+        return 0
+    given = {os.path.realpath(p) for p in paths if os.path.isfile(p)}
+    found = {os.path.realpath(os.path.join(root, f))
+             for p in paths if os.path.isdir(p)
+             for root, _dirs, files in os.walk(p) for f in files if f.endswith(".md")}
+    return len(found - given)
 
 
 def in_outputs(num, outputs):
@@ -141,6 +154,13 @@ def selftest():
             f.write("v 2.71\n")
         txt = read_outputs([d], DEFAULT_EXT)
         assert "3.14" in txt and "2.71" not in txt, txt
+        md = os.path.join(d, "sub", "review.md")
+        with open(md, "w") as f:
+            f.write("checked 1.62\n")
+        assert "1.62" not in read_outputs([d], DEFAULT_EXT)
+        assert unread_md([d], DEFAULT_EXT) == 1
+        assert unread_md([d, md], DEFAULT_EXT) == 0            # the same md given as a file is read
+        assert unread_md([d], DEFAULT_EXT + (".md",)) == 0
     print("selftest ok")
 
 
@@ -172,6 +192,10 @@ def main():
     ndr = len({r[1] for r in rows if r[4]})
     print(f"note の数 {total} 個のうち、 出力に字のまま無いもの {len(rows)} 個 (異なる値 {uniq})。"
           " 丸めて写した数・本文の定数も並ぶ = 1 件ずつ丸め元と出どころを読む")
+    skipped = unread_md(a.outputs, tuple(a.ext)) if rows else 0
+    if skipped:
+        print(f"⚠️ 渡した dir の md {skipped} 本は読んでいない: 並んだ数がそこに在るかもしれない"
+              " (md を file で渡すか --ext に .md を足す)")
     if ndr:
         print(f"⚠️ 二重丸めの恐れ {ndr} 値: 出力の桁を増やして出し直してから写す"
               " (conventions/scientific-computing.md#note-numbers-against-outputs)")
