@@ -174,12 +174,14 @@ Body: entry.<N>=value&entry.<M>=value&...
 
 form を「作る・解析する」 側でなく「**提出する**」 側の制約。 file 添付付きの提出 workflow (= 様式 xlsx/docx を作って form に upload する類) を支援する時に効く。
 
-### 観測済みの制約 4 点
+### 観測済みの制約 5 点
 
 1. **file-upload 質問付き form は Google ログイン強制 + 多くは Workspace domain 縛り**: form 所有 organization の account でしか回答できない設定が一般的で、 回答した account が form 側に記録される。 → **普段のメール account と提出 account が別になりうる** — どの account で提出したかを自分の記録側に残す (= 受領 mail・回答控えの届く場所が変わる)。
 2. **回答回数制限 (= limit to 1 response) の form は再回答不可**: 提出後の追加・訂正は form でなく**別経路 (= 担当者宛メール等) に切り替わる** — 主催側からその指示が来るのが典型。 「form に出し直せばよい」 を前提に workflow を組まない。
 3. **提出した file は form からは回収できない** (= form は提出物を返さない)。 → **提出版 snapshot を final 名でリポに保存してから提出する**。 提出後に「何を出したか」 を復元できる唯一の経路で、 2. (再回答不可) + 訂正メール経路と組み合わさると控えの有無が直接効く。
 4. **受領 mail の「回答を編集」 link は form 設定依存**: あれば後から編集可、 無ければ 2. の別経路のみ。 提出直後に受領 mail と link の有無を確認して記録する。
+
+5. **控えの mail の平文には、 選択式の設問でどちらを選んだかが出ない** (選択肢が全部並ぶだけ、 実測)。 前にどう答えたかを控えから確かめるときは、 HTML の本文の `aria-checked="true"` を見る。
 
 ### reflex (= 提出前 3 点 checklist)
 

@@ -449,7 +449,7 @@ end tell
 
 **回避 A (= 値を書くだけなら)**: [`excel-osascript-cell-write`](#excel-osascript-cell-write) 経由で値を書けば cache も drawing も保護される (= Excel の formula engine が常時走っているので cache が消えない)。 openpyxl 経路は cache + drawing の構造的損失を 2 軸で抱える。
 
-**回避 B (= 体裁は openpyxl でしか触れない場合: 使い捨て temp に当てて原本を触らない)**: **行高 / `print_area` / sheet 削除**のような体裁操作は osascript で書けない or 不安定なので (下記 ⚠️) openpyxl が要る。 このとき原本を save すると回避 A が使えず cache 破壊が確定する。 → **原本は read-only のまま、 load したブックを temp path に save し、 temp だけを PDF 化する**:
+**回避 B (= 体裁は openpyxl でしか触れない場合: 使い捨て temp に当てて原本を触らない)**: **sheet 削除**のような体裁操作は openpyxl が要る (行高と `print_area` は osascript で当てられる = 下記 ⚠️ を先に見る)。 このとき原本を save すると回避 A が使えず cache 破壊が確定する。 → **原本は read-only のまま、 load したブックを temp path に save し、 temp だけを PDF 化する**:
 
 ```python
 def build_tmp():
@@ -462,7 +462,7 @@ def build_tmp():
 
 原本の cache と drawing は無傷のまま残り、 体裁は generate のたびに driver が再現する (= 体裁が code 側に持たれるので、 原本を人が Excel で編集しても壊れない)。 ⚠️ 成立条件 = **残す sheet 内の数式が削除 sheet を参照していない** (= 参照していると `#REF!` 化する)。 temp 側の cache は Excel が PDF 出力時に再計算するので空欄にならない。
 
-⚠️ **`print_area` は AppleScript で設定できない** (= `set print area of worksheet … to "$A$1:$AH$118"` が `-10006` で失敗する実測報告。 上記 §font size と同じ errAEPrivilegeError 系)。 ∴ 「osascript で全部書けば cache を守れる」 は print_area については成立せず、 回避 B に落ちる。 🔲 独立再現は未実施 (= 1 環境 1 例の観測、 2026-07-31)。
+⚠️ **`print_area` は `page setup object` に当てる**: `set print area of worksheet … to "$A$1:$AH$118"` は `-10006` で失敗する (実測) が、 `set print area of page setup object of worksheet "<名>" of wbk to "$A$1:$AH$118"` は通る (実測 = その範囲だけが 1 枚の PDF に出た)。 行高 (`set row height of range "5:5" of …`) も osascript で当てられる。 ∴ 印刷範囲・行高・1 枚に収める設定だけなら回避 B に落ちず、 **保存しない写しに当てて PDF だけを取る** = 原本の cache も drawing も触らない。 道具 = [`scripts/formcase/excel.py`](../scripts/formcase/excel.py) の `export_pdfs([(xlsx, pdf, ops_lines(sheet, [("hide_sheet", "<他の sheet>"), ("print_area", "A54:N75"), ("one_page",)]))])` (写しと後始末まで持つ。 案件の仕組みを使わない様式でも、 この 1 呼び出しだけを借りられる)。
 
 origin: 2026-06 連続発生した「openpyxl save 後に gen-pdf で空欄/`#REF!` が出る」 事故。 cell value 一致検証では検出できず、 sentinel guard pattern + PDF visual confirm で気づく。 [`openpyxl-destroys-drawings`](#openpyxl-destroys-drawings) の sibling (= 両方 openpyxl save の構造的損失、 drawing は `xl/drawings/` part、 cache は cell の cached value)。
 
@@ -3251,6 +3251,16 @@ xlsx 印刷 setup は openpyxl で `print_area` + `page_setup.scale` + `pageSetU
 - `print_area = "A1:AH100"` (= 任意設定): 私の判断が wrong だと user 期待と乖離 + page 数 wrong
 
 **Best practice**: template に `print_area` 既設定があれば触らない (= origin keep)。 未設定なら user 期待 (= PDF or 口頭) を先に取ってから設定。 「任意設定 → user 指摘 → 修復」 連鎖を避ける。 ⚠️ ただし**体裁を能動的に直す**局面 (= 余白偏り・1 sheet を複数ページに) は例外で詰める → [`print-area-bbox-fit`](#print-area-bbox-fit) / [`one-sheet-multi-page-split`](#one-sheet-multi-page-split)。
+
+### <a id="guide-and-form-on-one-sheet"></a>手引きと様式が 1 枚の sheet に同居し、 印刷範囲の無い雛形
+
+表計算の web サービスから書き出された雛形で実測した形。 そのまま刷ると 3 か所で崩れる:
+
+- **頁**: 上半分の記載の手引きが 1 枚目に入り、 様式が途中で 2 枚に割れる (印刷範囲が無く、 横だけを合わせる設定になっている)。 雛形に「ここから下を提出」 の印や行の番号が書いてあれば、 それを出どころにして範囲を決め、 刷る写しの側で当てる (上の [print_area の当て方](#openpyxl-clears-formula-cache))。 雛形の file には設定を書き足さない。
+- **見出しの右の狭い cell**: 「所属：」 のような見出しのすぐ右が幅の狭い cell で、 記入用の下線はその次の cell に引いてあることがある。 すぐ右に書くと字が切れる = 書く先は、 見出しの右で下の罫線を持つ最初の cell。
+- **折り返しの無い備考欄**: 隣の欄は折り返すのに、 末尾の備考欄だけ折り返しの設定が無く、 長い文が右で切れる。 その cell だけに折り返しと隣の欄と同じ字の大きさを足す ([`xlsx-zip-set-cells.py`](../scripts/xlsx-zip-set-cells.py) の `styles`)。
+
+後の 2 つは、 値の検査では見えず [`check-form-clipping.py`](../scripts/check-form-clipping.py) が止める。
 
 ### <a id="fittopage-vs-scale"></a>fitToPage vs scale 明示
 

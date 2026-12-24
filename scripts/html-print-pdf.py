@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""html-print-pdf.py — 「印刷用 HTML ページ」 (window.print() 前提) を保存 HTML から A4 PDF にし、 刷れる raster 版まで作る。
+"""html-print-pdf.py — 「印刷用 HTML ページ」 (window.print() 前提) を保存 HTML から A4 PDF にし、 刷れる raster 版まで作る。 公開の頁は URL を直に渡せる。
 
 用途: Web システムが PDF でなく印刷用 HTML で配る書類 (学会の参加票・名札 / 領収書 / 受講票 等) を、
 画面の「印刷」 ボタンを押さずに機械で PDF 化する。 ページは login の奥にあることが多いので、 取得 (login +
@@ -8,7 +8,12 @@
   python3 html-print-pdf.py page.html --base-href https://example.org/app/ -o ticket.pdf --expect-pages 1
     → ticket.pdf (ブラウザ出力) + ticket-print.pdf (RGB raster、 刷るのはこちら) + 検査結果
 
-処理:
+  python3 html-print-pdf.py https://example.org/about -o about.pdf --footer --pages 1 --fit-paper a4
+    → 公開の頁 (login の要らないもの) を URL のまま開いて PDF にし、 選んだ頁だけを A4 の raster 版にする。
+      書類に「web サイトの写し」 を添えるとき用 = --footer で頁の題・URL・日付を紙に残す (いつのどの頁の写しかが紙だけで分かる)。
+      URL では下の 1・2 (HTML への差し込み) をしない = 用紙は browser の既定になるので --fit-paper で揃える。
+
+処理 (保存 HTML を渡したとき。 URL では 3 から):
   1. <base href> を <head> 直後に差す (保存 HTML の CSS・画像は相対 path なので、 無いと版面が崩れる)。
      既に <base> があれば触らない。
   2. <head> 先頭に `@page{size:<paper>}` を差す。 先頭に置くので、 ページ側 CSS が @page を持っていればそちらが勝つ
@@ -16,7 +21,7 @@
   3. headless の Chromium 系ブラウザ (Brave / Chrome / Chromium / Edge を自動検出、 --browser で指定) で
      --print-to-pdf。macOS では GUI 稼働中の同じ app bundle を候補から外し、停止中の browser を選ぶ。
      さらに通常 profile と singleton/profile lock を共有しないよう、一時 user-data-dir を使う。
-     ヘッダ・フッタ (URL・日付) は付けない。
+     ヘッダ・フッタ (URL・日付) は付けない (--footer で付ける)。
      ⚠️ headless の browser を残さない: macOS は headless の process もその app として LaunchServices に登録するので、
      残ると本人が Dock から開いても窓の無い headless が前に出るだけで「ブラウザが開かない」 (実測: 呼び元が
      SIGKILL で消えて finally が走らず、 残り続けた)。 ∴ 見張り (呼び元が消えたら browser の process group を
@@ -124,10 +129,18 @@ def prepare_html(html, base_href=None, paper="A4"):
     return html[:m.end()] + inject + html[m.end():]
 
 
-def browser_command(browser, html_path, out_pdf, user_data_dir):
-    return [browser, "--headless", "--disable-gpu", "--no-pdf-header-footer",
-            f"--user-data-dir={user_data_dir}", f"--print-to-pdf={out_pdf}",
-            "file://" + os.path.abspath(html_path)]
+def is_url(src):
+    return bool(re.match(r"https?://", src or "", flags=re.I))
+
+
+def browser_command(browser, html_path, out_pdf, user_data_dir, footer=False):
+    cmd = [browser, "--headless", "--disable-gpu"]
+    if not footer:
+        cmd.append("--no-pdf-header-footer")
+    if is_url(html_path):  # script で描く頁は、 読み込みの直後に刷ると中身が出そろっていない
+        cmd.append("--virtual-time-budget=12000")
+    return cmd + [f"--user-data-dir={user_data_dir}", f"--print-to-pdf={out_pdf}",
+                  html_path if is_url(html_path) else "file://" + os.path.abspath(html_path)]
 
 
 def in_codex_seatbelt(env=None):
@@ -213,19 +226,21 @@ def sweep_stale_renders():
     return pids
 
 
-def render_pdf(browser, html_path, out_pdf, timeout=120):
+def render_pdf(browser, html_path, out_pdf, timeout=120, workdir=None, footer=False):
     """headless で print-to-pdf し、 PDF を書き終えたら browser を止める。
 
     実測: macOS の Chrome は「N bytes written to file」 を出して PDF を書いた後も process が終わらないことがある
     (数秒で書けているのに timeout まで待って TimeoutExpired で落ちていた)。 ∴ 終了を待たず、 marker (または
     size が 2 回続けて同じ) を見たら process group ごと止める。
+    workdir = profile と log の置き場 (既定 = html_path の dir。 URL を渡すときは要る)。
     """
     import signal
     import time
 
-    profile_dir = os.path.join(os.path.dirname(html_path), "chromium-profile")
-    cmd = browser_command(browser, html_path, out_pdf, profile_dir)
-    log_path = os.path.join(os.path.dirname(html_path), "browser.log")
+    workdir = workdir or os.path.dirname(html_path)
+    profile_dir = os.path.join(workdir, PROFILE_DIRNAME)
+    cmd = browser_command(browser, html_path, out_pdf, profile_dir, footer)
+    log_path = os.path.join(workdir, "browser.log")
     with open(log_path, "wb") as log:
         p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     start_watchdog(p.pid, timeout)
@@ -268,27 +283,40 @@ def page_report(pdf):
     return f"{d.page_count} page / " + ", ".join(f"{w}×{h} mm" for w, h in sizes)
 
 
-def run(src, out, base_href=None, paper="A4", expect_pages=None, browser=None, dpi=300, png=False):
+def run(src, out, base_href=None, paper="A4", expect_pages=None, browser=None, dpi=300, png=False,
+        footer=False, pages=None, fit_paper=None, include_flagged=None):
     if in_codex_seatbelt():
         print("html-print-pdf: Codex seatbelt 内では macOS GUI browser を起動しない; 承認済みの sandbox 外実行を使う", file=sys.stderr)
         return 2
     sweep_stale_renders()  # 前回の残りが居ると pgrep が「GUI 稼働中」 と誤って、 そのブラウザを候補から外す
     b = find_browser(browser)
     if not b:
-        print("html-print-pdf: Chromium 系ブラウザが見つからない (--browser で path を指定)", file=sys.stderr)
+        busy = [os.path.basename(c) for c in ([browser] if browser else BROWSER_CANDIDATES)
+                if os.path.isabs(c) and os.access(c, os.X_OK) and browser_is_running(c)]
+        if busy:
+            print(f"html-print-pdf: 在るブラウザが全部使用中 ({'・'.join(busy)}) = 開いている app とは同時に起こさない。 "
+                  "どれかを終了してから打ち直すか、 開いていない Chromium 系を --browser で渡す", file=sys.stderr)
+        else:
+            print("html-print-pdf: Chromium 系ブラウザが見つからない (--browser で path を指定)", file=sys.stderr)
         return 2
-    with open(src, encoding="utf-8", errors="replace") as f:
-        html = f.read()
     tmpd = tempfile.mkdtemp()
-    fixed = os.path.join(tmpd, "page.html")
-    with open(fixed, "w", encoding="utf-8") as f:
-        f.write(prepare_html(html, base_href, paper))
-    render_pdf(b, fixed, out)
+    if is_url(src):
+        fixed = src
+    else:
+        with open(src, encoding="utf-8", errors="replace") as f:
+            html = f.read()
+        fixed = os.path.join(tmpd, "page.html")
+        with open(fixed, "w", encoding="utf-8") as f:
+            f.write(prepare_html(html, base_href, paper))
+    render_pdf(b, fixed, out, workdir=tmpd, footer=footer)
     print(f"  · ブラウザ出力: {out} ({page_report(out)})")
     raster = re.sub(r"\.pdf$", "", out) + "-print.pdf"
     cmd = [sys.executable, PREFLIGHT, out, "--rasterize", raster, "--dpi", str(dpi)]
     if expect_pages is not None:
         cmd += ["--expect-pages", str(expect_pages)]
+    for flag, val in (("--pages", pages), ("--fit-paper", fit_paper), ("--include-flagged", include_flagged)):
+        if val:
+            cmd += [flag, val]
     r = subprocess.run(cmd, capture_output=True, text=True)
     print(r.stdout.rstrip())
     if png:
@@ -316,7 +344,11 @@ def selftest():
     cmd = browser_command("/browser", "/tmp/page.html", "/tmp/page.pdf", "/tmp/profile")
     assert "--user-data-dir=/tmp/profile" in cmd, cmd
     assert cmd[-1] == "file:///tmp/page.html", cmd
-    print("  browser_command: isolated user-data-dir PASS")
+    assert "--no-pdf-header-footer" in cmd and not any("virtual-time" in c for c in cmd), cmd
+    cmd = browser_command("/browser", "https://example.org/about?x=1", "/tmp/page.pdf", "/tmp/profile", footer=True)
+    assert cmd[-1] == "https://example.org/about?x=1" and "--no-pdf-header-footer" not in cmd, cmd
+    assert "--virtual-time-budget=12000" in cmd, cmd
+    print("  browser_command: isolated user-data-dir / URL + footer PASS")
     assert in_codex_seatbelt({"CODEX_SANDBOX": "seatbelt"})
     assert not in_codex_seatbelt({})
     print("  sandbox guard: 2/2 PASS")
@@ -420,22 +452,29 @@ def selftest():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("html", nargs="?", help="保存した印刷用 HTML")
-    ap.add_argument("-o", "--out", help="出力 PDF (default: <html>.pdf)")
+    ap.add_argument("html", nargs="?", help="保存した印刷用 HTML か、 公開の頁の URL (http / https)")
+    ap.add_argument("-o", "--out", help="出力 PDF (default: <html>.pdf。 URL では要る)")
     ap.add_argument("--base-href", help="保存元ページのディレクトリ URL (CSS・画像の相対 path 解決用)")
     ap.add_argument("--paper", default="A4", help="ページ CSS に @page が無いときの用紙 (default A4、 空文字で差さない)")
     ap.add_argument("--expect-pages", type=int)
     ap.add_argument("--browser", help="Chromium 系ブラウザの実行ファイル")
     ap.add_argument("--dpi", type=int, default=300, help="raster 版の dpi (default 300)")
     ap.add_argument("--png", action="store_true", help="目視用に raster 版 1 頁目の PNG も出す")
+    ap.add_argument("--footer", action="store_true", help="頁の題・URL・日付を紙に残す (web サイトの写しを添えるとき)")
+    ap.add_argument("--pages", help="raster 版に入れる頁 (例 1 / 1-2。 pdf-print-preflight.py にそのまま渡す)")
+    ap.add_argument("--fit-paper", help="raster 版の用紙 (例 a4。 同上)")
+    ap.add_argument("--include-flagged", metavar="REASON", help="説明書きに見える頁を、 理由つきで入れる (同上)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
         return selftest()
     if not a.html:
         ap.error("html を指定 (or --selftest)")
+    if is_url(a.html) and not a.out:
+        ap.error("URL を渡すときは -o で出力 PDF を指定")
     out = a.out or re.sub(r"\.html?$", "", a.html) + ".pdf"
-    return run(a.html, out, a.base_href, a.paper, a.expect_pages, a.browser, a.dpi, a.png)
+    return run(a.html, out, a.base_href, a.paper, a.expect_pages, a.browser, a.dpi, a.png,
+               a.footer, a.pages, a.fit_paper, a.include_flagged)
 
 
 if __name__ == "__main__":

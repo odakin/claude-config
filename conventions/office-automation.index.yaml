@@ -586,6 +586,10 @@ sections:
     legacy: "8-1"
     level: 3
     title: "print_area の設定 trade-off"
+  - id: guide-and-form-on-one-sheet
+    level: 3
+    title: "手引きと様式が 1 枚の sheet に同居し、 印刷範囲の無い雛形 (頁が割れる / 見出しの右の狭い cell / 折り返しの無い備考欄)"
+    related: [print-area-tradeoff, openpyxl-clears-formula-cache, merged-cell-text-clipping]
   - id: fittopage-vs-scale
     legacy: "8-2"
     level: 3
