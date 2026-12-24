@@ -50,6 +50,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "lib"))
 import attachment_record  # noqa: E402
+import form_links  # noqa: E402
 from recorded_ids import harvest_message_ids  # noqa: E402
 from todo_ledger import load_todos  # noqa: E402
 from todo_thread_links import harvest_todo_refs, resolve_threads, thread_ids  # noqa: E402
@@ -185,6 +186,8 @@ def inbound_messages(e: dict) -> set[str]:
 
 def entry_finding(e: dict, cache: dict) -> dict | None:
     """この entry に保存していない添付があれば {kind, names, why}。 無ければ None (純関数)。"""
+    if form_links.state_of(e.get("forms")) == "pending":
+        return {"kind": "form", "names": [], "why": "本文のフォームを読まずに記録した (forms: が「未読」)"}
     st = attachment_record.state_of(e.get("attachments"))
     if st == "locked":
         return {"kind": "locked", "names": [], "why": "暗号化 zip が未展開 (パスワードの便を待つ)"}
@@ -217,7 +220,8 @@ def findings(todos: list[dict], entries: list[dict], events: list[dict], cache: 
              window_days: int = 7, out_categories: set[str] | None = None) -> list[dict]:
     inbox_by_id, inverse = build_index(entries)
     end = today + timedelta(days=window_days)
-    pending = [e for e in entries if attachment_record.state_of(e.get("attachments")) == "pending"]
+    pending = [e for e in entries if attachment_record.state_of(e.get("attachments")) == "pending"
+               or form_links.state_of(e.get("forms")) == "pending"]
     linked: set[str] = set()   # 開いた項目に結ばれた pending の便 (下で、 どの項目にも結ばれていない便と分ける)
     out = []
     for t in todos:
@@ -276,7 +280,8 @@ def digest_rows(fs: list[dict], max_rows: int = 3, mask_words: list[str] | None 
     rows = []
     for f in shown[:max_rows]:
         when = f" {f['on'].strftime('%m/%d')} ({f['via']})" if f["on"] else ""
-        rows.append(f"  🔴 📎 保存していない添付{when} {_todo_label(f['todo'])} ← 便 {f['entry']}: {f['why']}")
+        what = "📝 読んでいないフォーム" if f.get("kind") == "form" else "📎 保存していない添付"
+        rows.append(f"  🔴 {what}{when} {_todo_label(f['todo'])} ← 便 {f['entry']}: {f['why']}")
     rest = len(shown) - len(rows)
     if rest > 0:
         rows.append(f"  🔴 📎 ほかに保存していない添付 {rest} 件")
@@ -380,6 +385,13 @@ def _selftest() -> int:
           and findings([todo], [mixed], ev, {"aaaa000000000001": [], "aaaa000000000002": ["返事の別紙.pdf"]}, today)[0]["names"]
           == ["返事の別紙.pdf"],
           "自分が送った message の添付は数えず、 相手から届いた message の添付だけを数える")
+    # 未読のフォーム (無人の書き手がリンクを開かずに記録した) = 未保存の添付と同じに扱う。 添付の状態に依らない
+    e_form = dict(e_unsaved, summary="回答のお願い", attachments="なし", forms="未読 (無人の当番は開いていない): https://forms.gle/synthetic")
+    e_formok = dict(e_form, forms="読んだ: https://forms.gle/synthetic → 様式は無い")
+    r_form = digest_rows(findings([todo], [e_form], [], {}, today), tool="t")
+    check(len(r_form) == 2 and "📝 読んでいないフォーム" in r_form[0]
+          and findings([todo], [e_formok], [], {}, today) == [],
+          "未読のフォームの便は、 項目の期限が窓の外でも出す・読んだら消える")
     # 未保存 (無人の書き手が開かずに記録した) = 日付の窓を掛けない・どの項目にも結ばれていない便も出す・閉じた項目だけなら出さない
     e_pend = dict(e_unsaved, summary="当日の段取り", attachments="未保存 (無人の当番は開いていない): 案内.zip")
     far = findings([todo], [e_pend], [], {}, today)

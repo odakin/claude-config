@@ -27,6 +27,12 @@ import re
 import sys
 from pathlib import Path
 
+try:
+    import form_links
+except ImportError:   # path で直に読み込まれたとき (lib/ が sys.path に無い)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import form_links
+
 TOKEN_URI_DEFAULT = "https://oauth2.googleapis.com/token"
 
 
@@ -275,6 +281,7 @@ def normalize_messages(raw_messages: list[dict], full: bool, include_drafts: boo
     """API の thread.messages → [{id, from, to, cc, bcc, subject, date, internalDate, labels, body, attachments}] を internalDate 昇順で。
 
     attachments = attachment_parts (full のときだけ。 metadata では part が来ないので空)。
+    forms = 本文に在る Google フォームの URL (lib/form_links.py、 引用の中は数えない。 full のときだけ)。
 
     bcc は自分発の控えにだけ残る header (= 宛先が Bcc だけの送信で相手を知る唯一の手がかり)。
     **下書き (label DRAFT) は既定で除く** (threads.get は未送信の下書きも thread の message として返す = 除かないと、
@@ -292,6 +299,7 @@ def normalize_messages(raw_messages: list[dict], full: bool, include_drafts: boo
             "subject": header(m, "Subject") or "(no subject)", "date": header(m, "Date"),
             "body": walk_text(m.get("payload", {})) if full else "",
             "attachments": attachment_parts(m.get("payload", {})) if full else [],
+            "forms": form_links.from_payload(m.get("payload", {})) if full else [],
         })
     out.sort(key=lambda x: int(x.get("internalDate") or 0))
     return out

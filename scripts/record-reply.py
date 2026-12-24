@@ -83,7 +83,7 @@ selftest (= 偽の Gmail + 2 台帳の fixture、 API に触らない): t1 legac
   他の項目を名指さず同じ session が問うたもの。 止めない) / t23 添付 (dry-run に一覧・暗号化 zip・保存の command、 --apply は
   --attachments-saved <dir> 〔全部が名前か中身の sha256 で在る〕 か --attachments-skip '<理由>' が無いと止まる、 entry の
   attachments: に書く、 名前を付け替えて保存した添付は中身で照らして保存先の名前を書く・中身が違えば止まる、
-  暗号化 zip の中身が隣に無ければ「未展開」、 人が書いた値の後ろに足す) / t24 同じ差出人の未記録 (相手から届いた未記録の受信を
+  暗号化 zip の中身が隣に無ければ「未展開」、 人が書いた値の後ろに足す) / t23f フォームのリンク (読んだか読まない理由が無いと止まる、 entry の forms:) / t24 同じ差出人の未記録 (相手から届いた未記録の受信を
   新しい順に、 今記録する thread・別の相手は出さず、 記録済みの thread の後の催促は出す、 既定 off)。
 同じ差出人の未記録 (2026-11-24、 規約 = docs/convention-design-principles.md#broadcast-obligation-blind-spot): `--same-sender-days N`
   (shim が渡す) で、 記録する thread の相手 (相手発の From、 無ければ自分の送信の宛先) から届いて台帳に messageId の無い受信を、
@@ -95,6 +95,10 @@ selftest (= 偽の Gmail + 2 台帳の fixture、 API に触らない): t1 legac
   dir の直下の file と照らす。 付け替えた名前は entry に書く) か `--attachments-skip '<理由>'` を求める。 結果は entry の
   `attachments:` (書式 = lib/attachment_record.py)。 添付を開かない決まりの無人の書き手は `--attachments-pending '<理由>'` =
   「未保存」 と書いて記録し、 check-unsaved-attachments.py が拾う人に出し続ける (「保存しない」 と書くと網から外れる)。 署名の画像のような本文に埋めた画像は添付に数えない (lib/gmail_read.attachment_parts)。
+フォーム (2026-12-24、 規約 = conventions/mail-thread-ledger.md#forms-behind-link): 相手から届いた、 この記録で入る message の本文に
+  Google フォームのリンクがあれば、 dry-run は URL と読む command を出す。 shim が `--forms-gate on` を渡すと、 `--apply` は
+  `--forms-read '<様式の在り処、 無ければ「様式は無い」>'` か `--forms-skip '<理由>'` を求める。 無人の書き手は `--forms-pending '<理由>'`。
+  結果は entry の `forms:` (書式 = lib/form_links.py)。
 下書き: Gmail は未送信の下書きも thread の message として返す。 lib/gmail_read が既定で除く (= 記録しない・返事の
   判定に入れない)。 下書きを記録してしまった既存の行は --relabel が外す。
 """
@@ -128,6 +132,7 @@ from todo_ledger import (LEGACY_NAME as TODO_LEGACY_NAME, TodoLedgerError, deden
                          entry_text as todo_entry_text, indent_entry, load_todos_with_paths)
 import gmail_read  # noqa: E402
 import attachment_record  # noqa: E402
+import form_links  # noqa: E402
 import same_sender  # noqa: E402
 
 SUMMARY_MAX_LINES = 3
@@ -170,6 +175,7 @@ class Config:
     same_sender_own_domains: tuple[str, ...] = ()   # 相手の照合で domain で引かない本人の所属 (shim が渡す)
     reply_status: tuple[str, str] | None = None     # (待ちの status, 相手の返事を記録したら移す status)。 None = 移さない
     refuse_temp_dir: bool = False                   # True = --attachments-saved の一時の dir を断る
+    forms_gate: bool = False                        # True = フォームのリンクのある便の --apply に --forms-read / --forms-skip を求める
 
     def tzinfo(self):
         if self.tz == "local":
@@ -372,7 +378,7 @@ def yaml_str(s: str) -> str:
 
 
 def render_new_entry(cfg: Config, entry_id: str, msgs: list[dict], record_ids: list[str], account: str,
-                     todo_ids: list[str], summary: str, tid: str, attachments: str = "") -> str:
+                     todo_ids: list[str], summary: str, tid: str, attachments: str = "", forms: str = "") -> str:
     rec = [m for m in msgs if m["id"] in record_ids]
     anchor, latest = rec[0], rec[-1]
     ours = owner_from(anchor.get("from", ""), cfg.owner_tokens)
@@ -390,6 +396,8 @@ def render_new_entry(cfg: Config, entry_id: str, msgs: list[dict], record_ids: l
     lines.append(f"  category: {cfg.category_out if owner_from(latest.get('from', ''), cfg.owner_tokens) else cfg.category_in}")
     if attachments:
         lines.append(f"  attachments: {yaml_str(attachments)}")
+    if forms:
+        lines.append(f"  forms: {yaml_str(forms)}")
     if todo_ids:
         lines.append("  related_todo:")
         lines += [f'    - "{t}"' for t in todo_ids]
@@ -734,7 +742,8 @@ def write_verified(path: Path, new_text: str, verify) -> None:
         raise WriteFailed(f"{path}: {why} — 元の text に戻した")
 
 
-def _verify_inbox(entry_id: str, n_before: int, created: bool, want_mids: set[str], want_att: str | None = None):
+def _verify_inbox(entry_id: str, n_before: int, created: bool, want_mids: set[str], want_att: str | None = None,
+                  want_forms: str | None = None):
     def v(data):
         if not isinstance(data, list):
             return "list として読めない"
@@ -750,6 +759,8 @@ def _verify_inbox(entry_id: str, n_before: int, created: bool, want_mids: set[st
             return "round-trip: 書いた mid が harvester で拾われない"
         if want_att and want_att not in str(e.get("attachments") or ""):
             return "attachments が期待と違う"
+        if want_forms and want_forms not in str(e.get("forms") or ""):
+            return "forms が期待と違う"
         return None
     return v
 
@@ -1039,6 +1050,70 @@ def attachments_decision(cfg: Config, args, atts: list[dict], fetch=None) -> tup
     return attachment_record.value_for(atts, saved_dir=_display_dir(cfg, d), locked=locked, saved_as=located), None, notes
 
 
+def plan_forms(cfg: Config, p: dict) -> list[str]:
+    """この記録で入る、 相手から届いた message の本文に在るフォームの URL (純関数)。 自分が送った便と、 entry の forms: に
+    もう書いてある URL は数えない。"""
+    rec = set(p.get("record") or [])
+    done = str((p["home"][2] if p.get("home") else {}).get("forms") or "")
+    return [u for u in dict.fromkeys(u for m in p.get("msgs") or [] if m["id"] in rec and not owner_from(m.get("from", ""), cfg.owner_tokens)
+                                     for u in (m.get("forms") or [])) if u not in done]
+
+
+def show_forms(p: dict, out=print) -> None:
+    urls = p.get("forms") or []
+    if not urls:
+        return
+    out(f"\n  📝 フォームのリンク {len(urls)} 本 (様式・別紙・対象の一覧がフォームの先のページに在ることがある = 開いて読む。 答えは入れない):")
+    for u in urls:
+        out(f"     python3 {HERE / 'google-form-outline.py'} {u}")
+    out("     読んだら --forms-read '<様式の在り処、 無ければ「様式は無い」>'、 読まないなら --forms-skip '<理由>'")
+
+
+def forms_decision(cfg: Config, args, urls: list[str]) -> tuple[str | None, str | None, list[str]]:
+    """(entry の forms: に書く値, --apply を止める理由, 知らせ)。 形は attachments_decision と同じ。
+
+    なぜ (実測): 本文に「様式はフォームの回答欄から落とす」 とある便を、 フォームを開かずに記録し、 後になるまで誰も様式を
+    見なかった。 規則の文だけでは、 記録の turn にフォームの先が目に入らない。"""
+    read, skip, pending = (getattr(args, k, None) for k in ("forms_read", "forms_skip", "forms_pending"))
+    if pending is not None:   # 無人の書き手は毎回渡す = フォームが無ければ何も書かない
+        if read is not None or skip is not None or not pending.strip():
+            return None, "--forms-pending には誰がなぜ開いていないかを書き、 ほかの --forms-* と一緒に使わない (exit 1)", []
+        return (form_links.value_for(urls, pending_reason=pending) if urls else None), None, []
+    given = [v for v in (read, skip) if v is not None]
+    if not urls:
+        return None, None, ["ℹ️ この記録で入る message にフォームのリンクは無い = --forms-read / --forms-skip は使わない"] if given else []
+    if len(given) > 1 or (given and not given[0].strip()):
+        return None, "--forms-read (様式の在り処) か --forms-skip (読まない理由) のどちらか 1 つに、 中身を書く (exit 1)", []
+    if not given:
+        return None, ("フォームのリンクのある便を記録する --apply は、 フォームを読んで --forms-read '<様式の在り処、 無ければ「様式は無い」>' を渡すか、"
+                      " 読まない理由を --forms-skip '<理由>' で書く (exit 1)") if cfg.forms_gate else None, []
+    return form_links.value_for(urls, read=read, skip_reason=skip), None, []
+
+
+def set_forms_text(text: str, entry_id: str, value: str) -> str:
+    """entry の forms: を書く (純関数)。 欄が無ければ category の後に足し、 在れば後ろに継ぎ足す。"""
+    lines = text.split("\n")
+    b = find_block(lines, entry_id)
+    if not b:
+        return text
+    s, e = b
+    sp = field_span(lines, s, e, "forms")
+    if sp:
+        try:
+            old = str((_yaml_safe_load("\n".join(l[2:] if l.startswith("  ") else l for l in lines[sp[0]:sp[1]])) or {}).get("forms") or "").strip()
+        except Exception:
+            old = ""
+        if value in old:
+            return text
+        lines[sp[0]:sp[1]] = [f"  forms: {yaml_str(old + form_links.JOIN + value if old else value)}"]
+    else:
+        pos = next((fs[1] for fs in (field_span(lines, s, e, f) for f in ("attachments", "category")) if fs), None)
+        if pos is None:
+            pos = next((fs[0] for fs in (field_span(lines, s, e, f) for f in ("summary", "notes")) if fs), _block_tail(lines, s, e))
+        lines[pos:pos] = [f"  forms: {yaml_str(value)}"]
+    return "\n".join(lines)
+
+
 def set_attachments_text(text: str, entry_id: str, value: str) -> str:
     """entry の attachments: を書く (純関数)。 欄が無い・「なし」・「未展開」 なら置き換え、 人が書いた別の値があれば後ろに足す。
     「未保存」 は別の message の添付の印 = 置き換えずに足す (前の「未保存」 も、 書く値が「未保存」 のときの前の「未展開」 も残す)。"""
@@ -1095,9 +1170,11 @@ def apply_plan(cfg: Config, p: dict, ledger: Ledger, todo_id: str | None, args, 
             new_text = append_summary_text(new_text, entry["id"], args.summary_append)
         if p.get("att_value"):
             new_text = set_attachments_text(new_text, entry["id"], p["att_value"])
+        if p.get("forms_value"):
+            new_text = set_forms_text(new_text, entry["id"], p["forms_value"])
         if new_text != text:
             want = set(rec_ids) | (harvest_entry(entry) & {m["id"] for m in msgs})
-            write_verified(path, new_text, _verify_inbox(entry["id"], n_before, False, want, p.get("att_value")))
+            write_verified(path, new_text, _verify_inbox(entry["id"], n_before, False, want, p.get("att_value"), p.get("forms_value")))
             written.append(path)
         else:
             out(f"  (entry {entry['id']} は変更なし)")
@@ -1108,9 +1185,9 @@ def apply_plan(cfg: Config, p: dict, ledger: Ledger, todo_id: str | None, args, 
         n_before = len([x for x in (_yaml_safe_load(text) or []) if isinstance(x, dict)])
         entry_text = render_new_entry(cfg, c["id"], msgs, rec_ids, p["account"], [todo_id] if todo_id else [],
                                       args.summary or getattr(args, "summary_append", None) or "", tid,
-                                      attachments=p.get("att_value") or "")
+                                      attachments=p.get("att_value") or "", forms=p.get("forms_value") or "")
         write_verified(c["path"], append_entry_text(text, entry_text),
-                       _verify_inbox(c["id"], n_before, True, set(rec_ids), p.get("att_value")))
+                       _verify_inbox(c["id"], n_before, True, set(rec_ids), p.get("att_value"), p.get("forms_value")))
         written.append(c["path"])
     return written
 
@@ -1323,6 +1400,8 @@ def run_record(cfg: Config, args, ledger: Ledger, gmail, today: str, out=print) 
         peek_encryption(gmail, acct, p["attachments"])
         show_plan(cfg, p, out)
         show_attachments(cfg, p, out)
+        p["forms"] = plan_forms(cfg, p)
+        show_forms(p, out)
         if p["home"]:
             if not summary_is_empty(p["home"][2]):
                 if args.summary:
@@ -1370,6 +1449,7 @@ def run_record(cfg: Config, args, ledger: Ledger, gmail, today: str, out=print) 
         for ln in ss_lines:
             out(ln)
     att_refusals: list[str] = []
+    form_refusals: list[str] = []
     att_notes: list[str] = []
     for p in plans:
         val, refusal, notes = attachments_decision(cfg, args, p.get("attachments") or [],
@@ -1380,11 +1460,19 @@ def run_record(cfg: Config, args, ledger: Ledger, gmail, today: str, out=print) 
             att_refusals.append(refusal)
         elif val:
             out(f"  (--apply で entry の attachments: に書く = {val})")
+        p["forms_value"], refusal, notes = forms_decision(cfg, args, p.get("forms") or [])
+        att_notes += notes
+        if refusal:
+            form_refusals.append(refusal)
+        elif p["forms_value"]:
+            out(f"  (--apply で entry の forms: に書く = {p['forms_value']})")
     for n in dict.fromkeys(att_notes):
         out(f"  {n}")
     for r in dict.fromkeys(att_refusals):
         out(f"\n✗ 添付: {r}")
-    if att_refusals and args.apply:
+    for r in dict.fromkeys(form_refusals):
+        out(f"\n✗ フォーム: {r}")
+    if (att_refusals or form_refusals) and args.apply:
         return 1
     if todo_id and not args.no_todo and not args.next:
         out("\n結ぶ項目の現在地を書くには --next \"<次の一手 1 行>\" が要る (項目を触らないなら --no-todo)")
@@ -2408,6 +2496,43 @@ def _selftest() -> int:
                                        [{"filename": "logo.png"}])[0] == "保存しない (署名の画像): logo.png",
               "t23 添付が無ければ止めない・saved と skip の両方は止める・skip の値")
 
+        # t23f フォームのリンク (2026-12-24): 相手の便の本文に在るフォームは、 読んだ (様式の在り処) か読まない理由が無いと止める
+        f_tid, f_url = "eeee00000000f001", "https://forms.gle/syntheticA1"
+        f_msg = dict(msg(f_tid, T, CP, subj="回答のお願い"), forms=[f_url])
+        f_own = dict(msg("eeee00000000f002", T + 1000, "Owner <owner@x>", subj="Re: 回答のお願い"), forms=["https://forms.gle/mine"])
+        gm_f = FakeGmail({("acct-a", f_tid): [f_msg, f_own]})
+        (td / "lf" / "inbox").mkdir(parents=True)
+        cfg_f = Config(root=td, ledgers=["lf"], accounts=("acct-a",), owner_tokens=("owner@",), tz="UTC", cache_dir=td / "cache", forms_gate=True)
+        ns_f = {**vars(ns_t), "target": f_tid, "no_todo": True, "next": None, "slug": "f-thread"}
+
+        def run_f(cfg=cfg_f, **kw):
+            out_lines.clear()
+            r = run_record(cfg, argparse.Namespace(**{**ns_f, **kw}), Ledger(cfg), gm_f, "2026-09-22", pr)
+            fs = sorted((td / "lf" / "inbox").glob("*.yaml"))
+            return r, "\n".join(out_lines), ((_yaml_safe_load(fs[0].read_text(encoding="utf-8")) or [{}])[-1] if fs else {})
+        r1, x1, _ = run_f()
+        r2, x2, e2 = run_f(apply=True)
+        check(r1 == 0 and "📝 フォームのリンク 1 本" in x1 and "google-form-outline.py " + f_url in x1 and "✗ フォーム:" in x1 and "mine" not in x1
+              and r2 == 1 and not e2, "t23f dry-run は URL と読む command を出し、 --apply は止まる。 自分が送った便のフォームは数えない")
+        r3, _, e3 = run_f(apply=True, forms_read="様式は無い")
+        r4, x4, e4 = run_f(apply=True)
+        check(r3 == 0 and e3.get("forms") == f"読んだ: {f_url} → 様式は無い" and r4 == 0 and "📝" not in x4 and e4 == e3,
+              "t23f --forms-read = entry の forms: に書く・記録済みの便ではもう求めない")
+        g_new = [f_url, "https://forms.gle/syntheticB2"]
+        p_f = {"record": ["m"], "msgs": [{"id": "m", "from": CP, "forms": g_new}], "home": ("lf", None, e3)}
+        base_f = {"forms_read": None, "forms_skip": None, "forms_pending": None}
+        fd = lambda cfg=cfg_f, urls=(f_url,), **kw: forms_decision(cfg, argparse.Namespace(**{**base_f, **kw}), list(urls))
+        check(plan_forms(cfg_f, p_f) == g_new[1:], "t23f 同じ entry で読んだ URL は、 次の便でもう求めない")
+        check(fd()[1] and not fd(Config(root=td, ledgers=["lf"]))[1] and fd(forms_skip=" ")[1] and fd(forms_read="a", forms_skip="b")[1]
+              and fd(forms_pending="当番", forms_skip="b")[1] and not fd(urls=())[1] and fd(urls=(), forms_pending="当番") == (None, None, []),
+              "t23f 口を渡さない・空・両方は止める。 gate を渡さない台帳とフォームの無い便は止めない")
+        v_p = fd(forms_pending="無人の当番は開いていない")[0]
+        ftxt = next((td / "lf" / "inbox").glob("*.yaml")).read_text(encoding="utf-8")
+        both = _yaml_safe_load(set_forms_text(ftxt, e3["id"], "未読 (x): https://forms.gle/syntheticB2"))[-1]
+        check(form_links.state_of(v_p) == "pending" and both["forms"].startswith("読んだ: ") and form_links.state_of(both["forms"]) == "pending"
+              and {k: v for k, v in both.items() if k != "forms"} == {k: v for k, v in e3.items() if k != "forms"},
+              "t23f 未読の印・別の便の値は後ろに継ぎ足す (ほかの欄は変わらない)")
+
         # t24 同じ差出人の未記録 (2026-11-24): 記録する thread の相手から届いた未記録の受信を並べる (知らせるだけ)
         s_tid = "ffff000000000001"
         ORG = "Org Desk <desk@example.net>"
@@ -2554,7 +2679,8 @@ def build_config(args) -> Config:
                  same_sender_days=int(getattr(args, "same_sender_days", 0) or 0),
                  same_sender_own_domains=tuple(getattr(args, "same_sender_own_domain", None) or ()),
                  reply_status=_pair(getattr(args, "reply_status", None)),
-                 refuse_temp_dir=str(getattr(args, "refuse_temp_dir", "") or "").strip().lower() in ("on", "1", "true", "yes"))
+                 refuse_temp_dir=str(getattr(args, "refuse_temp_dir", "") or "").strip().lower() in ("on", "1", "true", "yes"),
+                 forms_gate=str(getattr(args, "forms_gate", "") or "").strip().lower() in ("on", "1", "true", "yes"))
     return cfg
 
 
@@ -2579,6 +2705,9 @@ def main(argv=None) -> int:
     ap.add_argument("--attachments-saved", metavar="DIR", help="この記録で入る message の添付を開いて保存した dir (添付が全部そこに在るかを、 名前で、 名前で無ければ中身の sha256 で確かめ、 entry の attachments: に書く)")
     ap.add_argument("--attachments-skip", metavar="REASON", help="添付を保存しない理由 (entry の attachments: に「保存しない (<理由>)」 と書く)")
     ap.add_argument("--attachments-pending", metavar="REASON", help="添付を開かない決まりの無人の書き手用: entry の attachments: に「未保存 (<理由>)」 と書いて記録する (check-unsaved-attachments.py が、 拾った人が開いて直すまで出す。 添付が無ければ何も書かない)")
+    ap.add_argument("--forms-read", metavar="WHERE", help="本文のフォームを全ページ読んだ印 = 中に在った様式・別紙の在り処 (無ければ「様式は無い」)。 entry の forms: に書く")
+    ap.add_argument("--forms-skip", metavar="REASON", help="フォームを読まない理由 (本人が回答済み など)。 entry の forms: に「読まない (<理由>)」 と書く")
+    ap.add_argument("--forms-pending", metavar="REASON", help="リンクを開かない決まりの無人の書き手用: entry の forms: に「未読 (<理由>)」 と書いて記録する (check-unsaved-attachments.py が、 拾った人が読むまで出す。 フォームが無ければ何も書かない)")
     ap.add_argument("--replaces", help="上書きする現在地の鍵 (dry-run が「上書きの鍵」 として見せる 8 桁)。 読んだ後に現在地が変わっていたら --apply を止める")
     ap.add_argument("--apply", action="store_true")
     ap.add_argument("--check", action="store_true")
@@ -2615,6 +2744,7 @@ def main(argv=None) -> int:
     ap.add_argument("--require-replaces", default="off", help="on = 現在地のある項目を書く --apply に --replaces を求める (shim が渡す)")
     ap.add_argument("--reply-status", default="", help="\"<待ちの status>=<次の status>\"。 相手の返事を記録するとき、 待ちのままの項目を移す (shim が渡す)")
     ap.add_argument("--refuse-temp-dir", default="off", help="on = --attachments-saved の一時の dir を断る (shim が渡す)")
+    ap.add_argument("--forms-gate", default="off", help="on = フォームのリンクのある便の --apply に --forms-read / --forms-skip を求める (shim が渡す)")
     ap.add_argument("--same-sender-days", type=int, default=0, help="> 0 = 記録する thread の相手から届いた未記録の受信を、"
                     " 同じ account の受信箱のこの日数で並べる (知らせるだけ。 0 = 出さない。 shim が渡す)")
     ap.add_argument("--same-sender-own-domain", action="append", help="相手の照合で domain で引かない本人の所属 (複数可。 shim が渡す)")

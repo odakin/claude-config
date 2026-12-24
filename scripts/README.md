@@ -249,6 +249,7 @@
 - **[gmail-mcp-engines.test.sh](gmail-mcp-engines.test.sh)** — gmail MCP engine 2 本 (reauth / install-runtime-links) の hermetic self-test
 - **[gmail-mcp-install-runtime-links.sh](gmail-mcp-install-runtime-links.sh)** — ~/.gmail-mcp/ の runtime credential を config repo canonical への symlink に張り替える冪等エンジン (generic、 layer 1 が実行実体。 runbook = conventions/gmail-mcp-multiaccount.md)
 - **[gmail-mcp-reauth.sh](gmail-mcp-reauth.sh)** — 多アカウント Gmail MCP の OAuth (再)認証エンジン (generic、 layer 1 が実行実体。 runbook = conventions/gmail-mcp-multiaccount.md)
+- **[google-form-outline.py](google-form-outline.py)** — 届いた Google フォームの全ページの設問・選択肢・分岐・中のリンクを、 答えを入れずに 1 回の GET で読む (標準ライブラリだけで動く)
 - **[gpt_measurements.py](gpt_measurements.py)** — [forwarder → ai-collaboration/scripts/gpt_measurements.py]
 - **[grep-long-lines.py](grep-long-lines.py)** — 1 行が数千字の文書 (箇条 1 つ・表の 1 行に規則が全部入った規約など) から、 語の前後だけを「file:行:字の位置」 付きで出す。 同じ行の該当を全部出し、 読めなかった file と件数も言う (`grep … | cut -c1-N` は行の頭だけを残し、 後ろの該当を黙って落とす)。--selftest 内蔵
 - **[guard-review-compare.py](guard-review-compare.py)** — Compare a selected historical engine with the worktree engine: hook path (explicit files / dir) and pre-commit path, N new files.
@@ -606,6 +607,7 @@
 - **[lib/docx_paragraphs.py](lib/docx_paragraphs.py)** — docx の XML (word/document.xml ほか) を段落に切る共有の部品。 自己終了の空段落 `<w:p .../>` を 1 段落として数え、 textbox の中の段落を外の段落と重ねない。
 - **[lib/ffmpeg_graph.py](lib/ffmpeg_graph.py)** — 長い filter graph を file で ffmpeg に渡す引数を、 入っている ffmpeg の版に合わせて選ぶ (古い版 = -filter_complex_script、 無い版 = -/filter_complex)
 - **[lib/find-personal-layer.sh](lib/find-personal-layer.sh)** — `.claude-personal-layer` marker 検出 (setup.sh Step 5a と sync、 foreign user は空を返す)
+- **[lib/form_links.py](lib/form_links.py)** — mail の本文に在る Google フォームのリンクの拾い方と、 台帳の entry に書く `forms:` 欄の書式・状態の読み方 (書き手と読み手の単一 home)。
 - **[lib/git_blob.py](lib/git_blob.py)** — git の blob を worktree に出したときの中身で読む helper (git-crypt で暗号化される path も平文で)。
 - **[lib/git_crypt_paths.py](lib/git_crypt_paths.py)** — staged の path のうち git-crypt で暗号化される path を判定する (pre-commit の警告が見本を伏せるため)。
 - **[lib/git_rewrite_follow.py](lib/git_rewrite_follow.py)** — 書き換えられた (force-push された) 履歴に手元の clone を **中身で** 揃え、 古い世代の commit / blob の push を止める共有部品。
