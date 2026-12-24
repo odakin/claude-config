@@ -111,6 +111,7 @@
 - **[check-pages-deploy.py](check-pages-deploy.py)** — Surface unresolved deployment check-runs for recent default-branch commits.
 - **[check-paper-prose.mutants.json](check-paper-prose.mutants.json)** — check-paper-prose.py の selftest のうち節の頭のイタリックの文の検査 (I1) の foil に歯があることを mutant で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[check-paper-prose.py](check-paper-prose.py)** — Prose gates for LaTeX manuscripts: appendix order by first main-text reference, italic section leads, sentence length, position words, strong-word inventory.
+- **[check-paraphrase-places.py](check-paraphrase-places.py)** — 原文を写さず要約で引いた文書の、 要約ごとの場所の印を確かめる = 場所の表 (印・文献・URL・節・探す語) の語がもとの頁に在るか・何頁か・1 か所に決まるかと、 文書の印に抜けと余りが無いか (原物は保存しない、 --selftest)。
 - **[check-pii-filenames.py](check-pii-filenames.py)** — 個人情報が file 名に出ている追跡 file を検出する。
 - **[check-pipefail-grep-q.mutants.json](check-pipefail-grep-q.mutants.json)** — check-pipefail-grep-q.py の selftest の foil に歯があることを、 述語・伏せ方・段の切り方・終了値の一部を外した mutant 12 本で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[check-pipefail-grep-q.py](check-pipefail-grep-q.py)** — pipefail の下の shell script で、 変数や file を `grep -q` に pipe で流す形 (`printf '%s' "$x" | grep -q …`) を見つける: commit gate の段 (--staged、 足した行の違反で exit 1) + fleet の棚卸し (--tree) (`grep -q` が最初の一致で読み終えると、 書き終わっていない書き手が閉じた pipe に書いて死に、 pipefail の下では一致したのに偽になる。 改行を含む入力なら小さくても時々起き、 pipe の容量を越えると毎回起きる)。
