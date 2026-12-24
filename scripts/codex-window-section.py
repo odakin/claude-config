@@ -8,9 +8,9 @@
 使い方:
   codex-window-section.py place --board DIR [--project KEY] [--final] [--thread ID]
       掲示板の設定 (board.options.json の codex_sections と case_names) と窓の名前から、 行き先を決めて plan と同じ答えを返す:
-      係の窓 (〈案件〉の指揮所・対話所・書記所・検収所) = その案件の区画 (無ければ作る) / 畳む区画に割り当てた project の仕事の窓と、
+      係の窓 (〈案件〉の指揮所・対話所・弁護役・書記所・検収所) = その案件の区画 (無ければ作る) / 畳む区画に割り当てた project の仕事の窓と、
       その案件の係 (指揮所は除く = 1 行だけ外に残す) = 畳む区画 / ほかの project の仕事の窓 = その案件の区画が在るときだけ。
-  codex-window-section.py plan --section NAME [--desk 指揮所|対話所|書記所|検収所] [--if-exists] [--folded [--final]] [--thread ID]
+  codex-window-section.py plan --section NAME [--desk 指揮所|対話所|弁護役|書記所|検収所] [--if-exists] [--folded [--final]] [--thread ID]
       NAME の区画に、 この窓 (既定 $CODEX_THREAD_ID) を入れるための次の 1 手。
       --if-exists  区画が在るときだけ入れる (無ければ作らずに「よい」)
       --folded     人が畳んでおく区画。 表示中の窓を入れるとアプリが畳みを開くので、 表示中か分からない間は「あとで」 と答える。
@@ -35,7 +35,7 @@
   - 消してよいのは、 道具が作った・作って 10 分より経った (いま作った窓が入る前かもしれない)・公式の一覧で中身が空・この機械の記録でも
     同じ名の区画に開いた窓が無い、 が全部揃うときだけ。 人が畳んでおく区画は、 空でも消さない。 place は、 窓が正しい所に入った後に、
     前の組が残した空の区画が在れば、 それを消す呼び出しも返す。
-  - 並び = 係の窓 (指揮所・対話所・書記所・検収所 の順)、 その下に仕事の窓 (入った順)。 係は窓の名前で読む (lib/window_names.py)。
+  - 並び = 係の窓 (指揮所・対話所・弁護役・書記所・検収所 の順)、 その下に仕事の窓 (入った順)。 係は窓の名前で読む (lib/window_names.py)。
     アプリは、 位置を言わずに移した窓を区画の先頭に入れ、 「この窓の前に」 しか言えない (実測)。 したがって末尾に入るには 2 手 =
     最後の窓の前に入り、 その窓をこの窓の前に移す (2 手目は 1 手目の直後に、 一覧を挟まずに返す)。 手で作った区画でも同じ 2 手で、
     ほかの窓どうしの順は変わらない。 人が畳んでおく区画では入るだけにする (2 手目は、 表示中かもしれない別の窓を動かす)。
@@ -60,7 +60,7 @@ import types
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), 'lib'))
 import window_names  # noqa: E402
 
-ORDER = ('指揮所', '対話所', '書記所', '検収所')
+ORDER = ('指揮所', '対話所', '弁護役', '書記所', '検収所')
 BUILT_IN = {'pinned', 'threads', 'chats', 'projects', 'agents', 'orbit'}
 CHANGES = {'create_sidebar_section', 'delete_sidebar_section', 'move_thread_to_sidebar_section'}
 TOOL = 'mcp__codex_app__'

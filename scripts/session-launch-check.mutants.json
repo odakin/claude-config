@@ -83,6 +83,21 @@
     {"name": "掲示板の board.json が記録の tier を並べていても止める (tier を見ない)",
      "pairs": [["        return bool(tiers) and tier(rec.get(\"model\") or \"\") not in tiers\n", "        return bool(tiers)\n"]],
      "expect_fail": ["premium: a board that lists Fable"],
-     "expect_pass": ["premium: a named-only board's Fable record with a reason and no owner naming", "premium: a board without launch_model_allow"]}
+     "expect_pass": ["premium: a named-only board's Fable record with a reason and no owner naming", "premium: a board without launch_model_allow"]},
+    {
+      "name": "次の一手に tier の語をそのまま出す (app が断る形)",
+      "pairs": [
+        [
+          "model={versioned_model(want_m)})\")",
+          "model={want_m})\")"
+        ]
+      ],
+      "expect_fail": [
+        "fix: a tier word is given as the newest version"
+      ],
+      "expect_pass": [
+        "fix: a versioned id stays as asked"
+      ]
+    }
   ]
 }

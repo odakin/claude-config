@@ -893,12 +893,25 @@ def card_note(sid: str, title: str, want_m: str, want_e: str) -> str:
             f" 規約 = {RULE}")
 
 
+def versioned_model(want: str) -> str:
+    """The id set_session_model takes: a tier word ("fable") as the newest version of that tier on this machine. The app
+    refuses the bare word ("Unknown model") after its confirmation was already answered, so the owner was asked twice
+    for one window (measured). A versioned id, or no list to read, stays as given."""
+    if want.lower() not in TIER_WORDS:
+        return want
+    try:
+        import model_versions
+        return model_versions.best_model(want)[0] or want
+    except Exception:
+        return want
+
+
 def fix_steps(local_id: str, want_m: str, want_e: str, rec: dict) -> str:
     """The setter calls that bring the app's record to the asked model and effort ('' when nothing differs)."""
     steps = []
     model_off = bool(want_m) and not model_matches(want_m, rec.get("model", ""))
     if model_off:
-        steps.append(f"set_session_model(session_id={local_id}, model={want_m})")
+        steps.append(f"set_session_model(session_id={local_id}, model={versioned_model(want_m)})")
     if want_e and (model_off or want_e != (rec.get("effort") or "").lower()):
         # after a model switch the effort moved to another value (measured), so it is set again even when it matched
         steps.append(("その後に " if model_off else "") + f"set_session_effort(session_id={local_id}, effort={want_e})")
@@ -1679,6 +1692,19 @@ def selftest() -> int:
         started = [{"type": "text", "text": f'Started session "worker A" (session_id: {lid}, name: worker-a). It runs on its own'}]
         st = {"initiation": "user_asked", "title": "worker A · Fable high", "prompt": handoff, "model": "claude-fable-5-1",
               "effort": "high"}
+
+        models = os.path.join(td, "models.json")
+        with open(models, "w", encoding="utf-8") as fh:
+            json.dump({"additionalModelCostsCache": {"claude-fable-5-1": {}, "claude-fable-5-3": {}, "claude-opus-5-5": {}}}, fh)
+        keep_list = os.environ.get("CLAUDE_MODEL_LIST_FILES")
+        os.environ["CLAUDE_MODEL_LIST_FILES"] = models
+        on_opus = {"model": "claude-opus-5-5", "effort": "xhigh"}
+        check("fix: a tier word is given as the newest version (the app refuses the bare word)",
+              "model=claude-fable-5-3)" in fix_steps(lid, "fable", "xhigh", on_opus))
+        check("fix: a versioned id stays as asked", "model=claude-fable-5-1)" in fix_steps(lid, "claude-fable-5-1", "xhigh", on_opus))
+        os.environ["CLAUDE_MODEL_LIST_FILES"] = ""
+        check("fix: no list to read → the word as asked", "model=fable)" in fix_steps(lid, "fable", "xhigh", on_opus))
+        os.environ.pop("CLAUDE_MODEL_LIST_FILES", None) if keep_list is None else os.environ.update(CLAUDE_MODEL_LIST_FILES=keep_list)
 
         check("requested() reads the hand-off line", requested(st) == ("claude-fable-5-1", "high"))
         check("requested() falls back to arguments", requested({"prompt": "x", "model": "claude-opus-5-5"}) == ("claude-opus-5-5", ""))
