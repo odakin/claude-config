@@ -101,6 +101,15 @@ if [ -n "$SOFFICE" ]; then
   if [ "$GEN" != "$PDF" ]; then mv -f "$GEN" "$PDF"; fi
 elif [ "$(uname)" = "Darwin" ]; then
   # Engine 2: Microsoft Excel via osascript (macOS). Supports single-sheet export.
+  # A workbook whose structure is protected cannot hide its other sheets (-10006), so one sheet
+  # cannot be exported alone: say so before starting Excel (office-automation.md#locked-structure-no-hide).
+  if [ -n "$SHEET" ]; then
+    WBXML="$(unzip -p "$SRC" xl/workbook.xml 2>/dev/null || true)"
+    case "$WBXML" in *'lockStructure="1"'*|*'lockStructure="true"'*)
+      echo "❌ ブックの構造が保護されていて、 sheet「${SHEET}」 だけは書き出せない。 sheet を空で渡してブックごと PDF にし、 要る頁を選ぶ: xlsx-to-pdf.sh <input.xlsx> '' <output.pdf>" >&2
+      exit 2 ;;
+    esac
+  fi
   # Staging (office-automation.md#office-pregranted-staging-dir): Excel opens and
   # exports inside its own App Group container → no folder-grant dialog, and the
   # export-time re-save hits the copy, not the original.

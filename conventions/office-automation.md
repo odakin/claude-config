@@ -51,6 +51,7 @@ origin: 官製様式の運用で得た知見 (= 様式 1 研究計画調書 xlsx
 | overlay した電話番号・メールが罫線に被る / 隣セルにはみ出す / 数字だけ浮いて見える | ラベル右端基準の配置、 CJK と数字の baseline 差 | 縦罫線 (`get_drawings`) を anchor、 数字は行中心 → [`pdf-overlay-anchoring`](#pdf-overlay-anchoring) |
 | PyMuPDF で追記した日本語/数字が**画面では正常・印刷で文字化け / 位置ずれ** | `japan`/`helv` 組み込み font は glyph 非埋め込み = printer に代替 font が無い | 印刷用は 600dpi **RGB** raster 版を刷る (font 埋め込みでも同 printer で化けた) → [`pymupdf-builtin-font-print-mojibake`](#pymupdf-builtin-font-print-mojibake) |
 | 値を入れた docx 様式の表で、 **長い本文の後半が画面にも PDF にも無い** (頁は増えない・見出しの検査は通る) | 行の高さが固定 (`hRule="exact"`) = 枠を超えた字は描かれない | Word の PDF の文字に書いた値が全部在るかで止める、 行の高さは変えず本文を詰める → [`docx-exact-row-height-clipping`](#docx-exact-row-height-clipping) |
+| 値を入れた xlsx 様式の大きな記入枠で、 **長い文の終わりの段落が PDF に無い** (値は完全・様式の警告も出ない) | 枠の高さと書式が保護で固定 = 枠を越えた行は下から描かれない | 文を枠に入る長さに縮める。 渡す前に写しで照合 → [`fixed-height-protected-box`](#fixed-height-protected-box) |
 | 値を入れた docx 様式が **1 頁→2 頁にはみ出す**、 折り返すのは触っていない行 | autofit 表は 1 セルの長い値で grid 列幅を組み替え、 別行のセルが狭まる (`tblLayout fixed` でも直らず) | 可変長値・○・認印は overlay、 溢れる 1 行だけ 9.5pt、 雛形 render と y 座標突合 → [`docx-autofit-grid-overflow`](#docx-autofit-grid-overflow) |
 | 日程表型の docx 様式 (見出しの行 + 書き込む 1 行) で、 **日ごとの行が列の間でずれる / 字の間が広がる / 欧文だけ別の font で出る** | 狭い列の行が Word で折れて行数が食い違う、 両端揃えの段落の中の改行で終わる行が広がる、 雛形の既定の欧文 font が紙に無い | 行を列の幅に切って揃え、 書く cell を左揃えに、 欧文を雛形の紙の font に → [`docx-one-cell-many-lines`](#docx-one-cell-many-lines) |
 | 値を入れた docx 様式が **1 頁→2 頁にはみ出す**、 表は崩れず末尾の行 (「以上」・空の段落) が次頁へ | 本文の段落の値が長く、 下の段落が下余白を越えた (末尾の空の段落も 1 行取る) | 前の版の PDF と docx の下余白から余りの行数を測って詰める、 値が揃う前は案件の写しに仮の値で build → [`docx-body-line-budget`](#docx-body-line-budget) |
@@ -697,6 +698,8 @@ origin: 実測 (様式の課題番号欄)。 fill 自体は成功していたの
 **検証 (= 機械 + 視覚、 両方)**: [`scripts/check-form-clipping.py`](../scripts/check-form-clipping.py) `<雛形.xlsx> <記入済.xlsx> <生成.pdf>` が、 雛形 diff で**記入セルだけ**に絞り、 各記入値が PDF 抽出テキストに完全な部分文字列として現れるか機械照合する (= 欠落 ≥3 字を clip 疑いとして flag、 `--selftest` 内蔵)。 同じ script が、 数式で複製された欄の 1 つだけの欠け (同じ値の欄の数 > PDF に完全に出た数)・字が罫線や他の字に掛かるはみ出し (折り返した行が欄の上下へ出ても text 層には全文残る)・`###`・`--min-scale` で page の縮み過ぎも見る。 刷らない sheet / 範囲の値は呼び元が雛形の値に戻して渡す (別 page に偶然出た部分一致の誤検出と、 欄の数え過ぎを防ぐ)。 ⚠️ レンダラによっては clip でも text 層に全文が残るので **[`pdf-visual-confirm`](#pdf-visual-confirm) の視覚確認も必ず併用** (= 検証 3 層は相互代替不可)。
 
 ⚠️ **formula fan-out cell の変種 (= 部分文字列の照合だけでは漏れる。 下の (a)(b) を塞ぐには、 記入済 workbook を Excel が保存した形 〔数式の計算済み値つき〕 で渡し、 同じ値の欄の数を数える = check-form-clipping の fan-out 検査)**: 様式は記入 cell を `=IF(請求書!G17="","",請求書!G17)` のような**数式で他 sheet に複製** (fan-out) することが多い。 この fan-out 先 merged cell が wrap 無しだと、 **参照元の文面を長くしたときだけ**そこで右端 truncate が発現する。 検証の穴が 2 重: (a) 数式 cell は雛形と同一なので**雛形 diff に出ない** = check-form-clipping の走査対象にならない、 (b) 記入値の全文は fan-out **元** (や wrap 済みの別 fan-out 先) のページの text 層で hit するので、 **PDF 全体からの部分文字列 search は truncate した 1 箇所を見逃す**。 さらに雛形が承認実績を持っていても、 それは**当時の短い文面で発現しなかった**だけ (= 承認済み template の流用は安全を保証しない)。 **対処**: 参照元の文面を差し替え/延長したら、 `=…!` の grep ([`cross-sheet-formula-chain`](#cross-sheet-formula-chain)) で fan-out 先を列挙 → 各先の wrap_text (+ [`wrap-text-needs-row-height`](#wrap-text-needs-row-height) の行高) を確認 → [`pdf-visual-confirm`](#pdf-visual-confirm) で**該当ページを個別に**目視。 embedded `\n` 入りの文面は wrap_text が立って初めて複数行 render される ([`explicit-newline-break`](#explicit-newline-break))。 origin: (承認済み雛形の流用で用務文面を延長 → 報告書 sheet の fan-out 先だけ truncate、 依頼書・承諾書側は wrap 済みで無事 = 全体 text search では検出不能だった)。
+
+⚠️ <a id="fixed-height-protected-box"></a>**本文を書く大きな記入枠 (折り返しつきの結合セル) は、 縦に切れる**: 行の高さと書式が保護で固定された様式では、 枠を越えた行が下から黙って消える。 値は完全で、 様式の字数の表示も全文を数え、 警告の色も出ない (実測)。 font も行の高さも変えられないので、 直せるのは文の長さだけ = 手引きに「字数の制限は無い」 とあっても、 枠に入る行数が実際の上限になる。 本人が自分で貼る決まりの様式でも、 渡す文を先に様式の**写し**に入れて ([`xlsx-zip-set-cells.py`](../scripts/xlsx-zip-set-cells.py) の `--spec … --recalc-on-load`)、 PDF にし、 `check-form-clipping.py <様式> <写し> <PDF>` を通してから渡す (縦の切れも 1 つの clip として止まる = 切れる長さで止まり、 収まる長さで通るのを実測)。
 
 **再生成 pipeline** (= この系の様式を直したら毎回この順):
 
@@ -2346,6 +2349,7 @@ def all_paragraph_texts(doc):
 
 官製様式は記入要領を **青字 (典型 `0070C0`)** で刷り「青字は提出時に削除」 と指示することが多い。 この削除を色で機械化するとき 2 つの落とし穴があり、 **両方を踏むと strip も検証も pass するのに青字が残る** (= 2026-06 JST 系様式の §予算記入要領 10 段落残存 RCA、 user が rendered 色を目視して発覚)。
 
+- <a id="template-leftover-tracked-changes"></a>**落とし穴 0 — 配布の docx に、 様式を作った人の変更履歴が残っていることがある** (実測。 `word/document.xml` の `w:ins` / `w:del` / `w:rPrChange` / `w:pPrChange` を数えれば分かる): そのまま書くと、 記入した字に変更の線と色が付いて出る。 記入の前に承諾したのと同じ形にする = `w:ins` は中身を親に戻し (`w:rPr` の中の `w:ins` は消すだけ)、 `*PrChange` は消す。 `w:del` があるときは、 消してよい字かを読んでから決める。
 - **落とし穴 a — 色は run 直接色とは限らず段落/文字 style 継承で来る**: python-docx の `run.font.color.rgb` は **直接 run 色しか見ず style 継承色には `None` を返す**。 §予算記入要領などは段落 style (例 `a0`) が `0070C0` を定義し run に `w:color` が無い → run 色だけ見る strip / 検証は **その青字を丸ごと素通し**する。 effective color を **run 直接色 → `rStyle` → `pStyle` の style 色** の順で解決する:
 
 ```python
@@ -2786,6 +2790,11 @@ critical 検出時は exit code 1。 提出前 / commit 前に必ず実行する
 label 判定は heuristic で suffix 一致 (= `の必要性 / の明細 / について / の内容 / の確認 / の有無 / の状況`)。 新しい雛形で別 suffix が現れたら script の `LABEL_SUFFIXES` に追記する。
 
 ⚠️ **盲点: 比較基準のテンプレ自身が記入済みだと、 残骸が見えない**。 diff は「両 file で違う cell」 しか出さないので、 **テンプレに他人の記入値が残っている場合、 自分が触らなかった cell の残骸は filled 側にもそのまま在って diff に現れない** (= 他人の氏名・金額が新規書類に混入したまま全検証 pass する)。 → テンプレを使う前に [`template-provenance-check`](#template-provenance-check) で素性を確認するのが上流対策。
+
+### <a id="diff-form-pptx-detection"></a>機械的検出: `diff-form-pptx.py` (= pptx 様式の記入ミス)
+
+pptx の様式は、 見出しも記入欄も同じテキストの図形なので、 script が見出しを上書きしても例の字を残しても正常に開ける。 [`diff-form-pptx.py`](../scripts/diff-form-pptx.py) `<記入> <様式> --fields <記入欄の図形の名前,…>` が、 図形の消失・増加・移動、 記入欄でない字の変化、 表の見出しの変化、 様式の例・ガイドの字の消し残し、 決まっていない印 (★・〔 など) の残りで exit 1 になる。
+図形の名前は `--list <様式>` で出す。 使わない ✓ を消すのは `--may-vanish <名前の頭>`、 長い題で欄を広げたときは `--may-move <名前>` で名指しする (名指ししない移動は止まる)。 字のはみ出し・重なりは見ない = PDF にして頁の画像を見る ([`pptx-to-pdf-powerpoint`](#pptx-to-pdf-powerpoint))。
 
 ### <a id="diff-form-docx-detection"></a>機械的検出: `diff-form-docx.py` (= docx 様式の記入ミス)
 
@@ -3329,6 +3338,8 @@ Excel UI の印刷 dialog で **default 「アクティブシート」** の場�
 ### <a id="excel-pdf-whole-workbook-export"></a>Excel の PDF 書き出しは workbook 全体を出す (= sheet 選択は効かない) → ほかの sheet を隠してから出す
 
 **症状**: macOS の Excel osascript で `save as active sheet of wbk ... file format PDF` (や `save as worksheet "名" of wbk ...`) を撃つと、 active sheet だけでなく **workbook 内の全 visible sheet が各 print_area で連続ページ出力**される (= observed: Excel for Mac。 2 sheet の book の 2 枚目を指定して 2 ページ出た実測あり)。 書き出されるのは **visible な sheet だけ** = 隠した sheet は出ない (実測)。 [`xlsx-to-pdf-script`](#xlsx-to-pdf-script) の表の Excel engine の「✓ 1 sheet」 は、 script がこの性質を使って成り立たせている: sheet 名を渡されると、 保存せずに閉じる写しの上でほかの worksheet を `set visible of (worksheet i of wbk) to false` で隠してから書き出す (`repeat with ws in worksheets` に `sheet hidden` を当てる形は -50 で落ちた)。 手で osascript を書くときも同じく隠す。
+
+⚠️ <a id="locked-structure-no-hide"></a>**ブックの構造が保護された様式** (`xl/workbook.xml` の `<workbookProtection … lockStructure="1"/>`) では、 写しの上でも他の sheet を隠せず、 sheet 名を渡した書き出しは `-10006` で止まる (実測)。 保護は外さない = sheet を空で渡してブックごと PDF にし、 要る頁を選ぶ。 `xlsx-to-pdf.sh` は sheet 名を渡されたとき、 Excel を起こす前にこの保護を見て止まり、 この形を案内する。
 
 **複数 sheet を選んで出す解法 (= 出力ページを制御する)**: Excel の写しの上で出したくない sheet を隠して書き出すのが第一 (隠すだけなので、 残す sheet の数式の参照は壊れない)。 openpyxl で組むなら temp copy を作り、 **出したくない sheet を `wb.remove()` してから**出力する。 出力 PDF のページ順 = temp に残した visible sheet の順。
 

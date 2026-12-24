@@ -466,6 +466,9 @@ sections:
     level: 3
     title: "機械的検出: `diff-form-xlsx.py`"
     related: [template-provenance-check, diff-form-docx-detection]
+  - id: diff-form-pptx-detection
+    level: 3
+    title: "機械的検出: `diff-form-pptx.py` (= pptx 様式の記入ミス)"
   - id: diff-form-docx-detection
     level: 3
     title: "機械的検出: `diff-form-docx.py` (= docx 様式の記入ミス)"

@@ -203,6 +203,7 @@
 - **[dependabot-ecosystems.py](dependabot-ecosystems.py)** — dependabot.yml の ecosystem を repo の実体に合わせる（manifest の無い / git-crypt で暗号化された npm・pip・github-actions の entry を検出、 --apply で contents API 経由で削る (全部消えるなら file ごと削除)、 manifest があるのに未設定は ℹ️、 --render で配置時に template から選ぶ、 --selftest。 conventions/github-security-automation.md#dependabot-ecosystem-must-exist）
 - **[detached_commit.mutants.json](detached_commit.mutants.json)** — lib/detached_commit.py の selftest のうち、 hook に見せる index を実 index の写しから作る段の foil に歯があることを確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[diff-form-docx.py](diff-form-docx.py)** — 様式 docx の記入ミスを blank diff で検出（ラベル欄上書き/見出し消失/段落の増加/足した欧文の font/Word で描いた頁数と様式の字のずれ=HARD・空の箇条書き/全空 labeled 列=surface、描けなければ exit 3 = 見た目は未確認、--selftest 内蔵、office-automation.md#diff-form-docx-detection）
+- **[diff-form-pptx.py](diff-form-pptx.py)** — 様式 pptx の記入を配布の様式と比べる（図形の消失・増加・移動 / 記入欄でない字の変化 / 表の見出しの変化 / 様式の例・ガイドの字の消し残し / 決まっていない印の残り、--selftest 内蔵、office-automation.md#diff-form-pptx-detection）
 - **[diff-form-xlsx.py](diff-form-xlsx.py)** — 様式 xlsx の label 上書き (= 様式改変) を雛形 diff で検出（office-automation.md#diff-form-xlsx-detection）
 - **[discord-board-bridge.py](discord-board-bridge.py)** — Discord ⇄ agent-board bridge engine (決定的 tick、 LLM 不使用、 config 駆動)。
 - **[discord-member-lookup.py](discord-member-lookup.py)** — 取得済みの Discord message log (JSON) から、名前でメンバーの user ID を根拠つきで引く（本人の自己紹介 / 他人の mention / ユーザー名一致の 3 段）。 --selftest 内蔵。 conventions/discord-bot.md#group-call-mentions
