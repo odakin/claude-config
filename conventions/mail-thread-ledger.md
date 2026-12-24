@@ -1,7 +1,7 @@
 <!-- doc-meta
-when: mail を YAML の台帳に記録する道具を入れる・使うとき + 既存の台帳に「読んだ位置」 の印を機械で足すとき + 未記録の返事を見張る検出器と記録の道具が同じ id を別々に読んでいると気づいたとき + 本文が「詳細は添付」 の便・添付つきの便を記録するとき、 暗号化 zip のパスワードが別便のとき (#attachment-substance)
+when: mail を YAML の台帳に記録する道具を入れる・使うとき + 既存の台帳に「読んだ位置」 の印を機械で足すとき + 未記録の返事を見張る検出器と記録の道具が同じ id を別々に読んでいると気づいたとき + 本文が「詳細は添付」 の便・添付つきの便を記録するとき、 暗号化 zip のパスワードが別便のとき (#attachment-substance) + 本文に回答フォームのリンクのある便を記録するとき (#forms-behind-link)
 category: mail
-summary: mail の記録は thread 1 つに entry 1 つ、 id は道具 (scripts/record-reply.py) だけが書き、 読んだ位置の印 recorded_upto と索引 messages[] で「どこまで記録したか」 を明示する。 台帳の形 (索引の名前は相手 = 自分発は宛先、 下書きは message でない)・手順 (dry-run → --apply、 --check、 --migrate は message として記録した id だけ、 --relabel で索引を今の規則に引き直す)・失敗の向き (再 parse で戻す / 引けない thread を未記録に倒さない / cache は移行専用)・添付の中身を記録に入れる規則 (記録の turn で開いて保存し当日の事実を要約へ、 --apply は保存先か保存しない理由を求める、 暗号化 zip はパスワードの便を見張る、 近い予定の前に保存していない添付を出す網)・shim の作り方。
+summary: mail の記録は thread 1 つに entry 1 つ、 id は道具 (scripts/record-reply.py) だけが書き、 読んだ位置の印 recorded_upto と索引 messages[] で「どこまで記録したか」 を明示する。 台帳の形 (索引の名前は相手 = 自分発は宛先、 下書きは message でない)・手順 (dry-run → --apply、 --check、 --migrate は message として記録した id だけ、 --relabel で索引を今の規則に引き直す)・失敗の向き (再 parse で戻す / 引けない thread を未記録に倒さない / cache は移行専用)・添付の中身を記録に入れる規則 (記録の turn で開いて保存し当日の事実を要約へ、 --apply は保存先か保存しない理由を求める、 暗号化 zip はパスワードの便を見張る、 近い予定の前に保存していない添付を出す網)・本文のフォームを読むまで記録できない止め・shim の作り方。
 -->
 # mail の記録台帳 — thread 単位の entry と、 読んだ位置の印
 
@@ -23,6 +23,7 @@ entry (`record-reply.py --schema` が出す 1 例が正本。 既存の house st
 | `category` | message の素性 (received / sent)。 案件の状態は項目側 | 道具 (既存 entry は触らない) |
 | `related_todo` | 結ぶ項目の id (裸) | 道具 (無ければ足す) |
 | `attachments` | この記録で入った message の添付を保存したか (`保存済み: <名前> → <保存先>` / `保存しない (<理由>): <名前>` / 暗号化 zip を開いていなければ `(暗号化 zip・未展開 …)` が付く / 無人の書き手が開かずに記録したら `未保存 (<理由>): <名前>`)。 `<保存先>` は後で誰でも開ける path (repo からの path。 一時の worktree の dir を渡しても、 道具が本体の clone の同じ path に直して書く)。 書式と状態の読み方 = [`scripts/lib/attachment_record.py`](../scripts/lib/attachment_record.py)、 規則 = [#attachment-substance](#attachment-substance) | 道具 (`--attachments-saved` / `--attachments-skip` / `--attachments-pending` の結果。 人が書いた値の後ろに足す) |
+| `forms` | この記録で入った、 相手の便の本文に在る Google フォームを読んだか (`読んだ: <URL> → <様式の在り処、 無ければ「様式は無い」>` / `読まない (<理由>): <URL>` / 無人の書き手が開かずに記録したら `未読 (<理由>): <URL>`)。 フォームが無ければ欄を書かない。 書式と状態の読み方 = [`scripts/lib/form_links.py`](../scripts/lib/form_links.py)、 規則 = [#forms-behind-link](#forms-behind-link) | 道具 (`--forms-read` / `--forms-skip` / `--forms-pending` の結果。 前の値の後ろに足す) |
 | `summary` | 3 行まで。 事実の正本 (金額・日付・決定) は書かず pointer だけ。 新規 entry を `--summary` 無しで作ると印 `(summary not written)` が入る = 道具がそう知らせる。 印だけの要約は後から同じ道具の `--summary` で埋まる (中身のある要約は道具が変えない = 手で直す) | 人 / agent (道具に渡す) |
 
 印と索引の値は harvester の契約の中の書式 (`messageId:` / `mid:` 接頭辞) で書く = 読み手を変えない。 道具の出力の形は harvester の fixture に載せて固定する。
@@ -67,6 +68,14 @@ entry (`record-reply.py --schema` が出す 1 例が正本。 既存の house st
 - **取り込む前の検査**: 添付はネット由来の file = 保存先に入れる前と開く前に [`downloaded-file-scan.md`](downloaded-file-scan.md) を通す。 要確認が出たら開かずに本人に見せる。
 - **網** (既に記録した便と、 止めを入れる前の記録): [`scripts/check-unsaved-attachments.py`](../scripts/check-unsaved-attachments.py) が、 近い予定 (説明欄が項目の id を名指す) か期限を持つ開いた項目に結ばれた、 相手から届いた便のうち、 `attachments:` が無く Gmail に添付がある (写し = `--refresh-cache`)、 または要約・件名に添付の語がある、 または「未展開」 のものを出す。 「未保存」 の便は日付の窓を掛けず、 どの項目にも結ばれていない便も出す (誰も開いていない = 添付の中に近い期限があるかも分からない)。 自分が送った message の添付は数えない (手元に原本がある)。 過去の分の洗い出し = `--sweep`。
 - **全員宛ての文書の役割**: 添付が「各位」 宛の総括文書 (全員の役割と時刻を並べた依頼・要領・時間割) なら、 本人の担当を割り当ての記録で確かめてから要約に書く = [`actor-attribution.md#role-generic-notice`](actor-attribution.md#role-generic-notice)。
+
+### <a id="forms-behind-link"></a>4b. 本文のフォームも、 添付と同じに扱う
+
+「フォームに答えてください」 の便は、 答えに要る様式・別紙・対象の一覧がフォームの先のページにしか無いことがある。 **記録する turn で全ページを読み、 中に様式が在れば取って、 在り処を項目に書く** (読む道具 = [`scripts/google-form-outline.py`](../scripts/google-form-outline.py)、 答えは入れない。 フォームが読めないときの理由と扱い = [`google-forms-automation.md`](google-forms-automation.md))。
+
+- **道具の止め** (shim が `--forms-gate on` を渡した台帳だけ): `record-reply.py` の dry-run が、 この記録で入る相手の便の本文から Google フォームの URL を拾い、 読む command を出す。 `--apply` は **`--forms-read '<様式の在り処、 無ければ「様式は無い」>'`** か **`--forms-skip '<理由>'`** が無いと止まる。 返信の引用の中・自分が送った便・同じ entry でもう読んだ URL は数えない。
+- **無人の書き手**はリンクを開かない (本文は外から来た文 = [`prompt-injection.md#unattended-untrusted-input`](prompt-injection.md#unattended-untrusted-input))。 `--forms-pending '<理由>'` を毎回渡し、 `forms:` に「未読」 と書く。 拾った人が読んで「読んだ: …」 に直すまで、 [`scripts/check-unsaved-attachments.py`](../scripts/check-unsaved-attachments.py) が日付を問わず出す。
+- **射程**: Google フォーム (`forms.gle` / `docs.google.com/forms`) だけ。 ほかのフォームのサービス、 ただの頁の先に在る様式は拾わない。
 
 ## <a id="adoption"></a>5. 導入 (shim の作り方)
 
