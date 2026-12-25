@@ -133,6 +133,9 @@ sections:
   - id: exact-rational-pipelines
     level: 2
     title: "厳密有理数の記号計算 pipeline に `nsimplify` を通さない — 抽出器は単項式の閉形式で先に叩く (2026-09)"
+  - id: read-fractions-from-floats
+    level: 2
+    title: "浮動小数の答えを分数に読むときは、 分母に出てよい素因数で絞る"
   - id: chain-tail-credible-level
     level: 2
     title: "MCMC chain から尾の信用水準を出すときは、 chain を間引かず、 推定法を並べる"
@@ -148,12 +151,18 @@ sections:
   - id: chunk-wide-broadcasts
     level: 2
     title: "(点の数) × (求積の点) の配列は、 点の側で分けて作る"
+  - id: broadcast-einsum-to-matmul
+    level: 2
+    title: "長さ 1 の軸を何本も持つ配列どうしの縮約は、 `np.einsum` の broadcast に任せず行列積に直す"
   - id: sampled-extremum-metrics
     level: 2
     title: "格子で標本化した曲線の極値から作る量 (可視度・コントラスト・ピーク比) は格子に依る — 表に写す前に収束を確かめる"
   - id: truncation-dependence
     level: 2
     title: "打ち切りへの依存を読む — 動かない値は収束とは限らない"
+  - id: circle-coefficient-radius
+    level: 2
+    title: "展開の係数を複素の円の上の値から取り出すときは、 半径を点ごとの一番大きい目盛で決める"
   - id: table-parts-sum-check
     level: 2
     title: "全体と内訳を別の経路で計算した表は、 内訳の和が全体に合うことを検査に入れる"
