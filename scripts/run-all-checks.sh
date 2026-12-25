@@ -39,7 +39,8 @@ set -u
 # 決めていれば、 そちらが勝つ (GIT_CONFIG_COUNT で渡すと試験の指定まで上書きし、 main で組んだ試験 2 本が落ちた = 実測)
 if [ -z "${GIT_CONFIG_SYSTEM:-}" ] && [ "$(git config init.defaultBranch 2>/dev/null || echo master)" != master ]; then
     export GIT_CONFIG_SYSTEM="${TMPDIR:-/tmp}/run-all-checks.$(id -u).gitconfig"
-    printf '[init]\n\tdefaultBranch = master\n' > "$GIT_CONFIG_SYSTEM"
+    # 別の名に書いてから入れ替える (直に > で書くと、 2 つの窓が同時に始めたとき、 空になった一瞬をもう片方の試験が読む)
+    printf '[init]\n\tdefaultBranch = master\n' > "$GIT_CONFIG_SYSTEM.$$" && mv -f "$GIT_CONFIG_SYSTEM.$$" "$GIT_CONFIG_SYSTEM"
 fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

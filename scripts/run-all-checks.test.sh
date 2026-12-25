@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# run-all-checks.test.sh — run-all-checks.sh を CHECKS_SHARD で分けたとき、 検査が抜けも重なりもせず全部に割り当たることの検査
+# run-all-checks.test.sh — run-all-checks.sh を CHECKS_SHARD で分けたとき、 検査が抜けも重なりもせず全部に割り当たることの検査。
+# ほかに、 2 つ同時に始めても、 git の設定 file が空になる一瞬が無いことの検査
 #
 # CI は検査を何本かの job に分けて回す (.github/workflows/checks.yml)。 分け方が壊れると、 回らない検査があっても
 # 各 job は緑になる。 ここでは検査を回さずに名前だけを並べる口 (CHECKS_LIST=1) で、 分けたものの和が全体と同じことと、
@@ -35,6 +36,19 @@ for bad in 3/3 1 a/3 1/0 /3 1/ -1/3; do
     if [ "$LIST_RC" -eq 2 ] && [ ! -s "$TMP/bad" ]; then ok "読めない CHECKS_SHARD=$bad は 2 で止まる"
     else ng "CHECKS_SHARD=$bad: rc=$LIST_RC (2 のはず)"; fi
 done
+
+# 既定の枝の設定 file は、 直に書き直さず入れ替える (直に書き直すと、 2 つ目が始まった一瞬、 1 つ目の試験が空の設定を読む)。
+# 入れ替えたかは inode で見る = 直に書き直した file は inode が変わらない
+mkdir "$TMP/t"; printf '[init]\n\tdefaultBranch = main\n' > "$TMP/global"
+start() { env -u CHECKS_SHARD -u GIT_CONFIG_SYSTEM CHECKS_LIST=1 TMPDIR="$TMP/t" GIT_CONFIG_GLOBAL="$TMP/global" bash "$RUNNER" > /dev/null 2>&1; }
+inode() { ls -i "$TMP/t/run-all-checks.$(id -u).gitconfig" 2>/dev/null | awk '{print $1}'; }
+start; exec 3< "$TMP/t/run-all-checks.$(id -u).gitconfig"; one="$(inode)"; start; two="$(inode)"
+if [ -n "$one" ] && [ -n "$two" ] && [ "$one" != "$two" ]; then ok "2 つ目は設定 file を入れ替える (直に書き直さない)"
+else ng "2 つ目が設定 file を直に書き直した (inode $one → $two)"; fi
+if grep -q 'defaultBranch = master' <&3 && grep -q 'defaultBranch = master' "$TMP/t/run-all-checks.$(id -u).gitconfig"; then ok "1 つ目が開いていた設定も、 入れ替えた後の設定も、 中身が在る"
+else ng "設定 file の中身が無い"; fi
+exec 3<&-
+if [ "$(ls "$TMP/t" | wc -l | tr -d ' ')" = 1 ]; then ok "途中の名の file が残らない"; else ng "途中の名の file が残った: $(ls "$TMP/t")"; fi
 
 echo "run-all-checks.test: PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" -eq 0 ]
