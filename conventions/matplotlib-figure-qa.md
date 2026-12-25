@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: matplotlib で図 (論文・研究費調書・発表スライド・様式) を生成する script を書く/直すとき + 物理の模型から図解 (バナー・表紙・スライドの飾り) を描くとき (#model-based-illustration-check) + 曲線上の点・基準線・必要量に注記と矢印を付けるとき (#annotation-colors-and-arrows) + 図の文字列の数式が `Unknown symbol` で落ちたとき (#mathtext-unsupported-commands) + スライド・文書に置く図の大きさと文字の pt を決めるとき・図の文字が頁で小さく見えるとき (#draw-at-placed-size) + matplotlib の絵を並べて短い動画 (紹介・タイトル映像、 音楽つき) を作るとき (#short-video-from-frames) + 日本語入り図のPDFで文字が欠けるとき・SVGからPDFへの変換で透明な塗りが濃くなるとき (#outlined-svg-pdf)
+when: matplotlib で図 (論文・研究費調書・発表スライド・様式) を生成する script を書く/直すとき + 物理の模型から図解 (バナー・表紙・スライドの飾り) を描くとき (#model-based-illustration-check) + 曲線上の点・基準線・必要量に注記と矢印を付けるとき (#annotation-colors-and-arrows) + 図の文字列の数式が `Unknown symbol` で落ちたとき (#mathtext-unsupported-commands) + スライド・文書に置く図の大きさと文字の pt を決めるとき・図の文字が頁で小さく見えるとき (#draw-at-placed-size) + matplotlib の絵を並べて短い動画 (紹介・タイトル映像、 音楽つき) を作るとき (#short-video-from-frames) + 日本語入り図のPDFで文字が欠けるとき・SVGからPDFへの変換で透明な塗りが濃くなるとき (#outlined-svg-pdf) + 点や曲線に名前を添えた図で、 名前が点・別の名前に重なるとき (#label-overlap-gate) + データの図の説明文 (caption) を書くとき・年ごとの値を線でつなぐとき (#caption-read-alone)
 category: paper
 summary: matplotlib 図の「全ラベル枠内」機械 gate (assert_texts_inside = render 済み extent を axes 枠と照合し 1 px 超過で図の生成自体を落とす)・既存図を置換するときの情報 inventory / snapshot / actual-render layering review・機構 fact・射程の限界・絵を ffmpeg に流して短い動画を作る経路 (#short-video-from-frames)
 -->
@@ -34,7 +34,7 @@ def assert_texts_inside(fig, *axes, tol=2.0):
     for ax in axes:
         bb = ax.get_window_extent()
         for t in ax.texts:
-            tb = t.get_window_extent()
+            tb = matplotlib.text.Text.get_window_extent(t)      # 引き出し線を含めない文字だけの箱
             if not (tb.x0 >= bb.x0 - tol and tb.x1 <= bb.x1 + tol and
                     tb.y0 >= bb.y0 - tol and tb.y1 <= bb.y1 + tol):
                 over = (round(bb.x0 - tb.x0, 1), round(tb.x1 - bb.x1, 1),
@@ -53,6 +53,8 @@ def assert_texts_inside(fig, *axes, tol=2.0):
 - assert の失敗 message に**ラベル先頭 18 字 + 4 辺の超過 px** を出すのが実用の肝
   (= どのラベルをどっちへ何 px 動かすかが 1 発で分かる。負値 = 枠内マージン)。
 - `tol` は 2 px 程度 (anti-alias / rounding 吸収)。
+- <a id="annotation-extent-includes-arrow"></a>**引き出し線つきの `ax.annotate(…, arrowprops=…)` は、 `t.get_window_extent()` が線の先までを含む大きな箱を返す**
+  (matplotlib 3.11 で実測)。 文字だけの箱は `matplotlib.text.Text.get_window_extent(t)` で取る。 そのまま使うと、 重なっていない名前どうしを「重なる」 と数える。
 - log 軸でも extent は px なのでそのまま効く。
 - ⚠️ **`bbox_inches="tight"` は gate の代替にならない、むしろ発見を遅らせる**: はみ出した
   text を canvas 拡張で「保存」してしまうため、gate 無しだと PNG 上では「はみ出しても
@@ -61,11 +63,31 @@ def assert_texts_inside(fig, *axes, tol=2.0):
 ## <a id="label-gate-scope-limits"></a>限界: gate の射程は axes 矩形のみ
 
 - **射程 = axes の矩形枠との包含判定だけ**。「斜め線 (領域境界) の内側に収める」
-  「ラベル同士の相互重なり」は射程外 → そこは文言短縮・配置で担保し、**目視 1 回で確認**する
+  は射程外 → そこは文言短縮・配置で担保し、**目視 1 回で確認**する
   (導入当日にも「枠内だが領域外」の残余 1 件が実際に出た。gate を過信しない)。
 - 図の外側 (caption との衝突・本文との行かぶり) は文書 layer の担当 =
   [`latex.md#pdf-line-collision-detection`](latex.md#pdf-line-collision-detection)。
-- legend と suptitle も射程外 → 次節の gate で見る。
+- ラベル同士・ラベルと点の重なりも射程外 → 次の gate で見る。 legend と suptitle は、 その次の節の gate で見る。
+
+## <a id="label-overlap-gate"></a>ラベル同士・ラベルと点の重なりの gate (点に名前を添えた図)
+
+点の多い散布図や、 何本もの曲線に名前を添えた図では、 枠の中に収まっていても、 名前が別の点や別の名前を隠す (実測: 最初の配置で、 名前が点の列に重なっていた)。 枠の gate と同じ場所で落とせる。
+
+```python
+def assert_labels_clear(fig, ax, x, y):
+    """ax の文字どうしが重ならず、 どの文字の下にもデータの点 (x, y) が無いこと。"""
+    fig.canvas.draw()
+    box = [(t.get_text(), matplotlib.text.Text.get_window_extent(t)) for t in ax.texts if t.get_text()]
+    p = ax.transData.transform(np.c_[x, y])
+    bad = [(a, b) for i, (a, A) in enumerate(box) for b, B in box[i + 1:] if A.overlaps(B)]
+    bad += [(a, "点の上") for a, A in box
+            if ((p[:, 0] > A.x0) & (p[:, 0] < A.x1) & (p[:, 1] > A.y0) & (p[:, 1] < A.y1)).any()]
+    assert not bad, bad
+```
+
+- 軸の端に寄せて描いた点は、 描いた位置の座標 (端に寄せた後の値) を渡す。
+- 線が文字の下を通るか、 引き出し線が別の名前を横切るかは見ない → 原寸の画像で 1 回見る。
+- 足したら、 名前を 1 つ点の上にずらして、 落ちることを 1 回確かめる。
 
 ## <a id="legend-and-suptitle-gate"></a>凡例と上の題の gate (多パネル図)
 
@@ -255,6 +277,19 @@ macOS のヒラギノ角ゴには、 上付きの ⁺ (U+207A) と ⁻ (U+207B) 
 - **画面の外から入る線 (光線・軌道) の端を画面の中で切らない**: 始点が画面の中にあると縦の切り口が見える (実測)。 始点を画面の外に置くか、 `LineCollection` で区間ごとに alpha を 0 から上げて淡く出す。 区間ごとの alpha で太い半透明の線を描くと、 丸い端 (`capstyle="round"`) が継ぎ目で重なって点々に見える = `capstyle="butt"` と `joinstyle="round"` にする (実測)
 - **音楽はその場で合成すると権利の心配が無い**: キック = 周波数を 160 Hz から 50 Hz へ落とす正弦波、 クラップ = 雑音の短い減衰、 ハイハット = 雑音の差分、 ベース・和音の裏打ち・旋律。 合計を `tanh` で軽く丸め、 最後の 0.5 秒ほどで fade し、 最大を 0.85 程度に揃えて WAV に書く。 映像を書く同じ ffmpeg に 2 つ目の入力で渡し、 `-map 0:v -map 1:a -c:a aac -shortest`。 合成の音の罠 = [`podcast-audio-finishing.md#synth-bgm-sound-pitfalls`](podcast-audio-finishing.md#synth-bgm-sound-pitfalls)
 - **スライドと同じ素材から紹介動画を作ると、 スライドの見た目 (地・色・字の階層) を動かしただけのものになりやすい**。 頼んだ人は動画にスライドと別の役 (楽しさ・勢い・音楽) を求めていることがある (実測)。 作り始める前に調子 (スライドに揃える / 別の楽しい調子) を 1 行で確かめるか、 締めが迫っていれば両方を出す
+
+## <a id="caption-read-alone"></a>図の説明だけを読む人が誤る所は、 説明の中で断る
+
+図と説明は本文から離れて読まれる。 本文や作業の記録に断りが在っても、 説明に無ければ、 読む人には無いのと同じ (実測: 記録の本文には断りが在り、 説明の案だけに無いのを、 検収で見つけられた)。
+データの図の説明を書いたら、 次の 4 つを、 説明だけを読んで答えられるかで確かめる。
+
+1. **印の無い点は、 何が無いのか** — 「決まりをみたした点は塗り、 みたさない点は白抜き」 と描くと、 白抜きは「その現象が無かった」 と読まれる。
+   決まりが別の理由で印を落とした点 (数が足りない・精密さが足りないなど) が混じるなら、 その点を名指して「印が付かないだけで、 無かったという意味ではない」 と書く。
+2. **差を誤差で割った図は、 割った誤差に何を入れたか** — 比べる相手 (後の値・基準の値) の誤差を入れたかを書き、 主な割合は、 入れた数と入れない数を両方書く。
+   「正しければ 95%」 の線は相手の誤差が無いときの数なので、 片方だけだと、 名目との差の大きさを読み違える (実測: 元の表には両方の数が在ったのに、 図と説明は片方だけだった)。
+3. **同じ名前の量が 2 つ以上あるとき、 どれか** — 別々の一覧から取った同じ量の点が並ぶと、 1 つの量の時間変化に見える。 出どころを書くか、 線でつながない理由を書く。
+4. **年ごと・版ごとの値を線でつなぐ前に、 記録に無い年を数える** — 抜けた年をまたいで線を引くと「その間は変わらなかった」 と読まれ、 値がいちばん動いた時期が抜けていても図からは分からない (実測)。
+   抜けの無い別の記録で描けるならそちらを使い、 使えなければ線を切って、 抜けた年を説明に書く。
 
 ## <a id="regenerated-figure-identity"></a>作り直した図が「変わらない」 ことを確かめる — sha256 と、 違ったときの比べ方
 

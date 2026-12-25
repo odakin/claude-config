@@ -85,6 +85,8 @@ CP_RE = re.compile(r"(?:^|[\s;&|(])cp\s+(?:-\w+\s+)*(['\"]?)([^\s'\";|&<>]+)\1\s
 KNOWN_FETCHERS = ("fetch-literature.py",)
 LIST_OPT_RE = re.compile(r"--list(?:=|\s+)(['\"]?)([^\s'\";|&<>]+)\1")
 REDIRECT_RE = re.compile(r">>?\s*(['\"]?)([^\s'\";|&<>]+)\1")
+# 引用符の中に空白を含む dir を変数に入れた行 (shell でも python でも)。 `/` を含む値だけを dir と見る
+QUOTED_DIR_RE = re.compile(r"(?:^|&&|;|\n)[ \t]*(?:export\s+)?[A-Za-z_]\w*[ \t]*=[ \t]*(['\"])([^'\"\n]*/[^'\"\n]*)\1")
 # メールの添付を保存する MCP の道具 (例 = Gmail の server) の結果の行
 SAVED_TO_RE = re.compile(r"Saved to:\s*(\S+)")
 
@@ -103,15 +105,19 @@ def _expand_at(cmd, pos, raw, cwd):
 def _in_assigned_dir(cmd, raw, cwd, p):
     """p が無い file のとき、 同じ command で変数に入れた dir の下に同じ名の file が在ればその path を返す (無ければ p のまま)。
     実測: `R="<置き場>" && python3 - "$R" <<'EOF'` の中の `fitz.open(f"{R}/title.pdf")` は、 dir が code の変数にあるので
-    path の切り出しでは名前だけが残り、 記録の cwd の下で探して、 在る原典を何十件も「もう無い」 と出した。"""
+    path の切り出しでは名前だけが残り、 記録の cwd の下で探して、 在る原典を何十件も「もう無い」 と出した。
+    引用符の中に空白を含む dir (`B="<置き場>/Shared references/"`) は ssr.ASSIGN_RE が読まないので、 QUOTED_DIR_RE で足す
+    (実測: 空白を含む共有フォルダの原典を、 全部「もう無い」 と出した)。"""
     if os.path.exists(p):
         return p
     rel = re.sub(r"^\{\w+\}/+", "", raw)
-    for m in ssr.ASSIGN_RE.finditer(cmd):
-        d = ssr._subst(m.group(3), ssr._vars_at(cmd, m.start()))
+    dirs = [(m.start(), m.group(3)) for m in ssr.ASSIGN_RE.finditer(cmd)]
+    dirs += [(m.start(), m.group(2)) for m in QUOTED_DIR_RE.finditer(cmd)]
+    for at, value in dirs:
+        d = ssr._subst(value, ssr._vars_at(cmd, at))
         if not d or "$" in d:
             continue
-        d = ssr._expand(d, ssr._cwd_at(cmd, m.start(), cwd))
+        d = ssr._expand(d, ssr._cwd_at(cmd, at, cwd))
         for name in (rel, os.path.basename(raw)):
             if os.path.isfile(os.path.join(d, name)):
                 return os.path.normpath(os.path.join(d, name))
@@ -491,6 +497,11 @@ def selftest():
         Path(share, "sub", "Opened through a variable.pdf").write_bytes(b"%PDF-1.4 dir kept in a variable")
         call(39, "Bash", {"command": "R=\"" + os.path.join(repo, "dropbox-refs", "sub") + "\" && python3 - \"$R\" <<'EOF'\nimport fitz, sys\n"
                                      "R = sys.argv[1]\nd = fitz.open(f\"{R}/Opened through a variable.pdf\")\nEOF"})
+        # 空白を含む dir を python の変数に入れ、 名前だけの文字列をつないで開く形 (実測)
+        os.makedirs(os.path.join(share, "sub", "two words"), exist_ok=True)
+        Path(share, "sub", "two words", "Joined to a spaced dir.pdf").write_bytes(b"%PDF-1.4 dir with a space kept in a variable")
+        call(41, "Bash", {"command": "cat > r.py <<'EOF'\nimport fitz\nB = \"" + os.path.join(repo, "dropbox-refs", "sub", "two words") + "/\"\n"
+                                     "d = fitz.open(B + \"Joined to a spaced dir.pdf\")\nEOF\npython3 r.py"})
         # cd の後に行き先の指定 (2>&1) が付く形でも、 その後の相対の path は cd 先で解く (実測)
         Path(share, "sub", "After a redirected cd.pdf").write_bytes(b"%PDF-1.4 read after cd with a redirection")
         call(40, "Bash", {"command": "cd \"" + os.path.join(repo, "dropbox-refs", "sub") + "\" 2>&1 && pdfinfo \"After a redirected cd.pdf\""})
@@ -572,6 +583,8 @@ def selftest():
         loc = rows.get(os.path.join(lib, "Located title.pdf"))
         check(loc is not None and loc["mark"] == "⚠️" and "読む道具" in loc["note"],
               "pdf-locator-grep.py に渡した PDF も読む道具に渡した原典として数える")
+        spaced = [r for k, r in rows.items() if k.endswith("Joined to a spaced dir.pdf")]
+        check(len(spaced) == 1 and spaced[0]["mark"] == "✅", "空白を含む dir を変数に入れて開いた原典も、 置き場で見つける")
         var = [r for k, r in rows.items() if k.endswith("Opened through a variable.pdf")]
         check(len(var) == 1 and var[0]["mark"] == "✅", "変数に入れた dir の下の PDF は、 その dir で解く (cwd の下で探して ❌ にしない)")
         red = [r for k, r in rows.items() if k.endswith("After a redirected cd.pdf")]
