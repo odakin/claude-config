@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: build した PDF・図・様式の出力を commit しようとするとき + git-crypt で暗号化した file を頻繁に書き足す台帳にするとき + 自動生成の data を定期 job で commit するとき + repo (.git) が大きい・clone や fetch が重いと気づいたとき + repo は小さいのに fetch・push・ls-remote が毎回数秒かかるとき (#slow-round-trip) + git-crypt の repo を一時 clone して unlock する道具を書くとき + check-history-growth.py の 🟠 / commit 時の ⚠️ を見たとき
+when: build した PDF・図・様式の出力を commit しようとするとき + git-crypt で暗号化した file を頻繁に書き足す台帳にするとき + 自動生成の data を定期 job で commit するとき + repo (.git) が大きい・clone や fetch が重いと気づいたとき + repo は小さいのに fetch・push・ls-remote が毎回数秒かかるとき (#slow-round-trip) + push・fetch だけが全部つながらず、 ほかのサイトは見えるとき (#github-only-unreachable) + git-crypt の repo を一時 clone して unlock する道具を書くとき + check-history-growth.py の 🟠 / commit 時の ⚠️ を見たとき
 category: infra
 summary: git は text の版を差分で詰めるが、 暗号化 blob と binary (PDF・画像・Office) は詰められないので、 版の数 × 大きさがそのまま履歴に積まれる (#mechanism)。 縮めるには履歴の書き換え (不可逆) しかないので、 増え方の段階で置き方を変える。 3 種類で対策が違う (#three-kinds): 生成物は作り直すたびに commit しない = 追跡から外すか節目だけ (#generated-binaries) / 暗号化して書き足す台帳は 1 entry 1 file (#encrypted-ledgers) / 素材は 1 回置いて変えない。 見つけ方 = scripts/check-history-growth.py (定期の一覧 + commit 時の警告、 #detection)。 GitHub は 1 file 100 MiB 超を push で拒否する = commit 時に止める (#hosting-limits)。 既に積まれた分は所有者の判断で scripts/git-drop-path-history.py (#already-accumulated)
 -->
@@ -116,6 +116,14 @@ GitHub の上限 (公式 docs: [About large files on GitHub](https://docs.github
   - **回線を外した鏡で回す** = `git clone --bare --no-local <checkout> <鏡.git>` で手元の bare remote を作り、 checkout は `cp -cR` (APFS の写し) で .git ごと写して `git remote set-url origin <鏡.git>`、 道具の cache の dir も写して道具をそこへ向ける (cache の dir の名を remote の URL から作る道具は、 新しい URL の名の dir に写す)。 鏡で回した時間が道具の分で、 本物との差が回線の分。 鏡は本物の data の写しなので、 一時 dir に置き、 測り終えたら消す
   - **段ごとの時間は、 道具の関数を時刻で包む runner で取る** (道具を module として読み込み、 主な関数を wall の時間を数える関数で包んでから main を呼ぶ)。 `cProfile` は時間を 1.5〜2 倍に膨らませ、 子 process (git) の待ちを 1 つの select に畳む = 割合を見るだけに使う。 git の子 process の時間は `GIT_TRACE2_PERF=<file>` で全部取れる
   - 直す向き = 読み直しを同じ process の中で使い回す、 1 件ずつの検査の結果を blob の id で覚える、 木を全件組み直さずに親の木 + 増えた分で作る。 process をまたぐなら、 検査済みの行を機械ごとの 1 つの file に控えて増えた commit の分だけ足す (実装例 = ai-collaboration [`board/board_pack.py`](../../ai-collaboration/board/board_pack.py)。 控えは正本でない = 長さと checksum で確かめ、 合わない・履歴が追加だけでない・検査の code が変わったときは作り直す。 実測: 約 2 万件の台帳で、 新しい commit の後の読みが 15 秒前後から 1 秒未満)。 待ちを手元の turn から外すだけなら、 保存した時点で返して送りを背景に回す形もある ([`multi-session-coordination.md#foreground-bash-outlives-turn`](multi-session-coordination.md#foreground-bash-outlives-turn))
+
+## <a id="github-only-unreachable"></a>push・fetch だけが全部落ちて、 ほかは動いている — IPv4 の番号が無い
+
+`ssh: connect to host … : Network is unreachable` で全 repo の push・fetch が落ちるのに、 ほかのサイトや AI の道具は動くときは、 認証や remote より先に **機械が IPv4 の番号を受け取れているか** を見る。 github.com は IPv4 だけで答え、 IPv6 を持つ相手は IPv4 が切れていても普通に見える (実測)。
+
+- 見分け (macOS) = `ipconfig getifaddr en0` が空か、 `169.254.` で始まる (= 番号を配る機器から返事が無いときに、 自分で付けた仮の番号)。 `networksetup -getinfo Wi-Fi` の Router が空なのも同じ印。
+- 直し = Wi-Fi をいったん切って入れ直す (本人の操作)。 鍵・remote・`~/.ssh/config` は触らない。
+- その間も commit は手元に積める。 戻ったら、 repo ごとに `git rev-list --count @{u}..HEAD` が 0 になるまで push する。
 
 ## <a id="already-accumulated"></a>既に積まれた分 — 落とすのは所有者の判断
 

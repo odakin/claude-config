@@ -79,6 +79,7 @@ desktop の窓が 1M のはずなのに 40万付近で圧縮されるのは、 �
 - **くり返しを防ぐ**: 圧縮は失敗しても断られても、 また idle を起こす。 「返事で終わった本線の番 1 つにつき 1 回だけ」 の印を持つ (`e.agentId` の在る番は子の agent、 `e.reason` が `answer` でない番は人が止めた番)。
 - 割合は `$.session.usage()` の `context.percent`。 会話記録の側からは、 最後の応答の usage の合計 (入力 + cache の読み書き + 出力) で読める。
 - 入れ方 = plugin の folder を `~/.claude/skills/<name>` に置くと、 起動のたびに自分で読まれる (link で置いても読まれる、 `claude plugin list` に `skills-dir` と出る)。 `claude plugin validate <folder>` と `claude plugin test <folder>` で、 窓に入れる前に確かめられる。
+- 試し方 = 始まる割合だけを小さくした写しを、 試し用の窓 1 つに入れる (文脈をためずに、 始まるか・前の話が残るかを見られる)。 自動モードの検査が、 窓が自分の mod を入れる操作を断ることがある (実測) = 回り込まず、 本人に聞く。
 - **ほかの口は使えない** (実測): 別の session からの message に `/compact` と書く = 包まれて届き、 コマンドにならない。 予約 (CronCreate) に `/compact` と書く = ただの文として読まれる。 `claude --resume <id> -p "/compact"` = 会話記録は縮むが、 開いている desktop の窓は、 process の中に持つ縮む前の会話のまま続く。 hook の返し方に、 圧縮を頼む欄は無い。
 - 1 時間ほど止まった窓を縮めたいときは、 本体の機能がある = [`../docs/usage-tips.ja.md#idle-compaction`](../docs/usage-tips.ja.md#idle-compaction)。
 
