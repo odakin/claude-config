@@ -96,6 +96,9 @@ sections:
   - id: research-dialogue-and-conductor
     level: 3
     title: "研究の対話係と指揮所の分担"
+  - id: second-window-when-heavy
+    level: 3
+    title: "同じ係の窓をもう 1 つ立てるとき"
   - id: remote-handoff-constraints
     legacy: "11"
     level: 2
