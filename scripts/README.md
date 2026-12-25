@@ -394,6 +394,7 @@
 - **[pending-cards.py](pending-cards.py)** — この session が出した card のうち、 押されないまま返事の上に流れたものを取り下げさせ、 本人が答えるまで締めの箱で聞かせる。 まだ流れていない card には点呼の 1 行を書かせる (Stop hook の本体)。 見張りが card を出した依頼を拾い直さないための照会と、 過去の会話記録での流し直しも持つ
 - **[pending_cards.mutants.json](pending_cards.mutants.json)** — lib/pending_cards.py の述語 (流れたと数える線・答えを待っている仕事・短い答えの結び先・箱の問いの読み分け) を 1 つずつ外した mutant で、 pending-cards.py の selftest が落ちることを確かめる spec (check-foil-teeth.py が読む)。
 - **[permission-dialog-audit.py](permission-dialog-audit.py)** — Claude desktop の承認 dialog を app log から集計し、 transcript と突合して main / sub-agent に振り分け、 1 件ごとに原因を切り分ける
+- **[photo-sheet.py](photo-sheet.py)** — 何枚もの写真 (店の頁の screenshot など) から要る所を切り出し、 同じ大きさのマスに札つきで並べた 1 枚の画像を作る。 --selftest 内蔵。
 - **[photos_picker.mutants.json](photos_picker.mutants.json)** — lib/photos_picker.py の selftest の foil に歯があることを、 要所を 1 か所ずつ外した mutant 3 本で確かめる spec (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[pin-claude-cwd.sh](pin-claude-cwd.sh)** — Claude.app folder picker 起点固定 (= NSNavLastRootDirectory を `$1` に固定、 read-first で drift 時のみ write、 setup.sh Step 2b2 の launchd から 1 秒間隔で呼ばれる、 macOS 限定、 conventions/claude-app-cwd-pin.md)
 - **[pipe-writer-race-check.sh](pipe-writer-race-check.sh)** — hook の試験が、 hook が stdin を読まずに抜ける経路で pipe の書き手 (printf / python など) の終了値を hook の判定と読んで時々落ちる形を探す (書き手を遅らせた写しと元を比べる sweep / 負荷の下で繰り返す repeat / 候補の一覧 list)
