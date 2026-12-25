@@ -88,7 +88,11 @@ def index_spans(text: str, matcher):
     if hits:
         flat, pos = _normal_map(text, False)
         for p, lb in hits:
-            spans += [(pos[m.start()], pos[m.end() - 1] + 1, lb) for m in p.finditer(flat) if m.end() > m.start()]
+            found = [m for m in p.finditer(flat) if m.end() > m.start()]
+            spans += [(pos[m.start()], pos[m.end() - 1] + 1, lb) for m in found]
+            # 同じ文字列で一度見つかった値は、 長い語の中 (file 名など) の分も伏せる。 照合の式は語の境で切るので拾わない
+            for v in {m.group(0) for m in found if len(m.group(0)) >= 5}:
+                spans += [(pos[m.start()], pos[m.end() - 1] + 1, lb) for m in re.finditer(re.escape(v), flat, re.I)]
     sq = re.sub(r"\s+", "", norm).casefold()
     hits = [(t, lb) for t, lb in matcher.texts if t in sq]
     if hits:
@@ -282,6 +286,9 @@ def selftest() -> int:
     expect("索引: 月日年・日月年をハイフンで書いた生年月日も伏せる (見出しなし)",
            all("1971" not in mask(x, m)[0] for x in ("米式 `02-03-1971`", "欧式 `03-02-1971`", "03-FEB-1971", "Feb-03-1971")))
     expect("索引: 長い数字の一部・別の日は触らない", mask("id 1765432100 2026-02-03", m) == ("id 1765432100 2026-02-03", []))
+    got, _ = mask("会員番号 98-7a、 領収書 `mihon_98-7a20300102.pdf`", m)
+    expect("索引: 同じ出力で見つかった値は、 長い語の中の分も伏せる",
+           "98-7a" not in got and got.endswith("20300102.pdf`") and mask("mihon_98-7a20300102.pdf", m)[1] == [])
     expect("2 回かけても変わらない", mask(mask("tel 090-1111-1234", m)[0], m) == ("tel ‹伏せた値: 見本の携帯›", []))
     expect("索引の説明: 括弧の対を崩さない", _label("digits — 口座番号 (見本銀行)") == "口座番号 (見本銀行)" and _label("digits (携帯)") == "携帯")
     s = lambda t: mask(t)[0]  # noqa: E731
