@@ -10,7 +10,8 @@
   (始めた folder と app で session に足した folder) の実体のどれかの中のときだけ開く。 `~/Claude/<repo>` が同期 folder への
   symlink の repo では、 書いた path が中に見えても開かない (表示は「見つかりませんでした」)。 settings の
   `permissions.additionalDirectories` は根に入らない。 transcript の environment snapshot の追加 folder にはそれも入って
-  いるので、 settings の folder を引いて app で足した folder を近似する (panel_extra_dirs)。
+  いるので、 settings の folder を引いて app で足した folder を近似し (panel_extra_dirs)、 settings にも在る folder を
+  足した・窓をそこへ移したことは、 道具の結果と移動の記録から取る (session_granted_dirs)。
 - inline code の中身も、 `/` を含み拡張子で終わる形なら、 file が実在しなくても link として描かれる (実測。
   `CLAUDE.md` のような区切りの無い名前と `dir/` は描かれない)。 link の label の中の inline code は別の link に
   ならない (押すと href が開く) ので拾わない。
@@ -43,9 +44,11 @@
   (f) 実体が session の folder の外 (reason = outside_real): 実在する file への参照 (絶対 path・`~/`・相対 path のどれも) で、
       実体が根の外のもの。 書き直しの先 (別の folder に連結すると在る候補) が全部その外のときも、 書き直しを勧めずにこれを
       出す (書き直しても開かない)。 scratchpad の形の path は外に数えない (show_pane で解決を通る = 実測)。
-      直し方は、 その file の実体の folder を session に 1 回足す (mcp__ccd_directory__request_directory) こと。 足す folder
-      (add_dir) = 外を指す最初の symlink の実体 (symlink の repo・dropbox-refs)、 無ければ git の work tree の最上段かその folder。
-      足した folder は transcript の次の environment snapshot に入るので、 足した後の turn では拾わない (実測)。
+      直し方は、 folder を 1 つ session に足す (mcp__ccd_directory__request_directory) こと。 足す folder
+      (add_dir) = 外を指す最初の symlink の実体 (symlink の repo・dropbox-refs)、 無ければ信頼済みの作業ルート
+      (trusted_work_root)、 それも無ければ git の work tree の最上段かその folder。
+      足した後の turn では拾わない = 次の environment snapshot の追加 folder か、 settings にも在る folder なら会話記録の
+      印 (session_granted_dirs) で分かる。
 """
 from __future__ import annotations
 
@@ -221,9 +224,70 @@ def settings_additional_dirs(root: str | None) -> set[str]:
     return out
 
 
+GRANT_RE = re.compile(r"Folder access granted: (/[^\n]+)")
+FOLDER_TOOLS = ("mcp__ccd_directory__request_directory", "mcp__ccd_directory__change_directory")
+
+
+def session_granted_dirs(entries: list[dict]) -> list[str]:
+    """右パネルの根に入ったと transcript の記録から分かる folder。 settings にも在る folder (作業ルートなど) は snapshot
+    からは見分けられない (panel_extra_dirs が引く) ので、 次の 2 つから取る:
+    - フォルダの道具 (request_directory / change_directory) の結果の「Folder access granted: <path>」。 呼び出しと id で
+      結ぶ = 別の道具の出力に同じ文が在っても数えない。 断られた・止められた呼び出しは結果がこの形でないので数えない
+    - 窓を移した記録 (type = relocated)。 Bash の cd では付かない (実測 app 20.3155.1: app の持つ作業フォルダと一致)"""
+    ids: set = set()
+    out: list[str] = []
+
+    def add(d) -> None:
+        if isinstance(d, str) and os.path.isabs(d) and os.path.normpath(d) not in out:
+            out.append(os.path.normpath(d))
+
+    for e in entries:
+        if not isinstance(e, dict):
+            continue
+        if e.get("type") == "relocated":
+            add(e.get("relocatedCwd"))
+            continue
+        c = (e.get("message") or {}).get("content") if isinstance(e.get("message"), dict) else None
+        for b in c if isinstance(c, list) else []:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_use" and b.get("name") in FOLDER_TOOLS:
+                ids.add(b.get("id"))
+            elif b.get("type") == "tool_result" and b.get("tool_use_id") in ids and not b.get("is_error"):
+                t = b.get("content")
+                if isinstance(t, list):
+                    t = "".join(str(x.get("text") or "") for x in t if isinstance(x, dict))
+                m = GRANT_RE.match(t) if isinstance(t, str) else None
+                if m:
+                    add(m.group(1))
+    return out
+
+
+def granted_dirs_fast(transcript_path: str) -> list[str]:
+    """session_granted_dirs を、 関係のある行だけ JSON に読んで出す (cd のたびに走る知らせ用)。"""
+    keys = ("mcp__ccd_directory__", "Folder access granted: ", '"relocated"')
+    entries: list[dict] = []
+    try:
+        with open(transcript_path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if any(k in line for k in keys):
+                    try:
+                        entries.append(json.loads(line))
+                    except Exception:
+                        continue
+    except OSError:
+        return []
+    return session_granted_dirs(entries)
+
+
+def session_panel_extras(entries: list[dict], root: str | None) -> list[str]:
+    """右パネルの根に入る追加の folder の全部 (snapshot からの近似 + 記録から分かる分)。 hook と calibrate が同じこれを使う。"""
+    return panel_extra_dirs(session_additional_dirs(entries), root) + session_granted_dirs(entries)
+
+
 def panel_extra_dirs(extra_roots: list[str] | None, root: str | None) -> list[str]:
     """右パネルの根に入る追加の folder = app で session に足した folder の近似 = snapshot の追加 folder − settings の folder。
-    両方に在る folder は外に数える (= 止めすぎの側。 代償は書き直し 1 回)。"""
+    両方に在る folder はここでは外に数える (足した・移った記録が在れば session_granted_dirs が中に数える)。"""
     s = settings_additional_dirs(root)
     s_real = {os.path.realpath(d) for d in s}
     out: list[str] = []
@@ -257,10 +321,35 @@ def opens_in_panel(path: str, real_roots: list[str]) -> bool:
     return any(_inside(real, r) for r in real_roots)
 
 
+def trusted_work_root(folder: str) -> str | None:
+    """folder が作業ルート (= claude-config の親。 CLAUDE_BASE_DIR で上書き) の下に在り、 作業ルートを足しても本人の確認の
+    画面が増えず、 読み書きの範囲も広がらないとき、 その実体。 ほかは None。 条件は 3 つ:
+    - git の work tree でない・本人が信頼済み: app は git の repo に上の folder の信頼を継がせないので、 repo を名指すと repo
+      ごとに信頼の画面が出る。 信頼済みの作業ルート自身なら出ない形 (app 20.3155.1 の code)。 台帳は読むだけで、 書かない
+    - settings の additionalDirectories に在る: Read/Edit/Write は前からそこまで届いている"""
+    here = os.path.dirname(os.path.realpath(__file__))
+    base = os.path.realpath(os.environ.get("CLAUDE_BASE_DIR") or os.path.join(here, "..", "..", ".."))
+    if folder == base or not _inside(folder, base) or os.path.exists(os.path.join(base, ".git")):
+        return None
+    if base not in {os.path.realpath(d) for d in settings_additional_dirs(None)}:
+        return None
+    cfg = os.environ.get("CLAUDE_CONFIG_DIR")
+    ledger = os.path.join(cfg, ".claude.json") if cfg else os.path.expanduser("~/.claude.json")
+    try:
+        with open(ledger, encoding="utf-8") as f:
+            projects = json.load(f).get("projects") or {}
+        ok = any(isinstance(v, dict) and v.get("hasTrustDialogAccepted") is True and os.path.realpath(k) == base
+                 for k, v in projects.items())
+    except Exception:
+        return None
+    return base if ok else None
+
+
 def folder_to_add(path: str, root: str, real_roots: list[str]) -> str:
     """実体が根の外の file / folder を右パネルで開けるようにするために session に足す folder (実体の path)。
     基準 folder の中に見える path なら、 外を指す最初の symlink の実体 (= symlink の repo や dropbox-refs の実体)。
-    それ以外は、 その file の在る folder から上へ探した git の work tree の最上段、 無ければその folder。"""
+    それ以外は、 信頼済みの作業ルート (trusted_work_root)、 無ければその file の在る folder から上へ探した git の
+    work tree の最上段、 無ければその folder。"""
     p = os.path.normpath(path)
     if _inside(p, root) and p != root:
         cur = root
@@ -271,6 +360,9 @@ def folder_to_add(path: str, root: str, real_roots: list[str]) -> str:
                 if not any(_inside(real, r) for r in real_roots):
                     return real
     d = os.path.realpath(p if os.path.isdir(p) else os.path.dirname(p))
+    base = trusted_work_root(d)
+    if base:
+        return base
     cur = d
     while True:
         if os.path.exists(os.path.join(cur, ".git")):
@@ -451,9 +543,10 @@ def find_broken(text: str, root: str, seen_cwds: list[str] | None = None, limit:
 
 
 def panel_place_fast(cwd: str, transcript_path: str, max_lines: int = 200) -> str:
-    """事前の知らせ (hooks/chat-path-base-nudge.sh) 用: cwd の実体が右パネルの根の中か。 transcript の先頭だけ読む。
+    """事前の知らせ (hooks/chat-path-base-nudge.sh) 用: cwd の実体が右パネルの根の中か。
+    transcript は先頭の snapshot と、 足した・移った記録のある行だけを JSON に読む (記録を探すので、 行は全部見る)。
     "inside" (始めた folder か app で足した folder の中) / "scratchpad" / "outside\\t<足す folder>" / 読めなければ ""。
-    足す folder = folder_to_add (symlink の repo なら実体の repo、 それ以外は git の work tree の最上段かその folder)。"""
+    足す folder = folder_to_add。 根は先頭の snapshot と、 後から足した・移った記録 (granted_dirs_fast) から作る。"""
     import transcript_turns as tt
 
     snap = None
@@ -479,7 +572,7 @@ def panel_place_fast(cwd: str, transcript_path: str, max_lines: int = 200) -> st
     real = os.path.realpath(cwd)
     if SCRATCHPAD_RE.match(real) or SCRATCHPAD_RE.match(cwd):
         return "scratchpad"
-    roots = panel_real_roots(root, panel_extra_dirs(extras, root))
+    roots = panel_real_roots(root, panel_extra_dirs(extras, root) + granted_dirs_fast(transcript_path))
     if any(_inside(real, r) for r in roots):
         return "inside"
     return "outside\t" + folder_to_add(cwd, root, roots)
@@ -513,7 +606,7 @@ def drop_played(findings: list[dict], turn: list[dict]) -> list[dict]:
             if not (f["reason"].startswith("media_") and os.path.basename(f["candidates"][0]) in played)]
 
 
-# 実体が外の file の参照の直し方 = その file の実体の folder を session に 1 回足してから link を出す (足すと、 その folder の
+# 実体が外の file の参照の直し方 = 名指した folder (folder_to_add) を session に 1 回足してから link を出す (足すと、 その folder の
 # file は symlink の path でも実体の path でも右パネルの解決を通る = 実測 app 5.11492.5)。 足せないときの見せ方も並べる
 OUTSIDE_FIX = (
     "実体が外の file は、 そのままでは link でも inline code でも右パネルで開きません。 上の「足すフォルダ」 を "
@@ -598,7 +691,8 @@ def hook_reason(transcript_path: str) -> str:
     root, cwds = session_root_and_cwds(entries)
     if not final or not root:
         return ""
-    findings = find_broken(final, root, cwds, extra_roots=session_additional_dirs(entries))
+    findings = find_broken(final, root, cwds, extra_roots=session_additional_dirs(entries),
+                           panel_extras=session_panel_extras(entries, root))
     findings = drop_played(findings, tt.current_turn(entries))
     return build_reason(findings, os.path.normpath(root)) if findings else ""
 
@@ -643,7 +737,7 @@ def calibrate(days: float, show: int = 40, context: bool = False) -> None:
             n_turns += 1
             root, cwds = session_root_and_cwds(upto)
             fs = find_broken(final, root, cwds, extra_roots=session_additional_dirs(upto),
-                             git_cache=git_cache) if root else []
+                             panel_extras=session_panel_extras(upto, root), git_cache=git_cache) if root else []
             fs = drop_played(fs, turn)
             if not fs:
                 continue

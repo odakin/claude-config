@@ -18,8 +18,9 @@
 #          (c) 実在する file への参照 (絶対 path・~/・相対 path) の実体 (symlink を解いた先) が、 右パネルの根
 #              (始めたフォルダ・app で session に足したフォルダ・desktop の worktree の元の repo) の実体の外
 #              (= 同期フォルダへの symlink の repo の file、 settings の追加フォルダにだけ在る file。 app の
-#              containToGrantedRoots と同じ判定。 書き直しを勧めず、 実体のフォルダを session に足させる)。
-#              app で足したフォルダ = transcript の snapshot の追加フォルダ − settings の permissions.additionalDirectories。
+#              containToGrantedRoots と同じ判定。 書き直しを勧めず、 フォルダを 1 つ名指して session に足させる)。
+#              app で足したフォルダ = transcript の snapshot の追加フォルダ − settings の permissions.additionalDirectories と、
+#              会話記録に「足した」「窓を移した」 の印のあるフォルダ。
 #   除外 = URL / anchor だけの href / fenced code block の中 (list・引用の中の fence を含む) /
 #          link の label の中の inline code (app は別の link にしない = 押すと href が開く) / どこにも無い path /
 #          基準フォルダが git repo で、 path の末尾一致が 1 件に決まる (app の本体がそれを開く) / scratchpad の形の path。
@@ -38,12 +39,13 @@
 #
 # ⚠️ 射程の限界:
 #   - Remote Control で別端末から見ている画面では、 正しい path でも開けない (#rc-chat-panel-no-render)。 hook からは見分けられない。
-#   - app で足したフォルダは近似 (snapshot − settings)。 settings にも在るフォルダを app でも足していると、 開く参照を
-#     「外」 と言う (止めすぎの側、 代償は追記 1 回)。 app の harnessCwd (EnterWorktree などで動く基準) は写していない。
+#   - app で足したフォルダは、 snapshot − settings の近似 + 会話記録に残る「足した」「窓を移した」 の印。 settings にも在る
+#     フォルダを本人が画面で足しただけだと印が無く、 開く参照を「外」 と言う (止めすぎの側、 代償は追記 1 回)。
 #   - scratchpad の形の path は外に数えない (show_pane で解決を通る = 実測)。 PDF の native preview が scratchpad を
 #     開くかは未確認 (main process はその経路で一時 dir を根に入れない = コードを読んだだけ)。
-#   - 実体が外の参照の直し方 (部品の OUTSIDE_FIX) = その file の実体のフォルダを request_directory で session に 1 回足す
-#     (足す folder は reason に出す)。 足した folder は次の environment snapshot に入り、 足した後の turn では拾わない (実測)。
+#   - 実体が外の参照の直し方 (部品の OUTSIDE_FIX) = reason に出すフォルダを request_directory で session に 1 回足す。
+#     名指すのは、 信頼済みの作業ルートの下なら作業ルート (repo を名指すと repo ごとに信頼の画面が出る = 部品の
+#     trusted_work_root)、 それ以外は file の実体のフォルダ。 足した後の turn では拾わない。
 #     auto mode では足す呼び出しを classifier が止めることがある (実測) = そのときの見せ方も reason に並べる。
 #   - どこにも実在しない path の inline code も押せる (開けない) リンクになるが、 正しい path を示せないので拾わない
 #     (= 例示の path。 fenced block に入れるよう規約で扱う)。

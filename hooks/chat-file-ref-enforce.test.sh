@@ -18,6 +18,8 @@
 #     「見つかりませんでした」)。 symlink の repo の絶対 path・相対 path / settings にだけ在る追加フォルダ = fire、
 #     実体も中・symlink の repo の中で始めた session・app で足したフォルダ・fenced block・scratchpad = silent。
 #     cd した先からの相対 path は今も書き直させ、 文は「版で変わる」 と言う (app 5.11492.5 の段は写さない)。
+# §H 足すフォルダ: 信頼済みの作業ルート (CLAUDE_BASE_DIR) の下の repo の file には、 repo でなく作業ルートを名指す。 条件が
+#     1 つ欠ければ git の最上段。 フォルダの道具で足した・窓を移した記録が在れば中に数え、 止められた窓は数えない。
 # §C fail-open と配線: stop_hook_active / transcript 不在 / 空入力 / 部品の不在・例外 = 沈黙。 symlink 経由で部品を見つける。
 
 set -uo pipefail
@@ -263,6 +265,61 @@ mkdir -p "$TMP/setonly/proj/.git" "$TMP/setonly/proj/docs"; : > "$TMP/setonly/pr
 case_ "G14: symlink でない外の file = 足すフォルダは git の work tree の最上段" 1 \
   "[x]($TMP/setonly/proj/docs/x.pdf)" "足すフォルダ = $(cd "$TMP/setonly/proj" && pwd -P))" "claude-desktop" "$ROOT" "[\"$TMP/setonly\"]"
 rm -f "$TMP/home/.claude/settings.json"
+
+echo "=== §H 足すフォルダ = 信頼済みの作業ルート / 足した・移ったフォルダは中 (実例 = フォルダなしの窓に repo を足させ、 信頼の画面が出た) ==="
+WB="$(mkdir -p "$TMP/wb/repo/.git" "$TMP/wb/repo/docs" && cd "$TMP/wb" && pwd -P)"
+: > "$WB/repo/docs/a.md"
+SETJ="$TMP/home/.claude/settings.json"; LEDGER="$TMP/home/.claude.json"
+export CLAUDE_BASE_DIR="$WB"
+wb_ready() {  # 揃った形: settings に在る + 本人が信頼済み + git でない
+  printf '{"permissions":{"additionalDirectories":["%s"]}}\n' "$WB" > "$SETJ"
+  printf '{"projects":{"%s":{"hasTrustDialogAccepted":true}}}\n' "$WB" > "$LEDGER"
+}
+# hcase label expect needle [足す行…] = 足す行 (JSON 1 行ずつ) を最後の返事の前に挟んだ会話記録に当てる
+hcase() {
+  local label="$1" expect="$2" needle="$3"; shift 3
+  N=$((N+1)); local t="$TMP/t$N.jsonl" l
+  mktranscript "$t" claude-desktop "$ROOT" "${SNAP-[\"$WB\"]}" "[a]($WB/repo/docs/a.md)"
+  { sed '$d' "$t"; for l in "$@"; do printf '%s\n' "$l"; done; tail -n 1 "$t"; } > "$t.new" && mv "$t.new" "$t"
+  assert "$label" "$expect" "$(mkpayload "$t")" "$needle"
+}
+use_() { jq -nc --arg n "$1" --arg p "$2" '{type:"assistant", message:{content:[{type:"tool_use", id:"tu1", name:$n, input:{path:$p}}]}}'; }
+res_() { jq -nc --arg t "$1" --argjson e "${2:-false}" '{type:"user", message:{content:[{type:"tool_result", tool_use_id:"tu1", is_error:$e, content:[{type:"text", text:$t}]}]}}'; }
+REQ="mcp__ccd_directory__request_directory"; MOVE="mcp__ccd_directory__change_directory"
+GRANTED="Folder access granted: $WB
+
+Use this exact path with Read/Write/Edit/Grep/Glob."
+wb_ready
+before="$(cksum < "$LEDGER")"
+hcase "H1: 作業ルートの下の repo の file = repo でなく作業ルートを名指す" 1 "足すフォルダ = $WB)"
+printf '{"projects":{"%s":{"hasTrustDialogAccepted":false}}}\n' "$WB" > "$LEDGER"
+hcase "H2: 作業ルートが信頼済みでない = git の最上段" 1 "足すフォルダ = $WB/repo)"
+printf '{"projects":{"%s":{"hasTrustDialogAccepted":true}}}\n' "$(cd "$TMP/home" && pwd -P)" > "$LEDGER"
+hcase "H3: 信頼済みなのが別のフォルダ (home) だけ = git の最上段" 1 "足すフォルダ = $WB/repo)"
+rm -f "$LEDGER"
+hcase "H4: 信頼の台帳が無い = git の最上段 (落ちない)" 1 "足すフォルダ = $WB/repo)"
+wb_ready; echo '{}' > "$SETJ"
+SNAP='[]' hcase "H5: settings に無い作業ルート = 名指さない (読み書きの範囲を広げない)" 1 "足すフォルダ = $WB/repo)"
+wb_ready; mkdir "$WB/.git"
+hcase "H6: 作業ルート自身が git の work tree = git の最上段" 1 "足すフォルダ = $WB/repo)"
+rmdir "$WB/.git"
+case_ "H7: 作業ルートの外の file (同期フォルダ) = 今までどおり file の在るフォルダ" 1 \
+  "[cand]($TMP/sync2/review/cand.pdf)" "足すフォルダ = $(cd "$TMP/sync2/review" && pwd -P))"
+hcase "H8: request_directory で作業ルートを足した後 = silent" 0 "" "$(use_ "$REQ" "$WB")" "$(res_ "$GRANTED")"
+hcase "H9: change_directory で作業ルートへ移ると決まった後 = silent" 0 "" "$(use_ "$MOVE" "$WB")" "$(res_ "$GRANTED")"
+hcase "H10: 窓を作業ルートへ移した記録 (relocated) の後 = silent" 0 "" \
+  "$(jq -nc --arg p "$WB" '{type:"relocated", relocatedCwd:$p}')"
+hcase "H11: 別の道具の出力に同じ文が在るだけ = 足したと数えず fire" 1 "足すフォルダ = $WB)" \
+  "$(use_ Bash "$WB")" "$(res_ "$GRANTED")"
+DENIED="Permission for this action was denied by the Claude Code auto mode classifier."
+hcase "H12: 足す操作が止められた窓 = 足したと数えず fire" 1 "足すフォルダ = $WB)" \
+  "$(use_ "$REQ" "$WB")" "$(res_ "$DENIED" true)"
+hcase "H13: 止められた窓への文は、 中身を本文に出す代わりの手を言う" 1 "md・text は中身を本文に出し" \
+  "$(use_ "$REQ" "$WB")" "$(res_ "$DENIED" true)"
+wb_ready; hcase "H14: もう 1 回当てても名指す先は同じ" 1 "足すフォルダ = $WB)"
+[ "$(cksum < "$LEDGER")" = "$before" ] && { pass=$((pass+1)); results+=("✅ H15: 信頼の台帳を書き換えない"); } \
+  || { fail=$((fail+1)); results+=("❌ H15: 信頼の台帳が変わった"); }
+unset CLAUDE_BASE_DIR; rm -f "$SETJ" "$LEDGER"
 
 assert "C1: stop_hook_active=true = silent (loop guard)" 0 "$(mkpayload "$TMP/c.jsonl" true)"
 assert "C2: transcript 不在 = silent" 0 "$(mkpayload "$TMP/no-such.jsonl")"

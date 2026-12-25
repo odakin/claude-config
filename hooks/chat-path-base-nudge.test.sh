@@ -4,6 +4,7 @@
 # §A fire: cwd が基準フォルダから離れた最初の Bash の後に 1 回 / 別の cwd ならもう 1 回 / 基準の外の cwd / VS Code。
 #     A5-A10 = 文の 2 つ: 実体が中 = 絶対 path の文 (相対 path は「版によっては」) / 実体が外 (symlink の repo・
 #     その実体の path・settings にだけ在る追加フォルダ) = 「ここの file は絶対 path でも開かない」 / app で足したフォルダ = 中。
+#     A12-A13 = 信頼済みの作業ルートの下の repo では作業ルートを名指し、 窓をそこへ移した後は中。
 # §B silent: 同じ cwd の 2 回目 / cwd = 基準フォルダ / CLI / entrypoint 無し / 基準に戻ってから同じ cwd へ再び。
 # §C fail-open と配線: 空入力 / transcript 不在 / session id が不正 / 部品の不在 / 状態 dir を作れない / symlink 経由。
 
@@ -65,6 +66,16 @@ run 1 "A9: app で足したフォルダ = 絶対 path の文 (開かない文で
 out="$(payload "$TMP/added/sub" sess-a9b "$T2" | CLAUDE_CODE_ENTRYPOINT=claude-desktop CLAUDE_CHAT_PATH_BASE_STATE_DIR="$TMP/state" CLAUDE_CONFIG_ROOT="$REPO" "$HOOK" 2>&1)" || true
 grep -qF '開きません' <<< "$out" && { fail=$((fail+1)); results+=("❌ A10: app で足したフォルダに開かない文が出た (${out:0:160})"); } \
   || { pass=$((pass+1)); results+=("✅ A10: app で足したフォルダに開かない文を出さない"); }
+
+WB="$(mkdir -p "$TMP/wb/repo/.git" "$TMP/wb/repo/docs" && cd "$TMP/wb" && pwd -P)"
+cp "$TMP/home/.claude/settings.json" "$TMP/settings.keep"
+printf '{"permissions":{"additionalDirectories":["%s","%s"]}}\n' "$TMP/setonly" "$WB" > "$TMP/home/.claude/settings.json"
+printf '{"projects":{"%s":{"hasTrustDialogAccepted":true}}}\n' "$WB" > "$TMP/home/.claude.json"
+export CLAUDE_BASE_DIR="$WB"
+run 1 "A12: 信頼済みの作業ルートの下の repo = repo でなく作業ルートを名指す" "$(payload "$WB/repo/docs" sess-a12)" "フォルダ $WB をこの session に 1 回足す"
+T3="$TMP/t3.jsonl"; { cat "$T"; jq -nc --arg p "$WB" '{type:"relocated", relocatedCwd:$p}'; } > "$T3"
+run 1 "A13: 窓を作業ルートへ移した後の repo = 絶対 path の文 (開かない文でない)" "$(payload "$WB/repo/docs" sess-a13 "$T3")" "href は絶対 path で書く"
+unset CLAUDE_BASE_DIR; rm -f "$TMP/home/.claude.json"; mv "$TMP/settings.keep" "$TMP/home/.claude/settings.json"
 
 echo "=== §B silent ==="
 run 0 "B1: 同じ cwd の 2 回目 = silent" "$(payload "$ROOT/book")"

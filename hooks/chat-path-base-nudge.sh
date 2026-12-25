@@ -100,7 +100,7 @@ esac
 
 if [ "$PLACE" = "outside" ]; then
   # 実例: 同期フォルダへの symlink の repo に cd した窓に「絶対 path で書く」 と勧め、 その link が開かなかった
-  # 直し方 = 実体のフォルダを session に 1 回足す (部品の OUTSIDE_FIX と同じ手順)
+  # 直し方 = 部品が名指すフォルダを session に 1 回足す (部品の OUTSIDE_FIX と同じ手順)
   MSG="📍 chat-path-base: 作業ディレクトリ ${CWD} は、 実体 (symlink を解いた先) が右パネルの開く場所 (session を始めたフォルダ ${ROOT} と、 app で session に足したフォルダ) の外です。 このままでは、 ここの file は絶対 path で書いても ${ROOT} からの path で書いても右パネルでは開きません (表示は「見つかりませんでした」)。 ここの file を link で見せる前に、 mcp__ccd_directory__request_directory でフォルダ ${ADD_DIR:-（この repo の実体）} をこの session に 1 回足す (本人に確認の画面が 1 回出ることがある。 足せば絶対 path の link で開く)。 足せないときは、 PDF は open で Preview に出す、 md・text は中身を本文に出す、 置き場所は fenced code block の中に書く。 正本 = claude-config/conventions/claude-code-permissions.md#chat-link-rendering-scope"
 else
   case "$CWD" in
