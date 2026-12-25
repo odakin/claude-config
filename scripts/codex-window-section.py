@@ -247,13 +247,15 @@ class Ledger:
 
 def rank(name, desk=''):
     """A desk's place in the section; every other window comes after the desks."""
-    part = window_names.part()
-    d = desk or (part.case_and_desk(name)[1] if part else '')
+    d = desk or window_names.case_and_desk(name, SHOWN)[1]
     return ORDER.index(d) if d in ORDER else len(ORDER)
 
 
 def call(tool, **args):
     return {'tool': TOOL + tool, 'args': args}
+
+
+SHOWN = {}   # the board's tables of how a case is shown (`case_names`, `case_joints`), as `settings` last read them
 
 
 def settings(board):
@@ -264,6 +266,8 @@ def settings(board):
         if os.path.exists(path):
             with open(path, encoding='utf-8') as fh:
                 got.update(json.load(fh))
+    SHOWN.clear()
+    SHOWN.update({k: got[k] for k in ('case_names', 'case_joints') if isinstance(got.get(k), dict)})
     sec = got.get('codex_sections')
     here, hosts = short(os.environ.get('CODEX_PLACEMENT_HOST') or socket.gethostname()), (sec or {}).get('hosts')
     return None if hosts and here not in {short(h) for h in hosts} else sec, got.get('case_names') or {}
@@ -275,8 +279,8 @@ def short(host):
 
 def destination(title, project, sec, cases):
     """(section, desk, only when it exists, the owner keeps it folded) for a window, or None = it stays where the app lists it."""
-    part, fold = window_names.part(), sec.get('folded') or {}
-    case, desk = part.case_and_desk(title) if part else ('', '')
+    fold = sec.get('folded') or {}
+    case, desk = window_names.case_and_desk(title, SHOWN)
     if desk and case == fold.get('name'):
         return None if desk == ORDER[0] else (case, desk, False, True)   # the one line of that work that stays in sight
     if desk:
@@ -640,6 +644,16 @@ def selftest(verbose=False):
         check([destination(t, p, sec, cases) for t, p in where],
               [('例の案件', '対話所', False, False), ('例の案件', '', True, False), ('雑務', '', False, True), ('雑務', '検収所', False, True), None, None, None],
               'where each window goes')
+        if maker:   # a case the board joins to its desks without の: by the same tables, in its section and in the desks' order
+            put_in = {'case_names': {'any': 'なんでも例'}, 'case_joints': {'any': ''}}
+            with open(os.path.join(board, 'board.json'), 'w', encoding='utf-8') as fh:
+                json.dump({'codex_sections': sec, **put_in}, fh)
+            _, shown = settings(board)
+            check((destination('なんでも例書記所 [sol]', 'any', sec, shown), rank('なんでも例書記所 [sol]'), rank('例の案件の書記所 [sol]')),
+                  (('なんでも例', '書記所', False, False), ORDER.index('書記所'), ORDER.index('書記所')), 'a case joined without の')
+            os.remove(os.path.join(board, 'board.json'))
+            settings(board)
+            check(rank('なんでも例書記所 [sol]'), len(ORDER), 'without the table the same name is a work window')
 
         def place(app, me, project, *more):
             with contextlib.redirect_stdout(io.StringIO()) as out:

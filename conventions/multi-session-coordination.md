@@ -752,11 +752,12 @@ app の一覧に並ぶ窓 (session・Codex の thread・本人が押す card) �
 | 仕事が済めば閉じる窓・本人が押す card | 〈仕事の名前〉 [〈model の系統〉] | 表の中の数式の直し [opus] |
 | Codex の窓 (どちらの種類も同じ形) | 〈仕事の名前〉 [〈model の系統〉] | 表の中の数式の直し [sol] |
 
+- <a id="window-names-one-case"></a>**1 つの案件の常駐の窓は、 係の名だけが違う**: 指揮所の窓の名前の「指揮所」 を、 ほかの係の名に替えた形にそろえる (実測: 係の窓だけ project の名で出て、 どの案件の窓か見分けにくかった)。 案件の呼び名と、 係の名との間に入れる語は、 掲示板の設定に案件ごとに 1 か所だけ置く = `case_names` と `case_joints` ([`board_config.py`](../../ai-collaboration/board/board_config.py) の冒頭)。 間は、 書かなければ「の」。 何も入れない案件 (`""`) も、 ラテン文字の呼び名の後に半角の空きを置く案件 (`" の"`) も表で持つ。 表に無い案件は project の名のまま出るので、 新しい案件の係を立てる前に表に足す。 名前を読む道具には同じ設定を渡す (「の」 の無い名前は、 設定が無いと係の窓と読めない)。
 - **頭には何も付けない**: 一覧は題を後ろから切るので、 頭に tag を並べると、 どの窓も同じ字列に見える (実測)。 仕事の名前が先に来る。
 - **[ ] の中は系統だけ** (`opus`・`fable`・`sol`・`astra` など)。 版と effort は書かない = 版は上がり、 effort は途中で変わるので、 書いた名前が古くなる。 実際の版と effort は記録で読む ([`#model-fit-before-sending`](#model-fit-before-sending))。 名前は model を決めない。
 - **model を替えたら、 名前の [ ] も同じ時に直す** = `set_session_model` の後に `set_session_title`。 hook ([`scripts/session-launch-check.py`](../scripts/session-launch-check.py)) が、 新しい名前を入れた呼び出しの 1 行を出す。
 - **card も同じ形** = model・effort・worktree は `start_session` の引数が運ぶので、 題には書かない。 どこで動くか (手元のフォルダか worktree か) は、 card の説明 (`background`) に 1 句で書く。
-- **作る関数は 1 つ** = ai-collaboration [`board/window_name.py`](../../ai-collaboration/board/window_name.py)。 掲示板が起こす窓の名前はこれが作り (頼んだ題に版・effort・古い tag が入っていても、 出る名前はこの形)、 手で名前を付けるときも `window_name.py name "<仕事>" --model <model>` / `standing <案件> <係> --model <model>` で作る。 上の表の例と関数の出す名前が同じことは `scripts/lib/window_names.py --selftest` が確かめる。
+- **作る関数は 1 つ** = ai-collaboration [`board/window_name.py`](../../ai-collaboration/board/window_name.py)。 掲示板が起こす窓の名前はこれが作り (頼んだ題に版・effort・古い tag が入っていても、 出る名前はこの形)、 手で名前を付けるときも `window_name.py name "<仕事>" --model <model>` / `standing <project> <係> --model <model> --board <掲示板の dir>` で作る (呼び名と間は設定から引く)。 上の表の例と関数の出す名前が同じことは `scripts/lib/window_names.py --selftest` が確かめる。
 - **読む側は古い名前も読む**: 前の形 (頭の `[local推奨]` `[model: …]`、 末尾の ` · opus xhigh`) の窓が一覧と記録に残るので、 名前で窓を照らす道具は `scripts/lib/window_names.py` の `work_of` で仕事の名前だけにして比べる。
 
 ---

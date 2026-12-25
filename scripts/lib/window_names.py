@@ -52,6 +52,21 @@ def family_in(name):
     return m.group(1).lower() if m else ''
 
 
+def case_and_desk(name, settings=None):
+    """The case and the desk of a standing window's name, ('', '') for any other name and without the maker. `settings` = the
+    board's (`case_names`, `case_joints`): a case joined without の is read only with them. A maker older than the second
+    table takes the name alone."""
+    p = part()
+    if not p:
+        return '', ''
+    if (settings or {}).get('case_joints'):
+        try:
+            return p.case_and_desk(name, settings)
+        except TypeError:
+            pass
+    return p.case_and_desk(name)
+
+
 def rename(name, model):
     """The name after the window changed to `model`, or '' when nothing can be said (no maker, or no known family)."""
     p = part()
@@ -82,6 +97,9 @@ def selftest():
         check((work_of(old), work_of('合成の依頼 A · opus xhigh')), ('合成の依頼 A',) * 2, 'with the maker: old forms')
         check(rename('例の案件の検収所 [opus]', 'claude-fable-5-2'), '例の案件の検収所 [fable]', 'with the maker: rename')
         check(rename('例', 'unknown-model'), '', 'with the maker: an unknown model gives no name')
+        tables = {'case_names': {'proj-b': 'なんでも例'}, 'case_joints': {'proj-b': ''}}
+        check((case_and_desk('例の案件の検収所 [opus]', tables), case_and_desk('なんでも例検収所 [opus]', tables), case_and_desk('なんでも例検収所 [opus]')),
+              (('例の案件', '検収所'), ('なんでも例', '検収所'), ('', '')), "with the maker: the case and the desk by the board's settings")
         doc = os.path.join(_HERE, '..', '..', 'conventions', 'multi-session-coordination.md')
         with open(doc, encoding='utf-8') as f:
             check(part().check_examples(f.read()), [], "the rule's table and the maker agree")
