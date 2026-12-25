@@ -110,6 +110,7 @@ AI が作った表。 評価の語 (新しい・強すぎる) は書いていな
 ```
 
 - 主張の数え方 (1 つずつ数える、 ほかの主張を前提にする主張は分ける、 別の原稿に任せた結果は数えない) と、 見た範囲の書き方 = [`manuscript-value-triage.md#prior-work-table`](manuscript-value-triage.md#prior-work-table)。 文献の前に同じ project の他の原稿を引く = [`#same-project-first`](manuscript-value-triage.md#same-project-first)。
+- <a id="open-the-named-candidate"></a>**「この文献に在りうる」 と名指せるなら、 提出の前にその文献を開く**: 見ていない範囲の欄に文献の名を書く瞬間に、 その著者名で、 手元の写しの置き場と、 project の過去の読みのノートの全部を引く (依頼書が名指した記録だけで終えない)。 写しが在れば該当の節を開いて、 行の判定を付け直す。 開けなければ、 開けない理由を欄に書く。 同じ文献でも版で中身が違うので、 手元に版が 2 つ在れば両方を開き、 「無い」 と書くときは版を添える (実測: 「先行研究だけから出る」 と書いた行の隣に、 印字の在りうる文献の名を「開いていない」 と書いて提出した。 写しも、 その式を自分の式と対応づけた前のノートも同じ repo に在り、 検収の側が開いて「印刷されている」 に変わった。 別の文献では、 手元の arXiv の版に無い項の段落が、 受理された版には在った)。
 - 既出だと言われた相手との線引きを段階ごとに並べる表 = [`physics-verification-cycle.md#prior-art-delineation-table`](../../ai-collaboration/conventions/physics-verification-cycle.md#prior-art-delineation-table)。
 - 表は AI の読みで、 著者の裁定ではない。 著者の判断は発言のまま足す ([`manuscript-value-triage.md#record-and-attribution`](manuscript-value-triage.md#record-and-attribution))。
 - 日々の議論では表を作らずに、 主張 1 つにつき、 固定した文・判定の語・根拠の頁 (か「未判定」 と済んでいないもの) を 1〜2 行で言う。 規則は同じものを当てる。
