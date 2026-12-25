@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: Claude for Mac (desktop / Code タブ) の窓が 1M のはずなのに 40万付近で圧縮される・「コンテキスト」 の欄の上限が 40万と出るとき + 欄で 1M にしたのに勝手に「自動 (40万)」 に戻るとき + model の選択肢に [1m] の行が無いのを見て「1M の版に変えられない」 と判断する前 + すべての窓・worker・subagent を 1M で動かす設定を組む前
+when: Claude for Mac (desktop / Code タブ) の窓が 1M のはずなのに 40万付近で圧縮される・「コンテキスト」 の欄の上限が 40万と出るとき + 欄で 1M にしたのに勝手に「自動 (40万)」 に戻るとき + model の選択肢に [1m] の行が無いのを見て「1M の版に変えられない」 と判断する前 + すべての窓・worker・subagent を 1M で動かす設定を組む前 + 番が終わった時に、 窓に自分で圧縮させたいとき (#compact-from-a-mod)
 category: macos
 summary: Opus 5.5・Fable 5.2 などは id のままで 1M の model (engine の一覧の max_input_tokens = 1e6、 CLI の contextWindow = 1M) なので選択肢に [1m] の行は無い。 窓の「コンテキスト」 の上限 40万は model の上限でなく desktop の「自動」 の自動圧縮の窓。 欄の 1M は保存されず engine を起こし直すと戻る。 保存される口 = settings.json の modelSettings.<model>.autoCompactWindow (/autocompact が書く、 model ごと) と最上位の autoCompactWindow。 settings は機械ごとなので、 全 model を 1M に保つには session の開始で両方を宣言し直す
 -->
@@ -69,6 +69,18 @@ desktop の窓が 1M のはずなのに 40万付近で圧縮されるのは、 �
 - 同じ engine で 1M と出たもの (実測): Fable 5.2・Fable 5・Opus 5.5・Opus 5・Opus 4.8・Sonnet 5.5・Haiku 5.5。 系統の語の `sonnet` と `opusplan` (plan mode の外) は Sonnet 5.5 に解いて 1M。
 - `claude-sonnet-4-6[1m]` は `/context` で「/ 1m」 を出す (local の表示)。 その account で 1M の版が使えるかは実際の呼び出しで決まる (engine には「1M context is not available for your account」 の文がある) = 使う前に A の 1 回の呼び出しで確かめる。
 - tool call の不具合などで model を切り替える手順・worker の model の指定・定期実行の pin に、 20 万の model を素の id で書かない。 1M を保つ運用なら、 切り替え先の表の各段が 1M かを B で確かめて書く。
+
+## <a id="compact-from-a-mod"></a>番が終わった時に、 窓に自分で圧縮させる: mod から `/compact` を実行する
+
+「文脈が 9 割を越えて手が空いたら、 すぐ圧縮する」 は、 mod (hooks module を持つ plugin) で作れる。 読んだ版 = engine 2.1.355。
+
+- **`$.session.compact()` は desktop では使えない** = 端末の無い session (desktop・SDK・`claude -p`) は「not available in a headless session yet」 と断る (実測)。 型の file の例はこの呼び方で書いてある。 **`$.command.run({ command: 'compact' })` なら通る** = 手で打った `/compact` と同じに走り、 PreCompact hook も走る (実測: 画面の無い会話で縮み、 前の話を覚えていた。 desktop の窓そのものでは未確認)。
+- 起こす所 = `session.state` が `idle` になった時。 `turn.complete` の中では、 まだ番の途中。 待っている便があれば idle にならない = 便に全部答えてから始まる。 圧縮の間に来た便は、 終わった後に答える。
+- **くり返しを防ぐ**: 圧縮は失敗しても断られても、 また idle を起こす。 「返事で終わった本線の番 1 つにつき 1 回だけ」 の印を持つ (`e.agentId` の在る番は子の agent、 `e.reason` が `answer` でない番は人が止めた番)。
+- 割合は `$.session.usage()` の `context.percent`。 会話記録の側からは、 最後の応答の usage の合計 (入力 + cache の読み書き + 出力) で読める。
+- 入れ方 = plugin の folder を `~/.claude/skills/<name>` に置くと、 起動のたびに自分で読まれる (link で置いても読まれる、 `claude plugin list` に `skills-dir` と出る)。 `claude plugin validate <folder>` と `claude plugin test <folder>` で、 窓に入れる前に確かめられる。
+- **ほかの口は使えない** (実測): 別の session からの message に `/compact` と書く = 包まれて届き、 コマンドにならない。 予約 (CronCreate) に `/compact` と書く = ただの文として読まれる。 `claude --resume <id> -p "/compact"` = 会話記録は縮むが、 開いている desktop の窓は、 process の中に持つ縮む前の会話のまま続く。 hook の返し方に、 圧縮を頼む欄は無い。
+- 1 時間ほど止まった窓を縮めたいときは、 本体の機能がある = [`../docs/usage-tips.ja.md#idle-compaction`](../docs/usage-tips.ja.md#idle-compaction)。
 
 ## <a id="overrides-above-settings"></a>settings より強い上書き
 
