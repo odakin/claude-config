@@ -749,6 +749,7 @@ app の一覧に並ぶ窓 (session・Codex の thread・本人が押す card) �
 | 窓 | 名前の形 | 例 |
 |---|---|---|
 | 常駐の窓 (指揮所・書記所・検収所・対話所・弁護役) | 〈案件〉の〈係〉 [〈model の系統〉] | 例の論文の対話所 [fable] |
+| 同じ係の 2 つ目からの窓 ([#second-window-when-heavy](#second-window-when-heavy)) | 〈案件〉の〈係〉 〈番号〉 [〈model の系統〉] | 例の論文の検収所 2 [opus] |
 | 仕事が済めば閉じる窓・本人が押す card | 〈仕事の名前〉 [〈model の系統〉] | 表の中の数式の直し [opus] |
 | Codex の窓 (どちらの種類も同じ形) | 〈仕事の名前〉 [〈model の系統〉] | 表の中の数式の直し [sol] |
 
@@ -971,6 +972,18 @@ orientation 直後の silent stall (session は running のまま・活動 times
 - <a id="dialogue-record-split"></a>**共同研究者と共有の repo では、指揮所は対話係から受けたものを 2 つに分けて置く**: (a) 研究の現在地 = 研究者の論文についての発言と裁定 (発言のまま、決まったか検討中かの状態つき)・研究の停止点・未決の一覧 → その共有 repo の裁定の台帳と SESSION の現在地 (研究者の個人の層を指さない = 共同研究者はそこを読めない)。(b) agent の未採用の案・評価・計算のメモで共有の承認の無いもの → 研究者の個人の層。(b) に付いた共有範囲の札 (「研究者だけ」など) は (a) に及ばない。どちらに当たるか迷ったら研究者に 1 問で聞く。研究者の発言は締めを待たず、指揮所が受けた turn に (a) の場所へ書く (締めの回収は途中で書かなかった分を拾う最後の網で、その元の一覧が縮んでいれば何も残らない)。途中で書いたかを見る部品 = [`../scripts/lib/dialogue_record.py`](../scripts/lib/dialogue_record.py) の `owner_quotes`・`quote_in_repo` (対話係の便の「」 の中の研究者の逐語が、一定の時間のうちに project の repo に入ったか。研究の判断か作業の指示かは文から決まらないので、使い手の網は止めずに知らせる。届け方 = [hook-authoring.md#stop-judge-deliver-next-turn](hook-authoring.md#stop-judge-deliver-next-turn))。共有 repo に発言を逐語で写すときは [shared-repo.md#owner-quote-withheld-reason](shared-repo.md#owner-quote-withheld-reason) を当てる。対話係が伝えた研究者の判断を「対話係が検討中」の形で書かない = 主語は研究者 ([actor-attribution.md#decision-state-at-record-time](actor-attribution.md#decision-state-at-record-time))。指揮所の側の締めの段 = [closing-sweep.md#dialogue-list-intake](closing-sweep.md#dialogue-list-intake) (実測: 対話係の締めの一覧が丸ごと「研究者だけ」の札で個人の層に置かれ、共有 repo の停止点は古いまま残り、研究者の論文の用語についての発言は「対話係が再検討中」と記録されていた)。
 - 対話係の窓で著者が答えた候補は、指揮所が別の窓の答えとして記録して当て、同じ窓で commit する ([manuscript-claim-ownership.md#owner-answer-in-another-window-manuscript](manuscript-claim-ownership.md#owner-answer-in-another-window-manuscript))。裁定を別の session に渡すときの形は [tool-call-robustness.md#ruling-belongs-to-the-editing-session](tool-call-robustness.md#ruling-belongs-to-the-editing-session) と [#worker-apply-requester-commits](tool-call-robustness.md#worker-apply-requester-commits)。
 - <a id="research-dialogue-setup"></a>**立てるとき**: 対話係を起こすときは、検収係と同じ形で常駐の書記係 (指揮所の子。指揮所を閉じるまで残す) を一緒に立て、対話係の渡し先をその係にする。仕事の価値が疑われたときに守る側を受け持つ窓 (弁護役) も、疑いが出る前に一緒に立てて待たせる: 疑いより先に立った窓は、疑いに至った会話を持たない。待つ間は手順だけを読ませ、対話係の文案が入る置き場を開かせず、疑いの文は指揮所が原文だけを渡す (手順 = [value-defense.md](../../ai-collaboration/conventions/value-defense.md#another-window-defends))。係の既定の検査には、他人の原稿の式と照らすときに抽出した文字でなく頁の画像で読み、原典に両方の字形が出るかを数えることを入れる ([shell-multibyte-truncation.md#pdf-text-glyph-variants](shell-multibyte-truncation.md#pdf-text-glyph-variants))。係は物理の中身と文案を直さず、研究者に問わない (直しが要れば対話係に返し、運用の問いは指揮所へ)。対話係を起こす依頼書には 6 つを書く: 役 (研究と作文だけ。指揮所としての登録をしない) / 最初に読むもの (基準版は起こす側が名指す) / 今ある材料 (研究者が取り上げると言うまで窓から始めない) / 窓でする仕事と指揮所の側に渡す仕事 (上の線) / 渡し方 (上の引継ぎの中身を、決まったものごとに係へ) / 完了条件 (窓を閉じるときは決まったことと未決の一覧を指揮所に渡し、記録は指揮所の側が書く。共有 repo なら一覧を上の [#dialogue-record-split](#dialogue-record-split) の 2 部に分けて渡し、写す先の SESSION と台帳を repo の path で名指す)。依頼書の置き場は、その中身を読める人で決める: 共同研究者と共有の repo には研究者だけの判断や個人の記録の所在を書けないので、そのときは依頼書を研究者の個人の層に置き (結果のうち研究の現在地は、依頼書の置き場に依らず共有 repo に置く)、起動の hand-off が依頼書を名指す形で渡す (依頼の本文の文の中に path を書くだけでは、worker の手順に依頼書が載らない = 実測)。掲示板の道具で起こすなら、依頼に対話係の印 (`request --dialogue`) を付ける: 道具が worker に渡す起動の文から commit・push の行と「この窓で研究者に問わない」の行を外し、repo のファイルを書かず置いた場所を渡す文に替える ([CONTRACT.md#dialogue-worker-handoff](../../ai-collaboration/board/CONTRACT.md#dialogue-worker-handoff))。owner の掲示板の request desk が係の常駐の依頼を先に出して係の役 id を返すと、渡し先は指揮所でなくその係になる ([CONTRACT.md#dialogue-desk](../../ai-collaboration/board/CONTRACT.md#dialogue-desk))。役の名から対話係かを推さない = 印の無い依頼は、名が対話係に見えても道具は 1 行知らせるだけで、起動の文は他の worker と同じになる。
+
+### <a id="second-window-when-heavy"></a>同じ係の窓をもう 1 つ立てるとき
+
+指揮する session の下に、 役の決まった常駐の窓 (検収・書き込みと commit・研究の対話など) を置く形で、 仕事が重くなって同じ役の窓を増やすとき。
+
+- **目安は溜まった件数でなく、 手を離せない 1 件**: 今の窓が長い 1 件 (独立の計算・全文の照らし) に入っていて、 別の持ち場の仕事が来るときに立てる。 件数は待ちの長さを表さない (実測: 待っている提出が多いときも少ないときも、 待ちの中央値は同じだった)。 新しい窓は規則と材料を読み込む費用がかかるので、 その費用より短い待ちのためには立てない。
+- **1 つ目の役 id・名前・既定の行き先を変えない**: 2 つ目からに番号を付ける。 1 つ目を指す設定と控えがそのまま効く。 番号は道具が付け、 前に使った番号を使い回さない (閉じた窓あての依頼が残る)。 名前の形 = [`#window-names`](#window-names)。
+- **持ち場を書く所は 1 か所** = 新しい窓の常駐の依頼。 分け方の表を別に持つと、 掲示板とずれる。 1 件ごとの行き先は、 掲示板のその依頼の担当・検収役が正しい。
+- **同じ repo に書く窓は 1 つ**: 作業木と git の lock は repo に 1 つ。 書き込みの役を増やすなら、 持ち場を repo で分ける。
+- **権限は増やさない**: 承認を書ける役のような、 持ち主が名指した 1 つの役は、 1 つ目だけが持つ。 窓を増やすことは仕事の量の話で、 だれが承認できるかの話ではない。
+- **判定する窓を増やしたら、 判定の始まった依頼を移さない**: 依頼した側が、 気に入らない判定の後に別の窓を選べる形にしない。 何が「始まった」 に数わるかと、 始まる前の移し方の正本 = [`CONTRACT.md#requester-handover`](../../ai-collaboration/board/CONTRACT.md#requester-handover)。
+- **閉じるのは番号の大きい窓から、 1 つ目を最後に** ([`closing-sweep.md#wrap-close-desk-last`](closing-sweep.md#wrap-close-desk-last))。
 
 ## <a id="remote-handoff-constraints"></a>11. リモート session への hand-off — 物理不在で完了できない step の全分岐着地設計
 
