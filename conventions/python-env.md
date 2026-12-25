@@ -152,6 +152,7 @@ collaborator-check の conf に `python tools/py -- <用途>` の 1 行を置く
 
 - **`Pool`・`Process`・`ProcessPoolExecutor` を呼ぶ行は、 `if __name__ == '__main__':` の中 (か、 そこから呼ぶ関数の中) に置く**。 macOS と Windows の子の process は、 script をもう一度頭から読み込んで始まる (spawn)。 守りが無いと、 子も同じ行に来てまた子を作ろうとし、 `RuntimeError: An attempt has been made to start a new process before the current process has finished its bootstrapping phase` を出しながら、 `Pool` が落ちた子を補充し続けて終わらない (実測 = 自分では止まらず、 外から止めた)。 Linux の古い既定 (fork) では動いてしまうので、 書いた機械で通っても安心できない
 - 子に渡す関数は module の頭で定義する (関数の中の関数・`lambda` は子に渡せない)。 heredoc で流した code (`python3 - <<EOF`) には子が読み直す file が無く、 守りを書いても `FileNotFoundError: … '<stdin>'` を出し続けて終わらない (実測) = 並列にするなら file に書いて回す
+- <a id="no-edit-while-pool-runs"></a>**走っている間は、 その script と、 それが import する自分の module を書き換えない**。 子は起きた瞬間の file を読むので、 後から起きた子だけが新しい code (か、 書きかけの壊れた code) で走り、 1 つの結果に新旧が混ざる。 直したいときは別の名の写しを作って直し、 走り終えてから入れ替える。 `a; b; c` とつないで裏で流した列も同じで、 後の段はその段が始まる時の file を読む = 列が続いている間に直すなら、 1 回の書き込みで差し替え、 直後に構文を確かめる (`python3 -c "import ast; ast.parse(open('x.py').read())"`。 実測: 列の途中で直した file に字下げの誤りが入り、 この確かめで次の段の前に見つかった)
 - 止めた後は、 残った子が居ないかを `ps` で見る。 `multiprocessing` の名だけで殺さない = 同じ機械で別の session の計算も同じ名で走る
 
 ## <a id="new-syntax-on-old-python"></a>3.10 からの構文の script を古い Python で回したとき
