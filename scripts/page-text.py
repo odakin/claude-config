@@ -15,6 +15,10 @@ curl で取った HTML を手で text にすると落としやすい 3 点を、
   page-text.py URL [URL ...]               見える文を 1 行ずつ出す (URL ごとに見出し)
   page-text.py FILE.html|FILE.pdf          手元の file も同じ (取得した写しを読み直すとき)
   page-text.py URL --grep '締切|募集期間'    正規表現に当たる行だけ (前後 --context 行、 既定 1)
+  page-text.py URL --grep '語' --join 200    行をつないだ文に当てて、 当たりの位置と前後 200 字だけを出す
+                                           (論文の頁は 1 段落が 1 行 = --grep だけだと段落が丸ごと出る)
+  page-text.py URL --span 5200:19500       行をつないだ文の、 その字の範囲を続けて出す (--join が出した位置から節を通して読む)
+  page-text.py URL --math tex              数式を TeX の 1 回だけにする (既定 both = 画面の字と TeX が 2 重に並ぶ。 text = 画面の字だけ)
   page-text.py URL --comments              落とした HTML の comment の中身も別の節で出す
   page-text.py URL --save DIR              取った原物 (HTML / PDF) を DIR に保存し、 sha256 を出す
   page-text.py --selftest                  合成データだけで検査する (network に出ない)
@@ -41,6 +45,8 @@ USER_AGENT = "Mozilla/5.0 (compatible; page-text)"
 FRAME_RE = re.compile(r"<i?frame\b[^>]*?\bsrc\s*=\s*[\"']?([^\"'\s>]+)", re.I)
 COMMENT_RE = re.compile(r"<!--(.*?)-->", re.S)
 NOSCRIPT_RE = re.compile(r"<noscript\b.*?</noscript\s*>", re.S | re.I)
+MATH_RE = re.compile(r"<math\b([^>]*)>(.*?)</math\s*>", re.S | re.I)
+ANNOTATION_RE = re.compile(r"<annotation(-xml)?\b([^>]*)>(.*?)</annotation(?(1)-xml)\s*>", re.S | re.I)
 
 
 def _watch_module():
@@ -109,7 +115,25 @@ def frame_urls(src_html: str, base: str) -> list[str]:
     return out
 
 
-def read_one(src: str, fetcher=fetch, follow_frames: bool = True, depth: int = 0) -> dict:
+def math_once(src_html: str, mode: str) -> str:
+    """数式 (MathML) は、 画面の字と注釈の TeX が続けて並ぶ。 mode = both はそのまま、 text は注釈を落とし、 tex は TeX だけを残す。
+    TeX (注釈か alttext) の無い数式は、 tex でも画面の字のまま残す (落とすと式が黙って消える)"""
+    if mode == "both":
+        return src_html
+    if mode == "text":
+        return MATH_RE.sub(lambda m: f"<math{m.group(1)}>{ANNOTATION_RE.sub('', m.group(2))}</math>", src_html)
+
+    def tex(m: re.Match) -> str:
+        for a in ANNOTATION_RE.finditer(m.group(2)):
+            if "tex" in a.group(2).lower():
+                return f" {a.group(3).strip()} "
+        alt = re.search(r"\balttext\s*=\s*(\"([^\"]*)\"|'([^']*)')", m.group(1))
+        return f" {(alt.group(2) or alt.group(3) or '').strip()} " if alt else m.group(0)
+
+    return MATH_RE.sub(tex, src_html)
+
+
+def read_one(src: str, fetcher=fetch, follow_frames: bool = True, depth: int = 0, math: str = "both") -> dict:
     raw, charset, ctype = fetcher(src)
     res = {"src": src, "raw": raw, "kind": "pdf" if is_pdf(raw, ctype) else "html",
            "lines": [], "comments": [], "frames": []}
@@ -117,13 +141,13 @@ def read_one(src: str, fetcher=fetch, follow_frames: bool = True, depth: int = 0
         res["lines"] = pdf_lines(raw)
         return res
     text = _W.decode_html(raw, charset)
-    res["lines"] = _W.html_to_lines(text)
+    res["lines"] = _W.html_to_lines(math_once(text, math))
     res["comments"] = comments_of(text)
     if follow_frames and depth == 0:
         base = src if re.match(r"^[a-z][a-z0-9+.-]*://", src, re.I) else Path(src).resolve().as_uri()
         for u in frame_urls(text, base):
             try:
-                res["frames"].append(read_one(u, fetcher, follow_frames, depth + 1))
+                res["frames"].append(read_one(u, fetcher, follow_frames, depth + 1, math))
             except Exception as e:  # noqa: BLE001 (frame 1 つの失敗で全体を止めない)
                 res["frames"].append({"src": u, "raw": b"", "kind": "error", "lines": [f"⚠️ 読めない: {e}"],
                                       "comments": [], "frames": []})
@@ -141,27 +165,51 @@ def grep_lines(lines: list[str], pattern: str | None, context: int) -> list[str]
     return [lines[i] for i in sorted(keep)]
 
 
+def joined_text(lines: list[str]) -> str:
+    return re.sub(r"\s+", " ", " ".join(lines))
+
+
+def span_text(lines: list[str], span: str) -> list[str]:
+    """行を 1 本につないだ文の A:B 字を出す (A か B を省けば頭から / 終わりまで)。 全体の字数を添える = 読み残しが見える"""
+    text = joined_text(lines)
+    a, _, b = span.partition(":")
+    lo, hi = int(a or 0), min(int(b or len(text)), len(text))
+    return [f"[{lo}:{hi}] / 全 {len(text)} 字", text[lo:hi]]
+
+
 def joined_hits(lines: list[str], pattern: str, width: int, limit: int = 20) -> list[str]:
     """行を 1 本につないでから pattern に当たる所の前後 width 字を出す。 語句が行をまたぐ頁や、 字の間で行が切れる PDF 用。
-    つないでも当たらなければ、 空白を全部落とした文字列にも当てる (印 = 「空白なし」。 pattern の空白も落とす)"""
+    つないでも当たらなければ、 空白を全部落とした文字列にも当てる (印 = 「空白なし」。 pattern の空白も落とす)。
+    [数] = つないだ文での当たりの位置 (--span に渡す)。 limit を越えた当たりは出さず、 件数を最後に言う"""
     out: list[str] = []
-    text = re.sub(r"\s+", " ", " ".join(lines))
+    text, over = joined_text(lines), 0
     for mark, t, rx in (("", text, pattern), ("空白なし ", re.sub(r"\s+", "", text), re.sub(r"\\s[+*]?|\s+", "", pattern))):
         last = -1
         for m in re.finditer(rx, t) if rx else ():
-            if m.start() < last or len(out) >= limit:                       # 前の切り出しに入っている当たりは数えない
+            if m.start() < last:                       # 前の切り出しに入っている当たりは数えない
+                continue
+            last = m.end() + width
+            if len(out) >= limit:
+                over += 1
                 continue
             page = re.findall(r"---\s*p\.?\s*(\d+)\s*---", t[: m.start()])
-            out.append(f"* {mark}{'p.' + page[-1] + ' ' if page else ''}{t[max(0, m.start() - width): m.end() + width]}")
-            last = m.end() + width
+            at = "" if mark else f"[{m.start()}] "
+            out.append(f"* {mark}{at}{'p.' + page[-1] + ' ' if page else ''}{t[max(0, m.start() - width): m.end() + width]}")
         if out:
             break
+    if over:
+        out.append(f"(ほかに {over} か所。 全部見るなら --max を上げる)")
     return out
 
 
 def render(res: dict, args, out: list[str], label: str = "") -> None:
     out.append(f"##### {label}{res['src']} ({res['kind']}, {len(res['raw'])} bytes)")
-    out.extend(joined_hits(res["lines"], args.grep, args.join) if args.join else grep_lines(res["lines"], args.grep, args.context))
+    if args.span:
+        out.extend(span_text(res["lines"], args.span))
+    elif args.join:
+        out.extend(joined_hits(res["lines"], args.grep, args.join, args.max))
+    else:
+        out.extend(grep_lines(res["lines"], args.grep, args.context))
     if res["comments"]:
         out.append(f"(HTML の comment {len(res['comments'])} 個は画面に出ないので除いた"
                    + (")" if args.comments else "。 中身 = --comments)"))
@@ -212,9 +260,20 @@ def selftest() -> int:
     check("script dropped", not any("x=1" in ln for ln in mlines))
     check("grep with context", grep_lines(["a", "募集期間 X", "b", "c"], "募集期間", 1) == ["a", "募集期間 X", "b"])
     split = ["--- p.3 ---", "the quoted", "phrase runs", "over lines", "--- p.4 ---", "t h e l a s t"]
-    check("join: a phrase over a line break, with its page", joined_hits(split, r"quoted phrase", 4) == ["* p.3 the quoted phrase run"])
+    check("join: a phrase over a line break, with its page", joined_hits(split, r"quoted phrase", 4) == ["* [16] p.3 the quoted phrase run"])
     check("join: letters split by blanks", joined_hits(split, r"the last", 0) == ["* 空白なし p.4 thelast"])
     check("join: line grep misses it (control)", grep_lines(split, r"quoted phrase", 0) == [])
+    many = joined_hits(["ab x " * 5], r"ab", 0, limit=3)
+    check("join: hits over the limit are counted, not dropped silently", len(many) == 4 and "2 か所" in many[-1])
+    check("span: a range of the joined text, with the total", span_text(["abc", "def"], "2:5") == ["[2:5] / 全 7 字", "c d"])
+    check("span: open ends", span_text(["abc", "def"], "4:")[1] == "def" and span_text(["abc", "def"], ":3")[1] == "abc")
+    mh = ('<p>x <math alttext="a_{1}"><semantics><mi>ア</mi><annotation encoding="application/x-tex">a_{1}</annotation></semantics></math>'
+          ' y <math alttext="b"><mi>イ</mi></math> z <math><mi>ウ</mi></math></p>')
+    seen = {m: "".join(_W.html_to_lines(math_once(mh, m))) for m in ("both", "text", "tex")}
+    check("math both: glyphs and TeX (control)", "ア" in seen["both"] and "a_{1}" in seen["both"])
+    check("math text: the TeX annotation is dropped", "ア" in seen["text"] and "a_{1}" not in seen["text"])
+    check("math tex: TeX once, alttext as a fallback, no silent loss",
+          seen["tex"].count("a_{1}") == 1 and "ア" not in seen["tex"] and "b" in seen["tex"] and "ウ" in seen["tex"])
     check("pdf magic detected", is_pdf(b"%PDF-1.7 ...", "application/octet-stream"))
     print(f"\nOK: {fails} failure(s)" if fails == 0 else f"\nNG: {fails} failure(s)")
     return 0 if fails == 0 else 1
@@ -226,6 +285,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--grep", help="この正規表現に当たる行だけを出す")
     ap.add_argument("--context", type=int, default=1, help="--grep の前後の行数 (既定 1)")
     ap.add_argument("--join", type=int, metavar="N", help="--grep を、 行をつないだ文に当てて前後 N 字を出す (行をまたぐ語句・字の間で行が切れる PDF)")
+    ap.add_argument("--max", type=int, default=20, help="--join で出す当たりの数の上限 (既定 20。 越えた分は件数を言う)")
+    ap.add_argument("--span", metavar="A:B", help="行をつないだ文の A 字めから B 字めまでを続けて出す (--join の [位置] から節を通して読む)")
+    ap.add_argument("--math", choices=("both", "tex", "text"), default="both", help="数式の出し方: both = 画面の字と TeX (既定)、 tex = TeX だけ、 text = 画面の字だけ")
     ap.add_argument("--comments", action="store_true", help="落とした HTML の comment の中身も出す")
     ap.add_argument("--no-frames", action="store_true", help="frameset / iframe の中身の頁を辿らない")
     ap.add_argument("--save", metavar="DIR", help="取った原物を DIR に保存して sha256 を出す")
@@ -237,11 +299,13 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("URL か file を 1 つ以上")
     if args.join and not args.grep:
         ap.error("--join は --grep と一緒に使う")
+    if args.span and (args.grep or not re.fullmatch(r"\d*:\d*", args.span)):
+        ap.error("--span は A:B の形で、 --grep とは別に使う")
     rc = 0
     for src in args.src:
         out: list[str] = []
         try:
-            res = read_one(src, follow_frames=not args.no_frames)
+            res = read_one(src, follow_frames=not args.no_frames, math=args.math)
         except Exception as e:  # noqa: BLE001
             print(f"##### {src}\n⚠️ 読めない: {e}")
             rc = 1
