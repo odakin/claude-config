@@ -415,7 +415,7 @@ manual transcribe で snapshot を作る方針は (a) transcription error、(b) 
 
 ### <a id="paywalled-article-route"></a>arXiv に無い有料誌の論文を取るとき (古い雑誌の論文)
 
-手元の写しの置き場にも arXiv にも無い論文を、 所属機関の契約か公開の版で取る順 (arXiv に在れば [#arxiv-source-fetch](#arxiv-source-fetch)。 公開の版が見つかったとき、 どの窓が許可を取り、 だれが取るかも同じ節)。 出版社の論文の頁は先に開かない (ボットの検証の画面で止まることが多く、 検証は越えない。 人の使う browser の tab でも止まった実測がある)。 照会に使う道具が既にあるかを先に見る (OPAC は [`../scripts/book-lookup.py`](../scripts/book-lookup.py) `opac` に雑誌の ISSN を渡して引ける):
+手元の写しの置き場にも arXiv にも無い論文を、 所属機関の契約か公開の版で取る順 (arXiv に在れば [#arxiv-source-fetch](#arxiv-source-fetch)。 公開の版が見つかったとき、 どの窓が許可を取り、 だれが取るかも同じ節)。 出版社の論文の頁は先に開かない (ボットの検証の画面で止まることが多く、 検証は越えない。 人の使う browser の tab でも止まった実測がある)。 一覧の論文が何十本も何百本もあるなら、 先に [#free-copies-in-bulk](#free-copies-in-bulk) で機械に引かせる。 照会に使う道具が既にあるかを先に見る (OPAC は [`../scripts/book-lookup.py`](../scripts/book-lookup.py) `opac` に雑誌の ISSN を渡して引ける):
 
 1. **公開の版**: DOI で OpenAlex の `https://api.openalex.org/works/doi:<DOI>` を引き、 `open_access` (`is_oa`・`oa_status`・`any_repository_has_fulltext`) と `locations` を見る (`lit-search.py oa` は検索で、 この口は持たない)。 2 つ目の源 = Semantic Scholar の `https://api.semanticscholar.org/graph/v1/paper/DOI:<DOI>?fields=openAccessPdf`。 両方が閉じていて題の語の web 検索にも本文が無ければ、 「引いた源の範囲では公開の版は無い」 と書く。 <a id="accepted-manuscript-routes"></a>`locations` には査読を通った原稿 (accepted manuscript) が挙がることがある: 米国の DOE の資金の論文は OSTI の `https://www.osti.gov/servlets/purl/<OSTI の番号>`、 APS の論文は猶予の期間の後に `https://link.aps.org/accepted/<DOI>` (Crossref の書誌の `license` に accepted manuscript の行がある論文だけ。 無い論文は 404)。 OpenAlex は OSTI の原稿を `submittedVersion` と書くことがある = 欄の名で版を決めず、 頁の題と頁数で見る。 組版の前の原稿なので、 表を使うなら arXiv の版か雑誌の版と行ごとに照らす (照らした表は全部の行が同じだった = 実測)。 <a id="repository-pdf-as-text"></a>読めば足りるときは、 `locations` にある大学の置き場の PDF (`pdf_url`) を [`page-text.py`](../scripts/page-text.py) に渡すと、 file を残さずに字で読める (実測: 出版版 3 本。 1 つの置き場が 403 を返した論文も、 `locations` の別の置き場から読めた)。 段組の PDF から取り出した字は式と表が崩れるので、 符号・因子・表の値が判定に効くところは、 [#arxiv-source-fetch](#arxiv-source-fetch) のとおり PDF を頼んで頁で見る
    - **INSPIRE の `documents.url` も見る** ([#paper-pdf-routes](#paper-pdf-routes)): 購読誌の本文が読めることがある (実測)。 人に取ってもらう前に先に見る
@@ -434,6 +434,18 @@ manual transcribe で snapshot を作る方針は (a) transcription error、(b) 
 - ⚠️ **件数を出さない頁を 0 件と読む前に、 0 件の頁の形を対照で見る**: 0 件のとき件数の行を出さずに検索の画面へ戻す OPAC がある。 意味のない語で引いた頁と同じ形かを確かめる (止めの頁・誤りの頁も件数を出さないので、 形を見ずに 0 件と読むと取り違える。 実測)
 - ⚠️ **詳細の頁は検索の結果の頁の link を辿る**: 書誌 ID だけで組んだ URL を 403 で拒む OPAC がある (検索のときに振られる鍵が link に入っている。 実測)
 - ⚠️ <a id="arxiv-partial-version"></a>**arXiv に版があっても全文とは限らない**: 長い総説の arXiv の版が序論の数節だけで、 本論と付録は出版版にしか無いことがある (実測: e-print source は序論の節だけの 1 file で、 PDF は数頁だった)。 取った版の頁数と e-print source の節の一覧 (`\section` の行) を出版版の頁数と比べ、 足りなければこの節の順で出版版を取る。 取れないまま照合したことにせず、 記録に「arXiv の版は一部だけ、 未照合」 と書く。 OpenAlex の `open_access` の欄 (`oa_url`) も、 その一部だけの arXiv の版を出版版の公開の版 (green) に挙げることがある = 欄を見て「公開で取れる」 と決めず、 同じく頁数と表の有無を出版版と比べる (実測: 欄が挙げた arXiv の版は出版版の要約で、 要る表が無かった)
+
+### <a id="free-copies-in-bulk"></a>一覧の論文 (何百本) の無料の写しを、 道具でまとめて探すとき
+
+1 本だけなら上の [#paywalled-article-route](#paywalled-article-route)。 古い論文の長い一覧を機械で引くときの順と、 踏んだ穴 (どれも実測)。 file を取るのは別の段 = [#fetch-permission](#fetch-permission)。
+
+1. **番号で引く口を回してから、 題で引く**: INSPIRE の `documents.url` → OpenAlex の `locations` → OpenAIRE の `https://api.openaire.eu/graph/v2/researchProducts?pid=<DOI>` (鍵なしで毎時 7199 回。 `/graph/v1/` と `/graph/` は 405 を返す。 `instances` の `accessRight` が OPEN の番地を見る。 出版社の DOI の頁を OPEN と書くことがある = DOI の番地は数えない)。 研究所の報告書・スキャンした前刷りは、 論文の DOI を持たない別の記録になっている = `mainTitle=<題の語>&bestOpenAccessRightLabel=OPEN&fromPublicationDate=…&toPublicationDate=…` で題から引くと、 DOI では出なかった写しが出る。 語は全部が題に在ることを求められる = 7 語で 0 件なら、 長い語 4 つで引き直す。 式ばかりの題は `authorFullName` と年で引く。 OpenAlex の題の検索は混雑の間は鍵なしに 429、 CORE も鍵なしには 429 を返し続けることがある = 「使えなかった」 と書く。 Semantic Scholar は、 1 本ずつでなく `POST https://api.semanticscholar.org/graph/v1/paper/batch?fields=openAccessPdf,externalIds` に DOI を数百本まとめると、 数回の要求で済む (429 が返っても、 十数秒待って通った)
+2. **当たった file が論文そのものかを、 置き場の記録で見る**: 目録は、 同じ題の学会の報告・学位論文・正誤表の頁を、 論文の DOI に結び付ける。 記録の種類・日付・報告書の番号を、 INSPIRE の `report_numbers` と雑誌の年に照らす。 番号が同じか、 題・筆頭・時期が合って学会の報告でないものだけを写しに数え、 ほかは「同じ仕事の別の文」 として欄を分ける (数が論文と違うことがある)。 置き場の頁に付いた手引き・ライセンスのちらしの PDF も拾う = 同じ番地や同じ大きさの file が 2 本の論文に付いたら開いて見る
+3. **「断られた」 を「無い」 と数えない**: 答えは、 在る・断られた・無い の 3 つに分ける。 200 で返った頁でも、 読める字がほとんど無く script だけなら、 ロボットの検査か、 ブラウザでしか描けない頁 = 断られた側に入れる (研究所の論文データベースの検査の頁を「本文の無い頁」 と読み、 まとめて「無い」 に数えていた)。 202 も検査のことがある
+4. **頁が断る置き場にも、 道具のための口があることがある**: 置き場の名と「OAI-PMH」「API」 で案内を引く。 CERN Document Server は、 頁には検査を返すが、 `https://cds.cern.ch/oai2d?verb=GetRecord&metadataPrefix=marcxml&identifier=oai:cds.cern.ch:<記録の番号>` は書誌と file の番地 (MARC の 856) を答える = file が在るかまで分かる。 途中で返る 503 は間隔の合図 = `Retry-After` の秒を待って、 その 1 件を後に回す。 eScholarship (California 大) は鍵なしの GraphQL (`https://escholarship.org/graphql` の `item(id: "ark:/13030/qt<8 字の番号>") {contentLink contentSize}`。 番号は目録の番地 `/uc/item/<8 字>` にある) が file の番地と大きさを答える。 file そのものは頁と同じく断られる = 断りは越えず、 番地を人が開く一覧に載せる
+5. **host ごとに、 最初の 1 回の前に robots.txt を読む**: 記録の頁を開けていても、 `/api` や検索の path だけを閉じる置き場がある。 robots.txt と API の要求を同じ command に並べると、 読む前に打ってしまう (実際に打った)。 試し打ちの curl も、 robots.txt を先に読む関数を通す
+6. **口が知らない引数は、 黙って無視されることがある**: OSTI の `https://www.osti.gov/api/v1/records` は `report_number=` を知らず、 新しい順の全件を返した (報告書の番号は `identifier=`)。 新しい口は、 在ると分かっている 1 件と、 でたらめの 1 件で先に試す
+7. **書誌だけのつもりの控えに、 本文が混じる**: INSPIRE に `fields=documents` を頼むと、 PDF から抜いた本文 (`documents.attachment`) の付く記録がある。 控えに残す前に落とす
 
 ### <a id="wayback-older-versions"></a>公開の data file・注釈の古い版を Web アーカイブの写しから取るとき
 
