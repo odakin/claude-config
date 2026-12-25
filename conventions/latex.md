@@ -839,7 +839,7 @@ display math・図は行数でなく rendered での専有量で別途見積も�
 
 | カテゴリ | マクロ例 | 対応する生記法 (= 禁止) |
 |---|---|---|
-| 色付き semantic | `\op{T}` (operator + red) | `\red{T}`、`\hat{T}`、`\textcolor{red}{T}` |
+| 色付き semantic | `\op{T}` (operator + red。 演算子に hat を付ける著者の原稿では、 hat を `\op` の定義に入れ、 本文は `\op{T}` のまま) | `\red{T}`、`\hat{T}`、`\textcolor{red}{T}` |
 | 色付き semantic | `\st\rho` (state + magenta + mathsfit) | `\magenta{\rho}`、`\hat\rho` 単体 |
 | 色付き semantic | `\rf{f}` (real func + blue) | `\blue{f}` |
 | 色付き semantic | `\pd{X}`、`\pdf{X}{x}` (prob dist + cyan) | `\cyan{X}`、`\cyan{X\fn{...}}` |
