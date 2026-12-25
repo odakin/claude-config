@@ -70,6 +70,7 @@ usage:
     job_python_modules: [module, ...],                           # 同上
     engine_head: <本 engine の repo の HEAD sha>,                  # 「この Mac の層1 は何版か」 を他マシンから読む (essence 外)
     harness_hooks: [hook file 名, ...],                          # ~/.claude/settings.json に配線された hook の名前だけ
+    send_confirm: {v, enforce, where, last_asked, counts, refused},  # 送信の道具の確かめ (lib/send_confirm.py): 版・断る印・この job から見た窓の内外・判定の数。 宛先も本文も入らない
     rewrite_follow: {capable, state, upstream, manifest, prepush_stub, forced_update_seen},  # 下記
     repos: {heads: {repo 名: {head, up, prepush}}, stale: [repo 名], no_stub: [repo 名],
             stub_placed, stub_failed,
@@ -707,6 +708,8 @@ def essence(d: dict):
             # 配線された hook の集合 (= 新しい hook が届いたか) と、 書き換え追従の能力・状態・stub (= 書き換えの前の gate が読む)。
             # engine_head は essence に入れない (層1 は日に何度も進む = beat の commit が増えるだけ)
             "harness_hooks": d.get("harness_hooks"),
+            # 送信の確かめ: 版・印・窓の内外と、 断った (断るはずだった) 回が在るかだけ (通った数では commit しない)
+            "send_confirm": [(d.get("send_confirm") or {}).get(k) for k in ("v", "enforce", "where")] + [bool((d.get("send_confirm") or {}).get("refused"))],
             "rewrite_follow": {k: (d.get("rewrite_follow") or {}).get(k) for k in ("capable", "state", "manifest", "prepush_stub")},
             # repo ごとの点呼: 「捨てられた履歴の上に居る repo」 と「stub の無い repo」 の変化は即 commit (heads は入れない)
             "repos": {k: (d.get("repos") or {}).get(k) for k in ("stale", "no_stub", "stopped", "events", "error", "fetch_failed")},
@@ -1335,6 +1338,11 @@ def beat(repo: Path, subdir: str, min_interval_h: float, rc_prefix: str, cron_pr
     hh = harness_hooks(Path.home())
     if hh is not None:
         data["harness_hooks"] = hh
+    try:
+        import send_confirm
+        data["send_confirm"] = send_confirm.status()
+    except Exception:
+        pass  # fail-open (= 部品が無くても beat は出す)
     up = _dc.upstream_of(repo) if _dc is not None else None
     # 書き換えられた履歴の追従は commit の前。 作業 tree の commit で運ぶ (upstream の無い) 経路では、 揃えられなければ beat を
     # 止める (= 古い履歴の上に beat を積まない)。 upstream の上に運ぶ経路は手元の履歴に依らないので止めない (状態に載せる)

@@ -450,6 +450,7 @@
 - **[selftest-on-old.py](selftest-on-old.py)** — 新しい版の selftest の関数を、 直す前の版 (git の rev) の module の中で回す = 新しい検査が直す前の実装で赤くなるかを、 file を書き換えずに見る。--selftest 内蔵。
 - **[send-text-shown-check.mutants.json](send-text-shown-check.mutants.json)** — send-text-shown-check.py が、 引用の形 (行の頭に「>」) で見せた全文を「出ていた」 と読み、 本文と違って見える形は読まないことの selftest が、 直した箇所を 1 つずつ外した版・緩めた版でそれぞれ落ちるか
 - **[send-text-shown-check.py](send-text-shown-check.py)** — 外に送る本文 (と添付の名前) が、 本人の直前の発言より前の Claude の返事に全文で出ていたかを会話記録で判定する (送信の門の hook が呼ぶ)。
+- **[send_confirm.mutants.json](send_confirm.mutants.json)** — send_confirm.py の selftest に歯があることを、 照らす段を 1 つずつ外した版で確かめる (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。
 - **[sentence-diff.py](sentence-diff.py)** — 1 行が数千字の文書 (規約の箇条・表の行) の変更を、 文ごとに「消えた文・増えた文」 で出す。--selftest 内蔵 (network 不要)。
 - **[session-claims-report.py](session-claims-report.py)** — ある session が返事と記録に書いた「根拠の無い検算の主張」 と「先送り」 を会話記録から並べる。--selftest 内蔵。
 - **[session-fetched-docs-report.py](session-fetched-docs-report.py)** — ある session が取得して読んだ原典 (論文・資料の PDF) を会話記録から並べ、 repo に保存したかを出す。--selftest 内蔵。
@@ -669,6 +670,7 @@
 - **[lib/seal_artifact.py](lib/seal_artifact.py)** — 画像の押印 (ハンコ画像) が入った成果物に、作る時に印を付け、出口で見つける。
 - **[lib/sealed-sandbox.sh](lib/sealed-sandbox.sh)** — sourceable: この session が封じた作業場 (盲検の判定の窓) で始まったかを見分ける (説明と python の版 = 同じ dir の sealed_sandbox.py。 その --selftest が両方の答えを照らす)
 - **[lib/sealed_sandbox.py](lib/sealed_sandbox.py)** — ある dir が、 封じた作業場 (盲検の判定の窓の作業 dir) の中かを CLAUDE.md の 1 行目で見分ける共通の部品 (hook と道具の両方が使う。 shell の版 = 同じ dir の sealed-sandbox.sh)
+- **[lib/send_confirm.py](lib/send_confirm.py)** — 送信の道具 (メール・チャット) が、 人の確認を通った起動だけを送るための部品。
 - **[lib/sensitive-terms.sh](lib/sensitive-terms.sh)** — 実名 gate (Tier B) の検出語 file を読む共通部品 (source して使う、 bash 3.2 可)
 - **[lib/session_background_tasks.py](lib/session_background_tasks.py)** — 1 つの Claude Code session が仕掛けて今も生きている背景の作業 (Bash の run_in_background・前景から背景へ移った command・Monitor) を並べ、 見張りか・Monitor の残り秒を付ける (照合の道具 child-wrap-check.py と締めの手順 conventions/closing-sweep.md#stop-own-watches の共通の部品。 `<id|self>` で CLI)。
 - **[lib/session_model.py](lib/session_model.py)** — a Claude Code session's actual model, read from its transcript (never from a title or a tag).

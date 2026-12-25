@@ -1,0 +1,424 @@
+{
+ "_comment": "send_confirm.py の selftest に歯があることを、 照らす段を 1 つずつ外した版で確かめる (check-foil-teeth.py が読み、 run-all-checks が毎回回す)。",
+ "target": "lib/send_confirm.py",
+ "run": "python3 {} --selftest",
+ "mutants": [
+  {
+   "name": "窓の中でも照らさない",
+   "pairs": [
+    [
+     "    if side == \"outside\":\n        return side, \"pass\", \"\"",
+     "    if True:\n        return side, \"pass\", \"\""
+    ]
+   ],
+   "expect_fail": [
+    "記録が無ければ、 窓の中では断る",
+    "別の窓には使えない"
+   ],
+   "expect_pass": [
+    "窓の外は、 記録が無くても通す"
+   ]
+  },
+  {
+   "name": "親の process を見ない",
+   "pairs": [
+    [
+     "    return \"inside\" if any(is_agent(c[2]) for c in chain) else \"outside\"",
+     "    return \"outside\""
+    ]
+   ],
+   "expect_fail": [
+    "親に claude が居れば窓の中",
+    "版の番号の名の claude"
+   ],
+   "expect_pass": [
+    "片方の環境変数だけでも窓の中"
+   ]
+  },
+  {
+   "name": "アプリそのものも claude と数える",
+   "pairs": [
+    [
+     "os.path.basename(program) == \"claude\"",
+     "os.path.basename(program).lower() == \"claude\""
+    ]
+   ],
+   "expect_fail": [
+    "アプリそのもの (Claude) だけなら外"
+   ],
+   "expect_pass": [
+    "版の番号の名の claude"
+   ]
+  },
+  {
+   "name": "使用済みにしない",
+   "pairs": [
+    [
+     "    except FileExistsError:\n        return False",
+     "    except FileExistsError:\n        return True"
+    ]
+   ],
+   "expect_fail": [
+    "2 回目は断る",
+    "輪の便は、 値ごとに 1 回だけ通る"
+   ],
+   "expect_pass": [
+    "確認した便は通る"
+   ]
+  },
+  {
+   "name": "引数を比べない",
+   "pairs": [
+    [
+     "        if want is not None and digest(rec[\"salt\"], got) not in want:",
+     "        if False:"
+    ]
+   ],
+   "expect_fail": [
+    "宛先を変えた便は断る"
+   ],
+   "expect_pass": [
+    "引数を足した便は断る"
+   ]
+  },
+  {
+   "name": "引数の数を見ない",
+   "pairs": [
+    [
+     "    if len(send[\"args\"]) != len(argv):",
+     "    if False:"
+    ]
+   ],
+   "expect_fail": [
+    "引数を足した便は断る"
+   ],
+   "expect_pass": [
+    "宛先を変えた便は断る"
+   ]
+  },
+  {
+   "name": "file の指紋を比べない",
+   "pairs": [
+    [
+     "        if f and fingerprint(f, cwd) not in",
+     "        if False and fingerprint(f, cwd) not in"
+    ]
+   ],
+   "expect_fail": [
+    "画面を出した後に本文を変えた便は断る",
+    "list.json の指す本文を変えたら断る"
+   ],
+   "expect_pass": [
+    "確認した便は通る"
+   ]
+  },
+  {
+   "name": "一覧の中の file を見ない",
+   "pairs": [
+    [
+     "    for s in [t for x in _named(path)[:4000] for t in forms(x)]:",
+     "    for s in []:"
+    ]
+   ],
+   "expect_fail": [
+    "list.json の指す本文を変えたら断る",
+    "list.yaml の指す本文を変えたら断る"
+   ],
+   "expect_pass": [
+    "画面を出した後に本文を変えた便は断る"
+   ]
+  },
+  {
+   "name": "終わった command を見ない",
+   "pairs": [
+    [
+     "        if finished(rec):",
+     "        if False:"
+    ]
+   ],
+   "expect_fail": [
+    "結果がもう在る command の記録は使えない",
+    "子の agent の記録に結果が在っても使えない"
+   ],
+   "expect_pass": [
+    "別の command の結果は数えない"
+   ]
+  },
+  {
+   "name": "子の agent の記録を見ない",
+   "pairs": [
+    [
+     "[(t, rec.get(\"from\") or 0)] + [",
+     "[(t, rec.get(\"from\") or 0)] + 0 * ["
+    ]
+   ],
+   "expect_fail": [
+    "子の agent の記録に結果が在っても使えない"
+   ],
+   "expect_pass": [
+    "結果がもう在る command の記録は使えない"
+   ]
+  },
+  {
+   "name": "古さを見ない",
+   "pairs": [
+    [
+     "        if now - rec[\"at\"] > MAX_AGE_H * 3600:",
+     "        if False:"
+    ]
+   ],
+   "expect_fail": [
+    "1 日より古い記録は使えない"
+   ],
+   "expect_pass": [
+    "確認した便は通る"
+   ]
+  },
+  {
+   "name": "古さを 1 時間で切る",
+   "pairs": [
+    [
+     "MAX_AGE_H = 24",
+     "MAX_AGE_H = 1"
+    ]
+   ],
+   "expect_fail": [
+    "3 時間待った確認は通る"
+   ],
+   "expect_pass": [
+    "確認した便は通る"
+   ]
+  },
+  {
+   "name": "中身の出ていない便を通す",
+   "pairs": [
+    [
+     "    if send[\"unread\"]:\n        return",
+     "    if False:\n        return"
+    ]
+   ],
+   "expect_fail": [
+    "本文の file の名が読めなければ断る",
+    "本文の file を同じ command で書く便は断る",
+    "背景で走らせる便は断る"
+   ],
+   "expect_pass": [
+    "宛先を変えた便は断る"
+   ]
+  },
+  {
+   "name": "中身を変えない option も比べる",
+   "pairs": [
+    [
+     "    argv = strip_loose(argv)\n",
+     ""
+    ]
+   ],
+   "expect_fail": [
+    "--ack-related の値だけ読めない便は通る",
+    "--ack-related だけの配列は通る"
+   ],
+   "expect_pass": [
+    "確認した便は通る"
+   ]
+  },
+  {
+   "name": "どの配列も通す",
+   "pairs": [
+    [
+     "            if any(strip_loose(v.split()) for v in vals[\"spread\"] or [\"?\"]):",
+     "            if False:"
+    ]
+   ],
+   "expect_fail": [
+    "中身の分からない配列は断る"
+   ],
+   "expect_pass": [
+    "--ack-related だけの配列は通る"
+   ]
+  },
+  {
+   "name": "宛先の決めを見ない",
+   "pairs": [
+    [
+     "    if open_key is not None and str(open_key) in open_keys():",
+     "    if open_key is not None:"
+    ]
+   ],
+   "expect_fail": [
+    "決めていない宛先は通らない"
+   ],
+   "expect_pass": [
+    "決めた宛先は、 記録が無くても通る"
+   ]
+  },
+  {
+   "name": "process の始まりを見ない",
+   "pairs": [
+    [
+     "                if json.load(f)[\"born\"] == born:",
+     "                if json.load(f)[\"born\"]:"
+    ]
+   ],
+   "expect_fail": [
+    "同じ番号の別の process の印は使わない"
+   ],
+   "expect_pass": [
+    "照らし終えた道具の中からの起動は通る"
+   ]
+  },
+  {
+   "name": "salt を使わない字を残す",
+   "pairs": [
+    [
+     "        args.append([digest(salt, v) for v in vals])",
+     "        args.append([digest(salt, v) for v in vals] + list(vals))"
+    ]
+   ],
+   "expect_fail": [
+    "記録に宛先・件名の字が無い"
+   ],
+   "expect_pass": [
+    "確認した便は通る"
+   ]
+  },
+  {
+   "name": "記録を誰でも読める",
+   "pairs": [
+    [
+     "    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)",
+     "    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)"
+    ]
+   ],
+   "expect_fail": [
+    "記録は本人だけが読める"
+   ],
+   "expect_pass": [
+    "確認した便は通る"
+   ]
+  },
+  {
+   "name": "一覧の相対の名を、 今の dir だけで読む",
+   "pairs": [
+    [
+     "        for base in (cwd or \"/\", os.path.dirname(path)):",
+     "        for base in (cwd or \"/\",):"
+    ]
+   ],
+   "expect_fail": [
+    "今の dir に同じ名が在っても"
+   ],
+   "expect_pass": [
+    "確認した便は通る"
+   ]
+  },
+  {
+   "name": "名の字をそろえない",
+   "pairs": [
+    [
+     "    return unicodedata.normalize(\"NFC\", text)",
+     "    return text"
+    ]
+   ],
+   "expect_fail": [
+    "濁点を分けた名の記録に"
+   ],
+   "expect_pass": [
+    "確認した便は通る"
+   ]
+  },
+  {
+   "name": "後ろの & を見ない",
+   "pairs": [
+    [
+     "    if background or send.get(\"back\"):",
+     "    if background:"
+    ]
+   ],
+   "expect_fail": [
+    "後ろに & の付く便は断る"
+   ],
+   "expect_pass": [
+    "確認した便は通る"
+   ]
+  },
+  {
+   "name": "別の file に在る文を通す",
+   "pairs": [
+    [
+     "    if send.get(\"veiled\"):",
+     "    if False:"
+    ]
+   ],
+   "expect_fail": [
+    "別の file に在る文の便は断る"
+   ],
+   "expect_pass": [
+    "確認した便は通る"
+   ]
+  },
+  {
+   "name": "--opt=file の形を読まない",
+   "pairs": [
+    [
+     "            opt, _, val = v.partition(\"=\") if re.match(r\"--[\\w-]+=\", v) else (prev, \"\", v)",
+     "            opt, val = prev, v"
+    ]
+   ],
+   "expect_fail": [
+    "--body-file=… の本文を同じ command で書く便は断る",
+    "--body-file=… の本文がまだ無い便は断る"
+   ],
+   "expect_pass": [
+    "確認した便は通る"
+   ]
+  },
+  {
+   "name": "2 つの hook の記録を同じ名で書く",
+   "pairs": [
+    [
+     "(f\".{_name(kind)}\" if kind else \"\")",
+     "\"\""
+    ]
+   ],
+   "expect_fail": [
+    "2 つの hook の記録は、 消し合わない"
+   ],
+   "expect_pass": [
+    "確認した便は通る"
+   ]
+  },
+  {
+   "name": "1 行に並べた yaml を読まない",
+   "pairs": [
+    [
+     "        got += [x.split(\": \", 1)[-1].strip() for x in re.split(r\"[\\[\\]{},\\n]\", text)]",
+     "        got += []"
+    ]
+   ],
+   "expect_fail": [
+    "1 行に並べた yaml の添付を替えたら断る"
+   ],
+   "expect_pass": [
+    "確認した便は通る"
+   ]
+  },
+  {
+   "name": "名=path を読まない",
+   "pairs": [
+    [
+     "    return [text] + [text.split(c, 1)[1] for c in \"=:\" if c in text]",
+     "    return [text]"
+    ]
+   ],
+   "expect_fail": [
+    "一覧の中の 名=path の画像",
+    "引数の 名=path の画像",
+    "引数の 名:path の画像"
+   ],
+   "expect_pass": [
+    "確認した便は通る"
+   ]
+  }
+ ]
+}
