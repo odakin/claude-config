@@ -2395,6 +2395,10 @@ gate: index の legacy 集合が HEAD (= 直前 commit) に対して **append-on
 §2 の「定義は 1 箇所＋pointer」、 §14.3 の薄い index、 単一-SoT 原則は**断片**として既に存在する。 だが「同じ authoritative fact が複数 file に多重記述されてしまった状態を実際に直す」 という作業は ordered procedure を要し、 順序を誤ると外部 ref を壊す / 内容を silently 変えてしまう。 本節はその是正手順を 7 step に固定する:
 
 1. **authoritative fact を provenance 付きで inventory する**: 何が正本足りうる fact かを列挙し、 重複箇所を `file:line` で洗い出す (= どこに何が散在しているかを先に確定。 grep で機械的に拾う)。
+   - <a id="inventory-row-is-one-fact"></a>**1 行 = 事実 1 つにし、 抜けは節ごとに見る** — 「範囲の file が全部一覧に挙がっているか」 の検査は、 まとめや経緯の頁の 1 節にだけ在る事実の抜けを見ない (実測: file は全部挙がっていた一覧から、 まとめの頁の 1 節にだけ在る事実が抜け、 別の窓の照らしで見つかった)。 まとめの頁は、 節ごとに「一覧のどの行か」 を並べた対応表を作り、 当たる行の無い節を抜けとして読む。
+   - <a id="placement-is-per-line"></a>**置き場は頁でなく行で決める** — より広い観客の repo へ移すと決めた頁の中に、 移してはいけない区分の行 (第三者についての未確認の指摘・本人の未決の事・作業の経緯) が混じる (実測: 移す案の頁の注と、 移す手順書が README に使うと書いた頁の中に在った)。 区分ごとの語で移す頁を全部引き、 当たった行に「写さない」 と書き、 移す手順の側にも同じ確かめの段を入れる。 語で引いて 0 件のときは、 引いた語と一緒に「語で引いた範囲では」 と書く。
+   - <a id="derivable-from-existing-table"></a>**新しい表に正本を割り当てる前に、 今ある正本の列から出ないかを確かめる** — 別の量の表に見えて、 在る表の列に式を 1 本当てるとほぼ全部の行が出ることがある (実測)。 そのまま置くと、 同じ値の正本が 2 つになる。 出るなら、 今の正本に式 1 行と足りない行だけを足す。
+   - <a id="reach-by-links-only"></a>**「辿れる」 は、 決めた入口 1 つからの link だけで数える** — 索引が file の名を文字で挙げていても、 link でなければ道に数えない (実測: 索引に名が在るのに、 link では着けない正本が何枚も在った)。 数えるのは、 正本の欄に挙げた頁の全部 (「続き」「表」 として並べた 2 枚めも)。 新しい dir は、 作ったその時に入口から link を張る。
 2. **home は 1 つ＝grep 可能な working-SoT file に決める**: machine-consumer (= script が parse する必要) が無ければ単一の `.md` で十分、 **yaml にしない** (= prose を yaml 化すると編集性を殺す、 §14.3 の anti-pattern と同根)。 各 entry に出典と「源泉が改訂されたら再転記せよ」 の注記を添える。
 3. **README は thin index に降格する**: 定義本体を README から抜き、 home への pointer だけ残す。 ⚠️ **公開リポ (= README-only 読者あり) の build/quickstart/deploy も home は CLAUDE.md** で、 README の手順は利用者向けの写しとして残す (= 剥がさず、 変えたら同じ commit で両方を直す。 README に写すかは [`CONVENTIONS.md` §README の流儀](../CONVENTIONS.md#readme-style) の判別軸で決まる)。 ただし **外部 (= 編集権限のない別 repo) が指している anchor / heading は保存し、 path を rename しない** (= path-targeting な外部 ref を dangle させない。 §14.2 の legacy 保存原則の cross-file 版)。
 4. **全 secondary restatement を home への pointer に置換する**: 残った重複記述を全て「正本は X、 詳細は X 参照」 の pointer 文に変える。 cross-ref される表には**安定 anchor** を付け、 pointer はその anchor を指す (= positional 参照を避ける、 §14.2)。
@@ -4226,6 +4230,7 @@ instance = `scripts/check-md-anchors.py --staged` / `scripts/generate-tree.py --
 
 | 日付 | 変更 | 動機 |
 |------|------|------|
+| 2026-12-26 | §15 の step 1 に、 棚卸しの数え方 4 つ (#inventory-row-is-one-fact / #placement-is-per-line / #derivable-from-existing-table / #reach-by-links-only) を追加 | file と頁の単位で数えた一覧は、 頁の中の事実の抜けと、 頁の中に混じる移してはいけない行を見なかった (実測) |
 | 2026-12-22 | §8.99 新設「違反に見えた行為は、 規則の割り当てどおりのことがある」 (#violation-assigned-by-the-rule)、 §8.61 に 5「仕事の線は、 読ませるだけでは引かれず、 始めに書かせると引かれる」 (#line-drawn-as-first-output) を追加 | 線を外れた仕事の RCA で、 外れて見えた仕事を規則の文 2 つが割り当てていた。 もう 1 つの RCA で、 規則の正本を読んだ窓と読まない窓の仕事の割合が変わらなかった (実測) |
 | 2026-12-22 | §21.5 (#caution-carries-its-own-scope) を追加 | ある道具の最大値についての注意が、 別の道具の値を既定より下げる根拠に使われ、 節の組み直しで全部の道具に共通の段へ移っていた (実測) |
 | 2026-11-28 | §8.98 の 3 を「戻っただけの知らせで受け手を起こさない」 に言い直し、 4「知らせの種類は、 見出しでなく項目の行ごとに書く」 を追加 | 戻っただけの知らせが印の切れるたびに受け手の窓を起こし、 行の形が引き受けの知らせと同じだったので、 行だけを読んだ受け手が拾い直しと読んだ |
