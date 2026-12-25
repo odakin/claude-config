@@ -180,6 +180,8 @@ zsh -l -c 'echo $PATH' | tr ':' '\n' | head -5
   - git の work tree の最上段 = その repo 自身の印か、 今のアカウントの窓の一覧に、 その repo で始めて返事まで終わった窓があるときだけ通る (アカウントごとに違うのはここだけ)。 親が信頼済みでも、 どちらも無ければ「このワークスペースを信頼しますか？」 が出る
   - 窓にフォルダを足す・窓を移す道具 (`request_directory` / `change_directory`) では、 home とその上の印を数えない = home だけが信頼済みの同期フォルダでは確認が出る
   - 判定には、 配信元が後から切り替えられる印が付いている = app の更新なしに変わりうる
+  - **画面が出たかの見分け方** (macOS、 `~/Library/Logs/Claude/main*.log`): `LocalSessions.checkTrust: cwd=<フォルダ>` の次の行の `trusted=false` と `LocalSessions.saveTrust` = 信頼の画面が出て押された。 `Emitted tool permission request … for mcp__ccd_directory__…` = 許可の画面が出た。 どちらも無く `Added 1 directory grant(s)` だけ = 画面なしで通った。 log は回って消える
+  - auto mode では、 信頼の画面で「信頼」 が押された後に、 自動の検査が頼みを止めることがある (実測) = 本人は押したのに、 フォルダは足されない。 確かめのために同じ頼みを打ち直さない
 
 **検出**: fleet-heartbeat が log marker `Workspace not trusted` → `trust_error` として記録し、 reader (`check-fleet-status.py`) が 🔴 surface する。
 
