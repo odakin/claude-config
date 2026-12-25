@@ -74,7 +74,7 @@ desktop の窓が 1M のはずなのに 40万付近で圧縮されるのは、 �
 
 「文脈が 9 割を越えて手が空いたら、 すぐ圧縮する」 は、 mod (hooks module を持つ plugin) で作れる。 読んだ版 = engine 2.1.355。
 
-- **`$.session.compact()` は desktop では使えない** = 端末の無い session (desktop・SDK・`claude -p`) は「not available in a headless session yet」 と断る (実測)。 型の file の例はこの呼び方で書いてある。 **`$.command.run({ command: 'compact' })` なら通る** = 手で打った `/compact` と同じに走り、 PreCompact hook も走る (実測: 画面の無い会話で縮み、 前の話を覚えていた。 desktop の窓そのものでは未確認)。
+- **`$.session.compact()` は desktop では使えない** = 端末の無い session (desktop・SDK・`claude -p`) は「not available in a headless session yet」 と断る (実測)。 型の file の例はこの呼び方で書いてある。 **`$.command.run({ command: 'compact' })` なら通る** = 手で打った `/compact` と同じに走り、 PreCompact hook も走る (実測: 画面の無い会話でも desktop の窓でも縮み、 前の話を覚えていた)。 圧縮が済んだ後も、 SessionStart の hook が走り終わるまでは次の文に答えない = その hook が重いと、 縮んだ直後に待たされる。
 - 起こす所 = `session.state` が `idle` になった時。 `turn.complete` の中では、 まだ番の途中。 待っている便があれば idle にならない = 便に全部答えてから始まる。 圧縮の間に来た便は、 終わった後に答える。
 - **くり返しを防ぐ**: 圧縮は失敗しても断られても、 また idle を起こす。 「返事で終わった本線の番 1 つにつき 1 回だけ」 の印を持つ (`e.agentId` の在る番は子の agent、 `e.reason` が `answer` でない番は人が止めた番)。
 - 割合は `$.session.usage()` の `context.percent`。 会話記録の側からは、 最後の応答の usage の合計 (入力 + cache の読み書き + 出力) で読める。
