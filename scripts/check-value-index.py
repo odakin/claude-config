@@ -123,10 +123,10 @@ def _date_pattern(value: str):
     dsuf = f"{D}(?:st|nd|rd|th)?"
     alts = [
         f"{y}{S}{M}{S}{D}",
-        f"{M}\\s*/\\s*{D}\\s*/\\s*{y}",
-        f"{D}\\s*[./]\\s*{M}\\s*[./]\\s*{y}",
-        f"{mname}\\s+{dsuf},?\\s+{y}",
-        f"{dsuf}\\s+{mname},?\\s+{y}",
+        f"{M}\\s*[-/.]\\s*{D}\\s*[-/.]\\s*{y}",
+        f"{D}\\s*[-/.]\\s*{M}\\s*[-/.]\\s*{y}",
+        f"{mname}[\\s\\-/.]+{dsuf},?[\\s\\-/.]+{y}",
+        f"{dsuf}[\\s\\-/.]+{mname},?[\\s\\-/.]+{y}",
         f"{y}{mo:02d}{da:02d}",
     ]
     yi = int(y)
@@ -349,7 +349,7 @@ def selftest() -> int:
     expect("digits: 口座番号の 7 桁を拾う", m.hit("普通 7654321"))
     expect("date: 区切り・0・和暦・英語・YYYYMMDD の揺れを拾う",
            all(m.hit(s) for s in ["1971/2/3", "1971年02月03日", "昭和46年2月3日", "S46.2.3", "Feb. 3, 1971",
-                                  "3 February 1971", "02/03/1971", "19710203"]))
+                                  "3 February 1971", "02/03/1971", "19710203", "02-03-1971", "03-02-1971", "03-FEB-1971"]))
     expect("date: 別の日は拾わない", not m.hit("1971-02-13") and not m.hit("2026-02-03"))
     expect("text: 空白を除いて・大文字小文字を無視して拾う", m.hit("住所 = 架空県 架空市 試験町 9丁目8番7号")
            and m.hit("9-8-7 SHIKEN,  Kaku-shi, Kaku"))
