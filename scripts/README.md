@@ -357,6 +357,7 @@
 - **[memory-budget-pay.py](memory-budget-pay.py)** — 予算 gate に止められた memory file (CLAUDE.md) の「払い」 を 1 コマンドにする (余裕の表示 / 候補の順位 / 1 行の退避 / entry の graduate)
 - **[migrate-session-shape.py](migrate-session-shape.py)** — SESSION.md の日付つき節を SESSION-archive へ verbatim MOVE し、 「案件ごとの現在地 + 正本への link」 の形へ一括で寄せる (既定 dry-run)
 - **[migrate-tex-to-lualatex.py](migrate-tex-to-lualatex.py)** — Move one pTeX .tex to LuaLaTeX and compare the two builds (pages, paper size, rendered ink, text per page); --apply writes the moved text back, --selftest.
+- **[model-usage-surge.py](model-usage-surge.py)** — ある model (既定 fable) の直近 24 時間の使用量が、 前の 7 日の 1 日の平均の何倍かを会話記録から数え、 越えたら「どの窓が、 だれの便で」 を 1 行で知らせる (止めない)。
 - **[mofa-anzen-opendata.py](mofa-anzen-opendata.py)** — 外務省の海外安全情報を、 公開データ (国ごとの XML) から読む = 危険レベル・最終変更・領事メールと広域情報の一覧と本文。--selftest 内蔵。
 - **[nested-same-fences.sty](nested-same-fences.sty)** — LuaLaTeX: 入れ子の同じ自動括弧 (\left…\right) が外と同じ大きさ以下なら、外を 1 つ上の大きさにする package。 使い方と仕組み = conventions/latex.md#nested-same-fences
 - **[new-personal-layer.sh](new-personal-layer.sh)** — Create a sibling personal layer from templates; --github publishes only a private repo.
