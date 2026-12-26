@@ -87,6 +87,7 @@
 - **[check-gitcrypt-readable.py](check-gitcrypt-readable.py)** — 暗号化 file が「このマシンで実際に読めるか」 と「commit に入った版が暗号文か」 を必ず可視に報告する。
 - **[check-github-md-math.py](check-github-md-math.py)** — md の file の数式が、 GitHub の変換の後も式として全部残り、 中身が変わらないかを見る
 - **[check-history-growth.py](check-history-growth.py)** — 差分が効かない file (暗号化・PDF・画像) を頻繁に commit して、 版ごとに全体が git の履歴に積まれるのを早めに見つける。
+- **[check-hook-timeouts.py](check-hook-timeouts.py)** — 毎回時間切れになっている hook (= 何も見ずに通している検査) を、 会話の記録から見つける。
 - **[check-hook-wiring.py](check-hook-wiring.py)** — hook の dir の hook のうち、 配線の台帳にも Claude Code の設定にも載っていないもの (= 一度も走らない hook) を数えて出す
 - **[check-inbound-refs.py](check-inbound-refs.py)** — safety net for restructuring claude-config (layer 1).
 - **[check-joyo-kanji.py](check-joyo-kanji.py)** — 日本語の原稿・教材 (tex・md・txt) から、 常用漢字表 (2010 年告示、 2,136 字) に無い漢字を「file:行: 字 (前後の文)」 で拾う。
