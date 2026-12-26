@@ -35,6 +35,9 @@ session 開始時に clone し、 あれば 20 時間に 1 回 fast-forward で�
 `--item 'board board AI_COLLABORATION_DIR -- 掲示板の対応待ち'` = この repo の中の掲示板 (`board/`) で要注意の thread
 (引受待ち・検収待ち・質問) を、 相手の session の冒頭に出す (engine = 隣の ai-collaboration、 手元の写しを読む。
 実測: 共同研究者側の session は engine を持つだけで掲示板を見ず、 依頼が止まったままだった)。
+`--item 'once <印の名前> -- <伝える文>'` = その文を人ごとに 1 回だけ出す (もう使っている人にも届く)。 係の窓の案内
+(`DESKS_LINE`) は、 conf を新しく作るときに初めから入る (要らなければ `--no-desks-line`)。 既にある conf には足さない = 入れるなら
+`--item "$(python3 scripts/install-collaborator-check.py desks-line)"`。
 
 ## 限界
 
@@ -51,6 +54,7 @@ import argparse
 import filecmp
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -63,7 +67,7 @@ TOOLS = Path("tools") / "collaborator-check"
 CONF = ".collaborator-check.conf"
 HOOK_CMD = 'bash "$CLAUDE_PROJECT_DIR/tools/collaborator-check/collaborator-check.sh"'
 GITIGNORE_LINE = "!.claude/settings.json"
-KINDS = ("file", "command", "read", "repo", "board", "python")
+KINDS = ("file", "command", "read", "once", "repo", "board", "python")
 PY_TEMPLATE = TEMPLATE.parent / "python-env" / "py"
 
 CONF_HEADER = """# .collaborator-check.conf — この共有リポを各自の手元で使うのに要るもの
@@ -83,6 +87,11 @@ CLAUDE_MD_TEXT = """- **手元の準備は session 開始時に自動で点検�
 README_TEXT = """AI との仕事は、相談・書き込み・確かめを別々の窓に分けて進められます（使うかは自由です）。使い方の 1 枚: https://github.com/<owner>/ai-collaboration/blob/main/docs/desks-quickstart.md"""
 
 
+# 新しい共有リポの conf に初めから入れる行 = もう使っている人の session にも、 人ごとに 1 回だけ頁のことを伝える
+DESKS_LINE = ("once desks-quickstart -- この repo では、AI との仕事を係の窓に分けて進める形が使えます。使うかは自由です。"
+              "使い方の 1 枚 = https://github.com/odakin/ai-collaboration/blob/main/docs/desks-quickstart.md")
+
+
 CLAUDE_MD_PY_TEXT = """- **Python は `tools/py` から起動する** (`tools/py script.py`)。 版の宣言 = `.python-version`、 依存 = `requirements.txt`。
   venv は初回の実行で自動で作られ、 requirements が変われば追従する。 宣言の版の Python がこの機械に無ければ
   `tools/py` が入れ方を言って止まる (版を外した venv を手で作らない)。 検算の script は `.venv/bin/python` を直書きせず
@@ -97,6 +106,10 @@ def _validate_item(item: str) -> str:
         sys.exit(f"--item の種類が不明: {item!r} (使えるのは {', '.join(KINDS)})")
     if kind in ("file", "command") and " -- " not in item:
         sys.exit(f"--item に直し方 ( -- の後) が無い: {item!r}")
+    if kind == "once":
+        parts = item.split(" -- ", 1)[0].split()
+        if " -- " not in item or len(parts) != 2 or not re.fullmatch(r"[A-Za-z0-9_-]+", parts[1]):
+            sys.exit(f"--item once は 'once <印の名前 (英数字と - _)> -- <伝える文>': {item!r}")
     if kind == "python":
         parts = item.split(" -- ", 1)[0].split()
         if " -- " not in item or len(parts) > 2:
@@ -180,7 +193,8 @@ def _install_python(repo: Path, wrappers: list[str], pyver: str | None, replace:
             gi.write_text(t + "\n# repo の Python の venv (tools/py が作る)\n.venv/\n")
 
 
-def install(repo: Path, items: list[str], dry: bool, pyver: str | None = None, replace_py: bool = False) -> int:
+def install(repo: Path, items: list[str], dry: bool, pyver: str | None = None, replace_py: bool = False,
+            desks: bool = True) -> int:
     repo = repo.resolve()
     if not (repo / ".git").exists():
         sys.exit(f"git repo ではない: {repo}")
@@ -200,6 +214,8 @@ def install(repo: Path, items: list[str], dry: bool, pyver: str | None = None, r
     # 2. conf
     conf = repo / CONF
     existing = conf.read_text().splitlines() if conf.exists() else []
+    if desks and not conf.exists() and DESKS_LINE not in items:
+        items = items + [DESKS_LINE]
     new_lines = [i for i in items if i not in [l.strip() for l in existing]]
     if not conf.exists():
         actions.append(f"作る: {CONF} (項目 {len(new_lines)})")
@@ -302,7 +318,7 @@ def selftest() -> int:
         items = ["read README.md §はじめに -- 最初に読む",
                  "file ~/.secrets/selftest-token SELFTEST_TOKEN_FILE -- token を置く",
                  "command definitely-not-a-command-xyz -- 入れる"]
-        argv = [sys.executable, __file__, "install", str(repo)]
+        argv = [sys.executable, __file__, "install", str(repo), "--no-desks-line"]
         for i in items:
             argv += ["--item", i]
         subprocess.run(argv, check=True, env=env, capture_output=True)
@@ -526,6 +542,61 @@ def selftest() -> int:
         (repo / "board" / "board.json").unlink()
         if run(extra=dict(benv, STUB_MODE="fail")).strip():
             fails.append("掲示板の無い clone で board 行が何か出した")
+        # once: 人ごとに 1 回だけ (別の clone・別の共有リポでも出し直さない)、 人のいない実行では出さず印も付けない、
+        # 印を置けなければ黙る、 印は repo に入らない
+        (repo / CONF).write_text(CONF_HEADER + DESKS_LINE + "\n")
+        state = td / "home" / ".local" / "state" / "collaborator-check"
+        oenv = {"CLAUDE_CODE_ENTRYPOINT": "cli", "XDG_STATE_HOME": ""}
+        text = DESKS_LINE.split(" -- ", 1)[1]
+        if run(extra=dict(oenv, CLAUDE_CODE_ENTRYPOINT="sdk-cli")).strip() or state.exists():
+            fails.append("人のいない実行で once を出したか、 印を付けた")
+        if run(extra=dict(oenv, CLAUDE_CODE_REMOTE="true")).strip() or state.exists():
+            fails.append("印の残らない cloud の session で once を出したか、 印を付けた")
+        if text not in run("--all", extra=oenv) or state.exists():
+            fails.append("--all は once の文を出し、 印は付けないはず")
+        out_o = run(extra=oenv)
+        if out_o.count(text) != 1 or "二度と言わない" not in out_o or "🧩" in out_o:
+            fails.append(f"once の 1 回目に文が 1 つだけ出るはず:\n{out_o}")
+        if run(extra=oenv).strip():
+            fails.append("once が 2 回目にも出た")
+        st = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "-uall"], capture_output=True, text=True, env=env)
+        if "once" in st.stdout:
+            fails.append(f"once の印が repo の file として見える:\n{st.stdout}")
+        repo2 = td / "repo2"
+        subprocess.run(["git", "init", "-q", str(repo2)], check=True, env=env)
+        subprocess.run([sys.executable, __file__, "install", str(repo2)], check=True, env=env, capture_output=True)
+        if DESKS_LINE not in (repo2 / CONF).read_text().splitlines():
+            fails.append("新しく作る conf に係の窓の案内の行が入っていない")
+
+        def run2(**extra):
+            return subprocess.run(["bash", str(repo2 / TOOLS / SCRIPT)], capture_output=True, text=True,
+                                  env=dict(env, **dict(oenv, **extra)))
+
+        if run2().stdout.strip():
+            fails.append("別の共有リポで同じ once を出し直した")
+        noent = td / "not-a-dir"
+        noent.write_text("")   # HOME の下に印を置けない機械 = .git の中の印で 1 回だけ
+        first, second = run2(HOME=str(noent)), run2(HOME=str(noent))
+        if text not in first.stdout or second.stdout.strip() or first.returncode or second.returncode:
+            fails.append(f"HOME に書けないとき .git の印で 1 回だけのはず:\n{first.stdout}\n--\n{second.stdout}")
+        (state / "once-desks-quickstart").unlink(missing_ok=True)
+        if run2().stdout.strip():
+            fails.append(".git の印だけが在るのに、 HOME に書けるようになったら出し直した")
+        (repo2 / ".git" / "collaborator-check.once-desks-quickstart").unlink(missing_ok=True)
+        (repo2 / ".git").chmod(0o555)
+        try:
+            silent = run2(HOME=str(noent))
+        finally:
+            (repo2 / ".git").chmod(0o755)
+        if os.geteuid() != 0 and (silent.stdout.strip() or silent.returncode):
+            fails.append(f"印をどこにも置けないなら、 出さずに終了値 0 のはず:\n{silent.stdout}")
+        (repo2 / CONF).write_text(CONF_HEADER + "once ../x -- y\n")
+        if "once の印の名前" not in run2().stdout:
+            fails.append("使えない印の名前の once 行を黙って読んだ")
+        bad = subprocess.run([sys.executable, __file__, "install", str(repo2), "--item", "once a/b -- y"],
+                             env=env, capture_output=True)
+        if bad.returncode == 0:
+            fails.append("使えない印の名前の once を受け付けた")
         # conf が無い repo では何も出さない
         (repo / CONF).unlink()
         if run().strip():
@@ -548,11 +619,16 @@ def main() -> int:
     pi.add_argument("--python-version", help="python 行があるとき、 .python-version が無ければこの版で作る (例 3.13)")
     pi.add_argument("--replace-python-wrapper", action="store_true",
                     help="既にある入口 (tools/py) が正本と違っても置き換える (中身を見てから)")
+    pi.add_argument("--no-desks-line", action="store_true", help="新しく作る conf に、 係の窓の案内の行 (人ごとに 1 回) を入れない")
+    sub.add_parser("desks-line", help="係の窓の案内の行を出す (既にある conf に --item で足すとき)")
     pc = sub.add_parser("check")
     pc.add_argument("repo", type=Path)
     a = ap.parse_args()
     if a.cmd == "install":
-        return install(a.repo, a.item, a.dry_run, a.python_version, a.replace_python_wrapper)
+        return install(a.repo, a.item, a.dry_run, a.python_version, a.replace_python_wrapper, not a.no_desks_line)
+    if a.cmd == "desks-line":
+        print(DESKS_LINE)
+        return 0
     return check(a.repo)
 
 

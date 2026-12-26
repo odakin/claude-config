@@ -11,6 +11,12 @@
 #     (その環境変数に none を入れた人は「使わない」 扱いで出さない = 満たせない項目で毎回 ❌ を出し続けないため)
 #   command <名前> -- <直し方>                       例: command latexmk -- TeX Live を入れる
 #   read <file の節> -- <何が書いてあるか>            例: read CLAUDE.md §共同編集者向け -- 招待された人の手順
+#   once <印の名前> -- <伝える文>                     例: once desks-quickstart -- この repo では…
+#     その文を、 人ごとに 1 回だけ出す (read と違い、 もう使っている人にも出る)。 印 = その人の
+#     ~/.local/state/collaborator-check/once-<印の名前> (XDG_STATE_HOME があればその下。 書けなければ .git の中) = repo には入らず、
+#     同じ印の名前なら別の共有リポや別の clone でも出し直さない。 印を置けない機械では出さない (毎回出すより黙る)。
+#     人のいない実行 (CLAUDE_CODE_ENTRYPOINT が sdk-*) と、 印が残らない cloud の session (CLAUDE_CODE_REMOTE=true) では出さず、
+#     印も付けない。 印の名前は英数字と - _ だけ
 #   repo <dir 名> <clone URL> [<上書きの環境変数>] -- <何に使うか>
 #                                                    例: repo tool-repo https://github.com/<owner>/tool-repo TOOL_REPO_DIR -- 道具
 #     この repo の隣 (= 同じ親 dir) の <dir 名> に要る repo。 無ければその場で clone し、 あれば 20 時間に 1 回
@@ -39,7 +45,7 @@
 #     <REPO>_REPO_DIR / <NAME>_FILE の形にする (止める名前の一覧 = 下の RESERVED_ENV_NAMES・RESERVED_ENV_PREFIXES)
 #
 # 出力: file / command / repo が揃っていれば何も出さない。 read は clone ごとの初回だけ出す
-# (印 = .git/collaborator-check.seen)。 欠けた項目・その場で clone した repo・初回の read を 1 block で出す。
+# (印 = .git/collaborator-check.seen)。 欠けた項目・その場で clone した repo・初回の read を 1 block で出す。 once は別の block で最後に出す。
 # 終了値は常に 0 (session を止めない)。 呼び方:
 #   bash tools/collaborator-check/collaborator-check.sh            # 普通に (Claude Code の SessionStart hook もこれ)
 #   bash tools/collaborator-check/collaborator-check.sh --all      # 揃っている項目も ✅ で出す (確認用、 初回の印は付けない)
@@ -62,6 +68,8 @@ ok=""
 reads=""
 done_now=""
 boards=""
+onces=""
+ONCE_DIR="${XDG_STATE_HOME:-${HOME:-}/.local/state}/collaborator-check"
 PARENT="$(dirname "$ROOT")"
 PULL_EVERY_MIN=1200
 
@@ -115,6 +123,16 @@ pick_python() {
     if [ "${out%$'\r'}" = 3 ]; then PY=("$@"); return 0; fi
   done
   return 1
+}
+
+# once の印を置く。 0 = いま置けた (出してよい) / 1 = もう在る・同時に開いた窓が先に置いた・どこにも書けない (出さない)
+once_mark() {
+  local home="$ONCE_DIR/once-$1" clone="${GITDIR:+$GITDIR/collaborator-check.once-$1}"
+  [ -n "$clone" ] && [ -e "$clone" ] && return 1
+  mkdir -p "$ONCE_DIR" 2>/dev/null
+  if (set -C; : > "$home") 2>/dev/null; then return 0; fi
+  [ -e "$home" ] && return 1
+  [ -n "$clone" ] && (set -C; : > "$clone") 2>/dev/null
 }
 
 reserved_line() {  # $1 = 行の種類、 $2 = 変数、 $3 = 代わりの名前の例、 $4 = conf の行
@@ -172,6 +190,24 @@ while IFS= read -r line || [ -n "$line" ]; do
       shift
       reads="$reads
   📖 $* を読む${how:+ ($how)}"
+      ;;
+    once)
+      key="${2:-}"
+      case "$key" in ''|*[!A-Za-z0-9_-]*)
+        missing="$missing
+  ⚠️ .collaborator-check.conf の once の印の名前は英数字と - _ だけ: $line"
+        continue ;;
+      esac
+      [ -n "$how" ] || continue
+      if [ "$ALL" = 1 ]; then
+        ok="$ok
+  💬 1 回だけの知らせ ($key): $how"
+        continue
+      fi
+      case "${CLAUDE_CODE_ENTRYPOINT:-}" in sdk-*) continue ;; esac
+      [ "${CLAUDE_CODE_REMOTE:-}" = true ] && continue
+      onces="$onces
+$key $how"
       ;;
     repo)
       name="${2:-}"
@@ -326,7 +362,7 @@ show_reads=0
 [ "$FIRST" = 1 ] && [ -n "$reads" ] && show_reads=1
 [ "$ALL" = 1 ] && [ -n "$reads" ] && show_reads=1
 
-if [ -z "$missing" ] && [ -z "$done_now" ] && [ "$show_reads" = 0 ] && [ "$ALL" = 0 ] && [ -z "$boards" ]; then
+if [ -z "$missing" ] && [ -z "$done_now" ] && [ "$show_reads" = 0 ] && [ "$ALL" = 0 ] && [ -z "$boards" ] && [ -z "$onces" ]; then
   exit 0
 fi
 
@@ -344,6 +380,21 @@ fi
 if [ -n "$boards" ]; then
   printf '%s\n' "${boards#?}"
   echo "  → 自分 (この session) 宛ての依頼・検収があれば、 最初の返答で user に 1 行で伝え、 作業の始めに inbox --sync で読む。 手を付けたら同じ turn に claim か note を 1 行 (commit だけでは依頼元に見えない)"
+fi
+
+if [ -n "$onces" ]; then
+  # 印は出す直前に置く (上の clone や掲示板の読みで打ち切られた回に、 出さないまま印だけ残さない)
+  told=0
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    once_mark "${line%% *}" || continue
+    [ "$told" = 0 ] && echo "💬 1 回だけのお知らせ (次の session からは出ない)"
+    told=1
+    printf '  %s\n' "${line#* }"
+  done <<EOF
+$onces
+EOF
+  [ "$told" = 1 ] && echo "  → agent は最初の返答で user に 1 回だけ、 このまま伝える。 使うかは user が決める = 頼まれるまで何も始めない (窓も起こさない)。 要らないと言われたら、 二度と言わない"
 fi
 
 if [ "$FIRST" = 1 ] && [ "$ALL" = 0 ] && [ -n "$SEEN" ]; then

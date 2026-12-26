@@ -4,6 +4,7 @@
 #   file <path> [<上書きの環境変数>] -- <直し方>
 #   command <名前> -- <直し方>
 #   read <file の節> -- <何が書いてあるか>
+#   once <印の名前> -- <人ごとに 1 回だけ伝える文>
 #   repo <dir 名> <clone URL> [<上書きの環境変数>] -- <何に使うか>
 #   board <board dir> [<engine の dir の環境変数>] -- <何か>
 #   python [<入口の path、 既定 tools/py>] -- <何に使うか>
