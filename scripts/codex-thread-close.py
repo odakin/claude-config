@@ -831,15 +831,42 @@ def _packed_events(root: Path) -> list:
         sys.path.remove(directory)
 
 
+def _tracked_events(root: Path):
+    """The same list, read once at the board's tracking ref through the board's own engine; None = read the files. For the
+    callers inside a hook: opening every event file of a large board one by one took most of a Stop hook's time limit
+    under load, and a hook that is cut off answers nothing (measured: 6 of 9 seconds for 24,000 files, 2 with the pack).
+    The tracking ref is at least as new as the checkout, whose fast-forward can stall."""
+    if os.environ.get("CODEX_THREAD_CLOSE_WORKTREE") == "1" or not (root / "board.json").is_file():
+        return None
+    directory = str(board_engine_path().resolve().parent)
+    sys.path.insert(0, directory)
+    try:
+        import board_transport
+        tracked = board_transport.tracked(root)
+        if tracked is None:
+            return None
+        tree = tracked.tree("events")
+        if len(tree) < board_transport.PACK_FROM:   # a small board: the files are as quick, and need no pack
+            return None
+        read = dict(tracked.events("events"))
+        return [(path, read.get(path)) for path in sorted(tree)]
+    except Exception:  # an absent or older engine, git failed: the files are still there
+        return None
+    finally:
+        sys.path.remove(directory)
+
+
 def _thread_events(root: Path, strict: bool):
     """(thread directory, [(file name, event or None when unreadable)]) of one board, by path. A board that cannot be read
     is an error, not a board without threads: no thread reads as "nothing is open", and a window with work left would close."""
     base = root / "events"
+    rows = None if strict or (root / PACKED).is_file() else _tracked_events(root)
     if (root / PACKED).is_file():
         try:
             rows = _packed_events(root)
         except Exception as e:  # whatever the engine meets (absent, older than the snapshot, no pack and no files)
             raise ValueError(f"cannot read board events at {root}: {type(e).__name__}: {e}") from e
+    if rows is not None:
         threads: dict = {}
         for path, event in rows:
             parts = path.split("/")
@@ -3034,6 +3061,46 @@ def _selftest() -> int:
     r = judge(T, th(sealed, turn("spec", "done.")), None, links, sandbox=collected)
     check("反例: 次の依頼があれば残す (前の形は target を読んで畳める側に出した)",
           not r["closable"] and any("次の依頼" in x for x in r["reasons"]))
+    # a large board is read once at its tracking ref; the answer is the files' own, and a board that cannot be read there falls back
+    engine = Path(os.environ.get("AI_COLLABORATION_DIR") or HERE.parents[1] / "ai-collaboration") / "board/board_transport.py"
+    if engine.is_file():
+        gb, origin = tmp / "git-board", tmp / "git-board-origin.git"
+        g = lambda *a: subprocess.run(["git", *a], check=True, capture_output=True)  # noqa: E731
+        g("init", "-q", "--bare", "-b", "main", str(origin))
+        g("init", "-q", "-b", "main", str(gb))
+        (gb / "board.json").write_text(json.dumps({"board_format": 1, "audience": "owner", "encryption": "none"}))
+        write_thread(gb, "2026-11-10-g1", [request("G1", "role-w", "2026-11-10T01:00:00Z"), request("G2", "role-x", "2026-11-10T02:00:00Z")])
+        broken = gb / "events/p/2026-11-10-g2/x.json"
+        broken.parent.mkdir(parents=True)
+        broken.write_text("{ not json")
+        for a in (("config", "user.name", "t"), ("config", "user.email", "t@example.invalid"), ("add", "-A"), ("commit", "-qm", "x"),
+                  ("remote", "add", "origin", str(origin)), ("push", "-q", "-u", "origin", "main")):
+            g("-C", str(gb), *a)
+        saved_env = {k: os.environ.get(k) for k in ("AGENT_BOARD_CACHE_DIR", "CODEX_THREAD_CLOSE_WORKTREE")}
+        os.environ["AGENT_BOARD_CACHE_DIR"] = str(tmp / "git-board-cache")
+        sys.path.insert(0, str(engine.parent))
+        import board_transport
+        pack_from, board_transport.PACK_FROM = board_transport.PACK_FROM, 1
+        shape = lambda rows: [(str(x["dir"]), [e["event_id"] for e in x["events"]], x["complete"]) for x in rows]  # noqa: E731
+        try:
+            at_ref = shape(board_threads([gb]))
+            os.environ["CODEX_THREAD_CLOSE_WORKTREE"] = "1"
+            at_files = shape(board_threads([gb]))
+            os.environ.pop("CODEX_THREAD_CLOSE_WORKTREE")
+            check("追跡 ref から読んでも、 file から読んだのと同じ (読めない event は不完全と数える)",
+                  at_ref == at_files and len(at_ref) == 2 and [x[2] for x in at_ref] == [False, True])
+            for f in (gb / "events/proj/2026-11-10-g1").glob("*"):   # a checkout that lags
+                f.unlink()
+            check("作業木が遅れていても、 追跡 ref の thread を読む", shape(board_threads([gb])) == at_ref)
+            broken.unlink()
+            check("厳しい読みは、 今までどおり渡された dir の file を読む", board_threads([gb], strict=True) == [])
+            g("-C", str(gb), "update-ref", "-d", "refs/remotes/origin/main")
+            check("追跡 ref が無ければ file を読む", board_threads([gb]) == [])
+        finally:
+            board_transport.PACK_FROM = pack_from
+            sys.path.remove(str(engine.parent))
+            for k, v in saved_env.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
     # handovers and a release move or keep the work
     write_thread(root, "2026-11-09-r3", [
         request("R3", "role-w", "2026-11-09T04:00:00Z"),
