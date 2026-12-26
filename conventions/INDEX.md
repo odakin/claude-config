@@ -5,7 +5,7 @@ summary: 用事から引く短い索引 (scripts/generate-tree.py の生成物)
 -->
 # 用事から引く規約の索引
 
-規約 165 本を 1 行ずつ、 file 名 — いつ読むか、 で並べる。 用事に合う行があれば、 その規約 (この file と同じ dir) を開いてから始める。
+規約 166 本を 1 行ずつ、 file 名 — いつ読むか、 で並べる。 用事に合う行があれば、 その規約 (この file と同じ dir) を開いてから始める。
 行末の「ほか」 = 読む場面がほかにもある。 合う行が見当たらないときは、 全部の場面と要約を用事の語で引く: `grep -n '<用事の語>' README.md` (この file と同じ dir)。
 規約が別の公開 repo の file (`../../ai-collaboration/<path>`) を指していたら、 隣に clone があればそれを、 無ければ `https://raw.githubusercontent.com/odakin/ai-collaboration/main/<path>` で原文を読む (読むだけなら clone は要らない)。
 この file は `scripts/generate-tree.py --write` が各規約の冒頭の `when` から作る (手で直さない)。
@@ -21,6 +21,7 @@ summary: 用事から引く短い索引 (scripts/generate-tree.py の生成物)
 - `closing-sweep.md` — session の終わりに、 その session (と委ねた agent・子 session・別 session) で得た知見・手順・使い捨ての script を正本へ上げ、 正本と参照・SESSION・TODO を整えて commit するとき (ほか)
 - `codex-desktop-triage.md` — ChatGPT app (Codex desktop) の task が 401 / auth error で止まったとき (ほか)
 - `concise-output.md` — user への応答・報告・deliverable (README / 案内 doc / PDF) を書くとき常時 (ほか)
+- `desk-windows.md` — 「この窓を指揮所にして」「係の窓に分けて」 と頼まれたとき (ほか)
 - `hook-authoring.md` — Claude Code hook を作成・配信・debug するとき (ほか)
 - `machine-route-first.md` — 外部 service / アプリを操作・データ取得する経路を選ぶとき (画面 drive を検討し始めた瞬間) (ほか)
 - `mcp.md` — MCP ツールを使うとき (アカウント確認・scope 判定を含む)

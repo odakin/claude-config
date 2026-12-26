@@ -8,6 +8,8 @@
 
 新規 collaborator は [`SETUP.md`](SETUP.md) を参照。Claude Code に「このリポでセットアップして」と頼めば自動で進めます。
 
+AI との仕事は、相談・書き込み・確かめを別々の窓に分けて進められます（使うかは自由です）。使い方の 1 枚: [係の窓の使い方](https://github.com/<owner>/ai-collaboration/blob/main/docs/desks-quickstart.md)
+
 ⚠️ git-crypt unlock は **必ず** SETUP.md の手順 (推奨経路: `cd ~/Claude/claude-config && ./setup.sh`) で進める。手動 `openssl enc -d ...` から始めない (path 誤りで bad-decrypt 残骸事故あり、SETUP.md §反パターン警告 参照)。
 
 <!-- build/quickstart/deploy の置き場は「README-only 読者が居るか」で決まる:

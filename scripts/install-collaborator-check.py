@@ -79,6 +79,10 @@ CLAUDE_MD_TEXT = """- **手元の準備は session 開始時に自動で点検�
   仕組みの正本 = [claude-config/conventions/shared-repo.md#collaborator-check](https://github.com/<owner>/claude-config/blob/main/conventions/shared-repo.md#collaborator-check)"""
 
 
+# 人が読む入口 (README) に足す 1 行。 CLAUDE.md には入れない = AI が毎回読む面に、 人が 1 度知れば足りる案内を置かない
+README_TEXT = """AI との仕事は、相談・書き込み・確かめを別々の窓に分けて進められます（使うかは自由です）。使い方の 1 枚: https://github.com/<owner>/ai-collaboration/blob/main/docs/desks-quickstart.md"""
+
+
 CLAUDE_MD_PY_TEXT = """- **Python は `tools/py` から起動する** (`tools/py script.py`)。 版の宣言 = `.python-version`、 依存 = `requirements.txt`。
   venv は初回の実行で自動で作られ、 requirements が変われば追従する。 宣言の版の Python がこの機械に無ければ
   `tools/py` が入れ方を言って止まる (版を外した venv を手で作らない)。 検算の script は `.venv/bin/python` を直書きせず
@@ -246,6 +250,7 @@ def install(repo: Path, items: list[str], dry: bool, pyver: str | None = None, r
     print("\nrepo の CLAUDE.md (共同編集者向けの節) に足す文面 (<owner> を埋める):\n" + CLAUDE_MD_TEXT)
     if wrappers:
         print(CLAUDE_MD_PY_TEXT.replace("tools/py", wrappers[0]))
+    print("\nrepo の README (人が読む入口) に足す 1 行 (<owner> を埋める):\n" + README_TEXT)
     return 0
 
 
