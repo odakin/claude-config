@@ -1,0 +1,161 @@
+{
+  "_comment": "chat-math-render-guard.py の書き換え (fix_text) の段 (記号の無い式を包む・`\\|` を替える・数と単位・強調の記号のそばの空白・1 行に 2 つの式・日本語の字の直後) を 1 つずつ外した版で、 表示の hook の test の該当 case が落ち、 隣の case は通り続けることを確かめる spec。",
+  "target": "../hooks/chat-math-render-guard.py",
+  "run": "env CHAT_MATH_HOOK={} bash {spec_dir}/../hooks/chat-math-display-fix.test.sh",
+  "fail_marker": "❌ ",
+  "pass_marker": "✅ ",
+  "mutants": [
+    {
+      "name": "記号の無い式を包まない (前の作り)",
+      "pairs": [
+        [
+          "    return \"{\" + body + \"}\"\n",
+          "    return None\n"
+        ]
+      ],
+      "expect_fail": [
+        "A23 ",
+        "A24 ",
+        "A25 ",
+        "A26 "
+      ],
+      "expect_pass": [
+        "A1 ",
+        "A27 ",
+        "A30 ",
+        "A31 "
+      ]
+    },
+    {
+      "name": "語と日本語も包む",
+      "pairs": [
+        [
+          "    if not body or WRAP_NOT.search(bare) or any(_is_cjk(c) or c in \"、。，．・「」（）！？\" for c in bare):\n",
+          "    if not body:\n"
+        ]
+      ],
+      "expect_fail": [
+        "A28 "
+      ],
+      "expect_pass": [
+        "A23 ",
+        "A25 "
+      ]
+    },
+    {
+      "name": "直せない $ の後でも包む",
+      "pairs": [
+        [
+          "if closed and not chained and code in",
+          "if closed and code in"
+        ]
+      ],
+      "expect_fail": [
+        "A29 "
+      ],
+      "expect_pass": [
+        "A23 ",
+        "A28 "
+      ]
+    },
+    {
+      "name": "表の中でも外でも同じ縦棒にする",
+      "pairs": [
+        [
+          "\"\\\\vert \" if table else \"\\\\Vert \"",
+          "\"\\\\Vert \""
+        ]
+      ],
+      "expect_fail": [
+        "A31 "
+      ],
+      "expect_pass": [
+        "A32 ",
+        "A7 "
+      ]
+    },
+    {
+      "name": "数と単位の形を見ない",
+      "pairs": [
+        [
+          "    if code == \"DL_DIGIT\":",
+          "    if code == \"DL_DIGIT_OFF\":"
+        ]
+      ],
+      "expect_fail": [
+        "A30 "
+      ],
+      "expect_pass": [
+        "A23 ",
+        "A9 "
+      ]
+    },
+    {
+      "name": "強調の記号の後に、 いつも空白を置く (前の作り)",
+      "pairs": [
+        [
+          "    return SPOT if _marks_before(line, pos) else \" \"\n",
+          "    return \" \"\n"
+        ]
+      ],
+      "expect_fail": [
+        "A33 ",
+        "A34 ",
+        "A35 ",
+        "A36 "
+      ],
+      "expect_pass": [
+        "A23 ",
+        "A37 "
+      ]
+    },
+    {
+      "name": "開きの ** の前に空白を置く形を試さない",
+      "pairs": [
+        [
+          "        leads.append(\" \" + marks)\n",
+          "        pass\n"
+        ]
+      ],
+      "expect_fail": [
+        "A36 "
+      ],
+      "expect_pass": [
+        "A33 ",
+        "A37 "
+      ]
+    },
+    {
+      "name": "落ちる式の数だけで決める (前の作り)",
+      "pairs": [
+        [
+          "    if (old_piece.count(\"$\") - piece.count(\"$\")) % 2:\n",
+          "    if True:\n"
+        ]
+      ],
+      "expect_fail": [
+        "A38 "
+      ],
+      "expect_pass": [
+        "A1 ",
+        "A23 "
+      ]
+    },
+    {
+      "name": "日本語の字の直後の数字を、 式の開きと見ない (前の作り)",
+      "pairs": [
+        [
+          "text[open_at - 1].isascii() and text[open_at - 1].isalnum()",
+          "text[open_at - 1].isalnum()"
+        ]
+      ],
+      "expect_fail": [
+        "A39 "
+      ],
+      "expect_pass": [
+        "A23 ",
+        "A40 "
+      ]
+    }
+  ]
+}

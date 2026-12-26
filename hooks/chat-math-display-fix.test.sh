@@ -2,7 +2,7 @@
 # chat-math-display-fix.test.sh — 表示の hook (MessageDisplay) と、 chat-math-render-guard の直す部品・追記・差し戻しの後の判定・数式でない `$` の selftest
 #
 # §A 表示の hook: 崩れる式を描ける形へ (`$E_I$` / 60 文字超 / 読点の直後の `\(E_I\)` / `\[…\]` / 数だけ / 知らない命令のある長い式の区切り)、
-#     触らないもの (code block の中・金額・CLI の session)、 行のまとまりをまたぐ code block、 session の印と計器、 copy の配線、 壊れた入力。
+#     記号の無い式 (`$1/k$`)・数と単位・`\|`、 触らないもの (code block の中・金額・語・CLI の session)、 行のまとまりをまたぐ code block、 session の印と計器、 copy の配線、 壊れた入力。
 # §B Stop の hook: 追記の文と直した形 / 数式でない `$` を報告しない / 本物の式は報告する / 差し戻しの後の判定 (自分の差し戻し
 #     の後は止めずに数える・他の hook の差し戻しの後は止める) / 表示の印がある session では直った式で止めない / 校正が差し戻された版を数える。
 
@@ -19,6 +19,11 @@ pass=0; fail=0; results=()
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 export TMPDIR="$TMP/tmpdir"; mkdir -p "$TMPDIR"
+# CHAT_MATH_HOOK = 判定の部品を差し替えて回す (直しを外した版の試験 = scripts/chat-math-display-fix.mutants.json)
+if [ -n "${CHAT_MATH_HOOK:-}" ]; then
+  mkdir -p "$TMP/swap" && cp "$DISP" "$TMP/swap/chat-math-display-fix.py" && cp "$CHAT_MATH_HOOK" "$TMP/swap/chat-math-render-guard.py"
+  DISP="$TMP/swap/chat-math-display-fix.py"; GUARD="$TMP/swap/chat-math-render-guard.py"
+fi
 export CHAT_MATH_STATE_DIR="$TMP/state"; mkdir -p "$CHAT_MATH_STATE_DIR"
 
 ok() { pass=$((pass+1)); results+=("✅ $1"); }
@@ -59,6 +64,27 @@ disp "A20 書き方の言及の code は触らない" $D '式は ` \( … \)` �
 # 知らない命令は区切りを直しても残る = 「落ちる式の数」 に数えると、 長い式の直しが取り消される
 disp "A21 知らない命令のある長い式も、 区切りは直す" $D '展開: $E_I(\bs P)=|\bs P|+m_I^2/(2|\bs P|)+m_I^4/(8|\bs P|^3)+O(m_I^6)$ を使う。' '\(E_{I}(\bs P)=|\bs P|+m_{I}^{2}/(2|\bs P|)+m_{I}^{4}/(8|\bs P|^{3})+O(m_{I}^{6})\)'
 disp "A22 知らない命令と参照の命令だけの返事は触らない (Stop が止める)" $D '速度は $\bs v=0$ で、 Appendix~\ref{app:sample} です。' ''
+# 記号の無い式 = 丸ごと {} で包んで \(…\) に入れる
+disp "A23 数字で始まる割り算" $D '**平均の間隔。** $1/k$ は次の便までの時間で、$k$ は 1 日の本数です。' '**平均の間隔。** \({1/k}\) は次の便までの時間で、$k$ は'
+disp "A24 \\(…\\) の中の割り算" $D '傾きは \(1/k\) です。' '傾きは \({1/k}\) です。'
+disp "A25 文字だけの積・区間・関数・割合の引き算" $D '力 $qvB$、区間 $[0,1]$、値 \(K(t)\)、残り $1-Z$ です。' '力 \({qvB}\)、区間 \({[0,1]}\)、値 $K(t)$、残り \({1-Z}\) です。'
+disp "A26 表の中でも" $D $'| 量 | 式 |\n|---|---|\n| 間隔 | $1/k$ |' '| 間隔 | \({1/k}\) |'
+disp "A27 1 文字の添字は今までどおり短い形 (包まない)" $D '値 $P_D$ と \(t\) です。' '値 $P_{D}$ と $t$ です。'
+disp "A28 語・大文字 3 連続・日本語の入った中身は包まない" $D '語 $word$ と $ABC$ と $a と b$ です。' ''
+disp "A29 前の \$ が直せない行では、 後の中身を包まない (式と式の間の文かもしれない)" $D '所要 $3\,$min、 値は $a\*b$、 積 $xy$ です。' '所要 \({3\,}\)min、 値は $a\*b$、 積 $xy$ です。'
+disp "A30 数と単位" $D '時刻 $2\,$s に出る。' '時刻 \({2\,}\)s に出る。'
+disp "A31 表の \\| は縦棒 1 本" $D $'| 量 | 式 |\n|---|---|\n| 値 | $\\Gamma\\|_{e}$ |' '| 値 | $\Gamma\vert _{e}$ |'
+# 強調の記号のすぐ後の式: 開きの ** の後に空白を置くと、 太字が消えて ** の字が出る
+disp "A33 太字の中の式" $D '結論は **$1/k$** です。' '結論は **\({1/k}\)** です。'
+disp "A34 太字の頭の式" $D '**$1/k$ の傾き** を見る。' '**\({1/k}\) の傾き** を見る。'
+disp "A35 斜体と打ち消し線の中の式" $D '*$1/k$* と ~~$2m$~~ です。' '*\({1/k}\)* と ~~\({2m}\)~~ です。'
+disp "A36 読点の直後の太字は、 空白を ** の前に置く" $D '値、**\(E_I\)** です。' '値、 **\(E_{I}\)** です。'
+disp "A37 閉じの ** の後の式は、 空白を ** の後に置く" $D '**太字**$1/k$ です。' '**太字** \({1/k}\) です。'
+# 1 行に落ちる式が 2 つ: 1 つ目を直すと隠れていた 2 つ目が見えるが、 直しを取り消さない
+disp "A38 1 行に落ちる式が 2 つ" $D '**$P_D$** と **$Q_E$** です。' '**$P_{D}$** と **$Q_{E}$** です。'
+disp "A39 日本語の字の直後の、 数字で始まる式" $D '待ち時間は$1/k$です。' '待ち時間は \({1/k}\)です。'
+disp "A40 日本語の字の直後の金額は触らない" $D '約$200/年（月あたり約$17）で、送料は$30です。' ''
+disp "A32 表の外の \\| は二重の縦棒" $D '長さ $\|v\|$ です。' '長さ \(\Vert v\Vert \) です。'
 out="$(jq -n '{session_id:"s", index:0, final:true, delta:"定義: $E_I$"}' | env -u CLAUDE_CODE_ENTRYPOINT CHAT_MATH_DISPLAY_FIX_ANY=1 python3 "$DISP" 2>&1)"
 grep -qF 'E_{I}' <<< "$out" && ok "A12 CHAT_MATH_DISPLAY_FIX_ANY は entrypoint を問わない" || ng "A12" "$out"
 # 行のまとまりをまたぐ code block (対話の端末)
@@ -127,9 +153,9 @@ after="$(grep -c after_own_block "$CHAT_MATH_STATE_DIR/chat-math-events.jsonl" 2
 [ "${after:-0}" -gt "${before:-0}" ] && ok "B10 自分の差し戻しの後に残った式を計器に数える" || ng "B10" "before=$before after=$after"
 t="$TMP/b11.jsonl"; mkt "$t" '本文 (式なし)' "$other" '書き直し: 定義 $E_I$ の件。'
 stop "B11 他の hook の差し戻しの後の返事は判定して止める" 1 "$t" true "DL_NOSYM"
-t="$TMP/b12.jsonl"; mkt "$t" '定義を残す: $E_I$ の件。 積 $xy$ も。'
+t="$TMP/b12.jsonl"; mkt "$t" '定義を残す: $E_I$ の件。 積 $a\*b$ も。'
 mkdir -p "$TMPDIR/chat-math-display-fix" && : > "$TMPDIR/chat-math-display-fix/sess-shown"
-stop "B12 表示の印がある session では直らない式だけで止める" 1 "$t" false 'DL_NOSYM: $xy$' sess-shown
+stop "B12 表示の印がある session では直らない式だけで止める" 1 "$t" false 'DL_BAD_ESC: $a' sess-shown
 t="$TMP/b13.jsonl"; mkt "$t" '定義を残す: $E_I$ の件。'
 stop "B13 表示で全部直る返事でも、 窓で最初の 1 回は止めて直した形を知らせる" 1 "$t" false 'この 1 回だけ' sess-shown
 stop "B13b 同じ窓の 2 回目からは止めない" 0 "$t" false "" sess-shown
