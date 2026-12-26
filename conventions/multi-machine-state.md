@@ -1,5 +1,5 @@
 <!-- doc-meta
-when: 複数マシンで同じ Claude Code setup を運用・audit するとき + 別の機械で開いた session の会話を探すとき・会話記録を機械の間で共有するとき (#transcript-share)
+when: 複数マシンで同じ Claude Code setup を運用・audit するとき + 別の機械で開いた session の会話を探すとき・会話記録を機械の間で共有するとき (#transcript-share) + 同期フォルダや repo に散らばった file の目録を、 何台もの機械で書いて引く仕組みを作るとき (#shared-inventory-tables)
 category: harness-core
 summary: 複数マシンで同じ Claude Code セットアップを使うときの規律 (audit scope 明示・実機検証・idempotent setup.sh)
 -->
@@ -156,6 +156,19 @@ launchd / cron の定期ジョブは **登録したマシンでだけ走る**。
    - **id の先頭 8 字では足りない**。 Codex の thread の id は時刻順の UUID (version 7) で、 先頭の 8 字は約 65 秒ごとにしか変わらない = 同じ頃に起きた別の thread (自動承認の審査の thread など) も `--session <8 字>` に当たる。 Codex の session は 2 つ目の区切りまで (13 字) 渡し、 当たった本数を見る。
    - **打った command は、 自動承認の審査の thread から読める**。 書き出しは道具の呼び出しを持たない (上の 1) が、 審査の thread は、 審査した操作の計画 (command・作業 dir・理由の JSON) と判定 (allow / deny と理由の JSON) を文として持つ = `'Reviewed Codex session id: <完全な id>'` で審査の thread の id を探し、 その thread を `--regex '^\{\s*"command"|^\{"risk_level'` で読む。 審査を経なかった command (sandbox の中で通ったもの) と、 command の出力は出ない。
    - **出力は当たった所の前後 `--context` 字だけ** = 返事の全文を読むなら `--regex '^' --context <大きな数>`。
+
+## <a id="shared-inventory-tables"></a>同期フォルダと repo に散らばった file の目録を、 何台もの機械で書いて引く
+
+「この資料は手元に在るか・どこに・どの版が」 に、 どの機械からも同じに答える表を git の repo に置くときの形。 実装 = [`literature-tables.py`](https://github.com/odakin/ai-collaboration/blob/main/scripts/literature-tables.py)。
+
+1. **所在は、 機械ごとでなく置き場ごとに書く。** 同期フォルダと repo の中は、 どの機械からも同じ場所なので 1 回だけ書く。 機械ごとの file に書くのは、 その機械にしか無い場所だけ。 全部の所在を機械ごとに書くと、 同じ行が台数分に増え、 file を動かした日に機械どうしで食い違い、 止まった機械の行が残る。 「この機械で今開けるか」 (実体か placeholder か) は表に入れず、 引いた機械がその場で見る。
+2. **判定 (これは何か) と所在を別の表にし、 判定は中身の指紋に結ぶ。** 動かしても名を変えても判定が残る。 指紋は、 置き場が file を落とさずに返す hash に揃える (Dropbox = [`dropbox-api-access.md#content-hash-and-changes`](dropbox-api-access.md#content-hash-and-changes))。 注釈を書き込む使い方では中身が変わって指紋も変わる = 同じ場所・同じ頁数のときに前の判定を引き継ぐ決まりを置く。
+3. **数え直しが消すのは、 作り直せる行 (所在) だけにする。** 人や目の判定は作り直せないので、 数え直しの対象から外す。 所在が一度にたくさん消える答え (同期の不調・account の違い・フォルダの移動) は、 移った先を指紋で探してから数え、 それでも多ければ当てずに知らせる。
+4. **表の文字を merge しない。** push が断られたら自分の commit を捨て、 最新を取り直し、 自分の見た事 (足す・変える・消す) を 1 行ずつ当て直して push し直す。 当て方は、 何回やっても同じ結果になる形にする (同じ鍵は 1 行、 食い違いは証拠の強さの順で決める)。 やり直すたびに待ちを伸ばす。 実測 (3 台のふりで、 同じ表に同時に 30 回ずつ書く): 待ちを入れない形では 1 台が競り負け続けて上限で止まり、 待ちを伸ばす形では 3 台とも同じ表に収束した (行の重複 0、 空の commit 0)。 機械ごとに 1 file を書く状態の記録は、 [#fleet-heartbeat](#fleet-heartbeat) の形で運ぶ。
+5. **機械の id は、 走るたびにハードウェアの番号から計算する。** 控えに書いておくと、 移行の道具で home ごと新しい機械に写したときに、 2 台が同じ id を名乗る。
+6. **「見た日」 は、 行でなく機械ごとの見出しに 1 つだけ書き、 動かす間隔を空ける。** 行ごとに毎日書くと、 何も変わらない日にも commit が出る。
+
+表は 1 行 1 件・鍵の順の文字の file にする = 差分が小さく、 道具の無い所でも grep で引ける (実測: 十年分の毎日の小さな変更を積んだ試しで、 1 日の差分は十数行、 履歴は表の大きさの数倍)。
 
 ## 関連
 
