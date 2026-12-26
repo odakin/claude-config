@@ -2744,11 +2744,46 @@ def cmd_list(a) -> int:
     return 0
 
 
-def parent_checks(parent: str, roots, *, parent_agent: str = "codex", request_id: str = "") -> list[dict]:
+def _may_have_asked_codex(parent: str, root: Path, since: float = 0) -> bool:
+    """False = no thread of this board starts with a request from this Claude session to Codex, so there is nothing to roll
+    call. Only each thread's files up to its first request are opened. accepted_children takes a thread by its first
+    request. since (epoch, when the session began) = a thread directory that has not changed after it holds no event of the
+    session and is not opened. The Stop hook asks this at the end of every turn of every window, and almost none of them asked Codex
+    (measured under load: reading the whole board took 8 to 11 seconds of the hook's 15). Whatever cannot be told here
+    (a packed board, an unreadable event, no tracking ref, a thread that has not reached the checkout) = True: the full
+    reading answers."""
+    base = root / "events"
+    if (root / PACKED).is_file() or not base.is_dir():
+        return True
+    seen = set()
+    for project in os.scandir(base):
+        for thread in os.scandir(project.path) if project.is_dir() else ():
+            if not thread.is_dir():
+                continue
+            seen.add(f"{project.name}/{thread.name}")
+            if thread.stat().st_mtime < since:
+                continue
+            for name in sorted(n for n in os.listdir(thread.path) if n.endswith(".json")):
+                event = _event_file(Path(thread.path) / name)
+                if event is None:
+                    return True
+                if event.get("kind") == "request":
+                    if ((event.get("actor") or {}).get("session_id") == parent
+                            and (event.get("assignee") or {}).get("agent") == "codex"):
+                        return True
+                    break
+    newer = subprocess.run(["git", "-C", str(root), "diff", "--relative", "--name-only", "HEAD", "@{u}", "--", "events"],
+                           capture_output=True, text=True, errors="replace")
+    return newer.returncode != 0 or any("/".join(p.split("/")[1:3]) not in seen for p in newer.stdout.splitlines())
+
+
+def parent_checks(parent: str, roots, *, parent_agent: str = "codex", request_id: str = "", since: float = 0) -> list[dict]:
     if not re.fullmatch(NATIVE_ID, parent):
         raise ValueError(f"親の完全な {parent_agent} ID が必要")
     if not roots:
         raise ValueError("同期済み掲示板の root が必要")
+    if parent_agent == "claude" and not any(_may_have_asked_codex(parent, Path(r), since) for r in roots):
+        return []
     threads = board_threads(roots, strict=True)
     host = socket.gethostname()
     if parent_agent == "claude":
@@ -3119,8 +3154,22 @@ def _selftest() -> int:
             g("-C", str(gb), "push", "-q")
             strict = shape(board_threads([gb], strict=True))
             check("厳しい読みも、 追跡 ref と作業木の両方を読む", [x[1] for x in strict] == [["G1", "G2"], ["G3"]])
+            asked, late = lambda sid, since=0: _may_have_asked_codex(sid, gb, since), gb / "events/proj/2026-11-10-g4"
+            check("Codex に頼んでいない親は、 掲示板を全部は読まない", asked("P1") is False)
+            write_thread(gb, late.name, [{"kind": "request", "event_id": "G4", "created_at": "2026-11-10T04:00:00Z",
+                                          "actor": {"agent": "claude", "session_id": "P1"}, "assignee": {"agent": "codex"}}])
+            for a in (("add", "-A"), ("commit", "-qm", "z"), ("push", "-q"), ("reset", "-q", "--hard", "HEAD~1")):
+                g("-C", str(gb), *a)
+            check("作業木に来ていない thread が在れば、 どの親でも全部を読む", not late.is_dir() and asked("P9") is True)
+            g("-C", str(gb), "merge", "-q", "--ff-only", "origin/main")
+            check("Codex に頼んだ親だけ、 全部を読む", asked("P1") is True and asked("P9") is False)
+            check("親が始まる前から動いていない thread は開かない", asked("P1", time.time() + 60) is False)
+            (late / "0.json").write_text("{ not json")
+            check("読めない event が在れば、 全部を読む側に回す", asked("P9") is True)
+            (late / "0.json").unlink()
             g("-C", str(gb), "update-ref", "-d", "refs/remotes/origin/main")
-            check("追跡 ref が無ければ file を読む", [x[1] for x in shape(board_threads([gb]))] == [["G3"]])
+            check("追跡 ref が無ければ、 全部を読む側に回す", asked("P9") is True)
+            check("追跡 ref が無ければ file を読む", [x[1] for x in shape(board_threads([gb]))] == [["G3"], ["G4"]])
         finally:
             board_transport.PACK_FROM = pack_from
             sys.path.remove(str(engine.parent))

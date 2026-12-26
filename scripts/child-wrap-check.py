@@ -1631,11 +1631,14 @@ def _compact(iso: str) -> str:
 
 
 def load_board(roots: list[str], since: str = "") -> list[dict]:
+    """The boards' events, with since only those written after it. A thread directory that has not changed since then holds
+    none of them and is not listed: this runs in a Stop hook, and listing every file of a large board took a second there."""
     prefix, out = _compact(since) if since else "", []
+    floor = calendar.timegm(time.strptime(since[:19], "%Y-%m-%dT%H:%M:%S")) if prefix else 0
     for root in roots:
-        for p in glob.glob(os.path.join(root, "events", "*", "*", "*.json")):
-            if prefix and os.path.basename(p)[:16] < prefix:
-                continue
+        files = [os.path.join(d, n) for d in glob.glob(os.path.join(root, "events", "*", "*", ""))
+                 if os.path.getmtime(d) >= floor for n in os.listdir(d) if n.endswith(".json") and n[:16] >= prefix]
+        for p in files:
             try:
                 with open(p, encoding="utf-8") as fh:
                     d = json.load(fh)
@@ -2060,6 +2063,18 @@ def _codex_close():
     return close
 
 
+def _began(cli: str) -> float:
+    """When the session's transcript begins (epoch), 0 = unknown. Not the app record's time: a record can be newer than
+    the conversation it shows."""
+    path = sm.transcript_path(cli)
+    try:
+        with open(path or "", encoding="utf-8", errors="replace") as fh:
+            m = re.search(r'"timestamp"\s*:\s*"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)', fh.read(1 << 18))
+    except OSError:
+        return 0
+    return float(calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S"))) if m else 0
+
+
 def codex_children(parent: dict, roots: list[str], request_id: str = "") -> list[dict]:
     """Join the existing Codex check to the Claude parent's roll call, without taking action."""
     if not roots or not parent.get("cli_id"):
@@ -2067,7 +2082,8 @@ def codex_children(parent: dict, roots: list[str], request_id: str = "") -> list
     try:
         close = _codex_close()
         children = close.parent_checks(parent["cli_id"], [Path(r) for r in roots],
-                                       parent_agent="claude", request_id=request_id)
+                                       parent_agent="claude", request_id=request_id,
+                                       since=max(0, _began(parent["cli_id"]) - 86400))
     except (OSError, RuntimeError, TimeoutError, ValueError) as exc:
         return [{"product": "codex", "state": "unverified", "steps": [f"Codex 子の照合不能: {exc}"]}]
     rows = []
