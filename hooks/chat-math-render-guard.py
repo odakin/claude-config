@@ -505,7 +505,7 @@ def find_dollar_close(text: str, open_at: int):
     if a is None or a in " \n$" or (open_at > 0 and text[open_at - 1] == "$"):
         return ("NONE", "DL_OPEN")
     digit = a.isdigit()
-    if digit and open_at > 0 and (text[open_at - 1].isalnum()):
+    if digit and open_at > 0 and text[open_at - 1].isascii() and text[open_at - 1].isalnum():     # 日本語の字の直後は開きになる (20.3155.1 の部品で確かめた)
         return ("NONE", "DL_OPEN")
     if not digit and _sheet_ref_blocks(text, open_at):
         return ("NONE", "DL_SHEET")
@@ -556,7 +556,7 @@ def bracket_line_drawn(line: str) -> bool:
 
 HINT = {
     "BS_PREV": "`\\(` の直前に半角空白を 1 つ入れる (読点・句点・括弧・日本語の直後は不可)",
-    "BS_NOSYM": "中身に記号が無い (`\\,` `\\{` は数えない): 添字は `{}` を付ける (`\\(E_{I}\\)`)、 1 文字と `x\\,y` は `$…$`、 `K(t)` 形・数は地の文の文字",
+    "BS_NOSYM": "中身に記号が無い (`\\,` `\\{` は数えない): 添字は `{}` を付ける (`\\(E_{I}\\)`)、 1 文字と `x\\,y` は `$…$`、 `1/b` `K(t)` は丸ごと `{}` で包む (`\\({1/b}\\)`)、 数は地の文の文字",
     "BS_FLAG": "空白の後の `-x` は CLI の flag と見なされる: `{-}x` と書くか `\\英字` を中に入れる",
     "BS_BAD_ESC": "中身に `$`・backtick・`\\(`・`\\|` `\\.` `\\+` `\\*` `\\?` `\\数字` を入れない (ノルムは `\\lVert v\\rVert`)",
     "BS_LONG": "中身が 200 文字超: 分けるか `$$…$$` に出す",
@@ -580,7 +580,7 @@ HINT = {
     "DL_UNBAL": "括弧・`{}`・`|` が釣り合わない: `\\(…\\)` にするか閉じる",
     "DL_BRACE": "`{` で始まる中身は不可: `\\(…\\)` にする",
     "DL_PAREN": "`(` で始まる中身は数式か `\\英字`/`^` 持ちに限る: `\\(…\\)` にする",
-    "DL_NOSYM": "記号が無い (`$P_D$` `$E_I$` `$[0,1]$` `$xy$`): 添字は `{}` を付ける (`$E_{I}$`)、 数・区間は地の文 (`\\(…\\)` にしても記号が無ければ同じく落ちる)",
+    "DL_NOSYM": "記号が無い (`$P_D$` `$E_I$` `$[0,1]$` `$xy$`): 添字は `{}` を付ける (`$E_{I}$`)、 `1/b` `xy` `[0,1]` は `\\(…\\)` に入れて丸ごと `{}` で包む (`\\({1/b}\\)`。 包まない `\\(1/b\\)` は落ちる)、 数は地の文",
     "DL_PROSE": "`{}` の外に英字 4 連続・CJK・`%` がある: `\\(…\\)` にするか `\\mathrm{…}` で包む",
     "TABLE_PIPE": "表のセルの区切りにくっついた数式の中に `|` がある (ファイル欄ではセルの区切りに取られる): 式の前後に半角空白を入れ、 縦棒は `\\mid` か `\\vert`",
     "UNKNOWN_CMD": "アプリが知らない命令は、 名前がそのまま字で出る: 原稿の独自の命令は標準の命令に開く "
@@ -831,7 +831,7 @@ def _looks_like_math_open(text: str, u: int, hi: int) -> bool:
 # ---- 数式でない `$` (金額・shell の変数・地の文の `$$`・書き方の言及) --------------------------------
 # 本体の guard に落ちて生の `$` のまま出るのが書き手の意図なので、 報告もせず (Stop)、 書き換えもしない (表示)。
 
-CURRENCY_HEAD = re.compile(r"\$\d[\d.,]*(?:[kKmMbB]n?)?(?=/\$|/\s|\s+(?:[^\W\d_]{2}|[^\x00-\x7f])|\s*[(（]|[^\x00-\x7f]|[、。,;:)）]|\s*$)")
+CURRENCY_HEAD = re.compile(r"\$\d[\d.,]*(?:[kKmMbB]n?)?(?=/\$|/\s|/[^\x00-\x7f]|\s+(?:[^\W\d_]{2}|[^\x00-\x7f])|\s*[(（]|[^\x00-\x7f]|[、。,;:)）]|\s*$)")
 # 数の後ろに付けた `$` (`40$ to 25$`。 英語の原文の引用に出る): 直前が数字で、 直後が空白・句読点・閉じ括弧・行末
 CURRENCY_TAIL_NEXT = set("、。,;:)）」』\"'")
 SHELL_UPPER = re.compile(r"[A-Z_][A-Z0-9_]+")
@@ -840,7 +840,7 @@ ELLIPSIS_BODY = {"…", "...", "⋯", "……"}
 
 def _non_math_dollar(text: str, u: int, hi: int, close=None) -> bool:
     """位置 u の `$` が数式として書かれていないか。
-    - 金額: `$4/$20` `$10/$50 で` `$5 dollars` `$30 と` `$12 (送料込み)` (数の後が `/$`・`/`+空白・空白+語・括弧・日本語・
+    - 金額: `$4/$20` `$10/$50 で` `$5 dollars` `$5/月` `$30 と` `$12 (送料込み)` (数の後が `/$`・`/`+空白か日本語の字・空白+語・括弧・日本語・
       句読点・行末)。 数の後ろに付けた `$` (`40$ to 25$`) も金額 (直前が数字で、 直後が空白・句読点・閉じ括弧・行末)。
       `$46.0$` `$30$` (閉じの `$` が続く) は数式として書いた数 = 金額にしない
       (実測: 括弧が続く金額が同じ行の後ろの `$` と組になり、 数の後ろに付けた `$` の開きが空白の前に置かれ、
@@ -874,13 +874,14 @@ def _non_math_dollar(text: str, u: int, hi: int, close=None) -> bool:
 
 # ---- 表示で直す書き換え (MessageDisplay の chat-math-display-fix.py と、 Stop の「直した形」 の案内が使う) ------
 # 意味を変えない書き換えだけ: 区切りの付け替え (`$…$` → 直前に空白の `\(…\)`)・1 文字の添字と上付きに `{}`・
-# `\(` の前の空白・`\[…\]` を `$$…$$`・数だけの式を地の文へ。 直した行を同じ判定式に通し、
-# 落ちる式の数が減るときだけ採る。 直せない式と数式でない `$` は触らない。
+# `\(` の前の空白・`\[…\]` を `$$…$$`・数だけの式を地の文へ・記号の無い式 (`1/b`) を丸ごと `{}` で包む・
+# `\|` を同じ字の命令へ。 直した行を同じ判定式に通し、
+# 良くなるとき (`_progress`) だけ採る。 直せない式と数式でない `$` は触らない。
 
 NUMBER_ONLY = re.compile(r"-?\d+(?:[.,]\d+)*")
 SCRIPT_ONE = re.compile(r"(?<!\\)([_^])([A-Za-z0-9])")
 FIXABLE = {"DL_LONG", "DL_NOSYM", "DL_SPACE", "DL_OPEN", "DL_NEXT", "DL_PREV", "DD_INLINE", "DL_PROSE", "DL_PAREN", "DL_BRACE", "DL_TAIL",
-           "DL_UNBAL", "BS_PREV", "BS_NOSYM", "BS_FLAG", "BRACKET", "CODE_SPAN"}
+           "DL_UNBAL", "DL_BAD_ESC", "DL_DIGIT", "DL_MD", "DL_CODE", "BS_PREV", "BS_NOSYM", "BS_BAD_ESC", "BS_FLAG", "BRACKET", "CODE_SPAN"}
 MATHY = re.compile(r"[\\^_]")
 
 
@@ -890,14 +891,56 @@ def brace_scripts(body: str) -> str:
     return SCRIPT_ONE.sub(r"\1{\2}", body)
 
 
+WRAP_NOT = re.compile(r"[A-Za-z]{4,}|[A-Z]{3,}")
+
+
+def wrap_plain(body: str):
+    """記号の無い式 (`1/b` `ee` `[0,1]`) を丸ごと `{}` で包んだ中身。 `\\(…\\)` に入れると記号の条件を満たし、 組まれ方は同じ
+    (アプリ 20.3155.1 の返事の部品に 27 の形を描かせて確かめた)。 数式か決められない中身は None = 日本語の字・英字 4 連続 (語)・
+    大文字 3 連続 (shell の変数)・釣り合わない `{}`。"""
+    bare = COMMAND.sub(" ", body)
+    if not body or WRAP_NOT.search(bare) or any(_is_cjk(c) or c in "、。，．・「」（）！？" for c in bare):
+        return None
+    if bare.count("{") != bare.count("}"):
+        return None
+    return "{" + body + "}"
+
+
+def pipe_commands(body: str, table: bool) -> str:
+    """`\\|` を同じ字の命令に替える: 表の行では Markdown の `\\|` = 縦棒 1 本 = `\\vert`、 表の外では TeX の `\\|` = 二重の縦棒 = `\\Vert`。"""
+    return re.sub(r"(?<!\\)\\\|", lambda m: "\\vert " if table else "\\Vert ", body)
+
+
 def _line_findings(line: str) -> list[dict]:
     """書き換えの前後で数える、 描かれない式。 字のまま出る命令 (`TEX_CODES`) は入れない: 長い `$…$` を `\\(…\\)` にすると、 描かれた式の中の
     知らない命令がそこで初めて見つかり、 数が減らないとして直しを取り消してしまう。"""
     return [f for f in scan(line) if f.get("line") != 0 and f["code"] not in TEX_CODES]
 
 
-def _fix_candidates(line: str, f: dict):
-    """(開始, 終了, [置き換えの候補]) か None。"""
+SPOT = "\0"
+
+
+def _marks_before(line: str, pos: int) -> str:
+    """pos のすぐ前の、 同じ強調の記号の並び (`**` `*` `__` `~~`)。 `\\*` (字の `*`) は記号に数えない。"""
+    if pos == 0 or line[pos - 1] not in ZT_MARKERS:
+        return ""
+    k = pos
+    while k > 0 and line[k - 1] == line[pos - 1]:
+        k -= 1
+    return "" if k > 0 and line[k - 1] == "\\" else line[k:pos]
+
+
+def _space_before(line: str, pos: int) -> str:
+    """`\\(` を pos に置くとき、 前に足すもの: 要らなければ空、 強調の記号のすぐ後なら SPOT、 ほかは空白。"""
+    if pos == 0 or line[pos - 1] in HT_BEFORE_BS:
+        return ""
+    return SPOT if _marks_before(line, pos) else " "
+
+
+def _raw_candidates(line: str, f: dict, chained: bool = False):
+    """(開始, 終了, [置き換えの候補]) か None。 すぐ前が強調の記号 (`**` など) の `\\(…\\)` の候補は、 空白の要る所に SPOT を置いて返す
+    (空白をどこに置くかは `_fix_candidates` が決める)。 chained = 同じ行の前の方に直せなかった式がある: その `$` の相手がずれて、 式と式の間の
+    文を式と読んでいることがあるので、 `$…$` の中身を丸ごと式にする候補 (`wrap_plain`) を出さない。"""
     code, at, span = f["code"], f.get("at", -1), f["span"]
     if code == "CODE_SPAN":
         # backtick を外すのは、 中身が空白で始まる形 (規則の例 ` \( … \)` を写した形) だけ。 他の code は書き手の意図が読めない
@@ -906,28 +949,29 @@ def _fix_candidates(line: str, f: dict):
         m = code_span_math(span.strip("`"))
         if not m:
             return None
-        sp = "" if at == 0 or line[at - 1] in HT_BEFORE_BS else " "
-        return at, at + len(span), [sp + m[0]]
+        return at, at + len(span), [_space_before(line, at) + m[0]]
     if at < 0 or line[at:at + 1] not in ("$", "\\"):
         return None
-
-    def space_before(pos: int) -> str:
-        return "" if pos == 0 or line[pos - 1] in HT_BEFORE_BS else " "
 
     if code.startswith("BS_"):
         if not (span.startswith("\\(") and span.endswith("\\)")):
             return None
         body = span[2:-2]
         core = body.strip()
-        sp = space_before(at)
+        sp = _space_before(line, at)
         b2 = brace_scripts(body)
         if code == "BS_FLAG":
             b2 = re.sub(r"(^|\s)-", r"\1{-}", b2)
         cands = []
         if NUMBER_ONLY.fullmatch(core):
             cands.append(core)
+        if code == "BS_BAD_ESC":
+            return at, at + len(span), [sp + "\\(" + pipe_commands(b2, _is_table_row(line)) + "\\)"]
         cands += [sp + "\\(" + b2 + "\\)", sp + "\\(" + body + "\\)", "$" + brace_scripts(core) + "$",
                   "$" + re.sub(r",(?=\S)", ", ", brace_scripts(core)) + "$"]
+        wrapped = wrap_plain(core) if code == "BS_NOSYM" else None
+        if wrapped:
+            cands.append(sp + "\\(" + wrapped + "\\)")
         return at, at + len(span), cands
     if code == "BRACKET":
         if not span.endswith("\\]"):
@@ -935,10 +979,10 @@ def _fix_candidates(line: str, f: dict):
         body = span[2:-2].strip()
         if line.strip() == span.strip():
             return at, at + len(span), ["$$" + body + "$$"]
-        return at, at + len(span), [space_before(at) + "\\(" + body + "\\)"]
+        return at, at + len(span), [_space_before(line, at) + "\\(" + body + "\\)"]
     if code == "DD_INLINE":
         body = span[2:-2].strip()
-        return at, at + len(span), [space_before(at) + "\\(" + brace_scripts(body) + "\\)", "$" + brace_scripts(body) + "$"]
+        return at, at + len(span), [_space_before(line, at) + "\\(" + brace_scripts(body) + "\\)", "$" + brace_scripts(body) + "$"]
     if code == "DL_PREV":
         # 引用符の中の式は、 引用符の外側の字も条件に入る = 中身を `\\(…\\)` に替えても引用符がすぐ前に在って落ちるので触らない
         if at > 0 and line[at - 1] in "\"'":
@@ -946,6 +990,9 @@ def _fix_candidates(line: str, f: dict):
         return at, at, [" "]
     if not code.startswith("DL_"):
         return None
+    if code == "DL_DIGIT":          # 数と単位 (`$2\,$s`): 末尾の `\,` で閉じの `$` が認められない。 数と空きだけなので、 相手の `$` は決まる
+        m = re.match(r"\$(-?\d[\d.]*\\[,;:])\$", line[at:])
+        return (at, at + m.end(), [_space_before(line, at) + "\\({" + m.group(1) + "}\\)"]) if m else None
     closed = len(span) >= 2 and span.startswith("$") and span.endswith("$") and code not in ("DL_OPEN", "DL_NEXT")
     if closed:
         start, end, body = at, at + len(span), span[1:-1]
@@ -956,17 +1003,57 @@ def _fix_candidates(line: str, f: dict):
         if code == "DL_NEXT":
             return close + 1, close + 1, [" "]
         start, end, body = at, close + 1, line[at + 1:close]
-    if code in ("DL_TAIL", "DL_UNBAL") and not MATHY.search(body):
+    if code in ("DL_TAIL", "DL_UNBAL", "DL_MD", "DL_CODE") and not MATHY.search(body):
+        return None
+    if code in ("DL_MD", "DL_CODE") and (chained or any(_is_cjk(c) for c in body)):
         return None
     core = body.strip()
     b2 = brace_scripts(core)
     cands = []
     if NUMBER_ONLY.fullmatch(core):
         cands.append(core)
-    cands += ["$" + b2 + "$", "$" + re.sub(r",(?=\S)", ", ", b2) + "$", space_before(start) + "\\(" + b2 + "\\)"]
+    if code == "DL_BAD_ESC":
+        b2 = pipe_commands(b2, _is_table_row(line))
+    cands += ["$" + b2 + "$", "$" + re.sub(r",(?=\S)", ", ", b2) + "$", _space_before(line, start) + "\\(" + b2 + "\\)"]
+    wrapped = wrap_plain(core) if closed and not chained and code in ("DL_NOSYM", "DL_PAREN") else None
+    if wrapped:
+        cands.append(_space_before(line, start) + "\\(" + wrapped + "\\)")
     if code == "DL_LONG":           # `$…$` の長さの条件は版で変わった = 長い式は、 どの版でも描かれる `\(…\)` を先に試す
         cands = cands[::-1]
     return start, end, cands
+
+
+def _fix_candidates(line: str, f: dict, chained: bool = False):
+    """`_raw_candidates` の SPOT を、 強調を壊さない空白の置き方に開く。 開きの `**` のすぐ後に空白を置くと、 Markdown が太字と読まず
+    `**` の字が画面に出る (実測)。 順に試す: 空白なし (`**` の前が空白か行頭なら描かれる) → 開きの記号の前に空白 → 記号の後に空白
+    (閉じの `**` の後の式は、 これで描かれる)。"""
+    cand = _raw_candidates(line, f, chained)
+    if not cand or not any(o.startswith(SPOT) for o in cand[2]):
+        return cand
+    start, end, options = cand
+    k = start - len(_marks_before(line, start))
+    marks = line[k:start]
+    leads = [marks]
+    earlier = [m for m in re.findall(r"\*+|_+|~+", line[:k]) if m == marks]
+    if len(earlier) % 2 == 0 and k > 0:
+        leads.append(" " + marks)
+    leads.append(marks + " ")
+    out = []
+    for o in options:
+        out += [lead + o[1:] for lead in leads] if o.startswith(SPOT) else [marks + o]
+    return k, end, out
+
+
+def _progress(cur: list[dict], new: list[dict], f: dict, old_piece: str, piece: str, end: int) -> bool:
+    """置き換えで良くなったか。 落ちる式の数が減るか、 数が同じでも、 置き換えた所までの数が減る (= 落ちた式の `$` が後ろの式と組になって
+    隠れていた式が、 正しい組に戻って見えた。 1 行に落ちる式が 2 つある形)。 `$` の数の偶奇が変わる置き換えは、 後ろの組をずらすので数だけで見る。"""
+    if len(new) < len(cur):
+        return True
+    if (old_piece.count("$") - piece.count("$")) % 2:
+        return False
+    limit = max(end, f.get("at", 0) + 1)
+    moved = limit + len(piece) - len(old_piece)
+    return sum(x.get("at", 0) < moved for x in new) < sum(x.get("at", 0) < limit for x in cur)
 
 
 def fix_line(line: str):
@@ -978,13 +1065,16 @@ def fix_line(line: str):
         if not todo:
             break
         f = todo[0]
-        cand = _fix_candidates(line, f) if f["code"] in FIXABLE else None
+        cand = _fix_candidates(line, f, chained=bool(unfixed)) if f["code"] in FIXABLE else None
         if cand:
             s, e, options = cand
             for new_piece in options:
                 new_line = line[:s] + new_piece + line[e:]
-                if len(_line_findings(new_line)) < len(cur):
-                    fixes.append({"code": f["code"], "old": line[s:e], "new": new_piece, "span": f["span"]})
+                if _progress(cur, _line_findings(new_line), f, line[s:e], new_piece, e):
+                    old = line[s:e]
+                    if old[:1] in ZT_MARKERS:           # 強調の記号ごと置き換えた: 案内には式だけを出す
+                        old, new_piece = old.lstrip("*_~"), new_piece.lstrip(" *_~")
+                    fixes.append({"code": f["code"], "old": old, "new": new_piece, "span": f["span"]})
                     line = new_line
                     break
             else:
@@ -1188,7 +1278,7 @@ MD_HINT = {
 
 def md_suggestion(line: str, f: dict):
     """md の直した形 (どの画面でも描ける `$…$` に収まるときだけ)。 無ければ None。"""
-    cand = _fix_candidates(line, f)
+    cand = _raw_candidates(line, f)
     span = f["span"]
     body = span[2:-2] if span.startswith(("\\(", "$$", "\\[")) else span[1:-1]
     options = list(cand[2]) if cand else []
