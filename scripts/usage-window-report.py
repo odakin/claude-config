@@ -12,8 +12,9 @@ scripts/workflow-run-stats.py、 起動の前の見積もりは scripts/workflow
   ので、 最初の時刻に揃える = 境の差はその 1 応答分)。 model が `<synthetic>` の行は数えない。
   subagent の記録 (path に subagents/ を含む) は、 親の session id で数え、 本体 (main) か subagent (sub) かを印にする。
 
-重み (入力換算): input × 1 + cache 書き込み × 1.25 + cache 読み × 0.1 + output × 5 (Claude の定価の比。 workflow-run-stats.py と
-  同じ。 `--weights` で替える)。 ⚠️ Anthropic が使用枠をどう数えるかは公開されていない = 割合は目安。
+重み (入力換算): 応答ごとに、 その model の定価の比で足す (表と確認日 = scripts/lib/token_prices.py、 workflow-run-stats.py と同じ。
+  cache の書き込みは 5 分と 1 時間で比が違う。 表に無い model は標準の比で数えて、 そう出す。 `--weights` で全 model を 1 つの比に替える)。
+  ⚠️ Anthropic が使用枠をどう数えるかは公開されていない = 割合は目安。 model をまたぐ合計は、 単位の違う数の足し算。
 
 出すもの:
   既定 (時間帯)   設定フォルダ × model の合計、 `--model` に当たる model の session ごとの順位 (割合・最初と最後の時刻・main/sub)、
@@ -39,8 +40,7 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 import time_bound as _tb  # noqa: E402
-
-WEIGHTS = (1.0, 1.25, 0.1, 5.0)   # input, cache write, cache read, output
+import token_prices as _tp  # noqa: E402
 
 
 def default_config_dirs() -> list[str]:
@@ -50,7 +50,7 @@ def default_config_dirs() -> list[str]:
 
 
 def usage_rows(path: str):
-    """{message id: (model, timestamp, session id, (in, cache write, cache read, out))} for one transcript file."""
+    """{message id: (model, timestamp, session id, the five counts of token_prices.KINDS)} for one transcript file."""
     seen = {}
     try:
         fh = open(path, encoding="utf-8", errors="replace")
@@ -74,26 +74,36 @@ def usage_rows(path: str):
             ts = str(d.get("timestamp") or "")
             if key in seen and seen[key][1] <= ts:
                 continue
-            seen[key] = (model, ts, str(d.get("sessionId") or ""),
-                         tuple(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens",
-                                                             "cache_read_input_tokens", "output_tokens")))
+            seen[key] = (model, ts, str(d.get("sessionId") or ""), _tp.tokens(u))
     return seen
 
 
-def weight(v, weights=WEIGHTS) -> float:
-    return sum(v[i] * weights[i] for i in range(4)) / 1e6
+class Sum:
+    """Token counts of some responses, how many there were, and their weight in millions of input tokens."""
+
+    def __init__(self):
+        self.inp = self.write = self.read = self.out = self.n = 0
+        self.w = 0.0
+        self.project = self.first = self.last = ""
+        self.kinds: set = set()
+        self.files = 0
+        self.models: collections.Counter = collections.Counter()
+
+    def add(self, model, v, weights=None, ts=""):
+        self.inp += v[0]
+        self.write += v[1] + v[2]
+        self.read += v[3]
+        self.out += v[4]
+        self.n += 1
+        self.w += _tp.weight(model, v, weights) / 1e6
+        self.models[model] += 1
+        if ts:
+            self.first = min(self.first or ts, ts)
+            self.last = max(self.last or ts, ts)
 
 
-def _add(acc: list, v) -> None:
-    for i in range(4):
-        acc[i] += v[i]
-    acc[4] += 1
-
-
-def window_report(dirs, since, until, model_sub, weights=WEIGHTS):
-    by_model = collections.defaultdict(lambda: [0, 0, 0, 0, 0])
-    by_sess = collections.defaultdict(lambda: [0, 0, 0, 0, 0, "", "", "", set()])
-    by_hour = collections.defaultdict(lambda: [0, 0, 0, 0, 0])
+def window_report(dirs, since, until, model_sub, weights=None):
+    by_model, by_sess, by_hour = (collections.defaultdict(Sum) for _ in range(3))
     for root in dirs:
         rows = {}
         for f in glob.glob(os.path.join(root, "projects", "**", "*.jsonl"), recursive=True):
@@ -105,16 +115,14 @@ def window_report(dirs, since, until, model_sub, weights=WEIGHTS):
         for (model, ts, sid, v), rel, sub in rows.values():
             if _tb.head(ts, since) < since or (until and _tb.head(ts, until) >= until):
                 continue
-            _add(by_model[(os.path.basename(root), model)], v)
+            by_model[(os.path.basename(root), model)].add(model, v, weights)
             if model_sub and model_sub not in model:
                 continue
             s = by_sess[(os.path.basename(root), sid)]
-            _add(s, v)
-            s[5] = rel.split(os.sep)[0]
-            s[6] = min(s[6] or ts, ts)
-            s[7] = max(s[7] or ts, ts)
-            s[8].add("sub" if sub else "main")
-            _add(by_hour[ts[:13]], v)
+            s.add(model, v, weights, ts)
+            s.project = rel.split(os.sep)[0]
+            s.kinds.add("sub" if sub else "main")
+            by_hour[ts[:13]].add(model, v, weights)
     return by_model, by_sess, by_hour
 
 
@@ -125,25 +133,20 @@ def find_session_dir(dirs, prefix):
     return hits
 
 
-def session_report(d: str, weights=WEIGHTS):
+def session_report(d: str, weights=None):
     """Main transcript by model; subagents grouped by workflow run (or plain Agent)."""
-    main = collections.defaultdict(lambda: [0, 0, 0, 0, 0])
+    main, groups = collections.defaultdict(Sum), collections.defaultdict(Sum)
     for model, _ts, _sid, v in usage_rows(d + ".jsonl").values():
-        _add(main[model], v)
-    groups = collections.defaultdict(lambda: [0, 0, 0, 0, 0, 0, collections.Counter(), "", ""])
+        main[model].add(model, v, weights)
     base = os.path.join(d, "subagents")
     for f in glob.glob(os.path.join(base, "**", "*.jsonl"), recursive=True):
         parts = os.path.relpath(f, base).split(os.sep)
         if not parts[-1].startswith("agent-"):   # the run's journal.jsonl is not an agent
             continue
         g = parts[1] if parts[0] == "workflows" and len(parts) > 2 else ("(plain Agent)" if len(parts) == 1 else parts[0])
-        G = groups[g]
-        G[5] += 1
+        groups[g].files += 1
         for model, ts, _sid, v in usage_rows(f).values():
-            _add(G, v)
-            G[6][model] += 1
-            G[7] = min(G[7] or ts, ts)
-            G[8] = max(G[8] or ts, ts)
+            groups[g].add(model, v, weights, ts)
     meta = {}
     for f in glob.glob(os.path.join(d, "workflows", "wf_*.json")):
         try:
@@ -166,12 +169,16 @@ def main(argv=None) -> int:
     ap.add_argument("--session", help="session id の先頭 = その session の内訳")
     ap.add_argument("--config-dir", action="append", help="読む設定フォルダ (繰り返し可)")
     ap.add_argument("--top", type=int, default=40)
-    ap.add_argument("--weights", help="input,cache_write,cache_read,output (既定 1,1.25,0.1,5)")
+    ap.add_argument("--weights", help="全 model に使う比 = input,cache_write,cache_read,output (既定 = model ごとの料金表の比)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
-    weights = tuple(float(x) for x in a.weights.split(",")) if a.weights else WEIGHTS
+    try:
+        weights = _tp.parse_override(a.weights)
+    except ValueError as e:
+        ap.error(f"--weights: {e}")
+    basis = f"比 = --weights {a.weights}" if weights else _tp.source_line()
     dirs = [os.path.expanduser(x) for x in a.config_dir] if a.config_dir else default_config_dirs()
     if a.session:
         hits = find_session_dir(dirs, a.session)
@@ -181,33 +188,43 @@ def main(argv=None) -> int:
         main_, groups, meta = session_report(hits[0], weights)
         print(f"== {hits[0]}\n== 本体")
         for k, v in main_.items():
-            print(f"  {k:24s} msgs={v[4]:5d} cw={v[1]/1e6:6.2f}M cr={v[2]/1e6:7.2f}M out={v[3]/1e6:5.2f}M w={weight(v, weights):6.2f}")
-        tot = sum(weight(v, weights) for v in groups.values()) or 1
+            print(f"  {k:24s} msgs={v.n:5d} cw={v.write/1e6:6.2f}M cr={v.read/1e6:7.2f}M out={v.out/1e6:5.2f}M w={v.w:6.2f}")
+        tot = sum(v.w for v in groups.values()) or 1
         print("== subagent (Workflow の run ごと、 重みの順)")
-        for g, v in sorted(groups.items(), key=lambda kv: -weight(kv[1], weights)):
+        for g, v in sorted(groups.items(), key=lambda kv: -kv[1].w):
             name, n, st, mins = meta.get(g, ("", "", "", ""))
-            models = ",".join(f"{k.replace('claude-', '')}:{c}" for k, c in v[6].most_common())
-            print(f"{weight(v, weights):7.2f} ({100*weight(v, weights)/tot:4.1f}%) {g:18s} {str(name)[:38]:38s} agents={v[5]:3d}/{n} "
-                  f"{st} {mins}min msgs={v[4]:4d} out={v[3]/1e6:4.2f}M cw={v[1]/1e6:5.2f}M {v[7][5:16]}->{v[8][5:16]} [{models}]")
+            models = ",".join(f"{k.replace('claude-', '')}:{c}" for k, c in v.models.most_common())
+            print(f"{v.w:7.2f} ({100*v.w/tot:4.1f}%) {g:18s} {str(name)[:38]:38s} agents={v.files:3d}/{n} "
+                  f"{st} {mins}min msgs={v.n:4d} out={v.out/1e6:4.2f}M cw={v.write/1e6:5.2f}M {v.first[5:16]}->{v.last[5:16]} [{models}]")
         print("total subagent w =", round(tot, 2))
+        _print_basis(basis, weights, set(main_) | {m for v in groups.values() for m in v.models})
         return 0
     if not a.since:
         ap.error("--since か --session が要る")
     by_model, by_sess, by_hour = window_report(dirs, a.since, a.until, a.model, weights)
     print(f"== 設定フォルダ × model  since {a.since} until {a.until or '(now)'}  (読んだ設定フォルダ: {', '.join(dirs)})")
-    for k, v in sorted(by_model.items(), key=lambda kv: -weight(kv[1], weights)):
-        print(f"{k[0]:16s} {k[1]:26s} msgs={v[4]:6d} in={v[0]/1e6:6.2f}M cw={v[1]/1e6:6.2f}M cr={v[2]/1e6:8.2f}M "
-              f"out={v[3]/1e6:5.2f}M  w={weight(v, weights):7.2f}")
-    tot = sum(weight(v, weights) for v in by_sess.values()) or 1
+    for k, v in sorted(by_model.items(), key=lambda kv: -kv[1].w):
+        print(f"{k[0]:16s} {k[1]:26s} msgs={v.n:6d} in={v.inp/1e6:6.2f}M cw={v.write/1e6:6.2f}M cr={v.read/1e6:8.2f}M "
+              f"out={v.out/1e6:5.2f}M  w={v.w:7.2f}")
+    tot = sum(v.w for v in by_sess.values()) or 1
     print(f"\n== session ごと (model ~ {a.model or '*'}、 重みの順)、 合計 w = {round(tot, 2)}")
-    for k, v in sorted(by_sess.items(), key=lambda kv: -weight(kv[1], weights))[:a.top]:
-        print(f"{weight(v, weights):7.2f} ({100*weight(v, weights)/tot:5.1f}%) {k[0]:15s} {k[1][:8]} {v[5][:42]:42s} msgs={v[4]:5d} "
-              f"out={v[3]/1e6:5.2f}M cr={v[2]/1e6:7.2f}M cw={v[1]/1e6:5.2f}M {v[6][5:16]}->{v[7][5:16]} {','.join(sorted(v[8]))}")
+    for k, v in sorted(by_sess.items(), key=lambda kv: -kv[1].w)[:a.top]:
+        print(f"{v.w:7.2f} ({100*v.w/tot:5.1f}%) {k[0]:15s} {k[1][:8]} {v.project[:42]:42s} msgs={v.n:5d} "
+              f"out={v.out/1e6:5.2f}M cr={v.read/1e6:7.2f}M cw={v.write/1e6:5.2f}M {v.first[5:16]}->{v.last[5:16]} {','.join(sorted(v.kinds))}")
     print(f"\n== 1 時間ごと (UTC、 model ~ {a.model or '*'})")
     for k in sorted(by_hour):
         v = by_hour[k]
-        print(f"{k}  w={weight(v, weights):6.2f} msgs={v[4]:5d} out={v[3]/1e6:5.2f}M")
+        print(f"{k}  w={v.w:6.2f} msgs={v.n:5d} out={v.out/1e6:5.2f}M")
+    _print_basis(basis, weights, {k[1] for k in by_model})
     return 0
+
+
+def _print_basis(basis: str, weights, models) -> None:
+    """The last lines: where the ratios come from, and the models the price table does not have."""
+    print("\n" + basis)
+    miss = "" if weights else _tp.unknown_line(models)
+    if miss:
+        print(miss)
 
 
 def selftest() -> int:
@@ -229,12 +246,12 @@ def selftest() -> int:
         os.makedirs(os.path.join(proj, "s1", "workflows"))
         with open(os.path.join(proj, "s1.jsonl"), "w") as fh:
             # the same message id on two lines (two content blocks) counts once
-            fh.write(line("m1", "claude-fable-5", "2026-01-01T10:00:00Z", "s1", (0, 1_000_000, 0, 0)) + "\n")
-            fh.write(line("m1", "claude-fable-5", "2026-01-01T10:00:00Z", "s1", (0, 1_000_000, 0, 0)) + "\n")
+            fh.write(line("m1", "claude-fable-5-2", "2026-01-01T10:00:00Z", "s1", (0, 1_000_000, 0, 0)) + "\n")
+            fh.write(line("m1", "claude-fable-5-2", "2026-01-01T10:00:00Z", "s1", (0, 1_000_000, 0, 0)) + "\n")
             fh.write(line("m2", "<synthetic>", "2026-01-01T10:00:01Z", "s1", (9, 9, 9, 9)) + "\n")
             fh.write(line("m3", "claude-opus-5", "2026-01-01T08:00:00Z", "s1", (1_000_000, 0, 0, 0)) + "\n")
         with open(os.path.join(proj, "s1", "subagents", "workflows", "wf_a", "agent-x.jsonl"), "w") as fh:
-            fh.write(line("m4", "claude-fable-5", "2026-01-01T11:00:00Z", "s1", (0, 0, 10_000_000, 200_000)) + "\n")
+            fh.write(line("m4", "claude-fable-5-2", "2026-01-01T11:00:00Z", "s1", (0, 0, 10_000_000, 200_000)) + "\n")
         with open(os.path.join(proj, "s1", "subagents", "agent-y.jsonl"), "w") as fh:
             fh.write(line("m5", "claude-opus-5", "2026-01-01T11:30:00Z", "s1", (0, 0, 0, 100_000)) + "\n")
         with open(os.path.join(proj, "s1", "subagents", "workflows", "wf_a", "journal.jsonl"), "w") as fh:
@@ -244,15 +261,18 @@ def selftest() -> int:
                        "durationMs": 120000}, fh)
         bm, bs, bh = window_report([root], _tb.bound_utc("2026-01-01T09:00:00Z"), "", "fable")
         check("dedupe by message id + window + synthetic dropped",
-              bm[(os.path.basename(root), "claude-fable-5")][4] == 2 and (os.path.basename(root), "claude-opus-5") in bm
-              and bm[(os.path.basename(root), "claude-opus-5")][4] == 1)
-        check("weights: cache write 1.25, cache read 0.1, output 5",
-              abs(weight(bm[(os.path.basename(root), "claude-fable-5")]) - (1.25 + 1.0 + 1.0)) < 1e-9)
+              bm[(os.path.basename(root), "claude-fable-5-2")].n == 2 and (os.path.basename(root), "claude-opus-5") in bm
+              and bm[(os.path.basename(root), "claude-opus-5")].n == 1)
+        check("weights from the model's own row: cache write 1.25, cache read 0.025, output 5",
+              abs(bm[(os.path.basename(root), "claude-fable-5-2")].w - (1.25 + 0.25 + 1.0)) < 1e-9)
+        bw, _, _ = window_report([root], _tb.bound_utc("2026-01-01T09:00:00Z"), "", "fable", _tp.parse_override("1,1.25,0.1,5"))
+        check("--weights replaces the table for every model",
+              abs(bw[(os.path.basename(root), "claude-fable-5-2")].w - (1.25 + 1.0 + 1.0)) < 1e-9)
         s = bs[(os.path.basename(root), "s1")]
-        check("session row: fable only, main and sub marked", s[4] == 2 and s[8] == {"main", "sub"})
+        check("session row: fable only, main and sub marked", s.n == 2 and s.kinds == {"main", "sub"})
         check("by hour (UTC)", sorted(bh) == ["2026-01-01T10", "2026-01-01T11"])
         bm2, _, _ = window_report([root], _tb.bound_utc("2026-01-01T00:00:00Z"), _tb.bound_utc("2026-01-01T09:00:00Z"), "")
-        check("until is exclusive and earlier rows are in", sum(v[4] for v in bm2.values()) == 1)
+        check("until is exclusive and earlier rows are in", sum(v.n for v in bm2.values()) == 1)
         bm3, _, _ = window_report([root], _tb.bound_utc("2026-01-01 10:00"), _tb.bound_utc("2026-01-01T11"), "")
         try:
             _tb.bound_utc("1月1日")
@@ -260,13 +280,13 @@ def selftest() -> int:
         except argparse.ArgumentTypeError:
             rejected = True
         check("a space-separated or hour-only bound compares by its own length; other forms are an error",
-              sum(v[4] for v in bm3.values()) == 1 and rejected)
+              sum(v.n for v in bm3.values()) == 1 and rejected)
         check("find the session by prefix", find_session_dir([root], "s1") == [os.path.join(proj, "s1")])
         main_, groups, meta = session_report(os.path.join(proj, "s1"))
-        check("session report: main by model", main_["claude-fable-5"][4] == 1 and main_["claude-opus-5"][4] == 1)
+        check("session report: main by model", main_["claude-fable-5-2"].n == 1 and main_["claude-opus-5"].n == 1)
         check("session report: subagents grouped by run and plain Agent",
               set(groups) == {"wf_a", "(plain Agent)"} and meta["wf_a"] == ("demo-run", 3, "done", 2))
-        check("session report: the run's journal.jsonl is not counted as an agent", groups["wf_a"][5] == 1)
+        check("session report: the run's journal.jsonl is not counted as an agent", groups["wf_a"].files == 1)
     print("selftest: " + ("PASS" if not fails else f"FAIL ({len(fails)})"))
     return 1 if fails else 0
 

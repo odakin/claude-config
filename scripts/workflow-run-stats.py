@@ -18,8 +18,8 @@ scripts/workflow-estimate.py、 こちらは起動の後の実測。
   - 本数: started の数、 結果のある数、 結果の無い数 (止めたら捨てる分)、 同じ key がもう一度 started した数
     (= resume で cache が効かずに走り直した。 key は (prompt, opts) から決まる)
   - 同時に走った数の最大 (agent の記録の最初と最後の時刻の重なり) と、 run の始めから終わりまでの分
-  - token (phase ごと): input / cache 書き込み / cache 読み / output と、 入力換算
-    (= input + 1.25 × cache 書き込み + 0.1 × cache 読み + 5 × output。 Claude の定価の比。 `--weights` で変える)
+  - token (phase ごと): input / cache 書き込み / cache 読み / output と、 入力換算 (= 応答ごとに、 その model の定価の比で足す。
+    表と確認日 = scripts/lib/token_prices.py。 表に無い model は標準の比で数えて、 そう出す。 `--weights` で全 model を 1 つの比に)
   - 起動時の文脈 (agent の 1 回目の呼び出しの入力の合計) の中央値と、 その文脈を呼び出しのたびに読み直した分の割合
     (= Σ 呼び出し回数 × 起動時の文脈 / Σ 入力。 CLAUDE.md・道具の定義・skill の一覧が載る)
   - 読み直し: 3 本以上の agent が Read した file と、 3 本以上が同じ形で打った Bash の command (`--min-agents`)
@@ -53,8 +53,8 @@ try:
     import claude_config_dirs as ccd  # noqa: E402
 except Exception:  # pragma: no cover
     ccd = None
+import token_prices as _tp  # noqa: E402
 
-WEIGHTS = {"input": 1.0, "cache_write": 1.25, "cache_read": 0.1, "output": 5.0}
 USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 
 
@@ -91,10 +91,11 @@ def norm_command(cmd: str) -> str:
     return c[:200]
 
 
-def load_agent(path: str) -> dict:
+def load_agent(path: str, weights=None) -> dict:
     rows = read_jsonl(path)
     times = [t for t in (_ts(r.get("timestamp")) for r in rows) if t]
     usage = collections.Counter()
+    equiv, models = 0.0, set()
     first_ctx = None
     turns = 0
     seen = set()
@@ -111,6 +112,8 @@ def load_agent(path: str) -> dict:
             turns += 1
             for k in USAGE_KEYS:
                 usage[k] += int(u.get(k) or 0)
+            models.add(str(m.get("model") or ""))
+            equiv += _tp.weight(m.get("model"), _tp.tokens(u), weights)
             if first_ctx is None:
                 first_ctx = sum(int(u.get(k) or 0) for k in USAGE_KEYS[:3])
         for b in m.get("content") or []:
@@ -125,6 +128,8 @@ def load_agent(path: str) -> dict:
         "start": min(times) if times else None,
         "end": max(times) if times else None,
         "usage": dict(usage),
+        "equiv": equiv,
+        "models": models,
         "first_ctx": first_ctx or 0,
         "turns": turns,
         "reads": reads,
@@ -132,12 +137,7 @@ def load_agent(path: str) -> dict:
     }
 
 
-def equiv(u: dict, w: dict = WEIGHTS) -> float:
-    return (u.get("input_tokens", 0) * w["input"] + u.get("cache_creation_input_tokens", 0) * w["cache_write"]
-            + u.get("cache_read_input_tokens", 0) * w["cache_read"] + u.get("output_tokens", 0) * w["output"])
-
-
-def load_run(run_dir: str) -> dict:
+def load_run(run_dir: str, weights=None) -> dict:
     journal = read_jsonl(os.path.join(run_dir, "journal.jsonl"))
     started, results, key_starts = [], {}, collections.defaultdict(list)
     launched = 0
@@ -154,7 +154,7 @@ def load_run(run_dir: str) -> dict:
     agents = {}
     for p in glob.glob(os.path.join(run_dir, "agent-*.jsonl")):
         aid = os.path.basename(p)[len("agent-"):-len(".jsonl")]
-        a = load_agent(p)
+        a = load_agent(p, weights)
         meta = {}
         mp = os.path.join(run_dir, f"agent-{aid}.meta.json")
         if os.path.exists(mp):
@@ -178,7 +178,7 @@ def load_run(run_dir: str) -> dict:
         a["has_result"] = aid in results
     restarted = {k: v for k, v in key_starts.items() if k and len(v) > 1}
     return {"dir": run_dir, "launched": launched, "started": started, "results": results, "agents": agents,
-            "restarted": restarted}
+            "restarted": restarted, "weights": weights}
 
 
 def max_concurrency(agents: dict) -> int:
@@ -195,7 +195,7 @@ def max_concurrency(agents: dict) -> int:
     return best
 
 
-def summarize(run: dict, weights: dict = WEIGHTS, min_agents: int = 3) -> dict:
+def summarize(run: dict, min_agents: int = 3) -> dict:
     agents = run["agents"]
     starts = [a["start"] for a in agents.values() if a.get("start")]
     ends = [a["end"] for a in agents.values() if a.get("end")]
@@ -204,11 +204,12 @@ def summarize(run: dict, weights: dict = WEIGHTS, min_agents: int = 3) -> dict:
     for aid, a in sorted(agents.items(), key=lambda kv: kv[1]["start"].timestamp() if kv[1].get("start") else 0):
         ph = a.get("phase") or "?"
         p = phases.setdefault(ph, {"agents": 0, "with_result": 0, "turns": 0, "usage": collections.Counter(),
-                                   "minutes": []})
+                                   "equiv": 0.0, "minutes": []})
         p["agents"] += 1
         p["with_result"] += 1 if a.get("has_result") else 0
         p["turns"] += a.get("turns", 0)
         p["usage"].update(a.get("usage") or {})
+        p["equiv"] += a.get("equiv") or 0.0
         if a.get("start") and a.get("end"):
             p["minutes"].append((a["end"] - a["start"]).total_seconds() / 60)
     tot = collections.Counter()
@@ -238,11 +239,13 @@ def summarize(run: dict, weights: dict = WEIGHTS, min_agents: int = 3) -> dict:
         "max_concurrency": max_concurrency(agents),
         "span_minutes": round(span_min, 1),
         "phases": {ph: {"agents": p["agents"], "with_result": p["with_result"], "turns": p["turns"],
-                        "usage": dict(p["usage"]), "equiv": round(equiv(p["usage"], weights)),
+                        "usage": dict(p["usage"]), "equiv": round(p["equiv"]),
                         "median_minutes": round(statistics.median(p["minutes"]), 1) if p["minutes"] else None}
                    for ph, p in phases.items()},
         "usage": dict(tot),
-        "equiv": round(equiv(tot, weights)),
+        "equiv": round(sum(a.get("equiv") or 0.0 for a in agents.values())),
+        "ratios": f"--weights {','.join(f'{x:g}' for x in run['weights'])}" if run.get("weights") else _tp.source_line(),
+        "unpriced": "" if run.get("weights") else _tp.unknown_line({m for a in agents.values() for m in a.get("models") or ()}),
         "first_ctx_median": int(statistics.median(ctxs)) if ctxs else 0,
         "base_share": round(base / inp, 2) if inp else 0.0,
         "dup_reads": dup_reads,
@@ -276,7 +279,9 @@ def render(s: dict, top: int = 10) -> str:
     if s["without_result"]:
         out.append(f"  ✂️ 結果の無い agent {len(s['without_result'])} 本 (走っている途中か、 止めたときに捨てた分): "
                    + ", ".join(str(x) for x in s["without_result"][:top]) + (" …" if len(s["without_result"]) > top else ""))
-    out.append(f"  token の入力換算 {fmt_tok(s['equiv'])} (input + 1.25×cache 書き込み + 0.1×cache 読み + 5×output)")
+    out.append(f"  token の入力換算 {fmt_tok(s['equiv'])} ({s['ratios']})")
+    if s["unpriced"]:
+        out.append("  " + s["unpriced"])
     out.append(f"  起動時の文脈の中央値 {fmt_tok(s['first_ctx_median'])} token、 入力のうちそれを呼び出しのたびに読み直した分 "
                f"{int(s['base_share'] * 100)}%")
     out.append("  phase ごと: 本数 (結果あり) / 呼び出し / cache 読み / output / 入力換算 / 1 本の所要 (中央値、分)")
@@ -341,7 +346,7 @@ def _fake_agent(path, t0, minutes, turns, ctx, reads=(), cmds=()):
             content = [{"type": "tool_use", "name": "Read", "input": {"file_path": p}} for p in reads]
             content += [{"type": "tool_use", "name": "Bash", "input": {"command": c}} for c in cmds]
         rows.append({"type": "assistant", "timestamp": f"2026-01-01T00:{t0 + (minutes if i == turns - 1 else 0):02d}:00.000Z",
-                     "message": {"id": f"m{i}", "content": content,
+                     "message": {"id": f"m{i}", "content": content, "model": "claude-opus-5-6",
                                  "usage": {"input_tokens": 1, "cache_creation_input_tokens": ctx if i == 0 else 10,
                                            "cache_read_input_tokens": 0 if i == 0 else ctx, "output_tokens": 100}}})
         # the same message id split over two records must count once
@@ -388,6 +393,10 @@ def selftest() -> int:
         u = s["usage"]
         exp_cr = 1000 * 2 + 1000 * 1 + 1200 * 1
         check("cache read sum", u["cache_read_input_tokens"] == exp_cr, u)
+        check("weight at the model's own ratios (Opus 5.6: write 1.25, read 0.05, output 5)",
+              s["equiv"] == round(8 * 1 + 1.25 * (4200 + 10 * 4) + 0.05 * exp_cr + 5 * 100 * 8)
+              and s["equiv"] == sum(p["equiv"] for p in s["phases"].values()) and not s["unpriced"], (s["equiv"], s["unpriced"]))
+        check("--weights replaces the table", summarize(load_run(run, _tp.parse_override("1,0,0,0")))["equiv"] == 8)
         check("base share in (0, 1]", 0 < s["base_share"] <= 1, s["base_share"])
         check("SESSION.md read by 3 agents is a re-read", ("/r/SESSION.md", 3) in s["dup_reads"], s["dup_reads"])
         check("git log normalized across cd prefix and spaces", ("git log -5", 3) in s["dup_commands"], s["dup_commands"])
@@ -416,34 +425,34 @@ def main(argv=None) -> int:
     ap.add_argument("--export-results")
     ap.add_argument("--min-agents", type=int, default=3)
     ap.add_argument("--top", type=int, default=10)
-    ap.add_argument("--weights", help="input,cache_write,cache_read,output (既定 1,1.25,0.1,5)")
+    ap.add_argument("--weights", help="全 model に使う比 = input,cache_write,cache_read,output (既定 = model ごとの料金表の比)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
-    weights = dict(WEIGHTS)
-    if a.weights:
-        vals = [float(x) for x in a.weights.split(",")]
-        weights = dict(zip(("input", "cache_write", "cache_read", "output"), vals))
+    try:
+        weights = _tp.parse_override(a.weights)
+    except ValueError as e:
+        ap.error(f"--weights: {e}")
     if a.session:
         dirs = run_dirs_for_session(a.session)
         if not dirs:
             print(f"run が見つからない (session {a.session})", file=sys.stderr)
             return 1
         for d in dirs:
-            s = summarize(load_run(d), weights, a.min_agents)
+            s = summarize(load_run(d, weights), a.min_agents)
             print(f"{os.path.basename(d)}: agent {s['agents']} (結果あり {s['with_result']}), 同時最大 {s['max_concurrency']},"
                   f" {s['span_minutes']} 分, 入力換算 {fmt_tok(s['equiv'])}, 走り直し {sum(v - 1 for v in s['restarted'].values())}")
         return 0
     run_dir = a.run_dir or (latest_run_dir() if a.latest else None)
     if not run_dir or not os.path.isfile(os.path.join(run_dir, "journal.jsonl")):
         ap.error("run の dir (journal.jsonl のある dir) か --session / --latest を渡す")
-    run = load_run(run_dir)
+    run = load_run(run_dir, weights)
     if a.export_results:
         n = export_results(run, a.export_results)
         print(f"結果 {n} 件を {a.export_results} に書いた")
         return 0
-    s = summarize(run, weights, a.min_agents)
+    s = summarize(run, a.min_agents)
     if a.json:
         print(json.dumps(s, ensure_ascii=False, indent=1, default=str))
     else:
