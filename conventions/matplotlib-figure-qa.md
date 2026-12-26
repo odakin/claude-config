@@ -258,7 +258,13 @@ matplotlib の mathtext は LaTeX の部分集合で、 `\tfrac` のような命
 
 `UserWarning: Glyph 8314 (\N{SUPERSCRIPT PLUS SIGN}) missing from font(s) Hiragino Sans.` の類は警告だけで、 図は四角 (豆腐) のまま書き出される。
 macOS のヒラギノ角ゴには、 上付きの ⁺ (U+207A) と ⁻ (U+207B) が無い。 ⁰・下付きの数字・± は出る (実測)。
-`rcParams["font.family"] = ["Hiragino Sans", "DejaVu Sans"]` と並べると、 無い字だけ後ろの font で描かれる (matplotlib 3.6 以降、 PNG と PDF の両方で実測)。 書き出しの警告を捨てずに読み、 描いた図を開いて見る。
+`rcParams["font.family"] = ["Hiragino Sans", "DejaVu Sans"]` と並べると、 無い字だけ後ろの font で描かれる (matplotlib 3.6 以降、 PNG で実測)。 書き出しの警告を捨てずに読み、 描いた図を開いて見る。
+
+<a id="hiragino-in-pdf"></a>**PDF に書き出す図には、 ヒラギノのような OS の日本語 font を並べない** (matplotlib 3.9 で実測):
+
+- 既定の `pdf.fonttype` (3) では、 その font の字が 1 つ入るだけで `UnicodeEncodeError: 'ascii' codec can't encode characters` で書き出しが止まる。 図の字が英字だけでも、 日本語の font を先頭に並べていれば、 対数の軸の目盛 (10³ など) で止まる = 線形の軸で通った script が、 軸を対数にした時に落ちる。
+- 42 にすると書き出しは通り、 文字の抽出も正しいのに、 描いた頁では日本語も目盛の数字も消える = 抽出で確かめず、 頁を画像にして見る。
+- 英字だけの図は、 日本語の font を並べない。 日本語の要る図は、 原ノ味の OTF を `addfont()` で登録して既定の 3 のまま書き出す ([`latex.md#matplotlib-cjk-figure-embedding`](latex.md#matplotlib-cjk-figure-embedding))。
 
 ## <a id="short-video-from-frames"></a>matplotlib の絵を並べて短い動画 (数十秒の紹介・タイトル映像) を作る
 
