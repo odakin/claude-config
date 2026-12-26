@@ -68,6 +68,15 @@ file でも folder でも同じ。 返る URL は `https://www.dropbox.com/scl/�
   - **本文の一致は言及も拾う**: 上位の結果にその題を引用しているだけの file が並ぶ = 開いて確かめる。 `max_results` の外は見えない
   - <a id="author-search-misses"></a>**著者名で引いて出ないのを「写しが無い」 と読まない**: file 名に著者名が無い PDF は本文の一致だけが頼りで、 次の 3 つの形が落ちた (実測) = 文字の層が無い scan / 文字の層の誤読 (姓の 1 字が別の字になっている) / 組版で姓名の字の間に空白が入った和文。 題の語・巻と頁でも引き、 最後は候補のフォルダの PDF の 1 頁目を順に見る (文字の層が空の PDF は画像で)
 
+## <a id="content-hash-and-changes"></a>中身の指紋と、 変更だけの取り方 (file を落とさずに、 手元の写しと照らす)
+
+- **指紋**: 一覧の各 file に `content_hash` が付く。 手元でも同じ値を計算できる = file を 4 MiB (4 × 1024 × 1024 byte) ごとに切り、 それぞれの SHA-256 (32 byte の生の値) をつなげた物の SHA-256。 空の file は、 空の文字列の SHA-256。 online-only の file も、 落とさずに中身が同じか分かる (実測: 手元に実体の在る数百個で、 手元の計算と API の値が全部一致)。
+- **全部の一覧**: `POST /2/files/list_folder` `{"path": …, "recursive": true, "limit": 2000}` を `has_more` が false になるまで `/continue` で回す。 ⚠️ 時間は欲しい種類の file の数でなく、 フォルダに在る全部の file の数で決まる (種類で絞る口が無い。 実測: 20 万を越える file の在るフォルダで約 5 分)。
+- **変更だけ**: 最後の返事の `cursor` を控えておき、 次は `/2/files/list_folder/continue` に渡す = 足された・変わった file は `content_hash` つきで、 消えた file は `.tag == "deleted"` と path だけで返る (数秒)。 今の時点の `cursor` だけが要るなら `/2/files/list_folder/get_latest_cursor` に、 一覧と同じ引数を渡す。
+- **手元の同期より API を信じる**: 手元の木は、 同期が遅れた機械や online-only の file で事実と食い違う。 「何がどこに在るか」 は API の一覧で、 「今この機械で開けるか」 だけを手元で見る。 `cursor` が切れたら (`reset`) 全部の一覧からやり直す。
+- 名前の変更と移動は、 消えた path と足された path の組で返る = 指紋で結べば「動かしただけ」 と分かる。
+- 使う権限は `files.metadata.read` の 1 つ (中身を取る `files.content.read` は使わない)。
+
 ## <a id="shared-folder-quota"></a>共有フォルダが相手の容量にどう数えられるか・大きさと誰が入れたかの量り方
 
 共同編集者から「Dropbox の容量がいっぱい」 と言われたときに、 自分が共有しているフォルダが相手の容量をどれだけ使っているかを、 同じ最小 scope (`sharing.read` + `files.metadata.read`) で量る手順。 file の中身は読まない。
