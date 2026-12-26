@@ -370,6 +370,7 @@
 - **[overleaf-push-file.sh](overleaf-push-file.sh)** — GitHub 側で commit 済みの file を、 指定した分だけ Overleaf に載せる。
 - **[owner-answer-after-shown.py](owner-answer-after-shown.py)** — 本人の答えが、 file の名と値 (SHA-256 の頭など) を見せた返事の後に来たかを、 会話記録で照らす
 - **[owner-ask-validate.py](owner-ask-validate.py)** — 本人への問いを立てる前の関門: その変更に本人の裁定が要るかを、 書く時の守りの道具と同じ述語で判定する
+- **[owner-inputs.py](owner-inputs.py)** — この機械の全部の窓の会話記録から、 本人が打った文だけを語で引く (読むだけ)。
 - **[owner-window-notice.py](owner-window-notice.py)** — 別の session へ message・掲示板の投稿を送る前に、 宛先が user の直接話している session なら 1 行知らせる (止めない。 PreToolUse hook の engine)
 - **[owner-words-in-record.py](owner-words-in-record.py)** — ある session で本人が打った発言が、 記録の file に逐語で在るかを数え、 無い発言を出す (引き継ぎ・締めの一覧の漏れ探し)。
 - **[owner-words-with-question.py](owner-words-with-question.py)** — ある session で本人が打った発言を、 その時に画面に出ていた問いとボタン、 直前の返事と並べて出す (裁定・決定を台帳に写す係の 1 行)。--selftest 内蔵。
