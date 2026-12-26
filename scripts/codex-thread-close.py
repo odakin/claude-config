@@ -831,11 +831,21 @@ def _packed_events(root: Path) -> list:
         sys.path.remove(directory)
 
 
+def _event_file(path: Path):
+    try:
+        event = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return event if isinstance(event, dict) else None
+
+
 def _tracked_events(root: Path):
-    """The same list, read once at the board's tracking ref through the board's own engine; None = read the files. For the
-    callers inside a hook: opening every event file of a large board one by one took most of a Stop hook's time limit
-    under load, and a hook that is cut off answers nothing (measured: 6 of 9 seconds for 24,000 files, 2 with the pack).
-    The tracking ref is at least as new as the checkout, whose fast-forward can stall."""
+    """The same list, read once at the board's tracking ref through the board's own engine, and the files that are only in
+    the checkout (an event that is saved but not pushed yet) added to it; None = read the files. For the callers inside a
+    hook: opening every event file of a large board one by one took most of a Stop hook's time limit under load, and a
+    hook that is cut off answers nothing (measured: 6 of 7 seconds for 24,000 files, 2 with the pack). The strict reading
+    takes this way too: the Stop hook's roll call of a Claude parent's Codex children is strict, and with only the other
+    callers changed the hook kept opening every file. No event is missed: the checkout is a part of what is read here."""
     if os.environ.get("CODEX_THREAD_CLOSE_WORKTREE") == "1" or not (root / "board.json").is_file():
         return None
     directory = str(board_engine_path().resolve().parent)
@@ -849,7 +859,13 @@ def _tracked_events(root: Path):
         if len(tree) < board_transport.PACK_FROM:   # a small board: the files are as quick, and need no pack
             return None
         read = dict(tracked.events("events"))
-        return [(path, read.get(path)) for path in sorted(tree)]
+        rows = {path: read.get(path) for path in tree}
+        for d, _, names in os.walk(root / "events"):
+            rel = Path(d).relative_to(root).as_posix()
+            for name in names:
+                if name.endswith(".json") and f"{rel}/{name}" not in rows:
+                    rows[f"{rel}/{name}"] = _event_file(Path(d) / name)
+        return sorted(rows.items())
     except Exception:  # an absent or older engine, git failed: the files are still there
         return None
     finally:
@@ -860,7 +876,7 @@ def _thread_events(root: Path, strict: bool):
     """(thread directory, [(file name, event or None when unreadable)]) of one board, by path. A board that cannot be read
     is an error, not a board without threads: no thread reads as "nothing is open", and a window with work left would close."""
     base = root / "events"
-    rows = None if strict or (root / PACKED).is_file() else _tracked_events(root)
+    rows = None if (root / PACKED).is_file() else _tracked_events(root)
     if (root / PACKED).is_file():
         try:
             rows = _packed_events(root)
@@ -883,11 +899,7 @@ def _thread_events(root: Path, strict: bool):
             continue
         found = []
         for f in sorted(d.glob("*.json")):
-            try:
-                event = json.loads(f.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                event = None
-            found.append((f.name, event if isinstance(event, dict) else None))
+            found.append((f.name, _event_file(f)))
         yield d, found
 
 
@@ -3093,9 +3105,22 @@ def _selftest() -> int:
                 f.unlink()
             check("作業木が遅れていても、 追跡 ref の thread を読む", shape(board_threads([gb])) == at_ref)
             broken.unlink()
-            check("厳しい読みは、 今までどおり渡された dir の file を読む", board_threads([gb], strict=True) == [])
+            write_thread(gb, "2026-11-10-g3", [request("G3", "role-y", "2026-11-10T03:00:00Z")])   # saved here, not pushed yet
+            here = shape(board_threads([gb]))
+            check("作業木だけに在る event (まだ押していない) も読む", len(here) == 3 and here[:2] == at_ref and here[2][1] == ["G3"])
+            try:
+                board_threads([gb], strict=True)
+                refused = ""
+            except ValueError as e:
+                refused = str(e)
+            check("厳しい読みは、 読めない event で止まる", "x.json" in refused)
+            g("-C", str(gb), "rm", "-q", "--cached", "events/p/2026-11-10-g2/x.json")
+            g("-C", str(gb), "commit", "-qm", "y")
+            g("-C", str(gb), "push", "-q")
+            strict = shape(board_threads([gb], strict=True))
+            check("厳しい読みも、 追跡 ref と作業木の両方を読む", [x[1] for x in strict] == [["G1", "G2"], ["G3"]])
             g("-C", str(gb), "update-ref", "-d", "refs/remotes/origin/main")
-            check("追跡 ref が無ければ file を読む", board_threads([gb]) == [])
+            check("追跡 ref が無ければ file を読む", [x[1] for x in shape(board_threads([gb]))] == [["G3"]])
         finally:
             board_transport.PACK_FROM = pack_from
             sys.path.remove(str(engine.parent))

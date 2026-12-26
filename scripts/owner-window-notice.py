@@ -73,6 +73,8 @@ RECENT_S = 3 * 3600
 # Measurement switch for --calibrate only: "desktop" = the earlier rule (a desktop session's first prompt counted).
 FIRST_PROMPT_COUNTS = os.environ.get("OWNER_WINDOW_FIRST_PROMPT") == "desktop"
 INTERVAL_S = 3600
+HOOK_SECONDS = 2.0  # the hook's own end for the board lookup, below its limit in hooks/settings-entries.json (5 s)
+_STARTED = time.monotonic()
 CHUNK = 1 << 20
 TS_RE = re.compile(rb'"timestamp"\s*:\s*"([^"]+)"')
 REF_SUFFIX = re.compile(r"\s*\[[^\]]+\]\s*$")
@@ -301,23 +303,53 @@ def board_root(args: dict) -> str | None:
     return os.path.abspath(os.path.expanduser(env)) if env else None
 
 
-def load_board_events(root: str, needles: tuple[str, ...] = ()) -> list[dict]:
-    """Board events (JSON files below <root>/events). With needles, only files containing one of them are parsed."""
+def load_board_events(root: str) -> list[dict]:
+    """Every event of a board, for --calibrate (the hook itself opens only what it needs = board_natives)."""
+    return [e for p in _event_files(root) for e in [_one_event(p)] if e]
+
+
+def _event_files(root: str) -> list[str]:
+    """The board's event files, newest first (a file's name starts with its time)."""
+    found = []
+    for d, _, names in os.walk(os.path.join(root, "events")):
+        found.extend((n, d) for n in names if n.endswith(".json"))
+    return [os.path.join(d, n) for n, d in sorted(found, reverse=True)]
+
+
+def _one_event(path: str, needles: tuple[str, ...] = ()) -> dict:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            raw = fh.read()
+        e = json.loads(raw) if all(n in raw for n in needles) else {}
+    except (OSError, ValueError):
+        return {}
+    return e if isinstance(e, dict) else {}
+
+
+def board_natives(root: str, args: dict, deadline: float | None = None) -> list[str]:
+    """The native session ids a board post goes to. Only the files that can hold the answer are opened: the request by its
+    name, then the claims from the newest back to the last one of the role (measured on 2,000 past posts: within 300
+    events for 87% of the roles that had claimed). Reading every event for each post took longer than the hook's limit
+    under load, and a hook that is cut off says nothing. deadline (time.monotonic) = stop there and say nothing."""
+    files = _event_files(root)
+    rid = str(args.get("request") or "")
+    late = lambda: deadline is not None and time.monotonic() > deadline  # noqa: E731
+    near = [e for p in files if rid and p.endswith(f"{rid}.json") for e in [_one_event(p)] if e]
+    for p in files if rid and not near else ():   # no file by that name (another naming): look for the id inside
+        if late() or near:
+            break
+        near = [e for e in [_one_event(p, (rid,))] if e.get("event_id") == rid]
     out = []
-    for p in glob.glob(os.path.join(root, "events", "**", "*.json"), recursive=True):
-        try:
-            with open(p, encoding="utf-8") as fh:
-                raw = fh.read()
-        except OSError:
-            continue
-        if needles and not any(n in raw for n in needles):
-            continue
-        try:
-            e = json.loads(raw)
-        except ValueError:
-            continue
-        if isinstance(e, dict):
-            out.append(e)
+    for dest in board_destinations(args, str(args.get("session") or ""), near):
+        native = native_of(dest, near)
+        for p in files if native is None else ():
+            if late():
+                break
+            native = role_claimant(dest, [_one_event(p, ('"claim"', dest))])
+            if native:
+                break
+        if native:
+            out.append(native)
     return out
 
 
@@ -437,12 +469,7 @@ def destinations_for(tool: str, tin: dict, sender: str) -> list[str]:
             root = board_root(args)
             if not root:
                 continue
-            needles = tuple(x for x in (args.get("request"), args.get("to_session")) if x)
-            events = load_board_events(root, needles + ('"claim"',)) if needles else []
-            for dest in board_destinations(args, str(args.get("session") or ""), events):
-                n = native_of(dest, events)
-                if n:
-                    out.append(n)
+            out.extend(board_natives(root, args, _STARTED + HOOK_SECONDS))
         return out
     return []
 
@@ -792,14 +819,25 @@ def selftest() -> int:
           decide(pay("mcp__ccd_session_mgmt__send_message", {"session_id": f"local_{P}", "message": "x"}), now) is None)
 
     # board: request to a live session id, note on a thread whose assignee role was claimed by the owner window
-    def ev(name: str, d: dict) -> None:
-        with open(os.path.join(board, "events", "p", "t", name + ".json"), "w") as fh:
+    def ev(d: dict) -> None:  # the board's own file name = <time>--<event id>.json
+        with open(os.path.join(board, "events", "p", "t", f"{d['event_id'][:16]}--{d['event_id']}.json"), "w") as fh:
             json.dump(d, fh)
 
-    ev("r1", {"kind": "request", "event_id": "20260101T000000Z-claude-aaaaaa", "created_at": "2026-01-01T00:00:00Z",
+    ev({"kind": "request", "event_id": "20260101T000000Z-claude-aaaaaa", "created_at": "2026-01-01T00:00:00Z",
               "actor": {"session_id": S}, "assignee": {"session_id": "role-p-reader"}})
-    ev("c1", {"kind": "claim", "event_id": "20260101T000100Z-claude-bbbbbb", "created_at": "2026-01-01T00:01:00Z",
+    ev({"kind": "claim", "event_id": "20260101T000100Z-claude-bbbbbb", "created_at": "2026-01-01T00:01:00Z",
               "request_id": "20260101T000000Z-claude-aaaaaa", "actor": {"session_id": "role-p-reader", "task": "aaaaaaaa (opus)"}})
+    ev({"kind": "claim", "event_id": "20260101T000050Z-claude-cccccc", "created_at": "2026-01-01T00:00:50Z",
+        "request_id": "20260101T000000Z-claude-aaaaaa", "actor": {"session_id": "role-p-reader", "task": "dddddddd (opus)"}})
+    to_reader, opened, real = {"kind": "note", "request": "20260101T000000Z-claude-aaaaaa", "session": S}, [], _one_event
+    globals()["_one_event"] = lambda p, needles=(): opened.append(os.path.basename(p)[-11:-5]) or real(p, needles)
+    try:
+        check("the role's last claim is found, and no older file is opened",
+              board_natives(board, to_reader) == ["aaaaaaaa"] and opened == ["aaaaaa", "bbbbbb"])
+        check("past its own deadline the lookup stops and says nothing", board_natives(board, to_reader, 0.0) == [])
+        check("a role that never claimed: nothing", board_natives(board, {"kind": "request", "to_session": "role-p-new"}) == [])
+    finally:
+        globals()["_one_event"] = real
     os.environ["OWNER_WINDOW_NOTICE_STATE_DIR"] = os.path.join(tmp, "state2")
     cmd = (f"python3 /x/board.py note --root {board} --agent claude --session {S} --request 20260101T000000Z-claude-aaaaaa"
            " --project p --policy ordinary --summary 'another agenda'")
