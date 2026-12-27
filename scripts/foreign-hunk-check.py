@@ -59,6 +59,12 @@ commit する道具 ([`git-commit-own-hunk.py`](git-commit-own-hunk.py) = `#temp
 hook の出力 = `FOREIGN_HUNK_MODE` (既定 `notice` = 止めずに知らせる / `deny` = 止める / `deny-once` = 同じ塊の組は 1 回だけ止め、
 打ち直しは通す (記録 = `~/.claude/state/foreign-hunk/<session>.txt`、 `FOREIGN_HUNK_STATE_DIR` で差し替え) / `off`)。
 道具の file の取り方 = `FOREIGN_HUNK_TOOL` (既定 広い / `strict`)。 全ての error で黙る (fail-open)。
+
+## 掲示板の宣言
+
+同じ hook が、 commit に入る file をほかの窓が掲示板で宣言している (`board.py touch`) かも見る。 判定の本体と、 止めるか知らせるかの線 =
+ai-collaboration の `board/board_declared.py` (隣の repo。 無ければ黙る。 `BOARD_DECLARED_ENGINE` で差し替え)。 止めるのは書記所どうしの
+ときだけで、 打ち直しは通す。 知らせは同じ file・同じ宣言について 1 つの窓で 1 回。 `BOARD_DECLARED_MODE` = 既定 / `notice` (止めない) / `off`。
 """
 from __future__ import annotations
 
@@ -777,10 +783,15 @@ def _state_dir() -> str:
 
 
 def _seen_before(session: str, issues: list[Issue]) -> bool:
-    """deny-once: 同じ session が同じ塊の組で前に止められていれば True (今回は通す)。 初めてなら記録して False。
+    """deny-once: 同じ session が同じ塊の組で前に止められていれば True (今回は通す)。"""
+    return _seen(session, "\n".join(sorted(f"{i.path}\0{i.kind}\0" + "\0".join(i.lines) for i in issues)))
+
+
+def _seen(session: str, what: str) -> bool:
+    """同じ session が同じ事を前に言われていれば True。 初めてなら記録して False。
     記録に失敗したら True (止めっぱなしにしない = fail-open)。"""
     import hashlib
-    key = hashlib.sha1("\n".join(sorted(f"{i.path}\0{i.kind}\0" + "\0".join(i.lines) for i in issues)).encode()).hexdigest()
+    key = hashlib.sha1(what.encode()).hexdigest()
     sid = "".join(ch for ch in (session or "nosession") if ch.isalnum() or ch in "-_")[:80] or "nosession"
     path = os.path.join(_state_dir(), sid + ".txt")
     try:
@@ -795,10 +806,62 @@ def _seen_before(session: str, issues: list[Issue]) -> bool:
         return True
 
 
+# ---------------------------------------------------------------- 掲示板の宣言
+
+def _load_declared():
+    path = os.environ.get("BOARD_DECLARED_ENGINE") or os.path.join(
+        os.path.dirname(os.path.realpath(__file__)), "..", "..", "ai-collaboration", "board", "board_declared.py")
+    if not os.path.isfile(path):
+        return None
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("board_declared", os.path.realpath(path))
+    m = importlib.util.module_from_spec(spec)
+    sys.modules["board_declared"] = m
+    spec.loader.exec_module(m)
+    return m
+
+
+def commit_files(t: Target) -> dict[str, int]:
+    """commit に入る file (絶対 path) と、 変わる行の数。 git に名と行数だけを聞く (中身は読まない)。"""
+    rel = lambda ps: [os.path.relpath(p, t.repo) for p in ps]  # noqa: E731
+    extra = t.paths if t.mode == "paths" else t.added + (t.paths if t.mode == "index+paths" else [])
+    asks = {"paths": [["HEAD", "--", *rel(t.paths)]], "all": [["HEAD"]]}.get(t.mode, [["--cached"]] + ([["HEAD", "--", *rel(extra)]] if extra else []))
+    out: dict[str, int] = {}
+    for q in asks:
+        for row in _git(t.repo, "diff", "--no-ext-diff", "--no-renames", "--numstat", "-z", *q).split("\0"):
+            c = row.split("\t", 2)
+            if len(c) == 3:
+                out.setdefault(os.path.join(t.repo, c[2]), sum(int(x) if x.isdigit() else 999 for x in c[:2]))
+    for p in _untracked(t.repo, extra):
+        if t.mode != "paths" or any(p == a or p.startswith(a.rstrip("/") + "/") for a in t.added):
+            out.setdefault(p, 999)
+    return out
+
+
+def declared_note(command: str, cwd: str | None, session: str) -> tuple[str, bool]:
+    """(言う事, 止めるか)。 ほかの窓の宣言に当たらない・もう言ったなら ("", False)。"""
+    mode = os.environ.get("BOARD_DECLARED_MODE", "")
+    if mode == "off" or not session or "commit" not in command or "git" not in command:
+        return "", False
+    targets = [t for t in commit_targets(command, cwd) if not t.skip]
+    board = _load_declared() if targets else None
+    if board is None:
+        return "", False
+    files: dict[str, int] = {}
+    for t in targets:
+        files.update(commit_files(t))
+    ws = board.workspace()
+    lines = {board.rel(p, ws): n for p, n in files.items()}
+    new = [h for h in board.check(list(files), session) if not _seen(session, f"declared\0{h.path}\0{h.holder}\0{h.since}")]
+    hard = [h for h in new if h.desks and not (board.is_record(h.path) and lines.get(h.path, 999) <= board.SHORT)]
+    if hard and mode != "notice":
+        rest = [h for h in new if h not in hard]
+        return board.message(hard, True) + ("\n\n" + board.message(rest, False) if rest else ""), True
+    return (board.message(new, False), False) if new else ("", False)
+
+
 def hook_main() -> int:
     mode = os.environ.get("FOREIGN_HUNK_MODE", "notice")
-    if mode == "off":
-        return 0
     try:
         data = json.loads(sys.stdin.read() or "{}")
         if data.get("tool_name") != "Bash":
@@ -806,24 +869,34 @@ def hook_main() -> int:
         cmd = (data.get("tool_input") or {}).get("command") or ""
         if "commit" not in cmd:
             return 0
-        issues = find_issues(cmd, data.get("cwd"), data.get("transcript_path"))
     except Exception:  # fail-open
         return 0
-    if not issues:
+    texts, deny = [], False
+    try:
+        issues = find_issues(cmd, data.get("cwd"), data.get("transcript_path")) if mode != "off" else []
+    except Exception:  # fail-open
+        issues = []
+    if issues:
+        text = message(issues, data.get("cwd"))
+        deny = mode == "deny"
+        if mode == "deny-once":
+            deny = not _seen_before(data.get("session_id") or "", issues)
+            text += ("\n(同じ塊の組で打ち直すと次は通す = 自分の変更と確かめたら、 同じ command をそのまま打ち直す。 "
+                     "止められた command は 1 段も走っていない = 数える段・fetch の段も一緒に打ち直す)" if deny
+                     else "\n(前に知らせた同じ塊の組なので通した)")
+        texts.append(text)
+    try:
+        text, stop = declared_note(cmd, data.get("cwd"), data.get("session_id") or "")
+    except Exception:  # fail-open
+        text, stop = "", False
+    if text:
+        texts.append(text)
+        deny = deny or stop
+    if not texts:
         return 0
-    text = message(issues, data.get("cwd"))
-    deny = mode == "deny"
-    if mode == "deny-once":
-        deny = not _seen_before(data.get("session_id") or "", issues)
-        text += ("\n(同じ塊の組で打ち直すと次は通す = 自分の変更と確かめたら、 同じ command をそのまま打ち直す。 "
-                 "止められた command は 1 段も走っていない = 数える段・fetch の段も一緒に打ち直す)" if deny
-                 else "\n(前に知らせた同じ塊の組なので通した)")
-    if deny:
-        out = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                      "permissionDecisionReason": text}}
-    else:
-        out = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": text}}
-    print(json.dumps(out, ensure_ascii=False))
+    out = ({"permissionDecision": "deny", "permissionDecisionReason": "\n\n".join(texts)} if deny
+           else {"additionalContext": "\n\n".join(texts)})
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", **out}}, ensure_ascii=False))
     return 0
 
 
