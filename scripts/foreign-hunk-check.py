@@ -125,6 +125,18 @@ def _words(seg: str) -> tuple[list[str], list[str]]:
     return words, env
 
 
+def _expand(words: list[str], known: dict[str, str]) -> list[str]:
+    """同じ command の前の方で値をそのまま代入した変数を、 その値に置き換える (`D=a.md; git commit -- $D`)。 知らない変数は残す。"""
+    out: list[str] = []
+    for w in words:
+        m = re.fullmatch(r"\$\{=(\w+)\}", w)   # zsh の、 語に割る形
+        if m and m.group(1) in known:
+            out += known[m.group(1)].split()
+        else:
+            out.append(re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda x: known.get(x.group(1) or x.group(2), x.group(0)), w))
+    return out
+
+
 def _resolve(target: str | None, here: str | None, home: str) -> str | None:
     if target is None or target == "":
         return home
@@ -186,9 +198,18 @@ def commit_targets(command: str, cwd: str | None, home: str | None = None) -> li
     here = os.path.realpath(cwd) if cwd else None
     added: dict[str, list[str]] = {}
     out: list[Target] = []
+    known: dict[str, str] = {}
     for seg in _segments(command):
         words, env = _words(seg)
         if not words:
+            for e in env:   # 値がそのままの代入だけ覚える
+                k, _, v = e.partition("=")
+                known.pop(k, None)
+                if not re.search(r"[$`(]", v):
+                    known[k] = v
+            continue
+        words = _expand(words, known) if known else words
+        if not words:   # 空の変数だけの部分
             continue
         if words[0] in ("cd", "pushd"):
             arg = next((w for w in words[1:] if not w.startswith("-") or w == "-"), None)
@@ -238,12 +259,14 @@ def commit_targets(command: str, cwd: str | None, home: str | None = None) -> li
             elif a in ("-i", "--include"):
                 include = True
             elif a.startswith("-") and len(a) > 1 and not a.startswith("--"):
-                flags = a[1:]
-                if "a" in flags and not any(c in flags for c in "mFCct"):
-                    t.mode = "all"
-                # -qm 'msg' のように値を取る短い option で終わる束は次の語を値に取る
-                if flags[-1:] in ("m", "F", "C", "c", "t"):
-                    i += 1
+                for j, c in enumerate(a[1:], 1):   # -qm 'msg'・-am 'msg' = 値を取る字の後は値 (束の終わりなら次の語)
+                    if c == "a":
+                        t.mode = "all"
+                    elif c in "mFCct":
+                        i += j == len(a) - 1
+                        break
+                    elif c in "uS":
+                        break
             elif not a.startswith("-"):
                 paths.append(a)
             i += 1
@@ -1111,6 +1134,16 @@ def selftest() -> int:
         check("the same commit chained after fetch and a count test is found",
               len(find_issues('git fetch -q && test "$(git diff -U0 -- doc.md | grep -c \'^@@\')" = 2 && git commit -q -m m -- doc.md', repo, corpus=c)) == 1)
         check("cd to the repo is followed", len(find_issues(f"cd {repo} && git commit -m m -- doc.md", tmp, corpus=c)) == 1)
+        forms = lambda cmd: [(t.mode, [os.path.relpath(x, repo) for x in t.paths]) for t in commit_targets(cmd, repo)]  # noqa: E731
+        check("-am and -qam commit everything, a message is not a flag",
+              forms("git commit -am m") == forms("git commit -qam m") == [("all", [])]
+              and forms("git commit -ma doc.md") == [("paths", ["doc.md"])] and forms("git commit -m -a") == [("index", [])])
+        check("a variable set in the same command is read",
+              forms("D=doc.md; git commit -m m -- $D") == forms('D=doc.md\ngit commit -m m -- "${D}"') == [("paths", ["doc.md"])]
+              and forms("L='doc.md b.md'; git commit -m m -- ${=L}") == [("paths", ["doc.md", "b.md"])])
+        check("a variable whose value is not in the command stays unknown",
+              forms("D=doc.md; D=$(ls); git commit -m m -- $D") == forms("D=doc.md git commit -m m -- $D") == [("paths", ["$D"])]
+              and forms("A=; ${=A} && git commit -m m") == [("index", [])])
         check("git -C is followed", len(find_issues(f"git -C {repo} commit -m m -- doc.md", tmp, corpus=c)) == 1)
         check("a commit with no git commit in it is ignored", find_issues("git status && echo commit", repo, corpus=c) == [])
         check("amend is not judged", find_issues("git commit --amend --no-edit -- doc.md", repo, corpus=c) == [])
