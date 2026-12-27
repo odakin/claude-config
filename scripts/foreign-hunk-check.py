@@ -125,6 +125,22 @@ def _words(seg: str) -> tuple[list[str], list[str]]:
     return words, env
 
 
+def _learn(words: list[str], env: list[str], known: dict[str, str], gone: set[str]) -> None:
+    """代入だけの部分から、 値がそのまま書いてある変数を覚える。 値の読めない物は忘れて二度と覚えない (gone) = 空の値 (配列 `F=(a b)` は括弧で
+    切れて空に見える。 空を path と読むと repo の根になる)、 command の出力、 2 度目の違う代入、 for・read・export などが触る名。"""
+    if words:
+        if words[0] in ("for", "select", "read", "unset", "export", "local", "declare", "typeset", "readonly") or re.match(r"\w+\+=", words[0]):
+            gone.update(m.group(0) for w in words for m in [re.match(r"[A-Za-z_]\w*", w)] if m)
+    else:
+        for e in env:
+            k, _, v = e.partition("=")
+            if not v or re.search(r"[$`(]", v) or known.get(k, v) != v:
+                gone.add(k)
+            known[k] = v
+    for k in gone & known.keys():
+        del known[k]
+
+
 def _expand(words: list[str], known: dict[str, str]) -> list[str]:
     """同じ command の前の方で値をそのまま代入した変数を、 その値に置き換える (`D=a.md; git commit -- $D`)。 知らない変数は残す。"""
     out: list[str] = []
@@ -199,17 +215,12 @@ def commit_targets(command: str, cwd: str | None, home: str | None = None) -> li
     added: dict[str, list[str]] = {}
     out: list[Target] = []
     known: dict[str, str] = {}
+    gone: set[str] = set()
     for seg in _segments(command):
         words, env = _words(seg)
-        if not words:
-            for e in env:   # 値がそのままの代入だけ覚える
-                k, _, v = e.partition("=")
-                known.pop(k, None)
-                if not re.search(r"[$`(]", v):
-                    known[k] = v
-            continue
+        _learn(words, env, known, gone)
         words = _expand(words, known) if known else words
-        if not words:   # 空の変数だけの部分
+        if not words:
             continue
         if words[0] in ("cd", "pushd"):
             arg = next((w for w in words[1:] if not w.startswith("-") or w == "-"), None)
@@ -1144,6 +1155,12 @@ def selftest() -> int:
         check("a variable whose value is not in the command stays unknown",
               forms("D=doc.md; D=$(ls); git commit -m m -- $D") == forms("D=doc.md git commit -m m -- $D") == [("paths", ["$D"])]
               and forms("A=; ${=A} && git commit -m m") == [("index", [])])
+        check("an array or an empty value is not read as the root of the repository",
+              all("." not in q for c in ("F=(doc.md b.md); git commit -m m -- $F", "F=(doc.md); git commit -m m -- ${F[@]}", "X=; git commit $X -m m -- doc.md", "X=''; git commit -m m -- $X")
+                  for _, q in forms(c)) and forms("F=(doc.md b.md); git commit -m m -- $F") == [("paths", ["$F"])])
+        check("a name whose value can change is forgotten",
+              all(forms(c) == [("paths", ["$f"])] for c in ("f=b.md; for f in doc.md; do git commit -m m -- $f; done", "f=b.md; read f; git commit -m m -- $f",
+                                                            "f=b.md; test -f x && f=doc.md; git commit -m m -- $f", "f=b.md; f+=x; git commit -m m -- $f")))
         check("git -C is followed", len(find_issues(f"git -C {repo} commit -m m -- doc.md", tmp, corpus=c)) == 1)
         check("a commit with no git commit in it is ignored", find_issues("git status && echo commit", repo, corpus=c) == [])
         check("amend is not judged", find_issues("git commit --amend --no-edit -- doc.md", repo, corpus=c) == [])
