@@ -83,6 +83,9 @@ PR_EVENTS = frozenset({"pull_request", "pull_request_target"})
 DEPENDABOT_PREFIX = "dynamic/dependabot/"
 DEPENDABOT_CFG = ".github/dependabot.yml"
 _DEP_TITLE_RE = re.compile(r"^(.*?)(?: - Update)? #\d+$")
+# 1 回の run が複数の dir を更新すると title は "<job> in /a, /b (for <pkg>)" になる (2027-01-01 実測)。 dir ごとの job に分けないと、
+# まとめて直った回が別の job に見え、 前の失敗が STALE_JOB_DAYS の間「失敗中」 のまま残る
+_DEP_DIRS_RE = re.compile(r"^(.* in )(/.*?, /.*?)( for .*)?$")
 # job の最新 run が workflow の最新 run よりこれ以上古ければ、 config から消えた job とみなす
 # (= monthly 間隔までは cover。 quarterly 等の長い間隔を他と混ぜた job は run の合間に消える)
 STALE_JOB_DAYS = 40
@@ -297,6 +300,16 @@ def is_dependabot(wf) -> bool:
     return (wf.get("path") or "").startswith(DEPENDABOT_PREFIX)
 
 
+def dependency_jobs(title):
+    """run の title → job 名の list (末尾の番号を外し、 複数の dir をまとめた run は dir ごとに分ける)。"""
+    m = _DEP_TITLE_RE.match(title)
+    job = m.group(1) if m else title
+    d = _DEP_DIRS_RE.match(job)
+    if not d:
+        return [job]
+    return [d.group(1) + x + (d.group(3) or "") for x in re.split(r", (?=/)", d.group(2))]
+
+
 def dependabot_failures(repo, wf, branch, as_of):
     """Dependabot Updates の job (ecosystem × dir) ごとに最新 decisive run を読む
     → ([(job, 最新の失敗 run)], None) か (None, 理由)。 読むのは最初の page だけ
@@ -319,9 +332,8 @@ def dependabot_failures(repo, wf, branch, as_of):
     newest = max(parse_ts(r["created_at"]) for r in usable)
     groups = {}
     for r in usable:
-        t = r.get("display_title") or ""
-        m = _DEP_TITLE_RE.match(t)
-        groups.setdefault(m.group(1) if m else t, []).append(r)
+        for job in dependency_jobs(r.get("display_title") or ""):
+            groups.setdefault(job, []).append(r)
     out = []
     for job, runs in sorted(groups.items()):
         st = walk(runs)
@@ -658,9 +670,12 @@ def selftest() -> int:
                 R("failure", 60 - 24 * 50, rid=600, title="bundler in /. - Update #0")],
     }
     # 依存の一覧の更新 (Dependency Graph) = 末尾の番号が回ごとに違う
-    history["graph"] = [R("success", 58, rid=611, title="Graph Update: pip in /fixed #1706"),
+    history["graph"] = [R("success", 59, rid=612, title="Graph Update: pip in /plans/a, /plans/b #1707"),
+                        R("success", 58, rid=611, title="Graph Update: pip in /fixed #1706"),
                         R("failure", 57, rid=610, title="Graph Update: uv in /broken #1705"),
-                        R("failure", 52, rid=609, title="Graph Update: pip in /fixed #1673")]
+                        R("failure", 52, rid=609, title="Graph Update: pip in /fixed #1673"),
+                        R("failure", 51, rid=608, title="Graph Update: pip in /plans/b #1672"),
+                        R("failure", 50, rid=607, title="Graph Update: pip in /plans/a #1671")]
     history["blocked"] = [R("failure", 70, rid=77), R("success", 69, rid=76)]
     wf_ids = {1: "red150", 2: "red1200", 3: "green", 4: "short", 5: "red150", 6: "dep", 7: "blocked", 8: "graph"}
     blocked_runs = {77}  # GitHub が起動しなかった run (runner 無し・steps 0)
@@ -744,6 +759,10 @@ def selftest() -> int:
     ck("依存の一覧の更新も末尾の番号を外して job 単位で読む: 後の回で直った dir は出さず、 最新が失敗の dir は出す",
        [(j, r["id"]) for j, r in dependabot_failures("o/r", {"id": 8}, "main", None)[0]]
        == [("Graph Update: uv in /broken", 610)])
+    ck("複数の dir をまとめた run は dir ごとの job に分ける (pkg つき・1 つだけの dir も)",
+       dependency_jobs("npm in /a, /b/c for left-pad - Update #9")
+       == ["npm in /a for left-pad", "npm in /b/c for left-pad"]
+       and dependency_jobs("pip in /. - Update #9") == ["pip in /."])
     ck("disabled workflow は対象外", "off" not in byname)
     ck("job が runner に載らなかった red は not_started", byname.get("billing", {}).get("not_started") is True
        and byname["long"]["not_started"] is False)
