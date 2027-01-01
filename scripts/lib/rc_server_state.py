@@ -40,6 +40,8 @@ BUSY_PCT = 5.0               # server の子孫の CPU の合計がこれ以上�
 COOLDOWN_S = 6 * 3600        # 起こし直しの間隔の下限
 UNANSWERED_AGE_MIN = 10      # 利用者の発言のあと、 返事が無いまま経った時間の下限
 UNANSWERED_WINDOW_H = 72     # これより古い会話記録は見ない (= 閉じた会話を出し続けない)
+# 一時の folder で動かした会話の置き場の名 (道具の試しの窓 = 利用者は居ない。 返事を待つ人も居ないので、 返事の無い会話に数えない)
+TEMP_PROJECT_RE = re.compile(r"-(?:private-)?(?:var-folders|tmp)-")
 
 
 def sh(cmd, timeout=20):
@@ -176,7 +178,7 @@ def transcript_facts(config_dir, now):
             files.append((st.st_mtime, f))
     files.sort(reverse=True)
     facts = {"quiet_min": int((now - files[0][0]) / 60) if files else None, "unanswered": []}
-    for mtime, f in files[:5]:
+    for mtime, f in [x for x in files if not TEMP_PROJECT_RE.match(Path(x[1]).parent.name)][:5]:
         age_min = int((now - mtime) / 60)
         if age_min > UNANSWERED_WINDOW_H * 60:
             break
@@ -346,6 +348,21 @@ def selftest():
         os.utime(done, (old, old))
         f = transcript_facts(cfg, now)
         assert f["quiet_min"] == 60 and f["unanswered"] == [{"id": "aaaaaaaa", "age_min": 60}], f
+        # 一時の folder の試しの会話は、 何本在っても数えず、 ふつうの会話を押し出さない。 名が似ているだけの folder は数える
+        for i, name in enumerate(("-private-var-folders-cf-x-T-try-w", "-private-tmp-claude-501-s-w", "-tmp-w", "-var-folders-cf-x-T-w", "-private-tmp-a", "-tmp-b")):
+            (cfg / "projects" / name).mkdir()
+            trial = cfg / "projects" / name / f"cccccccc-{i}.jsonl"
+            trial.write_text(json.dumps({"type": "user"}) + "\n")
+            os.utime(trial, (now - 1800, now - 1800))
+        f = transcript_facts(cfg, now)
+        assert f["unanswered"] == [{"id": "aaaaaaaa", "age_min": 60}], f"一時の folder の会話は数えない {f}"
+        assert f["quiet_min"] == 30, "起こし直しの判定 (最後に書かれた時刻) には、 一時の folder の会話も数える"
+        (cfg / "projects/-Users-u-tmp-w").mkdir()
+        near = cfg / "projects/-Users-u-tmp-w/dddddddd-1.jsonl"
+        near.write_text(json.dumps({"type": "user"}) + "\n")
+        os.utime(near, (now - 2400, now - 2400))
+        assert [x["id"] for x in transcript_facts(cfg, now)["unanswered"]] == ["dddddddd", "aaaaaaaa"], "利用者の folder の下の tmp は数える"
+        near.unlink()
         os.utime(waiting, (now, now))
         assert transcript_facts(cfg, now)["unanswered"] == [], "返事を書いている最中は出さない"
         ancient = now - 80 * 3600
