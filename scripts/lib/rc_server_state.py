@@ -41,7 +41,7 @@ COOLDOWN_S = 6 * 3600        # 起こし直しの間隔の下限
 UNANSWERED_AGE_MIN = 10      # 利用者の発言のあと、 返事が無いまま経った時間の下限
 UNANSWERED_WINDOW_H = 72     # これより古い会話記録は見ない (= 閉じた会話を出し続けない)
 # 一時の folder で動かした会話の置き場の名 (道具の試しの窓 = 利用者は居ない。 返事を待つ人も居ないので、 返事の無い会話に数えない)
-TEMP_PROJECT_RE = re.compile(r"-(?:private-)?(?:var-folders|tmp)-")
+TEMP_PROJECT_RE = re.compile(r"-(?:private-)?(?:var-folders|tmp)(?:-|$)")
 
 
 def sh(cmd, timeout=20):
@@ -349,7 +349,7 @@ def selftest():
         f = transcript_facts(cfg, now)
         assert f["quiet_min"] == 60 and f["unanswered"] == [{"id": "aaaaaaaa", "age_min": 60}], f
         # 一時の folder の試しの会話は、 何本在っても数えず、 ふつうの会話を押し出さない。 名が似ているだけの folder は数える
-        for i, name in enumerate(("-private-var-folders-cf-x-T-try-w", "-private-tmp-claude-501-s-w", "-tmp-w", "-var-folders-cf-x-T-w", "-private-tmp-a", "-tmp-b")):
+        for i, name in enumerate(("-private-var-folders-cf-x-T-try-w", "-private-tmp-claude-501-s-w", "-tmp-w", "-var-folders-cf-x-T-w", "-private-tmp", "-tmp-b")):
             (cfg / "projects" / name).mkdir()
             trial = cfg / "projects" / name / f"cccccccc-{i}.jsonl"
             trial.write_text(json.dumps({"type": "user"}) + "\n")
